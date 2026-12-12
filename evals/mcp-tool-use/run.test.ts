@@ -1041,9 +1041,11 @@ it.effect(
         undefined,
         "https://custom-proxy.example/v1",
         "https://api.deepseek.com/anthropic/v1",
+        "https://api.deepseek.com./anthropic/v1",
+        `https://${anthropicHost}.`,
       ];
 
-      for (let i = 0; i < 360; i++) {
+      for (let i = 0; i < 450; i++) {
         const model = pick(models);
         const dsCandidate = pick(candidates);
         const antCandidate = pick(candidates);
@@ -1076,7 +1078,7 @@ it.effect(
         assert.lengthOf(requests, 1);
         const request = requests[0]!;
         const headerVal = request.headers["x-api-key"] ?? "";
-        const host = new URL(request.url).hostname.toLowerCase();
+        const host = new URL(request.url).hostname.toLowerCase().replace(/\.+$/, "");
 
         if (isDeepSeek) {
           assert.equal(host, "api.deepseek.com");

@@ -53,13 +53,15 @@ export const hasNonPrintableAscii = (value: string): boolean => {
   return false;
 };
 
+const normalizeHostname = (hostname: string): string => hostname.toLowerCase().replace(/\.+$/, "");
+
 const isDeepSeekHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase();
+  const lower = normalizeHostname(hostname);
   return lower === "deepseek.com" || lower.endsWith(".deepseek.com");
 };
 
 const isAnthropicOfficialHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase();
+  const lower = normalizeHostname(hostname);
   return (
     lower === ANTHROPIC_API_HOST || lower === "anthropic.com" || lower.endsWith(".anthropic.com")
   );
