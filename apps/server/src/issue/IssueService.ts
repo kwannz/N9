@@ -690,10 +690,9 @@ const make = Effect.gen(function* () {
         if (project.api.capabilities.dependencies === true) {
           return read.pipe(Effect.map((issue) => toDetail(project, issue)));
         }
-        return Cache.get(
-          details,
-          new DetailRead(detailCacheKey(project, input.key), read),
-        ).pipe(Effect.map((issue) => toDetail(project, issue)));
+        return Cache.get(details, new DetailRead(detailCacheKey(project, input.key), read)).pipe(
+          Effect.map((issue) => toDetail(project, issue)),
+        );
       }),
     );
 

@@ -23,7 +23,15 @@ const withStore = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 const createIssue = (tracker: IssueTrackerApi, scope: string, title: string) =>
-  tracker.create!({ cwd: CWD, host: LOCAL_ISSUE_TRACKER_HOST, scope, title, body: "", labels: [], assignees: [] });
+  tracker.create!({
+    cwd: CWD,
+    host: LOCAL_ISSUE_TRACKER_HOST,
+    scope,
+    title,
+    body: "",
+    labels: [],
+    assignees: [],
+  });
 
 const setBlockers = (
   tracker: IssueTrackerApi,
@@ -38,11 +46,7 @@ const setState = (tracker: IssueTrackerApi, scope: string, key: string, state: s
 const readIssue = (tracker: IssueTrackerApi, scope: string, key: string) =>
   tracker.getIssue({ cwd: CWD, host: LOCAL_ISSUE_TRACKER_HOST, scope, key });
 
-const listIssues = (
-  tracker: IssueTrackerApi,
-  scope: string,
-  ready?: boolean,
-) =>
+const listIssues = (tracker: IssueTrackerApi, scope: string, ready?: boolean) =>
   tracker.listIssues({
     cwd: CWD,
     host: LOCAL_ISSUE_TRACKER_HOST,
@@ -53,13 +57,6 @@ const listIssues = (
     sort: "updated",
     ...(ready === undefined ? {} : { ready }),
   });
-
-const STATE_BY_NAME = new Map(LOCAL_ISSUE_STATES.map((state) => [state.name, state]));
-const stateNamed = (name: string): IssueState => {
-  const state = STATE_BY_NAME.get(name);
-  if (state === undefined) throw new Error(`unknown test state ${name}`);
-  return state;
-};
 
 /** The six directed pairs among three issues; a key's blockers are its outgoing edges. */
 const PAIRS = [
@@ -92,55 +89,59 @@ function graphHasCycle(edges: ReadonlySet<string>): boolean {
 }
 
 describe("LocalIssueTracker", () => {
-  it.effect("I18: only acyclic dependency graphs are accepted, for every directed graph on 3 issues", () =>
-    withStore(
-      Effect.gen(function* () {
-        yield* runMigrations();
-        const tracker = yield* make;
+  it.effect(
+    "I18: only acyclic dependency graphs are accepted, for every directed graph on 3 issues",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          yield* runMigrations();
+          const tracker = yield* make;
 
-        for (let mask = 0; mask < 1 << PAIRS.length; mask += 1) {
-          const scope = `i18-${mask}`;
-          for (const title of ["A", "B", "C"]) yield* createIssue(tracker, scope, title);
-          // Applying an edge replaces the issue's whole blocker set with the grown one.
-          const outgoing = new Map<number, Array<number>>([
-            [1, []],
-            [2, []],
-            [3, []],
-          ]);
-          const edges = new Set<string>();
-          for (const [index, [from, to]] of PAIRS.entries()) {
-            if ((mask & (1 << index)) === 0) continue;
-            const candidate = new Set([...edges, `${from}:${to}`]);
-            const accepted = !graphHasCycle(candidate);
-            const result = yield* setBlockers(tracker, scope, String(from), [
-              ...outgoing.get(from)!,
-              to,
-            ].map(String)).pipe(Effect.result);
-            if (accepted) {
-              assert.strictEqual(result._tag, "Success");
-              outgoing.get(from)!.push(to);
-              edges.add(`${from}:${to}`);
-              assert.isFalse(graphHasCycle(edges));
-            } else {
-              assert.strictEqual(result._tag, "Failure");
-              // A rejected edge leaves the stored set exactly as it was.
-              const detail = yield* readIssue(tracker, scope, String(from));
+          for (let mask = 0; mask < 1 << PAIRS.length; mask += 1) {
+            const scope = `i18-${mask}`;
+            for (const title of ["A", "B", "C"]) yield* createIssue(tracker, scope, title);
+            // Applying an edge replaces the issue's whole blocker set with the grown one.
+            const outgoing = new Map<number, Array<number>>([
+              [1, []],
+              [2, []],
+              [3, []],
+            ]);
+            const edges = new Set<string>();
+            for (const [index, [from, to]] of PAIRS.entries()) {
+              if ((mask & (1 << index)) === 0) continue;
+              const candidate = new Set([...edges, `${from}:${to}`]);
+              const accepted = !graphHasCycle(candidate);
+              const result = yield* setBlockers(
+                tracker,
+                scope,
+                String(from),
+                [...outgoing.get(from)!, to].map(String),
+              ).pipe(Effect.result);
+              if (accepted) {
+                assert.strictEqual(result._tag, "Success");
+                outgoing.get(from)!.push(to);
+                edges.add(`${from}:${to}`);
+                assert.isFalse(graphHasCycle(edges));
+              } else {
+                assert.strictEqual(result._tag, "Failure");
+                // A rejected edge leaves the stored set exactly as it was.
+                const detail = yield* readIssue(tracker, scope, String(from));
+                assert.deepStrictEqual(
+                  detail.blockedBy?.map((blocker) => Number(blocker.key)).sort((a, b) => a - b),
+                  [...outgoing.get(from)!].sort((a, b) => a - b),
+                );
+              }
+            }
+            for (const number of [1, 2, 3]) {
+              const detail = yield* readIssue(tracker, scope, String(number));
               assert.deepStrictEqual(
                 detail.blockedBy?.map((blocker) => Number(blocker.key)).sort((a, b) => a - b),
-                [...outgoing.get(from)!].sort((a, b) => a - b),
+                [...outgoing.get(number)!].sort((a, b) => a - b),
               );
             }
           }
-          for (const number of [1, 2, 3]) {
-            const detail = yield* readIssue(tracker, scope, String(number));
-            assert.deepStrictEqual(
-              detail.blockedBy?.map((blocker) => Number(blocker.key)).sort((a, b) => a - b),
-              [...outgoing.get(number)!].sort((a, b) => a - b),
-            );
-          }
-        }
-      }),
-    ),
+        }),
+      ),
   );
 
   it.effect("I18: readiness is a pure function of the issue and every blocker's state", () =>
@@ -164,7 +165,10 @@ describe("LocalIssueTracker", () => {
               const expected =
                 own.name === "Todo" && blockers.every((state) => state.category === "closed");
               assert.strictEqual(
-                isLocalIssueReady(own, blockers.map((state) => ({ state }))),
+                isLocalIssueReady(
+                  own,
+                  blockers.map((state) => ({ state })),
+                ),
                 expected,
               );
             }
@@ -285,3 +289,31 @@ describe("LocalIssueTracker", () => {
     ),
   );
 });
+
+it.effect("accepts blockers on create without a second update", () =>
+  withStore(
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tracker = yield* make;
+      const scope = "create-blockers";
+      yield* createIssue(tracker, scope, "upstream");
+      const downstream = yield* tracker.create!({
+        cwd: CWD,
+        host: LOCAL_ISSUE_TRACKER_HOST,
+        scope,
+        title: "downstream",
+        body: "",
+        labels: [],
+        assignees: [],
+        blockedBy: ["1"],
+      });
+
+      const detail = yield* readIssue(tracker, scope, downstream.key);
+      assert.deepStrictEqual(
+        detail.blockedBy?.map((blocker) => blocker.key),
+        ["1"],
+      );
+      assert.isFalse(detail.ready);
+    }),
+  ),
+);

@@ -414,6 +414,10 @@ export const IssueCreateInput = Schema.Struct({
   body: IssueBody,
   labels: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
   assignees: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25)),
+  /** Issues that must close first, by key within the same scope. */
+  blockedBy: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(50)),
+  ),
 });
 export type IssueCreateInput = typeof IssueCreateInput.Type;
 
@@ -448,9 +452,7 @@ export const IssueUpdateInput = Schema.Struct({
    * refuses a set that would make the dependency graph cyclic; omitted leaves the edges untouched.
    */
   blockedBy: Schema.optional(
-    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(
-      Schema.isMaxLength(50),
-    ),
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(50)),
   ),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;

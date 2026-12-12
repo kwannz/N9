@@ -62,9 +62,9 @@ it.effect("exports every registered model-visible source deterministically", () 
       "orchestration-instructions",
       "pi-injected-extension-instructions",
       "skill-t4-workflows",
-      "workflow-builtin-briefs",
       "turn-end-gate-continuation",
       "turn-end-gate-exhausted-notice",
+      "workflow-builtin-briefs",
     ]);
     for (const entry of firstSnapshot.entries) {
       expect(entry.bytes).toBeGreaterThan(0);

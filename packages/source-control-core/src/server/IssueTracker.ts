@@ -158,6 +158,8 @@ export interface IssueTrackerApi {
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
       readonly assignees: ReadonlyArray<string>;
+      /** Issues that must close first, by key in the same scope. */
+      readonly blockedBy?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<IssueCreateResult, IssueTrackerError>;
 

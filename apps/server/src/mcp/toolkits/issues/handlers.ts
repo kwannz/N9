@@ -242,6 +242,7 @@ const make = Effect.gen(function* () {
           body: input.body ?? "",
           labels: input.labels ?? [],
           assignees: input.assignees ?? [],
+          ...(input.blockedBy === undefined ? {} : { blockedBy: input.blockedBy }),
         });
         return {
           ...scope,

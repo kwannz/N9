@@ -125,9 +125,7 @@ function IssueRow(props: Rows["issue"]) {
       labels={entry.labels}
       selected={props.selected}
       trailing={
-        entry.commentCount > 0 ||
-        entry.ready === true ||
-        (entry.blockedBy?.length ?? 0) > 0 ? (
+        entry.commentCount > 0 || entry.ready === true || (entry.blockedBy?.length ?? 0) > 0 ? (
           <View
             layout={{
               flexDirection: "row",

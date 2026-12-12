@@ -296,6 +296,11 @@ const CreateIssueTool = Tool.make("create_issue", {
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
     assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+    blockedBy: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString)
+        .check(Schema.isMaxLength(50))
+        .annotate({ description: "Issue keys in the same scope that must close before this one." }),
+    ),
   }),
   success: CreateIssueResult,
   failure: IssueToolError,
