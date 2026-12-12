@@ -6,6 +6,7 @@ import {
   MessageId,
   ProjectId,
   ProjectScript,
+  RunId,
   ThreadId,
   T4ProjectFileScript,
   type OrchestrationV2AppThread,
@@ -104,11 +105,16 @@ function harness(overrides: HarnessOverrides = {}): Harness {
       worktreePath: null,
       archivedAt: null,
       deletedAt: null,
-      latestRunId: vars.latestRunId,
-      activeRunId: vars.activeRunId,
     }) as unknown as OrchestrationV2AppThread;
   const deps: TurnEndGateDeps = {
     findThread: () => Effect.succeed(thread()),
+    latestRunState: () =>
+      vars.latestRunId === null
+        ? Effect.succeed(null)
+        : Effect.succeed({
+            id: RunId.make(vars.latestRunId),
+            status: vars.activeRunId === null ? ("completed" as const) : ("running" as const),
+          }),
     getProject: () => Effect.succeed(project),
     getSettings: Effect.succeed(settings),
     maxRuntimeMode: undefined,
@@ -267,10 +273,10 @@ describe("turn-end gate access", () => {
         reason: "below-full-access",
       });
     }
-    assert.deepEqual(
-      gateAccess(thread({ runtimeMode: "full-access", interactionMode: "plan" })),
-      { status: "skip", reason: "below-full-access" },
-    );
+    assert.deepEqual(gateAccess(thread({ runtimeMode: "full-access", interactionMode: "plan" })), {
+      status: "skip",
+      reason: "below-full-access",
+    });
     assert.deepEqual(
       gateAccess(
         thread({

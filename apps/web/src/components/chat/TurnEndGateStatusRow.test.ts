@@ -26,7 +26,9 @@ describe("turnEndGateStatus", () => {
   it("ignores ordinary command rows", () => {
     expect(turnEndGateStatus(commandItem({ title: "Ran command" }))).toBeNull();
     expect(turnEndGateStatus(commandItem({ title: "Acceptance gatekeeper" }))).toBeNull();
-    expect(turnEndGateStatus(commandItem({ title: "Acceptance gate · attempt many of 4" }))).toBeNull();
+    expect(
+      turnEndGateStatus(commandItem({ title: "Acceptance gate · attempt many of 4" })),
+    ).toBeNull();
     expect(turnEndGateStatus(commandItem())).toBeNull();
   });
 

@@ -3,13 +3,7 @@
 // 核心不变量：标题前缀与尝试格式不匹配时返回 null，不误判普通命令行；数字仅作计数展示。
 
 import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
-import {
-  CheckIcon,
-  CircleSlashIcon,
-  LoaderCircleIcon,
-  XIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { CheckIcon, CircleSlashIcon, LoaderCircleIcon, XIcon, type LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
@@ -33,7 +27,8 @@ export function turnEndGateStatus(item: OrchestrationV2TurnItem): TurnEndGateSta
   const running = ATTEMPT_TITLE.exec(title);
   if (running !== null) {
     return {
-      kind: item.status === "running" ? "running" : item.status === "completed" ? "passed" : "failed",
+      kind:
+        item.status === "running" ? "running" : item.status === "completed" ? "passed" : "failed",
       attempt: Number(running[1]),
       budget: Number(running[2]),
     };

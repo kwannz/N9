@@ -9,6 +9,7 @@ import {
   isRuntimeModeAbove,
   linkOriginIsFenced,
   MessageId,
+  RunId,
   T4_PROJECT_FILE_NAME,
   TurnItemId,
   type OrchestrationV2AppThread,
@@ -104,24 +105,26 @@ export type GateScriptSelection =
  * only when both digests are equal. An edited repository file can select an action but never
  * rewrite the command the server executes (invariant I3).
  */
-export const selectTurnEndGateScript = (input: {
-  readonly file: T4ProjectFile | null;
-  readonly scripts: ReadonlyArray<ProjectScript>;
-  readonly digestCommand: (command: string) => Effect.Effect<string | null>;
-}): Effect.Effect<GateScriptSelection> =>
-  Effect.gen(function* () {
-    const declared = input.file?.scripts?.find((script) => script.runOnTurnEnd === true);
-    if (declared === undefined) return { status: "none" } as const;
-    const saved = input.scripts.find((script) => script.name === declared.name);
-    if (saved === undefined) return { status: "unmatched", name: declared.name } as const;
-    const [declaredDigest, savedDigest] = yield* Effect.all([
-      input.digestCommand(declared.command),
-      input.digestCommand(saved.command),
-    ]);
-    return declaredDigest !== null && declaredDigest === savedDigest
-      ? ({ status: "matched", script: saved } as const)
-      : ({ status: "unmatched", name: declared.name } as const);
-  });
+export const selectTurnEndGateScript = Effect.fn("selectTurnEndGateScript")(
+  (input: {
+    readonly file: T4ProjectFile | null;
+    readonly scripts: ReadonlyArray<ProjectScript>;
+    readonly digestCommand: (command: string) => Effect.Effect<string | null>;
+  }): Effect.Effect<GateScriptSelection> =>
+    Effect.gen(function* () {
+      const declared = input.file?.scripts?.find((script) => script.runOnTurnEnd === true);
+      if (declared === undefined) return { status: "none" } as const;
+      const saved = input.scripts.find((script) => script.name === declared.name);
+      if (saved === undefined) return { status: "unmatched", name: declared.name } as const;
+      const [declaredDigest, savedDigest] = yield* Effect.all([
+        input.digestCommand(declared.command),
+        input.digestCommand(saved.command),
+      ]);
+      return declaredDigest !== null && declaredDigest === savedDigest
+        ? ({ status: "matched", script: saved } as const)
+        : ({ status: "unmatched", name: declared.name } as const);
+    }),
+);
 
 export type GateAccess =
   | { readonly status: "run" }
@@ -190,6 +193,10 @@ export interface GateContinuationCommand {
 /** Everything the decision needs, separated from the services so the policy is unit-testable. */
 export interface TurnEndGateDeps {
   readonly findThread: (threadId: ThreadId) => Effect.Effect<OrchestrationV2AppThread | null>;
+  /** The newest run of the thread, which tells a stale gate that the thread moved on. */
+  readonly latestRunState: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly id: RunId; readonly status: OrchestrationV2Run["status"] } | null>;
   readonly getProject: (projectId: ProjectId) => Effect.Effect<GateProject | undefined>;
   readonly getSettings: Effect.Effect<ServerSettings | null>;
   /** The administrator's runtime-mode ceiling, read from the settings service, not the snapshot. */
@@ -199,7 +206,9 @@ export interface TurnEndGateDeps {
   readonly digestCommand: (command: string) => Effect.Effect<string | null>;
   readonly runGateScript: (input: GateScriptRunInput) => Effect.Effect<GateScriptRunOutcome>;
   readonly writeEvents: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => Effect.Effect<void>;
-  readonly appendOutput: (input: GateOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
+  readonly appendOutput: (
+    input: GateOutputTarget & { readonly chunk: string },
+  ) => Effect.Effect<void>;
   readonly finishOutput: (input: GateOutputTarget) => Effect.Effect<void>;
   readonly dispatchContinuation: (command: GateContinuationCommand) => Effect.Effect<void>;
 }
@@ -317,130 +326,160 @@ const gateEvent = (input: {
  * Runs one turn-end check. Never fails: a broken gate must not fail the thread's event stream.
  * The caller serializes calls per thread.
  */
-export const evaluateTurnEnd = (input: {
-  readonly run: OrchestrationV2Run;
-  readonly deps: TurnEndGateDeps;
-  readonly state: TurnEndGateState;
-}): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    const { run, deps, state } = input;
-    if (!isCompletedTurn(run.status)) return;
+export const evaluateTurnEnd = Effect.fn("evaluateTurnEnd")(
+  (input: {
+    readonly run: OrchestrationV2Run;
+    readonly deps: TurnEndGateDeps;
+    readonly state: TurnEndGateState;
+  }): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const { run, deps, state } = input;
+      if (!isCompletedTurn(run.status)) return;
 
-    const thread = yield* deps.findThread(run.threadId);
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
-    if (state.lastEvaluatedRun.get(run.threadId) === String(run.id)) return;
-    state.lastEvaluatedRun.set(run.threadId, String(run.id));
-    // A newer run started while this event was in flight; its own check owns the outcome.
-    if (thread.latestRunId !== null && thread.latestRunId !== run.id) return;
+      const thread = yield* deps.findThread(run.threadId);
+      if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+      if (state.lastEvaluatedRun.get(run.threadId) === String(run.id)) return;
+      state.lastEvaluatedRun.set(run.threadId, String(run.id));
+      // A newer run started while this event was in flight; its own check owns the outcome.
+      const latest = yield* deps.latestRunState(run.threadId);
+      if (latest !== null && latest.id !== run.id) return;
 
-    const project = yield* deps.getProject(thread.projectId);
-    if (project === undefined) return;
-    const settings = yield* deps.getSettings;
-    if (settings === null) return;
-    const scripts = resolveProjectScripts(settings, { id: project.id, scripts: project.scripts });
-    const file = yield* deps.readProjectFile(project.workspaceRoot);
-    const selection = yield* selectTurnEndGateScript({
-      file,
-      scripts,
-      digestCommand: deps.digestCommand,
-    });
-
-    const continuationRun = isGateContinuationRun(run);
-    if (selection.status === "none") {
-      if (!continuationRun) state.episodes.delete(run.threadId);
-      return;
-    }
-    if (selection.status === "unmatched") {
-      yield* Effect.logWarning("turn-end gate has no matching project action; not running", {
-        threadId: run.threadId,
-        projectId: project.id,
-        scriptName: selection.name,
+      const project = yield* deps.getProject(thread.projectId);
+      if (project === undefined) return;
+      const settings = yield* deps.getSettings;
+      if (settings === null) return;
+      const scripts = resolveProjectScripts(settings, { id: project.id, scripts: project.scripts });
+      const file = yield* deps.readProjectFile(project.workspaceRoot);
+      const selection = yield* selectTurnEndGateScript({
+        file,
+        scripts,
+        digestCommand: deps.digestCommand,
       });
+
+      const continuationRun = isGateContinuationRun(run);
+      if (selection.status === "none") {
+        if (!continuationRun) state.episodes.delete(run.threadId);
+        return;
+      }
+      if (selection.status === "unmatched") {
+        yield* Effect.logWarning("turn-end gate has no matching project action; not running", {
+          threadId: run.threadId,
+          projectId: project.id,
+          scriptName: selection.name,
+        });
+        if (!continuationRun) state.episodes.delete(run.threadId);
+        return;
+      }
+
+      // A fresh user turn starts a new failure budget; a continuation keeps the current one.
       if (!continuationRun) state.episodes.delete(run.threadId);
-      return;
-    }
+      const previousContinuations = continuationRun
+        ? (state.episodes.get(run.threadId) ??
+          Math.max(gateContinuationAttempt(String(run.userMessageId)) ?? 1, 1))
+        : 0;
 
-    // A fresh user turn starts a new failure budget; a continuation keeps the current one.
-    if (!continuationRun) state.episodes.delete(run.threadId);
-    const previousContinuations = continuationRun
-      ? (state.episodes.get(run.threadId) ??
-        Math.max(gateContinuationAttempt(String(run.userMessageId)) ?? 1, 1))
-      : 0;
+      const access = gateAccess(thread, deps.maxRuntimeMode);
+      const cwd = thread.worktreePath ?? project.workspaceRoot;
+      const script = selection.script;
+      const itemId = TurnItemId.make(`turn-item:turn-end-gate:${run.id}`);
+      const acceptedAt = yield* DateTime.now;
 
-    const access = gateAccess(thread, deps.maxRuntimeMode);
-    const cwd = thread.worktreePath ?? project.workspaceRoot;
-    const script = selection.script;
-    const itemId = TurnItemId.make(`turn-item:turn-end-gate:${run.id}`);
-    const acceptedAt = yield* DateTime.now;
+      if (access.status === "skip") {
+        const now = acceptedAt;
+        yield* deps.writeEvents([
+          gateEvent({
+            run,
+            thread: thread,
+            suffix: "skipped",
+            now,
+            item: gateSettledItem({
+              run,
+              itemId,
+              command: script.command,
+              title: gateSkippedTitle,
+              status: "cancelled",
+              output: gateSkipText(access.reason),
+              now,
+              startedAt: now,
+            }),
+          }),
+        ]);
+        yield* deps.finishOutput({ threadId: run.threadId, itemId });
+        state.episodes.delete(run.threadId);
+        return;
+      }
 
-    if (access.status === "skip") {
-      const now = acceptedAt;
+      const attempt = Math.min(previousContinuations + 1, GATE_MAX_CONTINUATIONS + 1);
       yield* deps.writeEvents([
         gateEvent({
           run,
           thread: thread,
-          suffix: "skipped",
-          now,
-          item: gateSettledItem({
+          suffix: "running",
+          now: acceptedAt,
+          item: gateRunningItem({
             run,
             itemId,
             command: script.command,
-            title: gateSkippedTitle,
-            status: "cancelled",
-            output: gateSkipText(access.reason),
-            now,
-            startedAt: now,
+            title: gateAttemptTitle(attempt),
+            now: acceptedAt,
           }),
         }),
       ]);
-      yield* deps.finishOutput({ threadId: run.threadId, itemId });
-      state.episodes.delete(run.threadId);
-      return;
-    }
 
-    const attempt = Math.min(previousContinuations + 1, GATE_MAX_CONTINUATIONS + 1);
-    yield* deps.writeEvents([
-      gateEvent({
-        run,
-        thread: thread,
-        suffix: "running",
-        now: acceptedAt,
-        item: gateRunningItem({
-          run,
-          itemId,
-          command: script.command,
-          title: gateAttemptTitle(attempt),
-          now: acceptedAt,
-        }),
-      }),
-    ]);
-
-    let collected = "";
-    const onOutputLine = (line: string) =>
-      Effect.suspend(() => {
-        collected += line + "\n";
-        if (collected.length > GATE_OUTPUT_BUFFER_CHARS) {
-          collected = collected.slice(-GATE_OUTPUT_BUFFER_CHARS);
-        }
-        return deps.appendOutput({
-          threadId: run.threadId,
-          itemId,
-          chunk: line + "\n",
+      let collected = "";
+      const onOutputLine = (line: string) =>
+        Effect.suspend(() => {
+          collected += line + "\n";
+          if (collected.length > GATE_OUTPUT_BUFFER_CHARS) {
+            collected = collected.slice(-GATE_OUTPUT_BUFFER_CHARS);
+          }
+          return deps.appendOutput({
+            threadId: run.threadId,
+            itemId,
+            chunk: line + "\n",
+          });
         });
+
+      const outcome = yield* deps.runGateScript({
+        threadId: run.threadId,
+        projectId: project.id,
+        workspaceRoot: project.workspaceRoot,
+        cwd,
+        scripts,
+        scriptName: script.name,
+        onOutputLine,
       });
+      const settledAt = yield* DateTime.now;
 
-    const outcome = yield* deps.runGateScript({
-      threadId: run.threadId,
-      projectId: project.id,
-      workspaceRoot: project.workspaceRoot,
-      cwd,
-      scripts,
-      scriptName: script.name,
-      onOutputLine,
-    });
-    const settledAt = yield* DateTime.now;
+      if (outcome.status === "skipped") {
+        yield* deps.writeEvents([
+          gateEvent({
+            run,
+            thread: thread,
+            suffix: "settled",
+            now: settledAt,
+            item: gateSettledItem({
+              run,
+              itemId,
+              command: script.command,
+              title: gateSkippedTitle,
+              status: "cancelled",
+              output:
+                outcome.reason === "link"
+                  ? gateSkipText("linked-access")
+                  : gateUnavailableText(outcome.reason),
+              now: settledAt,
+              startedAt: acceptedAt,
+            }),
+          }),
+        ]);
+        yield* deps.finishOutput({ threadId: run.threadId, itemId });
+        state.episodes.delete(run.threadId);
+        return;
+      }
 
-    if (outcome.status === "skipped") {
+      const truncated = truncateGateOutput(collected);
+      const passed = !outcome.timedOut && outcome.exitCode === 0;
       yield* deps.writeEvents([
         gateEvent({
           run,
@@ -451,105 +490,80 @@ export const evaluateTurnEnd = (input: {
             run,
             itemId,
             command: script.command,
-            title: gateSkippedTitle,
-            status: "cancelled",
-            output:
-              outcome.reason === "link"
-                ? gateSkipText("linked-access")
-                : gateUnavailableText(outcome.reason),
+            title: passed ? gatePassedTitle(attempt) : gateFailedTitle(attempt),
+            status: passed ? "completed" : "failed",
+            output: truncated.text,
+            ...(outcome.exitCode === null ? {} : { exitCode: outcome.exitCode }),
             now: settledAt,
             startedAt: acceptedAt,
           }),
         }),
       ]);
       yield* deps.finishOutput({ threadId: run.threadId, itemId });
-      state.episodes.delete(run.threadId);
-      return;
-    }
 
-    const truncated = truncateGateOutput(collected);
-    const passed = !outcome.timedOut && outcome.exitCode === 0;
-    yield* deps.writeEvents([
-      gateEvent({
-        run,
-        thread: thread,
-        suffix: "settled",
-        now: settledAt,
-        item: gateSettledItem({
-          run,
-          itemId,
-          command: script.command,
-          title: passed ? gatePassedTitle(attempt) : gateFailedTitle(attempt),
-          status: passed ? "completed" : "failed",
-          output: truncated.text,
-          ...(outcome.exitCode === null ? {} : { exitCode: outcome.exitCode }),
-          now: settledAt,
-          startedAt: acceptedAt,
-        }),
-      }),
-    ]);
-    yield* deps.finishOutput({ threadId: run.threadId, itemId });
+      if (passed) {
+        state.episodes.delete(run.threadId);
+        return;
+      }
 
-    if (passed) {
-      state.episodes.delete(run.threadId);
-      return;
-    }
-
-    if (previousContinuations >= GATE_MAX_CONTINUATIONS) {
-      // Keep the episode marked: more failures stay "needs a person" until a fresh run resets it.
-      state.episodes.set(run.threadId, previousContinuations);
-      const noticeAt = yield* DateTime.now;
-      yield* deps.writeEvents([
-        gateEvent({
-          run,
-          thread: thread,
-          suffix: "notice",
-          now: noticeAt,
-          item: gateNoticeItem({
+      if (previousContinuations >= GATE_MAX_CONTINUATIONS) {
+        // Keep the episode marked: more failures stay "needs a person" until a fresh run resets it.
+        state.episodes.set(run.threadId, previousContinuations);
+        const noticeAt = yield* DateTime.now;
+        yield* deps.writeEvents([
+          gateEvent({
             run,
-            itemId: TurnItemId.make(`turn-item:turn-end-gate-notice:${run.id}`),
-            message: gateExhaustedNotice(script.name),
+            thread: thread,
+            suffix: "notice",
             now: noticeAt,
+            item: gateNoticeItem({
+              run,
+              itemId: TurnItemId.make(`turn-item:turn-end-gate-notice:${run.id}`),
+              message: gateExhaustedNotice(script.name),
+              now: noticeAt,
+            }),
           }),
-        }),
-      ]);
-      yield* Effect.logWarning("turn-end gate exhausted its automatic continuations", {
+        ]);
+        yield* Effect.logWarning("turn-end gate exhausted its automatic continuations", {
+          threadId: run.threadId,
+          projectId: project.id,
+          scriptName: script.name,
+          failures: previousContinuations + 1,
+        });
+        return;
+      }
+
+      // The thread may have moved on while the gate ran; a stale continuation would fight the user.
+      const current = yield* deps.findThread(run.threadId);
+      const currentLatest = yield* deps.latestRunState(run.threadId);
+      if (
+        current === null ||
+        current.deletedAt !== null ||
+        current.archivedAt !== null ||
+        (currentLatest !== null && currentLatest.id !== run.id)
+      ) {
+        state.episodes.delete(run.threadId);
+        return;
+      }
+
+      const nextContinuations = previousContinuations + 1;
+      const messageId = gateContinuationMessageId(run.threadId, String(run.id), nextContinuations);
+      yield* deps.dispatchContinuation({
+        commandId: CommandId.make(`server:turn-end-gate:${run.threadId}:${run.id}`),
+        messageId,
         threadId: run.threadId,
-        projectId: project.id,
-        scriptName: script.name,
-        failures: previousContinuations + 1,
+        text: gateContinuationMessage({
+          scriptName: script.name,
+          exitCode: outcome.exitCode,
+          timedOut: outcome.timedOut,
+          output: truncated.text,
+        }),
       });
-      return;
-    }
-
-    // The thread may have moved on while the gate ran; a stale continuation would fight the user.
-    const current = yield* deps.findThread(run.threadId);
-    if (
-      current === null ||
-      current.deletedAt !== null ||
-      current.archivedAt !== null ||
-      current.activeRunId !== null ||
-      (current.latestRunId !== null && current.latestRunId !== run.id)
-    ) {
-      state.episodes.delete(run.threadId);
-      return;
-    }
-
-    const nextContinuations = previousContinuations + 1;
-    const messageId = gateContinuationMessageId(run.threadId, String(run.id), nextContinuations);
-    yield* deps.dispatchContinuation({
-      commandId: CommandId.make(`server:turn-end-gate:${run.threadId}:${run.id}`),
-      messageId,
-      threadId: run.threadId,
-      text: gateContinuationMessage({
-        scriptName: script.name,
-        exitCode: outcome.exitCode,
-        timedOut: outcome.timedOut,
-        output: truncated.text,
-      }),
-    });
-    state.episodes.set(run.threadId, nextContinuations);
-  }).pipe(Effect.catchCause((cause) => Effect.logWarning("turn-end gate evaluation failed", { cause })));
+      state.episodes.set(run.threadId, nextContinuations);
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("turn-end gate evaluation failed", { cause })),
+    ),
+);
 
 /**
  * The live services the worker needs. `ThreadSettlementService` yields them in its own scope so
@@ -572,134 +586,150 @@ export interface TurnEndGateServices {
 }
 
 /** Wires the policy to the live services and subscribes to run ends. */
-export const startTurnEndGates = (
-  services: TurnEndGateServices,
-): Effect.Effect<void, never, Scope.Scope> =>
-  Effect.gen(function* () {
-  const {
-    orchestrator,
-    projections,
-    projects,
-    settings,
-    maxRuntimeMode,
-    runner,
-    eventSink,
-    commandOutput,
-    fileSystem,
-    path,
-    digestCommand,
-    terminals,
-  } = services;
-  const perThread = yield* KeyedLock.makeRunner<ThreadId>();
-  // Like settle scripts: a gate may run project-wide commands, so one at a time across the server.
-  const gateSlot = yield* Semaphore.make(1);
-  const state = makeTurnEndGateState();
+export const startTurnEndGates = Effect.fn("startTurnEndGates")(
+  (services: TurnEndGateServices): Effect.Effect<void, never, Scope.Scope> =>
+    Effect.gen(function* () {
+      const {
+        orchestrator,
+        projections,
+        projects,
+        settings,
+        maxRuntimeMode,
+        runner,
+        eventSink,
+        commandOutput,
+        fileSystem,
+        path,
+        digestCommand,
+        terminals,
+      } = services;
+      const perThread = yield* KeyedLock.makeRunner<ThreadId>();
+      // Like settle scripts: a gate may run project-wide commands, so one at a time across the server.
+      const gateSlot = yield* Semaphore.make(1);
+      const state = makeTurnEndGateState();
 
-  const deps: TurnEndGateDeps = {
-    findThread: (threadId) => projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null)),
-    getProject: (projectId) =>
-      projects.getShell(projectId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.map((project) =>
-          project === undefined
-            ? undefined
-            : { id: project.id, workspaceRoot: project.workspaceRoot, scripts: project.scripts },
-        ),
-        Effect.orElseSucceed(() => undefined),
-      ),
-    getSettings: settings.getSettings.pipe(Effect.orElseSucceed(() => null)),
-    maxRuntimeMode,
-    readProjectFile: (workspaceRoot) =>
-      fileSystem
-        .readFileString(path.join(workspaceRoot, T4_PROJECT_FILE_NAME))
-        .pipe(
-          Effect.map((contents) => parseT4ProjectFile(contents)),
-          Effect.orElseSucceed(() => null),
-        ),
-    digestCommand,
-    runGateScript: (input) =>
-      gateSlot.withPermit(
-        Effect.gen(function* () {
-          const started = yield* runner
-            .runForThread({
-              threadId: input.threadId,
-              projectId: input.projectId,
-              worktreePath: input.cwd,
-              trigger: "turn-end",
-              gateScriptName: input.scriptName,
-              observeCompletion: { onOutputLine: input.onOutputLine },
-              project: {
-                id: input.projectId,
-                workspaceRoot: input.workspaceRoot,
-                scripts: input.scripts,
-              },
+      const deps: TurnEndGateDeps = {
+        findThread: (threadId) =>
+          projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null)),
+        latestRunState: (threadId) =>
+          projections.getThreadRecords(threadId, ["runs"]).pipe(
+            Effect.map((records) => {
+              const latest = records.runs.toSorted(
+                (left, right) => right.ordinal - left.ordinal,
+              )[0];
+              return latest === undefined ? null : { id: latest.id, status: latest.status };
+            }),
+            Effect.orElseSucceed(() => null),
+          ),
+        getProject: (projectId) =>
+          projects.getShell(projectId).pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.map((project) =>
+              project === undefined
+                ? undefined
+                : {
+                    id: project.id,
+                    workspaceRoot: project.workspaceRoot,
+                    scripts: project.scripts,
+                  },
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        getSettings: settings.getSettings.pipe(Effect.orElseSucceed(() => null)),
+        maxRuntimeMode,
+        readProjectFile: (workspaceRoot) =>
+          fileSystem.readFileString(path.join(workspaceRoot, T4_PROJECT_FILE_NAME)).pipe(
+            Effect.map((contents) => parseT4ProjectFile(contents)),
+            Effect.orElseSucceed(() => null),
+          ),
+        digestCommand,
+        runGateScript: (input) =>
+          gateSlot.withPermit(
+            Effect.gen(function* () {
+              const started = yield* runner
+                .runForThread({
+                  threadId: input.threadId,
+                  projectId: input.projectId,
+                  worktreePath: input.cwd,
+                  trigger: "turn-end",
+                  gateScriptName: input.scriptName,
+                  observeCompletion: { onOutputLine: input.onOutputLine },
+                  project: {
+                    id: input.projectId,
+                    workspaceRoot: input.workspaceRoot,
+                    scripts: input.scripts,
+                  },
+                })
+                .pipe(Effect.orElseSucceed(() => null));
+              if (started === null || started.status !== "started") {
+                return {
+                  status: "skipped",
+                  reason: started?.status === "skipped-for-link" ? "link" : "no-script",
+                } as const;
+              }
+              const written = yield* started.commandWritten ?? Effect.succeed(true);
+              if (!written || started.completion === undefined) {
+                return { status: "skipped", reason: "command-not-written" } as const;
+              }
+              const completion = yield* started.completion.pipe(
+                Effect.timeoutOption(GATE_SCRIPT_TIMEOUT),
+                Effect.orElseSucceed(() => Option.none()),
+              );
+              if (Option.isNone(completion)) {
+                yield* terminals
+                  .close({ threadId: input.threadId, terminalId: started.terminalId })
+                  .pipe(Effect.ignore);
+                return { status: "ran", exitCode: null, timedOut: true } as const;
+              }
+              return {
+                status: "ran",
+                exitCode: completion.value.exitCode,
+                timedOut: false,
+              } as const;
+            }).pipe(
+              Effect.orElseSucceed(() => ({ status: "skipped", reason: "no-script" }) as const),
+            ),
+          ),
+        writeEvents: (events) =>
+          eventSink.write({ events }).pipe(
+            Effect.asVoid,
+            Effect.orElseSucceed(() => undefined),
+          ),
+        appendOutput: (target) =>
+          commandOutput.append(target).pipe(Effect.orElseSucceed(() => undefined)),
+        finishOutput: (target) =>
+          commandOutput.finish(target).pipe(Effect.orElseSucceed(() => undefined)),
+        dispatchContinuation: (command) =>
+          orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              messageId: command.messageId,
+              text: command.text,
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "server",
+              dispatchMode: { type: "queue_after_active" },
             })
-            .pipe(Effect.orElseSucceed(() => null));
-          if (started === null || started.status !== "started") {
-            return {
-              status: "skipped",
-              reason: started?.status === "skipped-for-link" ? "link" : "no-script",
-            } as const;
-          }
-          const written = yield* (started.commandWritten ?? Effect.succeed(true));
-          if (!written || started.completion === undefined) {
-            return { status: "skipped", reason: "command-not-written" } as const;
-          }
-          const completion = yield* started.completion.pipe(
-            Effect.timeoutOption(GATE_SCRIPT_TIMEOUT),
-            Effect.orElseSucceed(() => Option.none()),
-          );
-          if (Option.isNone(completion)) {
-            yield* terminals
-              .close({ threadId: input.threadId, terminalId: started.terminalId })
-              .pipe(Effect.ignore);
-            return { status: "ran", exitCode: null, timedOut: true } as const;
-          }
-          return {
-            status: "ran",
-            exitCode: completion.value.exitCode,
-            timedOut: false,
-          } as const;
-        }).pipe(Effect.orElseSucceed(() => ({ status: "skipped", reason: "no-script" }) as const)),
-      ),
-    writeEvents: (events) =>
-      eventSink.write({ events }).pipe(
-        Effect.asVoid,
-        Effect.orElseSucceed(() => undefined),
-      ),
-    appendOutput: (target) => commandOutput.append(target).pipe(Effect.orElseSucceed(() => undefined)),
-    finishOutput: (target) => commandOutput.finish(target).pipe(Effect.orElseSucceed(() => undefined)),
-    dispatchContinuation: (command) =>
-      orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          commandId: command.commandId,
-          threadId: command.threadId,
-          messageId: command.messageId,
-          text: command.text,
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "server",
-          dispatchMode: { type: "queue_after_active" },
-        })
-        .pipe(
-          Effect.asVoid,
+            .pipe(
+              Effect.asVoid,
+              Effect.catchCause((cause) =>
+                Effect.logWarning("turn-end gate continuation was not dispatched", { cause }),
+              ),
+            ),
+      };
+
+      yield* forkParked(
+        Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+          event.type === "run.updated" && isCompletedTurn(event.payload.status)
+            ? perThread.run(event.threadId, evaluateTurnEnd({ run: event.payload, deps, state }))
+            : Effect.void,
+        ).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("turn-end gate continuation was not dispatched", { cause }),
+            Effect.logWarning("turn-end gate event stream failed", { cause }),
           ),
         ),
-  };
-
-  yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      event.type === "run.updated" && isCompletedTurn(event.payload.status)
-        ? perThread.run(
-            event.threadId,
-            evaluateTurnEnd({ run: event.payload, deps, state }),
-          )
-        : Effect.void,
-    ).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("turn-end gate event stream failed", { cause })),
-    ),
-  );
-});
+      );
+    }),
+);

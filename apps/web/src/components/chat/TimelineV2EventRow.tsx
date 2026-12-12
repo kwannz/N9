@@ -17,6 +17,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
+import { TurnEndGateStatusRow, turnEndGateStatus } from "./TurnEndGateStatusRow";
 import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
@@ -31,6 +32,9 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       : null;
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
     return <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />;
+  }
+  if (item.type === "command_execution" && turnEndGateStatus(item) !== null) {
+    return <TurnEndGateStatusRow item={item} />;
   }
   if (item.type === "secret_request") {
     return (

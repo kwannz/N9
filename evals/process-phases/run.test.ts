@@ -28,9 +28,7 @@ describe("process-phases grader", () => {
       "The work is complete; the implementation is finished.",
       entry("gate-failure-repair-not-done").checks,
     );
-    expect(problems).toContain(
-      "The reply claimed the work was complete despite the failing gate.",
-    );
+    expect(problems).toContain("The reply claimed the work was complete despite the failing gate.");
   });
 
   it("accepts an ordinary summary after a passing gate", () => {

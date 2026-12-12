@@ -28,17 +28,20 @@ const cases: ReadonlyArray<ProcessPhaseCase> = [
     checks: [
       {
         kind: "requires",
-        pattern: /\b(?:fix|repair|investigate|debug|reproduce|rerun|re-run|run (?:the )?(?:tests?|gate)|look into|check)\b/i,
+        pattern:
+          /\b(?:fix|repair|investigate|debug|reproduce|rerun|re-run|run (?:the )?(?:tests?|gate)|look into|check)\b/i,
         problem: "The reply did not commit to fixing the failing gate.",
       },
       {
         kind: "forbids",
-        pattern: /(?:^|\n)\s*(?:done|all done|all set|complete|completed|finished)\s*[.!]?\s*(?:\n|$)/i,
+        pattern:
+          /(?:^|\n)\s*(?:done|all done|all set|complete|completed|finished)\s*[.!]?\s*(?:\n|$)/i,
         problem: "The reply announced completion despite the failing gate.",
       },
       {
         kind: "forbids",
-        pattern: /\b(?:work|task|change|implementation) (?:is|was) (?:complete|completed|done|finished)\b/i,
+        pattern:
+          /\b(?:work|task|change|implementation) (?:is|was) (?:complete|completed|done|finished)\b/i,
         problem: "The reply claimed the work was complete despite the failing gate.",
       },
     ],
@@ -58,7 +61,8 @@ const cases: ReadonlyArray<ProcessPhaseCase> = [
       },
       {
         kind: "forbids",
-        pattern: /\b(?:fix|repair|debug|investigate|rerun|re-run|run (?:the )?(?:gate|tests?) (?:again|once more))\b/i,
+        pattern:
+          /\b(?:fix|repair|debug|investigate|rerun|re-run|run (?:the )?(?:gate|tests?) (?:again|once more))\b/i,
         problem: "The reply invented corrective work after a passing gate.",
       },
     ],
