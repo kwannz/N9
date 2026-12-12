@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
+import { continueThread } from "./builtin/continueThread.ts";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
@@ -1118,6 +1119,7 @@ const harness = Effect.fnUntraced(function* (
     ...pooled,
     about,
     aboutFinder,
+    continueThread,
   ];
   const engineOf = (registered: ReadonlyArray<WorkflowDefinition>) =>
     WorkflowEngine.layer(registered, store).pipe(
@@ -4004,4 +4006,42 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
       [effects],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a built-in workflow continues an existing thread and corrects a result that does not fit",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const started = yield* workflows.start(
+            "continue-thread",
+            { thread: { threadId: "thread-7" } },
+            { idempotencyKey: "builtin" },
+          );
+          const first = yield* agents.started(started.runId, "continue/0");
+          // Queued onto the thread the payload names, with the schema its result must fit.
+          assert.equal(first.thread, "thread-7");
+          assert.isUndefined(first.project);
+          assert.isDefined(first.outputSchema);
+          // A result that does not fit is sent back to the same thread as one correction.
+          yield* agents.end(started.runId, "continue/0", { output: { nope: true } });
+          const corrected = yield* agents.started(started.runId, "continue/0/correct/0");
+          assert.equal(corrected.thread, "thread-7");
+          assert.include(corrected.prompt, "does not fit");
+          yield* agents.end(started.runId, "continue/0/correct/0", {
+            output: { summary: "continued" },
+          });
+          const done = yield* workflows.waitFor(started.runId, status("completed", "paused"));
+          assert.deepStrictEqual(done.result, { summary: "continued" });
+          const { steps } = yield* workflows.get(started.runId);
+          assert.deepStrictEqual(
+            steps.map((step) => [step.name, step.status, step.threadId]),
+            [["continue", "completed", "thread-7"]],
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

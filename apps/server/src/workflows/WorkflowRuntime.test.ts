@@ -25,6 +25,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import { builtinDefinitions } from "./builtin/index.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -55,6 +56,7 @@ const setup = Effect.fn("setup")(function* (
   engine?: (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows>,
   agents?: WorkflowAgents["Service"],
   store?: typeof WorkflowStore.layer,
+  builtin: ReadonlyArray<WorkflowDefinition> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -93,6 +95,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     directory,
     Effect.succeed(true),
+    builtin,
   ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem, folder)));
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
@@ -735,4 +738,113 @@ it.effect(
         assert.equal(freed.result, "go on");
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a built-in definition is listed read-only, and a file of its name and version is refused",
+  () =>
+    Effect.gen(function* () {
+      const { fileSystem, at, runtime } = yield* setup(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        builtinDefinitions,
+      );
+      yield* Effect.gen(function* () {
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const read = yield* definitions.read;
+        assert.deepStrictEqual(
+          read.files
+            .filter((file) => file.readOnly === true)
+            .map((file) => [file.name, file.source, file.workflows, file.problems]),
+          [["<built-in>", "", ["continue-thread@1"], []]],
+        );
+        // A user file that would define the same name and version is refused before it is written.
+        const tried = yield* definitions.save(
+          "mine.ts",
+          'T4.workflow("continue-thread", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n',
+        );
+        assert.isFalse(tried.changed);
+        assert.include(
+          tried.problems.map((problem) => problem.message).join("\n"),
+          "continue-thread@1 is defined twice",
+        );
+        assert.isFalse(yield* fileSystem.exists(at("mine.ts")));
+      }).pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a file that appears with a built-in's name and version is held and says why", () =>
+  Effect.gen(function* () {
+    // Nothing watches the folder, so no reload races the one the save below makes.
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup(
+      (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
+      undefined,
+      undefined,
+      undefined,
+      builtinDefinitions,
+    );
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      // The file appeared without the app writing it: a save from an editor beside it.
+      yield* fileSystem.writeFileString(
+        at("mine.ts"),
+        'T4.workflow("continue-thread", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n',
+      );
+      // Any save scans the folder, which is where the file that appeared beside it is seen.
+      assert.deepStrictEqual(yield* definitions.save("hold.ts", hold), {
+        changed: true,
+        problems: [],
+      });
+      const read = yield* definitions.read;
+      assert.deepStrictEqual(
+        read.files.map((file) => [file.name, file.readOnly === true, file.problems.length]),
+        [
+          ["<built-in>", true, 0],
+          ["hold.ts", false, 0],
+          ["mine.ts", false, 1],
+        ],
+      );
+      assert.include(
+        read.files.find((file) => file.name === "mine.ts")?.problems[0]?.message ?? "",
+        "continue-thread@1 is defined twice",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("built-in definitions are not loaded while workflows are off", () =>
+  Effect.gen(function* () {
+    const { directory, made } = yield* setup(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      builtinDefinitions,
+    );
+    yield* Effect.gen(function* () {
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const definitions = Context.get(context, WorkflowRuntime.WorkflowDefinitions);
+      assert.deepStrictEqual((yield* definitions.read).files, []);
+      yield* turn(true);
+      assert.deepStrictEqual(
+        (yield* definitions.read).files
+          .filter((file) => file.readOnly === true)
+          .map((file) => file.workflows),
+        [["continue-thread@1"]],
+      );
+      yield* turn(false);
+      assert.deepStrictEqual((yield* definitions.read).files, []);
+    }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

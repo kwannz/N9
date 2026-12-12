@@ -1,7 +1,7 @@
-// Workflows in the running server: every file in one folder defines some, and the folder can
-// change while the server runs. A file that loads replaces what it defined before; one that does
-// not keeps its last good version running. With no definitions there is no engine, unless runs
-// from before are kept: then one with nothing registered serves their history.
+// Workflows in the running server: files in one folder define some, and the folder can change
+// while the server runs; built-in definitions ship with it, and a file may not take one's name
+// and version. A file that loads replaces what it defined before; one that does not keeps its
+// last good version running. With no definitions there is no engine, unless runs are kept.
 import * as NodeAsyncHooks from "node:async_hooks";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the CommonJS cache is cleared in the same tick as the import.
 import * as NodeFS from "node:fs";
@@ -55,6 +55,9 @@ const LIST_RETRY = "30 seconds";
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
 const NAMING =
   "Name the file with letters, digits, dashes, underscores and dots, ending in .ts: for example release.ts.";
+// The file name the built-in definitions read as. It is no file name: `<` keeps a user file from
+// ever taking this key in the definitions the runtime keeps.
+const BUILTIN_FILE = "<built-in>";
 
 export class WorkflowDefinitionsLoadError extends Schema.TaggedError<WorkflowDefinitionsLoadError>()(
   "WorkflowDefinitionsLoadError",
@@ -69,7 +72,7 @@ export class WorkflowDefinitionsLoadError extends Schema.TaggedError<WorkflowDef
 export class WorkflowDefinitions extends Context.Service<
   WorkflowDefinitions,
   {
-    /** The files as they are on disk now, with what is wrong with them. */
+    /** The definitions as they are now, the built-ins first, and what is wrong with them. */
     readonly read: Effect.Effect<WorkflowDefinitionFiles>;
     /**
      * Verify `source` as the file `name`, and when nothing is wrong write it and run it from now
@@ -332,7 +335,8 @@ const definitionProblems = (
 /**
  * `engine` gives the layer that runs a set of definitions. It is asked for only once there is
  * something to run or `kept` says there are runs to read, since the engine's modules are not worth
- * loading for nothing. `where` is the folder of definition files, or one file.
+ * loading for nothing. `where` is the folder of definition files, or one file. `builtin` are the
+ * definitions shipped with the product: they run like a file that no change can take away.
  */
 export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   engine: Effect.Effect<
@@ -340,6 +344,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtin: ReadonlyArray<WorkflowDefinition> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -367,8 +372,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       ),
       (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
     );
-  /** The last version of each file that loaded, which runs while a newer one does not. */
-  const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
+  /**
+   * The last version of each file that loaded, which runs while a newer one does not, and the
+   * built-in definitions as the file no change may touch.
+   */
+  const good = new Map<string, ReadonlyArray<WorkflowDefinition>>(
+    builtin.length === 0 ? [] : [[BUILTIN_FILE, builtin] as const],
+  );
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
   const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
   const broken = new Map<string, WorkflowDefinitionProblem>();
@@ -637,8 +647,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   });
 
   yield* lock.withPermits(1)(reload());
-  // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  // No file defines anything yet, though the built-ins and runs kept from before may still count.
+  if (!(yield* Deferred.isDone(ready))) {
+    yield* boot(gathered(good).flatMap((file) => file.definitions));
+  }
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   // Its subfolders too, where shared helpers live, so a helper edit alone reaches the rescan.
@@ -876,7 +888,25 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
           const gone = [...held]
             .filter(([name]) => !files.some((file) => file.name === name))
             .flatMap(([, problems]) => problems);
-          return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
+          const shipped =
+            builtin.length === 0
+              ? []
+              : [
+                  {
+                    name: BUILTIN_FILE,
+                    source: "",
+                    readOnly: true,
+                    workflows: builtin.map(engineTag),
+                    problems: [],
+                  },
+                ];
+          return {
+            directory,
+            single,
+            files: [...shipped, ...files],
+            problems: [...misnamed, ...between, ...gone],
+            ...at,
+          };
         }),
         save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
           return yield* lock.withPermits(1)(save(name, source));
@@ -1071,20 +1101,28 @@ export const layer = Layer.effectContext(
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
-      make(
-        Effect.map(
-          Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
-        ),
-        where,
-        sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
-          Effect.map((rows) => rows.length > 0),
-          Effect.orElseSucceed(() => true),
-        ),
-      ),
+      Effect.gen(function* () {
+        // Imported only once workflows are turned on, like the definition files: neither loads
+        // while they are off.
+        const { builtinDefinitions } = yield* Effect.promise(
+          (): Promise<typeof import("./builtin/index.ts")> => import("./builtin/index.ts"),
+        );
+        return yield* make(
+          Effect.map(
+            Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
+            (engine) => (definitions) =>
+              engine
+                .layer(definitions)
+                .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          ),
+          where,
+          sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
+            Effect.map((rows) => rows.length > 0),
+            Effect.orElseSucceed(() => true),
+          ),
+          builtinDefinitions,
+        );
+      }),
       where,
     );
     const enabled = yield* settings.getSettings.pipe(

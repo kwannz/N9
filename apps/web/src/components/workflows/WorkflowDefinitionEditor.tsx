@@ -482,8 +482,10 @@ export default function WorkflowDefinitionEditor({
     </>
   );
 
-  if (file !== null) {
-    const shown = files.find((candidate) => candidate.name === file) ?? null;
+  const shown =
+    file === null ? null : (files.find((candidate) => candidate.name === file) ?? null);
+  // A built-in definition has no file behind it to edit: picking one shows the list instead.
+  if (file !== null && shown?.readOnly !== true) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {between}
@@ -561,13 +563,9 @@ export default function WorkflowDefinitionEditor({
             </p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {files.map((candidate) => (
-                <li key={candidate.name}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => open(candidate.name)}
-                  >
+              {files.map((candidate) => {
+                const summary = (
+                  <>
                     <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-sm">{candidate.name}</span>
@@ -577,14 +575,33 @@ export default function WorkflowDefinitionEditor({
                           : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
                       </span>
                     </span>
-                    {candidate.problems.length > 0 ? (
+                    {candidate.readOnly === true ? (
+                      <span className="shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                        <T>Built-in</T>
+                      </span>
+                    ) : candidate.problems.length > 0 ? (
                       <span className="shrink-0 text-xs font-medium text-destructive-foreground">
                         <T>Does not load</T>
                       </span>
                     ) : null}
-                  </button>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={candidate.name}>
+                    {candidate.readOnly === true ? (
+                      <div className="flex w-full items-center gap-3 px-3 py-2.5">{summary}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        onClick={() => open(candidate.name)}
+                      >
+                        {summary}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

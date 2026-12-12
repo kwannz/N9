@@ -155,8 +155,10 @@ export const WorkflowDefinitionState = Schema.Struct({
 
 export const WorkflowDefinitionFile = Schema.Struct({
   name: Schema.String,
-  /** The file as it is on disk, which is not what runs while it has problems. */
+  /** The file on disk, not what runs while it has problems; empty if `readOnly`. */
   source: Schema.String,
+  /** Shipped with the server: listed to read, and not a file that can be saved or deleted. */
+  readOnly: Schema.optional(Schema.Boolean),
   /** The workflows its last good version defines, each as `name@version`. */
   workflows: Schema.Array(Schema.String),
   problems: Schema.Array(WorkflowDefinitionProblem),
