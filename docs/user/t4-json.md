@@ -44,6 +44,12 @@ Add `"$schema": "https://t4.codes/schema/t4.json"` for editor autocomplete and v
       "command": "cargo clean",
       "icon": "build",
       "runOnSettle": true
+    },
+    {
+      "name": "Test",
+      "command": "pnpm test",
+      "icon": "test",
+      "runOnTurnEnd": true
     }
   ]
 }
@@ -74,7 +80,10 @@ Import `t4.json` scripts or define local actions in **Settings → Projects → 
 | `async`               | For `runOnWorktreeCreate` only: `true` (default) starts the agent immediately; `false` waits for the script to finish first.                                                                  |
 | `stopOnSettle`        | Stops this action's terminal and child processes when its thread settles.                                                                                                                     |
 | `runOnSettle`         | Runs in the thread's worktree whenever the thread settles (skipped in main checkouts). Settle scripts run one at a time across the server. Terminal closes on success, stays open on failure. |
+| `runOnTurnEnd`        | Runs the action with this exact name and command as an acceptance gate after each agent turn. The command comes from the action saved in the project, never from this file's text; an edited or renamed entry is not run. Only **Full access** threads run it; other threads skip it and show a status row. A non-zero exit sends the last 4096 bytes of output back to the agent as a follow-up message, at most three times; a fourth failure stops and asks you to fix it. |
 | `previewUrl`          | Opens this URL in the in-app browser when the script runs (desktop only).                                                                                                                     |
 | `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                                                                                        |
 
 > Note: In multi-repo projects, only the project folder's `t4.json` is read—nested repo `t4.json` files are ignored.
+
+A `runOnTurnEnd` entry only names which saved action is the gate: import or save the same action (same name and command) in Settings → Projects → Actions first. Editing the file cannot change the command that runs; a renamed or edited entry is skipped.
