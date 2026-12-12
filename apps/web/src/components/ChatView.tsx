@@ -4049,6 +4049,18 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              processRun={{
+                environmentId: activeThread.environmentId,
+                threadId: activeThread.id,
+                ...(activeThread.workflowRun === null || activeThread.workflowRun === undefined
+                  ? {}
+                  : {
+                      fallback: {
+                        workflow: activeThread.workflowRun.workflow,
+                        step: activeThread.workflowRun.step,
+                      },
+                    }),
+              }}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
               {...(activeDraftLogicalProjectKey

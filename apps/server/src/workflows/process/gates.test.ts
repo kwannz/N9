@@ -1,0 +1,181 @@
+// 职责：守住门禁判定：缺失证据、未核查、脚本未批、重跑不符预期都不得 VERIFIED；
+// interrogate 在 P51 前只接受人工答案；lint 只能引用已内联原则。
+// 边界：纯逻辑测试，不执行命令、不读文件。
+// 核心不变量：任何不确定状态返回 INCONCLUSIVE 而不是通过。
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  INTERROGATE_NOT_ENABLED,
+  evaluateGate,
+  evaluateGates,
+  needsVerification,
+  resolveGates,
+} from "./gates.ts";
+import type { Gate, PhaseSubmission } from "./phase.ts";
+
+const submission = (overrides: Partial<PhaseSubmission> = {}): PhaseSubmission => ({
+  summary: "Done.",
+  ...overrides,
+});
+
+describe("schema gate", () => {
+  it("passes only with a decoded submission", () => {
+    expect(evaluateGate({ kind: "schema" }, undefined, {}).verdict).toBe("NOT VERIFIED");
+    expect(evaluateGate({ kind: "schema" }, submission(), {}).verdict).toBe("VERIFIED");
+    expect(evaluateGate({ kind: "schema" }, submission(), { schemaValid: false }).verdict).toBe(
+      "NOT VERIFIED",
+    );
+  });
+});
+
+describe("evidence gate", () => {
+  const gate: Gate = { kind: "evidence", requires: ["line"] };
+
+  it("needs the required kind and a checker", () => {
+    expect(evaluateGate(gate, submission(), {}).verdict).toBe("NOT VERIFIED");
+    const cited = submission({ evidence: [{ kind: "line", ref: "src/a.ts:9" }] });
+    expect(evaluateGate(gate, cited, {}).verdict).toBe("INCONCLUSIVE");
+    expect(
+      evaluateGate(gate, cited, {
+        evidence: [{ ref: "src/a.ts:9", exists: false }],
+      }).verdict,
+    ).toBe("NOT VERIFIED");
+    expect(
+      evaluateGate(gate, cited, {
+        evidence: [{ ref: "src/a.ts:9", exists: true }],
+      }).verdict,
+    ).toBe("VERIFIED");
+  });
+
+  it("does not accept a citation the verifier never looked at", () => {
+    const cited = submission({ evidence: [{ kind: "line", ref: "src/a.ts:9" }] });
+    expect(evaluateGate(gate, cited, { evidence: [] }).verdict).toBe("INCONCLUSIVE");
+  });
+});
+
+describe("script and rerun gates", () => {
+  it("requires an approved, successful script", () => {
+    const gate: Gate = { kind: "script", scriptId: "test" };
+    expect(evaluateGate(gate, submission(), {}).verdict).toBe("INCONCLUSIVE");
+    expect(
+      evaluateGate(gate, submission(), {
+        scripts: [{ scriptId: "test", exitCode: null }],
+      }).verdict,
+    ).toBe("INCONCLUSIVE");
+    expect(
+      evaluateGate(gate, submission(), {
+        scripts: [{ scriptId: "test", exitCode: 1 }],
+      }).verdict,
+    ).toBe("NOT VERIFIED");
+    expect(
+      evaluateGate(gate, submission(), {
+        scripts: [{ scriptId: "test", exitCode: 0 }],
+      }).verdict,
+    ).toBe("VERIFIED");
+  });
+
+  it("matches the rerun expectation against the real exit code", () => {
+    const gate: Gate = { kind: "rerun", field: "reproduce", expect: "fails" };
+    const cited = submission({
+      commands: [{ name: "reproduce", command: "pnpm test", exitCode: 1 }],
+    });
+    expect(evaluateGate(gate, cited, {}).verdict).toBe("INCONCLUSIVE");
+    expect(
+      evaluateGate(gate, cited, {
+        reruns: [{ command: "pnpm test", exitCode: 1 }],
+      }).verdict,
+    ).toBe("VERIFIED");
+    expect(
+      evaluateGate(gate, cited, {
+        reruns: [{ command: "pnpm test", exitCode: 0 }],
+      }).verdict,
+    ).toBe("NOT VERIFIED");
+    expect(
+      evaluateGate({ ...gate, expect: "passes" }, cited, {
+        reruns: [{ command: "pnpm test", exitCode: 1 }],
+      }).verdict,
+    ).toBe("NOT VERIFIED");
+  });
+
+  it("reports a missing command rather than guessing", () => {
+    const gate: Gate = { kind: "rerun", field: "probe", expect: "passes" };
+    expect(evaluateGate(gate, submission(), { reruns: [] }).verdict).toBe("NOT VERIFIED");
+  });
+});
+
+describe("interrogate and human gates", () => {
+  const interrogate: Gate = { kind: "interrogate", reviewers: 2 };
+
+  it("falls back to a person while P51 is missing", () => {
+    expect(evaluateGate(interrogate, submission(), {}).verdict).toBe("INCONCLUSIVE");
+    const judged = evaluateGates([interrogate], submission(), {
+      human: { verified: true },
+    })[0];
+    expect(judged?.verdict).toBe("VERIFIED");
+    expect(judged?.detail).toContain(INTERROGATE_NOT_ENABLED);
+  });
+
+  it("resolves to a human gate rather than silently passing", () => {
+    const [resolved] = resolveGates([interrogate]);
+    expect(resolved?.kind).toBe("human");
+  });
+
+  it("asks a person for a human gate", () => {
+    const gate: Gate = { kind: "human", ask: { title: "Keep it?" } };
+    expect(evaluateGate(gate, submission(), {}).verdict).toBe("INCONCLUSIVE");
+    expect(evaluateGate(gate, submission(), { human: { verified: true } }).verdict).toBe(
+      "VERIFIED",
+    );
+    expect(evaluateGate(gate, submission(), { human: { verified: false } }).verdict).toBe(
+      "NOT VERIFIED",
+    );
+  });
+});
+
+describe("lint gate", () => {
+  it("checks required and forbidden text", () => {
+    const gate: Gate = {
+      kind: "lint",
+      rules: [
+        { kind: "requires", pattern: "root cause", problem: "missing root cause" },
+        { kind: "forbids", pattern: "\\bTODO\\b", problem: "has TODO" },
+      ],
+    };
+    expect(evaluateGate(gate, submission({ report: "root cause: a bad check" }), {}).verdict).toBe(
+      "VERIFIED",
+    );
+    expect(evaluateGate(gate, submission({ report: "fixed it" }), {}).verdict).toBe("NOT VERIFIED");
+    expect(evaluateGate(gate, submission({ report: "root cause: TODO" }), {}).verdict).toBe(
+      "NOT VERIFIED",
+    );
+  });
+
+  it("only allows principles the phase inlined", () => {
+    const gate: Gate = {
+      kind: "lint",
+      rules: [
+        {
+          kind: "inlined-principles",
+          inlined: ["principle-fix-root-causes"],
+          problem: "unknown principle",
+        },
+      ],
+    };
+    expect(
+      evaluateGate(gate, submission({ report: "See principle-fix-root-causes." }), {}).verdict,
+    ).toBe("VERIFIED");
+    expect(
+      evaluateGate(gate, submission({ report: "See principle-attack-the-premise." }), {}).verdict,
+    ).toBe("NOT VERIFIED");
+  });
+});
+
+describe("verification routing", () => {
+  it("only asks for a verifier when a gate needs external facts", () => {
+    expect(needsVerification([{ kind: "schema" }])).toBe(false);
+    expect(needsVerification([{ kind: "script", scriptId: "test" }])).toBe(true);
+    expect(needsVerification([{ kind: "rerun", field: "probe", expect: "passes" }])).toBe(true);
+    expect(needsVerification([{ kind: "evidence", requires: ["line"] }])).toBe(true);
+  });
+});

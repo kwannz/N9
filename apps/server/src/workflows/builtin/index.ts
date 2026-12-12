@@ -3,5 +3,9 @@
 // 不变量：导出顺序稳定，同一 name@version 只出现一次，用户文件不能顶替同名同版本。
 import type { WorkflowDefinition } from "../workflow.ts";
 import { continueThread } from "./continueThread.ts";
+import { processPlaybookDefinitions } from "./playbooks/index.ts";
 
-export const builtinDefinitions: ReadonlyArray<WorkflowDefinition> = [continueThread];
+export const builtinDefinitions: ReadonlyArray<WorkflowDefinition> = [
+  continueThread,
+  ...processPlaybookDefinitions,
+];

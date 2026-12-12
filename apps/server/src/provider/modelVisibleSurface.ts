@@ -85,6 +85,7 @@ import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
+import { PROCESS_MODEL_VISIBLE_TEXT } from "../workflows/builtin/playbooks/briefs.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
@@ -309,7 +310,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "skill-t4-workflows": workflowSkill,
-    "workflow-builtin-briefs": CONTINUE_THREAD_BRIEF,
+    "workflow-builtin-briefs": `${CONTINUE_THREAD_BRIEF}\n---\n${PROCESS_MODEL_VISIBLE_TEXT}`,
     "turn-end-gate-continuation": gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
     "turn-end-gate-exhausted-notice": gateExhaustedNotice(GATE_TEXT_SNAPSHOT_SAMPLE.scriptName),
   } satisfies ModelVisibleTexts;

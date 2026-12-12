@@ -1,0 +1,480 @@
+// 职责：把 ProcessPlaybookSpec 跑成 workflow：投递阶段消息、判门禁、按阶梯升级并记录运行日志。
+// 边界：只依赖 workflow 原语（agent/ask/step/store）；外部核查与人工答案经 ProcessExecutor 注入。
+// 不变量：阶段投递一律 queue（one-at-a-time）；只有全部门禁 VERIFIED 才前进；Stop 暂停不自动续跑。
+
+import { RuntimeMode } from "@t4tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import type { AgentModel } from "../../WorkflowAgents.ts";
+import { type AgentThread, agent, ask } from "../../workflowAgent.ts";
+import { type InRun, stop, step, subject, workflow } from "../../workflow.ts";
+import { store } from "../../stepServices.ts";
+import {
+  type EvidenceRef,
+  type Gate,
+  PhaseSubmission,
+  type PhaseDefinition,
+  type ProcessState,
+  advance,
+  answerHuman,
+  initialState,
+  pause,
+  recordEvidence,
+  recordVerdicts,
+  resume,
+} from "../../process/phase.ts";
+import {
+  type GateChecks,
+  VerificationReport,
+  evaluateGates,
+  needsVerification,
+} from "../../process/gates.ts";
+import { handoffSummary } from "../../process/handoff.ts";
+import type { WorkflowStop } from "../../workflow.ts";
+
+/** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
+const PROCESS_VERSION = 1;
+
+/** 用户 Stop 后暂停步的第一次到达；它失败一次让运行进入暂停，恢复时才放行。 */
+class ProcessPaused extends Schema.TaggedError<ProcessPaused>()("ProcessPaused", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const ProcessPayload = Schema.Struct({
+  thread: Schema.Struct({ threadId: Schema.String }),
+  /** 升级到更强模型时新建线程所在的项目；没有它就只能问人。 */
+  project: Schema.optional(Schema.String),
+  /** 角色表解析出的更强模型；没有它就只能问人。 */
+  strongerModel: Schema.optional(
+    Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+  ),
+  /** 调用方批准过的项目脚本；脚本门禁只跑这些。 */
+  approvedScripts: Schema.optional(
+    Schema.Array(Schema.Struct({ id: Schema.String, command: Schema.String })),
+  ),
+  /** 新线程的运行模式上限，跟随发起线程。 */
+  runtimeMode: Schema.optional(RuntimeMode),
+});
+export type ProcessPayload = typeof ProcessPayload.Type;
+
+const ProcessReport = Schema.Struct({
+  outcome: Schema.Literals(["completed", "stopped"]),
+  playbook: Schema.String,
+  phases: Schema.Array(Schema.String),
+  gateRecords: Schema.Array(
+    Schema.Struct({
+      phase: Schema.String,
+      gate: Schema.Number,
+      kind: Schema.String,
+      verdict: Schema.String,
+      detail: Schema.optional(Schema.String),
+    }),
+  ),
+  evidence: Schema.Array(
+    Schema.Struct({
+      phase: Schema.String,
+      gate: Schema.Number,
+      ref: Schema.Struct({
+        kind: Schema.String,
+        ref: Schema.String,
+        note: Schema.optional(Schema.String),
+      }),
+    }),
+  ),
+  corrections: Schema.Number,
+  rung: Schema.String,
+});
+export type ProcessReport = typeof ProcessReport.Type;
+
+export interface ProcessPlaybookSpec {
+  /** 内置定义名，例如 process-bug-fix。 */
+  readonly name: string;
+  readonly phases: ReadonlyArray<PhaseDefinition>;
+}
+
+/** 把 playbook 的 returns 收窄成引擎认识的公共形状；运行时仍按完整 schema 解码。 */
+export const phaseReturns = <S extends Schema.Top>(
+  schema: S,
+): Schema.Codec<PhaseSubmission, unknown> =>
+  schema as unknown as Schema.Codec<PhaseSubmission, unknown>;
+
+/** 阶段提交的公共字段 + 该阶段自己的字段。 */
+export const submission = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Schema.Struct({ ...PhaseSubmission.fields, ...fields });
+
+/**
+ * 阶段投递固定为 queue，对应 Pi 的 one-at-a-time：带 outputSchema 的消息由
+ * `sendToThread` 强制 `queue_after_active`，因此流程步骤先于用户插话、待交结果不被抢走。
+ */
+export const PROCESS_DELIVERY = "queue" as const;
+
+export interface PhaseAttemptInput {
+  readonly name: string;
+  readonly brief: string;
+  readonly returns: Schema.Codec<PhaseSubmission, unknown>;
+  readonly thread: AgentThread;
+  /** 升级到更强模型时新建线程；否则继续 `thread`。 */
+  readonly fresh:
+    | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
+    | undefined;
+  readonly delivery: typeof PROCESS_DELIVERY;
+}
+
+export interface PhaseAttempt {
+  readonly outcome: "done" | "failed";
+  readonly value?: PhaseSubmission;
+  readonly reason?: string;
+  readonly thread: AgentThread;
+}
+
+export interface VerifyInput {
+  readonly name: string;
+  readonly thread: AgentThread;
+  readonly brief: string;
+  readonly returns: Schema.Codec<VerificationReport, unknown>;
+}
+
+export interface HumanAskInput {
+  readonly name: string;
+  readonly title: string;
+  readonly detail?: string;
+  readonly choices: ReadonlyArray<string>;
+}
+
+/** 阶段执行者；真实实现走 agent/ask/step，测试用脚本化假模型。 */
+export interface ProcessExecutor<R = never> {
+  readonly attempt: (input: PhaseAttemptInput) => Effect.Effect<PhaseAttempt, never, R>;
+  readonly verify: (input: VerifyInput) => Effect.Effect<VerificationReport | undefined, never, R>;
+  readonly decideGate: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
+  readonly askHuman: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
+  readonly pause: (input: {
+    readonly runId: string;
+    readonly phase: string;
+    readonly attempt: number;
+  }) => Effect.Effect<void, never, R>;
+  readonly journal: (input: {
+    readonly name: string;
+    readonly value: unknown;
+  }) => Effect.Effect<void, never, R>;
+}
+
+const isUserStop = (reason: string | undefined): boolean =>
+  reason !== undefined && /turn was stopped|user stopped|interrupted/iu.test(reason);
+
+const readSubmission = (value: unknown): PhaseSubmission | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  return typeof record.summary === "string" ? (record as PhaseSubmission) : undefined;
+};
+
+const evidenceOf = (submission: PhaseSubmission | undefined): ReadonlyArray<EvidenceRef> =>
+  submission?.evidence ?? [];
+
+const humanGates = (gates: ReadonlyArray<Gate>): ReadonlyArray<Gate> =>
+  gates.filter((gate) => gate.kind === "human" || gate.kind === "interrogate");
+
+const gateTitle = (gate: Gate): string =>
+  gate.kind === "human"
+    ? gate.ask.title
+    : "Interrogate is not enabled until P51 is merged. Decide this gate yourself.";
+
+const verificationBrief = (
+  phase: PhaseDefinition,
+  submission: PhaseSubmission,
+  approvedScripts: ReadonlyArray<{ readonly id: string; readonly command: string }>,
+): string => {
+  const lines = [
+    "You are the verifier for one process phase. Check only the facts below; do not change the work.",
+    "Return JSON with `evidence`, `reruns`, and `scripts` entries that say what you saw.",
+    "",
+  ];
+  for (const gate of phase.gates) {
+    if (gate.kind === "evidence") {
+      const refs = evidenceOf(submission)
+        .filter((ref) => gate.requires.includes(ref.kind))
+        .map((ref) => `- ${ref.kind}: ${ref.ref}`);
+      lines.push(
+        `Evidence to check exists:\n${refs.length === 0 ? "- (none cited)" : refs.join("\n")}`,
+      );
+    }
+    if (gate.kind === "rerun") {
+      const command = (submission.commands ?? []).find((entry) => entry.name === gate.field);
+      lines.push(
+        command === undefined
+          ? `No command named "${gate.field}" was submitted.`
+          : `Re-run the command named "${gate.field}": ${command.command}\nIt is expected to ${gate.expect === "fails" ? "fail" : "pass"}.`,
+      );
+    }
+    if (gate.kind === "script") {
+      const script = approvedScripts.find((entry) => entry.id === gate.scriptId);
+      lines.push(
+        script === undefined
+          ? `No approved script "${gate.scriptId}" is available; report its exit code as null.`
+          : `Run the approved script "${gate.scriptId}": ${script.command}`,
+      );
+    }
+  }
+  return lines.join("\n");
+};
+
+const verificationChecks = (report: VerificationReport | undefined): GateChecks =>
+  report === undefined
+    ? {}
+    : {
+        ...(report.evidence === undefined ? {} : { evidence: report.evidence }),
+        ...(report.reruns === undefined ? {} : { reruns: report.reruns }),
+        ...(report.scripts === undefined ? {} : { scripts: report.scripts }),
+      };
+
+const reportOf = (state: ProcessState, outcome: "completed" | "stopped"): ProcessReport => ({
+  outcome,
+  playbook: state.playbook,
+  phases: state.phaseIds,
+  gateRecords: state.records,
+  evidence: state.evidence,
+  corrections: state.corrections,
+  rung: state.rung,
+});
+
+/**
+ * 跑完一个 playbook。`attempt` 只会拿 `delivery: "queue"`，所以每个阶段消息都是
+ * one-at-a-time 队列的一员；用户插话排在它之后，不改变待交结果。
+ */
+export const runProcess = Effect.fn("process.runProcess")(function* <R>(
+  spec: ProcessPlaybookSpec,
+  payload: ProcessPayload,
+  runId: string,
+  executor: ProcessExecutor<R>,
+): Effect.fn.Return<ProcessReport, WorkflowStop, R> {
+  let state = initialState(spec.name, spec.phases);
+  let thread: AgentThread = { threadId: payload.thread.threadId };
+  let fresh:
+    | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
+    | undefined;
+  let attemptNo = 0;
+
+  while (state.status !== "complete") {
+    if (state.status === "awaiting-human") {
+      const phase = spec.phases[state.current];
+      const answer = yield* executor.askHuman({
+        name: `human/${phase?.id ?? "process"}/${attemptNo}`,
+        title: `The process is stuck at ${phase?.id ?? "its last phase"}. What should happen?`,
+        detail: "retry restarts this phase from the primary model; stop ends the run.",
+        choices: ["retry", "stop"],
+      });
+      if (answer !== "retry") {
+        return yield* stop("The person stopped the process at a human gate.");
+      }
+      state = answerHuman(state, true);
+      fresh = undefined;
+      yield* executor.journal({
+        name: `state/${phase?.id ?? "process"}/${attemptNo}/human`,
+        value: state,
+      });
+      attemptNo += 1;
+      continue;
+    }
+
+    const phase = spec.phases[state.current];
+    if (phase === undefined) break;
+    const name = `phase/${phase.id}/${attemptNo}`;
+    const brief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);
+    const startedFresh = fresh !== undefined;
+    const attempt = yield* executor.attempt({
+      name,
+      brief,
+      returns: phase.returns,
+      thread,
+      fresh,
+      delivery: PROCESS_DELIVERY,
+    });
+    if (attempt.thread.threadId !== "") thread = attempt.thread;
+    // 换模型只新建一次线程；后续纠正继续这条新线程，而不是每轮再建一条。
+    if (startedFresh && attempt.thread.threadId !== "") fresh = undefined;
+
+    if (attempt.outcome === "failed" && isUserStop(attempt.reason)) {
+      state = pause(state, attempt.reason ?? "The user stopped the process.");
+      yield* executor.journal({ name: `state/${phase.id}/${attemptNo}/paused`, value: state });
+      yield* executor.pause({ runId, phase: phase.id, attempt: attemptNo });
+      // 恢复是人的显式动作；重放走到这里时暂停步已成功，继续本阶段。
+      state = resume(state);
+      attemptNo += 1;
+      continue;
+    }
+
+    const submitted = attempt.outcome === "done" ? readSubmission(attempt.value) : undefined;
+    const checks: GateChecks =
+      submitted !== undefined && needsVerification(phase.gates)
+        ? verificationChecks(
+            yield* executor.verify({
+              name: `verify/${phase.id}/${attemptNo}`,
+              thread,
+              brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
+              returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
+            }),
+          )
+        : {};
+
+    // 没有提交就没有可确认的东西：只对完整的阶段提交问人。
+    let humanApproved = submitted !== undefined;
+    if (submitted !== undefined) {
+      for (const gate of humanGates(phase.gates)) {
+        const answer = yield* executor.decideGate({
+          name: `gate/${phase.id}/${attemptNo}/${gate.kind}`,
+          title: gateTitle(gate),
+          choices: ["approve", "reject"],
+          detail: submitted.summary,
+        });
+        if (answer !== "approve") humanApproved = false;
+      }
+    }
+
+    const verdicts = evaluateGates(phase.gates, submitted, {
+      ...checks,
+      schemaValid: attempt.outcome === "done",
+      ...(humanGates(phase.gates).length === 0
+        ? {}
+        : {
+            human: {
+              verified: humanApproved,
+              detail: humanApproved
+                ? "A person approved this gate."
+                : "A person rejected this gate.",
+            },
+          }),
+    });
+    yield* executor.journal({ name: `gate/${phase.id}/${attemptNo}`, value: verdicts });
+    state = recordVerdicts(
+      recordEvidence(state, evidenceOf(submitted)),
+      verdicts,
+      phase.gates.map((gate) => gate.kind),
+    );
+    const advanced = advance(
+      state,
+      verdicts.map((verdict) => verdict.verdict),
+    );
+    state = advanced.state;
+    yield* executor.journal({ name: `state/${phase.id}/${attemptNo}`, value: state });
+
+    if (advanced.outcome === "escalate") {
+      if (payload.project !== undefined && payload.strongerModel !== undefined) {
+        fresh = {
+          project: payload.project,
+          model: payload.strongerModel,
+          ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+        };
+      } else {
+        state = { ...state, status: "awaiting-human" };
+        yield* executor.journal({ name: `state/${phase.id}/${attemptNo}/human`, value: state });
+      }
+    } else if (advanced.outcome === "advance" || advanced.outcome === "complete") {
+      fresh = undefined;
+    }
+    attemptNo += 1;
+  }
+  return reportOf(state, "completed");
+});
+
+/** 真实执行者：阶段与核查都走线程的随附 outputSchema 回合，暂停走一次性失败步。 */
+const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecutor<InRun> => ({
+  attempt: (input) =>
+    agent
+      .try(input.name, {
+        ...(input.fresh === undefined
+          ? { thread: input.thread }
+          : {
+              project: input.fresh.project,
+              model: input.fresh.model,
+              ...(input.fresh.runtimeMode === undefined
+                ? {}
+                : { runtimeMode: input.fresh.runtimeMode }),
+            }),
+        brief: input.brief,
+        returns: input.returns,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.outcome === "done"
+            ? {
+                outcome: "done" as const,
+                value: result.value,
+                thread: result.thread,
+              }
+            : {
+                outcome: "failed" as const,
+                reason: result.reason,
+                // 新线程没建起来时 threadId 为空：调用方保留旧线程并再试一次新线程。
+                thread:
+                  result.thread ?? (input.fresh === undefined ? input.thread : { threadId: "" }),
+              },
+        ),
+      ),
+  verify: (input) =>
+    agent
+      .try(input.name, {
+        thread: input.thread,
+        brief: input.brief,
+        returns: input.returns,
+      })
+      .pipe(Effect.map((result) => (result.outcome === "done" ? result.value : undefined))),
+  decideGate: (input) =>
+    ask(input.name, {
+      title: input.title,
+      choices: ["approve", "reject"],
+      kind: "process",
+      ...(input.detail === undefined ? {} : { data: { detail: input.detail } }),
+    }).pipe(Effect.map((answer) => (Option.isSome(answer) ? answer.value.choice : undefined))),
+  askHuman: (input) =>
+    ask(input.name, {
+      title: input.title,
+      choices: ["retry", "stop"],
+      kind: "process",
+      ...(input.detail === undefined ? {} : { data: { detail: input.detail } }),
+    }).pipe(Effect.map((answer) => (Option.isSome(answer) ? answer.value.choice : undefined))),
+  pause: (input) =>
+    step(
+      `pause/${input.phase}/${input.attempt}`,
+      { returns: Schema.Void },
+      Effect.gen(function* () {
+        const counter = store.entry(
+          `process/pause/${runId}/${input.phase}/${input.attempt}`,
+          Schema.Number,
+        );
+        const arrivals = yield* counter.update((current) => Option.getOrElse(current, () => 0) + 1);
+        if (Option.getOrElse(arrivals, () => 0) === 1) {
+          return yield* new ProcessPaused({
+            reason: "The user stopped this process. Resume the run to continue this phase.",
+          });
+        }
+      }),
+    ),
+  journal: (input) =>
+    step(
+      `journal/${input.name}`,
+      { returns: Schema.Json },
+      Effect.succeed(JSON.parse(JSON.stringify(input.value ?? null)) as Schema.Json),
+    ),
+});
+
+export const defineProcessPlaybook = (spec: ProcessPlaybookSpec) =>
+  workflow(
+    spec.name,
+    {
+      version: PROCESS_VERSION,
+      payload: ProcessPayload,
+      returns: ProcessReport,
+      asks: { process: "Process gate" },
+    },
+    (payload, run) =>
+      Effect.gen(function* () {
+        // 运行以线程为主题，线程头部据此显示当前流程（见 ProcessIndicator）。
+        yield* subject({ threadId: payload.thread.threadId });
+        return yield* runProcess(spec, payload, run.id, workflowExecutor(payload, run.id));
+      }),
+  );
