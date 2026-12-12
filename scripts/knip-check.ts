@@ -28,6 +28,7 @@ const EXPORT_WORKSPACES = [
   "packages/shared",
   "packages/ssh",
   "packages/tailscale",
+  "packages/harness-core",
   "packages/provider-core",
   "packages/provider-acp",
   "packages/provider-acp-registry",

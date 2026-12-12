@@ -105,20 +105,67 @@ export const readRoute = (raw: unknown): ProcessRoute | undefined => {
   return undefined;
 };
 
+/** 与 harness-core 的 ConformanceTier 同形；路由层不依赖 harness-core 包。 */
+export type ProcessModeTier = "A" | "B" | "C";
+
+export type ProcessAdmission =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly reason: string };
+
+/**
+ * 准入拦截：只有明确为 C 档的模型被拒绝。没有画像（tier 缺失）的模型与
+ * 非 T4 Harness provider 不受拦截；C 档仍可普通对话，但不能启动流程。
+ */
+export const admitProcessModel = (tier: ProcessModeTier | undefined): ProcessAdmission => {
+  if (tier !== "C") return { admitted: true };
+  return {
+    admitted: false,
+    reason:
+      "Conformance tier C: this model is unreliable at tool calls, structured submission, or clean aborts. Process mode is unavailable; use a different model or re-run the admission test.",
+  };
+};
+
 export type RouteDecision =
   | { readonly kind: "explicit"; readonly route: ProcessRoute; readonly task: string }
   | { readonly kind: "classified"; readonly route: ProcessRoute; readonly task: string }
+  | {
+      readonly kind: "rejected";
+      readonly route: ProcessRoute;
+      readonly task: string;
+      readonly reason: string;
+    }
   | { readonly kind: "ask-human"; readonly task: string; readonly reason: string };
+
+const routeAdmitted = (
+  decision: {
+    readonly kind: "explicit" | "classified";
+    readonly route: ProcessRoute;
+    readonly task: string;
+  },
+  tier: ProcessModeTier | undefined,
+): RouteDecision => {
+  // direct 不启动流程，C 档模型仍可走普通对话。
+  if (decision.route === "direct") return decision;
+  const admission = admitProcessModel(tier);
+  return admission.admitted
+    ? decision
+    : { ...decision, kind: "rejected", reason: admission.reason };
+};
 
 /**
  * 一次分类尝试返回 unknown；非法枚举或抛错都算一次无效尝试。
  * 第二次仍无效就停下问人，绝不把无法识别的任务塞进某个流程。
+ * `tier` 是该线程当前模型的准入档位；C 档在路由到任何流程时被拒绝。
  */
-export const routeTask = (text: string, classify: (attempt: 1 | 2) => unknown): RouteDecision => {
+export const routeTask = (
+  text: string,
+  classify: (attempt: 1 | 2) => unknown,
+  tier?: ProcessModeTier | undefined,
+): RouteDecision => {
   const task = text.trim();
   const explicit = parseProcessCommand(task);
   if (explicit !== undefined) {
-    return { kind: "explicit", route: explicit.route, task: explicit.task };
+    return routeAdmitted({ kind: "explicit", route: explicit.route, task: explicit.task }, tier);
   }
   for (const attempt of [1, 2] as const) {
     let raw: unknown;
@@ -128,7 +175,9 @@ export const routeTask = (text: string, classify: (attempt: 1 | 2) => unknown): 
       raw = undefined;
     }
     const route = readRoute(raw);
-    if (route !== undefined) return { kind: "classified", route, task };
+    if (route !== undefined) {
+      return routeAdmitted({ kind: "classified", route, task }, tier);
+    }
   }
   return {
     kind: "ask-human",

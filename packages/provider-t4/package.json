@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@t4tools/contracts": "workspace:*",
+    "@t4tools/harness-core": "workspace:*",
     "@t4tools/provider-core": "workspace:*",
     "@t4tools/provider-pi": "workspace:*",
     "@t4tools/shared": "workspace:*",
