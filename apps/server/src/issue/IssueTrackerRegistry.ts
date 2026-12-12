@@ -13,6 +13,7 @@ import {
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
+import * as LocalIssueTracker from "./LocalIssueTracker.ts";
 
 export class IssueTrackerRegistry extends Context.Service<
   IssueTrackerRegistry,
@@ -45,6 +46,8 @@ const STANDALONE_TRACKERS = new Map([
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  // The local tracker reads the server's own database, so it is always available.
+  const local = yield* LocalIssueTracker.make;
   const standaloneKinds = [...STANDALONE_TRACKERS.keys()];
   const trackers = yield* Cache.makeWith(
     (kind: IssueTrackerKind) =>
@@ -57,11 +60,13 @@ const make = Effect.gen(function* () {
   );
   return IssueTrackerRegistry.of({
     get: Effect.fn("IssueTrackerRegistry.get")((kind) =>
-      STANDALONE_TRACKERS.has(kind)
-        ? Cache.get(trackers, kind)
-        : drivers
-            .get(SourceControlProviderKind.make(kind))
-            .pipe(Effect.map((instance) => instance?.issues ?? null)),
+      kind === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND
+        ? Effect.succeed(local)
+        : STANDALONE_TRACKERS.has(kind)
+          ? Cache.get(trackers, kind)
+          : drivers
+              .get(SourceControlProviderKind.make(kind))
+              .pipe(Effect.map((instance) => instance?.issues ?? null)),
     ),
     standalone: Effect.forEach(standaloneKinds, (kind) => Cache.get(trackers, kind)),
     standaloneKinds,

@@ -46,6 +46,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
           status.label,
           gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
           item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
+          item.ready === true ? gt`Ready` : null,
           item.commentCount
             ? gt`${plural(
                 { count: item.commentCount },
@@ -96,7 +97,10 @@ export const IssueListRow = memo(function IssueListRow(props: {
           >
             {item.title}
           </Text>
-          {item.labels.length > 0 || item.commentCount > 0 ? (
+          {item.labels.length > 0 ||
+          item.commentCount > 0 ||
+          item.ready === true ||
+          (item.blockedBy?.length ?? 0) > 0 ? (
             <View className="flex-row items-center gap-1.5">
               <View className="min-w-0 flex-1 flex-row items-center gap-1">
                 {item.labels.slice(0, 2).map((label) => (
@@ -106,6 +110,26 @@ export const IssueListRow = memo(function IssueListRow(props: {
                   <Text className={cn("shrink-0 text-2xs", muted)}>+{item.labels.length - 2}</Text>
                 ) : null}
               </View>
+              {item.ready !== undefined ? (
+                item.ready ? (
+                  <SymbolView
+                    name="checkmark.circle"
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                ) : item.blockedBy !== undefined && item.blockedBy.length > 0 ? (
+                  <View className="shrink-0 flex-row items-center gap-1">
+                    <SymbolView
+                      name="circle.dashed"
+                      size={12}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                    <Text className={cn("text-2xs tabular-nums", muted)}>
+                      {item.blockedBy.length}
+                    </Text>
+                  </View>
+                ) : null
+              ) : null}
               {item.commentCount > 0 ? (
                 <View className="shrink-0 flex-row items-center gap-1">
                   <SymbolView name="bubble.left" size={12} tintColorClassName="accent-icon-muted" />

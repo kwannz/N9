@@ -125,7 +125,9 @@ function IssueRow(props: Rows["issue"]) {
       labels={entry.labels}
       selected={props.selected}
       trailing={
-        entry.commentCount > 0 ? (
+        entry.commentCount > 0 ||
+        entry.ready === true ||
+        (entry.blockedBy?.length ?? 0) > 0 ? (
           <View
             layout={{
               flexDirection: "row",
@@ -135,10 +137,26 @@ function IssueRow(props: Rows["issue"]) {
               marginLeft: 6,
             }}
           >
-            <Icon name="bubble.left" size={12} color={theme.iconMuted} />
-            <Text fontSize={11} color={theme.secondary}>
-              {String(entry.commentCount)}
-            </Text>
+            {entry.ready === true ? (
+              <Icon name="checkmark.circle" size={12} color={theme.iconMuted} />
+            ) : entry.ready === false &&
+              entry.blockedBy !== undefined &&
+              entry.blockedBy.length > 0 ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                <Icon name="circle.dashed" size={12} color={theme.iconMuted} />
+                <Text fontSize={11} color={theme.secondary}>
+                  {String(entry.blockedBy.length)}
+                </Text>
+              </View>
+            ) : null}
+            {entry.commentCount > 0 ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                <Icon name="bubble.left" size={12} color={theme.iconMuted} />
+                <Text fontSize={11} color={theme.secondary}>
+                  {String(entry.commentCount)}
+                </Text>
+              </View>
+            ) : null}
           </View>
         ) : undefined
       }

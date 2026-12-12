@@ -17,6 +17,7 @@ import {
   type TrackerIssueDetail,
 } from "@t4tools/source-control-core/server/IssueTracker";
 import { IssueTrackerAccount } from "@t4tools/source-control-core/server/IssueTrackerHost";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -24,8 +25,10 @@ import { normalizeGitRemoteUrl } from "@t4tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import * as LocalIssueTracker from "./LocalIssueTracker.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
 const LINEAR = IssueTrackerKind.make("linear");
@@ -787,5 +790,101 @@ describe("IssueService with a standalone tracker", () => {
         operation: "listProjects",
       });
     }),
+  );
+});
+
+describe("IssueService with the local tracker", () => {
+  it.effect("files, moves, comments and filters local issues by derived readiness", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const local = yield* LocalIssueTracker.make;
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [local],
+      });
+      const scope = yield* service.projectScope("notes" as ProjectId);
+      expect(scope).toEqual({
+        projectId: "notes",
+        tracker: LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+        host: LocalIssueTracker.LOCAL_ISSUE_TRACKER_HOST,
+        scope: "notes",
+      });
+      const ref = (key: string) => ({
+        projectId: "notes" as ProjectId,
+        tracker: LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+        scope: "notes",
+        key,
+      });
+      const made: string[] = [];
+      const urls: string[] = [];
+      for (const title of ["A", "B", "C"]) {
+        const created = yield* service.create({
+          ...scope,
+          title,
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        made.push(created.key);
+        urls.push(created.url);
+      }
+      expect(made).toEqual(["1", "2", "3"]);
+      expect(yield* service.resolveUrl(urls[0]!)).toMatchObject({
+        projectId: "notes",
+        tracker: LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+        host: LocalIssueTracker.LOCAL_ISSUE_TRACKER_HOST,
+        scope: "notes",
+        key: "1",
+        writable: true,
+      });
+
+      yield* service.comment({ ...ref(made[0]!), body: "A remark" });
+      expect(yield* service.detail(ref(made[0]!))).toMatchObject({
+        commentCount: 1,
+        comments: [{ body: "A remark" }],
+        ready: true,
+      });
+
+      // C waits for A and B; the other two have no blockers and are ready.
+      yield* service.update({ ...ref(made[2]!), blockedBy: [made[0]!, made[1]!] });
+      expect((yield* service.detail(ref(made[2]!))).ready).toBe(false);
+      expect(
+        (yield* service.list({ state: "open", ready: true })).entries
+          .map((entry) => entry.key)
+          .sort(),
+      ).toEqual([made[0]!, made[1]!]);
+
+      yield* service.setState({ ...ref(made[0]!), state: "Done" });
+      expect((yield* service.detail(ref(made[2]!))).ready).toBe(false);
+      yield* service.setState({ ...ref(made[1]!), state: "Done" });
+      expect((yield* service.detail(ref(made[2]!))).ready).toBe(true);
+      expect(
+        (yield* service.list({ state: "open", ready: true })).entries.map((entry) => entry.key),
+      ).toEqual([made[2]!]);
+
+      // Reopening an upstream makes the downstream unready at once; nothing cascades in storage.
+      yield* service.setState({ ...ref(made[0]!), state: "In Progress" });
+      expect((yield* service.detail(ref(made[2]!))).ready).toBe(false);
+      expect((yield* service.list({ state: "open", ready: true })).entries).toEqual([]);
+
+      // A cycle is refused and writes nothing.
+      const cycle = yield* service
+        .update({ ...ref(made[0]!), blockedBy: [made[2]!] })
+        .pipe(Effect.result);
+      expect(cycle).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "IssueOperationError", operation: "update" },
+      });
+      expect((yield* service.detail(ref(made[0]!))).blockedBy).toEqual([]);
+
+      // Local issues belong to one project: another project's scope is never lent for a read.
+      const foreign = yield* service
+        .detail({ ...ref(made[0]!), scope: "elsewhere" })
+        .pipe(Effect.result);
+      expect(foreign).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "IssueUnavailableError", reason: "tracker-unsupported" },
+      });
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
