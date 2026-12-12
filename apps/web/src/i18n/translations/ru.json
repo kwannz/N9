@@ -10524,6 +10524,7 @@
   "27462e1470f4846e": "Подготовка голосового ввода",
   "3711f35d0ee40449": "Прикреплённый контекст ещё добавляется в сообщение.",
   "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
+  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
   "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
   "4735b9b3b4d00deb": "Ответ на",
   "10f20fe7ed18a8e2": "Отменить ответ",
@@ -11371,6 +11372,26 @@
   "c49793ad30124210": "Развернуть панель",
   "624adfca6a962529": ["Восстановить размер панели (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Развернуть панель (", ["shortcut"], ")"],
+  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
+  "fb7fd213f1d9f1cf": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6dd77f6f5d3c51f6": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6235ffd3f9e6e53e": "API буфера обмена недоступен при копировании плана.",
   "b2087513c8c98673": "Не удалось скопировать план в буфер обмена.",
   "4ec45d8f95fdcfe2": "Не удалось скопировать план",
@@ -14148,7 +14169,9 @@
   "05853523f71247da": "Фильтр по трекеру",
   "bae60e3f04d27020": "Обновить issue",
   "df23678c28c56593": "Все проекты скрыты",
+  "952ef13679903db1": "Ничего не найдено.",
   "2ccf231996dc89c2": "Нет трекеров для чтения",
+  "50d0eefcbc70f840": "Нет issue с такими фильтрами.",
   "ffdb63a22901a1fa": "Добавьте проект, у которого remote находится в поддерживаемом трекере.",
   "bde6b3c04b760b43": [
     {
@@ -14157,10 +14180,9 @@
     },
     " Показаны загруженные issue."
   ],
-  "952ef13679903db1": "Ничего не найдено.",
-  "50d0eefcbc70f840": "Нет issue с такими фильтрами.",
   "c9cae7bac5f42342": "Загрузить ещё",
   "54f59582f641cbaf": "Issues",
+  "a697d09d9d25dd04": "Ready",
   "5e187b57c02408b8": "Issues, назначенные мне",
   "d10b9053652c352a": "Приложение",
   "e97ae06dbdd1bb66": "Доступ",
@@ -18997,6 +19019,8 @@
   "6601877529f4e924": "Двухстрочные строки в папках",
   "4d8fc9313e363b2d": "Откройте тред в отдельном окне из меню его названия или из контекстного меню.",
   "d5955ff43dc976f4": "Отдельные окна тредов",
+  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Гостевые ссылки",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -19772,6 +19796,15 @@
   "03061f8b23d9e122": "Аккаунт Google",
   "acb057fb20f6832a": "API-ключ Gemini",
   "100e50358fc96dc1": "Локальная команда",
+  "f5b1b8a844c0bd76": "Endpoint URL",
+  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocol",
+  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
+  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f764a8f82953c36f": "OpenAI Chat Completions",
+  "750fa4be77a01f04": "Anthropic Messages",
+  "fbacf4dd4b41e567": "OpenAI Responses",
   "f22bc7b2110bce2c": "Исполняемый файл",
   "b3cc9547be2143e3": "Имя или путь исполняемого файла в этом окружении.",
   "179f379d4573d10f": "например, dsh",
@@ -22613,14 +22646,14 @@
   "bba997742bff6876": "Средний",
   "822b2e379e3b5146": "Высокий",
   "e2e8d16bb34d30c9": "Очень высокий",
+  "3b240ec4e6df5717": "Выкл.",
+  "a520461deea14bce": "Минимальный",
+  "a2095e1dd5ceb0a2": "Максимальный",
   "e3b9b812bf577bde": "Скорость",
   "cbe8fe54536d2f1a": "Стандартная",
   "b708198b57dd1531": "Быстрая",
-  "a2095e1dd5ceb0a2": "Максимальный",
   "21c4783f565470ea": "Быстрый режим",
   "6c454ad3dfb0f8f3": "Рассуждение",
-  "3b240ec4e6df5717": "Выкл.",
-  "a520461deea14bce": "Минимальный",
   "9c53bd6985434b6b": "Build",
   "6ed51e90d2c55baf": "Plan",
   "9e38d44d094d1f21": ["Параметру ", ["position"], " нужен ID."],
@@ -22811,6 +22844,7 @@
   "ad9c3407cab83d7a": "воркфлоу история хранение удалить старые пропущенные запуски webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "бета сжатие сжимать контекст окно контекста сводка пауза codex claude pi opencode",
   "68cb5aca87d53d1d": "бета mcp сервер шлюз gateway вход oauth токен claude codex коннектор прокси",
+  "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
   "6c09c8eca7fa5da8": "Хосты устройств Simlock (альфа)",
   "f64cfb78d6194173": "бета альфа simlock callstack симулятор эмулятор ios android пул аренда шлюз",
   "53893f6abff70b43": "бета быстрый checkout рабочего дерева клон apfs copy-on-write кеш macos скорость",
@@ -24762,10 +24796,5 @@
   "8a7fde7c3ead39fc": "Гид по ревью готов",
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
-  "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
-  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
-  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
-  "6dd77f6f5d3c51f6": ["Process ", { "i": 1, "v": "v" }, ", step ", { "i": 2, "v": "v" }],
-  "fb7fd213f1d9f1cf": ["Process: ", { "i": 1, "v": "v" }],
-  "a697d09d9d25dd04": "Ready"
+  "f105ebba00bd4f07": "Не удалось запустить гид по ревью"
 }

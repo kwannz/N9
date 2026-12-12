@@ -48,6 +48,7 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
+        <T4HarnessRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -153,6 +154,29 @@ function ThreadPopoutWindowsRow() {
 }
 
 /** Signed out of T4 Connect, the row offers to sign in instead of its switch. */
+function T4HarnessRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("t4-harness")}
+      settingKeys={["t4HarnessEnabled"]}
+      description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["t4HarnessEnabled"]}
+          checked={settings.t4HarnessEnabled}
+          onCheckedChange={(checked) => updateSettings({ t4HarnessEnabled: Boolean(checked) })}
+          aria-label={gt`T4 Harness`}
+        />
+      }
+    />
+  );
+}
+
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();

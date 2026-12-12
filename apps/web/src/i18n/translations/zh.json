@@ -8880,6 +8880,7 @@
   "27462e1470f4846e": "正在准备语音输入",
   "3711f35d0ee40449": "仍在把附加的上下文放入这条消息。",
   "1d6c2422201ab3f4": "标签加载完成后请再次发送。",
+  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
   "62a79f2a27bb1017": ["回复 ", ["titles"]],
   "4735b9b3b4d00deb": "正在回复",
   "10f20fe7ed18a8e2": "取消回复",
@@ -9665,6 +9666,26 @@
   "c49793ad30124210": "最大化面板",
   "624adfca6a962529": ["恢复面板大小 (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["最大化面板 (", ["shortcut"], ")"],
+  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
+  "fb7fd213f1d9f1cf": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6dd77f6f5d3c51f6": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6235ffd3f9e6e53e": "复制计划时剪贴板 API 不可用。",
   "b2087513c8c98673": "无法将计划复制到剪贴板。",
   "4ec45d8f95fdcfe2": "无法复制计划",
@@ -12217,7 +12238,9 @@
   "05853523f71247da": "按跟踪器筛选",
   "bae60e3f04d27020": "刷新 issue",
   "df23678c28c56593": "所有项目均已隐藏",
+  "952ef13679903db1": "没有匹配项。",
   "2ccf231996dc89c2": "没有可读取的跟踪器",
+  "50d0eefcbc70f840": "这些筛选条件下没有 issue。",
   "ffdb63a22901a1fa": "请添加一个远端位于受支持跟踪器上的项目。",
   "bde6b3c04b760b43": [
     {
@@ -12226,10 +12249,9 @@
     },
     " 正在显示已加载的 issue。"
   ],
-  "952ef13679903db1": "没有匹配项。",
-  "50d0eefcbc70f840": "这些筛选条件下没有 issue。",
   "c9cae7bac5f42342": "加载更多",
   "54f59582f641cbaf": "issue",
+  "a697d09d9d25dd04": "Ready",
   "5e187b57c02408b8": "分配给我的 issue",
   "d10b9053652c352a": "应用",
   "e97ae06dbdd1bb66": "访问权限",
@@ -16587,6 +16609,8 @@
   "6601877529f4e924": "双行文件夹列表",
   "4d8fc9313e363b2d": "通过标题菜单或右键菜单，在独立窗口中打开会话。",
   "d5955ff43dc976f4": "独立会话窗口",
+  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "访客链接",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -17322,6 +17346,15 @@
   "03061f8b23d9e122": "Google 账户",
   "acb057fb20f6832a": "Gemini API 密钥",
   "100e50358fc96dc1": "本地命令",
+  "f5b1b8a844c0bd76": "Endpoint URL",
+  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocol",
+  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
+  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f764a8f82953c36f": "OpenAI Chat Completions",
+  "750fa4be77a01f04": "Anthropic Messages",
+  "fbacf4dd4b41e567": "OpenAI Responses",
   "f22bc7b2110bce2c": "可执行文件",
   "b3cc9547be2143e3": "此环境中的可执行文件名称或路径。",
   "179f379d4573d10f": "例如：dsh",
@@ -19964,14 +19997,14 @@
   "bba997742bff6876": "中",
   "822b2e379e3b5146": "高",
   "e2e8d16bb34d30c9": "极高",
+  "3b240ec4e6df5717": "关闭",
+  "a520461deea14bce": "最低",
+  "a2095e1dd5ceb0a2": "最大",
   "e3b9b812bf577bde": "速度",
   "cbe8fe54536d2f1a": "标准",
   "b708198b57dd1531": "快速",
-  "a2095e1dd5ceb0a2": "最大",
   "21c4783f565470ea": "快速模式",
   "6c454ad3dfb0f8f3": "思考",
-  "3b240ec4e6df5717": "关闭",
-  "a520461deea14bce": "最低",
   "9c53bd6985434b6b": "构建",
   "6ed51e90d2c55baf": "计划",
   "9e38d44d094d1f21": ["选项 ", ["position"], " 需要 ID。"],
@@ -20153,6 +20186,7 @@
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "测试版 压缩 上下文 上下文窗口 摘要 停顿 compact codex claude pi opencode",
   "68cb5aca87d53d1d": "测试版 mcp 服务器 网关 gateway 登录 oauth 令牌 claude codex 连接器 代理",
+  "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
   "6c09c8eca7fa5da8": "Simlock 设备主机（早期测试）",
   "f64cfb78d6194173": "测试版 alpha simlock callstack 模拟器 ios android 池 租用 网关",
   "53893f6abff70b43": "测试版 快速工作树检出 克隆 apfs 写时复制 缓存 macos 速度",
@@ -21780,10 +21814,5 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览",
-  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
-  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
-  "6dd77f6f5d3c51f6": ["Process ", { "i": 1, "v": "v" }, ", step ", { "i": 2, "v": "v" }],
-  "fb7fd213f1d9f1cf": ["Process: ", { "i": 1, "v": "v" }],
-  "a697d09d9d25dd04": "Ready"
+  "f105ebba00bd4f07": "无法开始生成审查导览"
 }

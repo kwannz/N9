@@ -253,6 +253,27 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
   ["Local command", msg("Local command")],
+  ["Endpoint URL", msg("Endpoint URL")],
+  [
+    "Base URL of the API endpoint, for example https://api.deepseek.com.",
+    msg("Base URL of the API endpoint, for example https://api.deepseek.com."),
+  ],
+  ["Protocol", msg("Protocol")],
+  [
+    "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+    msg("Wire protocol the endpoint speaks. Only recorded protocols are offered."),
+  ],
+  [
+    "Path to the Pi coding agent binary that runs this endpoint.",
+    msg("Path to the Pi coding agent binary that runs this endpoint."),
+  ],
+  [
+    "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+    msg("Stored separately on the host and sent only to the endpoint URL it was saved for."),
+  ],
+  ["OpenAI Chat Completions", msg("OpenAI Chat Completions")],
+  ["Anthropic Messages", msg("Anthropic Messages")],
+  ["OpenAI Responses", msg("OpenAI Responses")],
 ]);
 
 function packageFieldText(text: string, resolve: MessageResolver): string {

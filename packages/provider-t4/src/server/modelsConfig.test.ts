@@ -1,0 +1,184 @@
+// 职责：守护 T4 Harness 的协议夹具一致性与 models.json 的密钥边界（I1/I2 的配置侧）。
+// 边界：不启动 Pi；端点级回放在 replay.live.test.ts，真实密钥永不进入本文件。
+// 不变量：下拉协议集合等于磁盘夹具集合；密钥只出现在 provider.apiKey 一个位置。
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import {
+  T4_HARNESS_PI_PROVIDER_ID,
+  T4_HARNESS_RECORDED_PROTOCOLS,
+  T4_HARNESS_SELECTABLE_PROTOCOLS,
+  T4HarnessSettings,
+} from "../settings.ts";
+import {
+  buildT4HarnessModelsConfig,
+  encodeT4HarnessModelsConfig,
+  isSafeHeaderValue,
+  modelsConfigApiKey,
+} from "./modelsConfig.ts";
+
+const decodeSettings = Schema.decodeUnknownSync(T4HarnessSettings);
+
+function makeSettings(overrides: Record<string, unknown>) {
+  return decodeSettings({
+    enabled: true,
+    binaryPath: "pi",
+    baseUrl: "https://api.deepseek.com",
+    protocol: "openai-chat",
+    apiKey: "sk-test-key",
+    customModels: ["deepseek-flash"],
+    ...overrides,
+  });
+}
+
+function collectStrings(value: unknown, at: string, out: Array<[string, string]>): void {
+  if (typeof value === "string") {
+    out.push([at, value]);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => collectStrings(entry, `${at}[${index}]`, out));
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const [key, entry] of Object.entries(value)) {
+      collectStrings(entry, at.length === 0 ? key : `${at}.${key}`, out);
+    }
+  }
+}
+
+describe("T4 Harness models config", () => {
+  it.effect("offers only protocols that have a checked-in fixture", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixturesDir = path.dirname(
+        yield* path.fromFileUrl(new URL("../../fixtures/x", import.meta.url)),
+      );
+      const files = yield* fs.readDirectory(fixturesDir);
+      const fixtureStems = files
+        .filter((file) => file.endsWith(".json"))
+        .map((file) => file.slice(0, -".json".length))
+        .sort();
+      const selectableStems = T4_HARNESS_SELECTABLE_PROTOCOLS.map(
+        (protocol) => protocol.fixture,
+      ).sort();
+      assert.deepEqual(selectableStems, fixtureStems);
+      assert.deepEqual(
+        T4_HARNESS_SELECTABLE_PROTOCOLS.map((protocol) => protocol.id).sort(),
+        [...T4_HARNESS_RECORDED_PROTOCOLS].sort(),
+      );
+      for (const protocol of T4_HARNESS_SELECTABLE_PROTOCOLS) {
+        const fixture = JSON.parse(
+          yield* fs.readFileString(path.join(fixturesDir, `${protocol.fixture}.json`)),
+        ) as { protocol?: unknown; body?: unknown };
+        assert.equal(fixture.protocol, protocol.id);
+        assert.isString(fixture.body);
+        assert.isAbove((fixture.body as string).length, 0);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("I1/I2 property: the key appears only at provider.apiKey and never in an address", () =>
+    Effect.sync(() => {
+      let state = 20261213;
+      const pick = <T>(items: ReadonlyArray<T>): T => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return items[state % items.length]!;
+      };
+      const protocols = T4_HARNESS_SELECTABLE_PROTOCOLS.map((protocol) => protocol.id);
+      const bases = [
+        "https://api.deepseek.com",
+        "https://api.deepseek.com/anthropic",
+        "https://gateway.example.com/v1/",
+        "http://127.0.0.1:11434/v1",
+      ];
+      const keys = [
+        "sk-a",
+        "sk-b",
+        "deepseek-key-0123456789",
+        "anthropic-key-abcdef",
+        " sk-hidden",
+        "sk-with space",
+        "sk-control\u0007",
+      ];
+      for (let i = 0; i < 300; i += 1) {
+        const key = pick(keys);
+        const protocol = pick(protocols);
+        const baseUrl = pick(bases);
+        const settings = makeSettings({ apiKey: key, protocol, baseUrl });
+        const encoded = encodeT4HarnessModelsConfig(settings);
+        const parsed = JSON.parse(encoded) as {
+          providers: Record<
+            string,
+            { apiKey?: string; baseUrl: string; api: string; models: unknown[] }
+          >;
+        };
+        const provider = parsed.providers[T4_HARNESS_PI_PROVIDER_ID]!;
+        assert.isDefined(provider);
+        const safe = isSafeHeaderValue(key.trim());
+        if (safe) {
+          assert.equal(provider.apiKey, key.trim());
+        } else {
+          assert.isUndefined(provider.apiKey);
+        }
+        const strings: Array<[string, string]> = [];
+        collectStrings(parsed, "", strings);
+        for (const [at, value] of strings) {
+          if (at === `providers.${T4_HARNESS_PI_PROVIDER_ID}.apiKey`) continue;
+          assert.isFalse(value.includes(key), `key leaked into ${at}`);
+          assert.isFalse(value.includes(key.trim()), `trimmed key leaked into ${at}`);
+        }
+        assert.isFalse(provider.baseUrl.includes(key));
+        assert.include(encoded, `"${T4_HARNESS_PI_PROVIDER_ID}"`);
+      }
+    }),
+  );
+
+  it.effect("arbitrary valid settings produce a parseable config with deduped models", () =>
+    Effect.sync(() => {
+      let state = 7;
+      const pick = <T>(items: ReadonlyArray<T>): T => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+        return items[state % items.length]!;
+      };
+      const slugs = ["deepseek-flash", "deepseek-v4-pro", "deepseek-flash", "vendor/model", "  "];
+      for (let i = 0; i < 200; i += 1) {
+        const customModels = Array.from({ length: pick([0, 1, 2, 3, 4]) }, () => pick(slugs));
+        const settings = makeSettings({
+          customModels,
+          protocol: pick(T4_HARNESS_SELECTABLE_PROTOCOLS.map((entry) => entry.id)),
+          apiKey: pick(["", "k1", "k2"]),
+        });
+        const parsed = JSON.parse(encodeT4HarnessModelsConfig(settings)) as {
+          $schema: string;
+          providers: Record<string, { models: Array<{ id: string }> }>;
+        };
+        assert.equal(typeof parsed.$schema, "string");
+        const ids = parsed.providers[T4_HARNESS_PI_PROVIDER_ID]!.models.map((model) => model.id);
+        assert.deepEqual(ids, [...new Set(ids)]);
+        for (const id of ids) assert.isAbove(id.trim().length, 0);
+      }
+    }),
+  );
+
+  it.effect("modelsConfigApiKey rejects whitespace and control characters", () =>
+    Effect.sync(() => {
+      assert.equal(modelsConfigApiKey(makeSettings({ apiKey: "  key  " })), "key");
+      for (const key of ["a b", "a\tb", "a\nb", "a b", "a\u0000b"]) {
+        assert.isUndefined(modelsConfigApiKey(makeSettings({ apiKey: key })));
+        assert.isFalse(isSafeHeaderValue(key));
+      }
+      assert.deepEqual(
+        buildT4HarnessModelsConfig(makeSettings({ enabled: false })).providers[
+          T4_HARNESS_PI_PROVIDER_ID
+        ]!.models.map((model) => model.id),
+        ["deepseek-flash"],
+      );
+    }),
+  );
+});
