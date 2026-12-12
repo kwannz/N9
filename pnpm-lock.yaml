@@ -1167,6 +1167,9 @@ importers:
       '@t4tools/provider-pi':
         specifier: workspace:*
         version: link:../../packages/provider-pi
+      '@t4tools/pstack':
+        specifier: workspace:*
+        version: link:../../packages/pstack
       '@t4tools/source-control-azure-devops':
         specifier: workspace:*
         version: link:../../packages/source-control-azure-devops

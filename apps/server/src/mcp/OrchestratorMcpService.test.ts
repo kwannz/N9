@@ -29,6 +29,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t4tools/contracts";
+import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
 import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -76,7 +77,8 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import { resolveRuntimeMode, runtimeModeRank } from "./delegatedTaskModes.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 
@@ -1248,6 +1250,37 @@ describe("OrchestratorMcpService provider resolution", () => {
         : [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
     slashCommands: [],
     skills: [],
+  });
+
+  /** A codex instance that advertises several models, optionally with reasoning choices. */
+  const providerWithModels = (
+    instanceId: ProviderInstanceId,
+    models: ReadonlyArray<string>,
+    effortChoices?: ReadonlyArray<string>,
+  ): ServerProvider => ({
+    ...providerSnapshot({
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      model: models[0] ?? "model",
+    }),
+    models: models.map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities:
+        effortChoices === undefined
+          ? null
+          : {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning effort",
+                  type: "select" as const,
+                  options: effortChoices.map((id) => ({ id, label: id })),
+                },
+              ],
+            },
+    })),
   });
 
   const providerRegistryLayer = (providers: ReadonlyArray<ServerProvider>) =>
@@ -4211,6 +4244,225 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  describe("delegation contract (P32)", () => {
+    type DelegateRole = "implementation" | "research" | "review" | "design" | "test" | "general";
+    interface DelegatedRequest {
+      readonly type: string;
+      readonly task: string;
+      readonly modelSelection: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+      };
+    }
+
+    /** Runs one local delegation and returns the command it committed plus the tool result. */
+    const runDelegation = (options: {
+      readonly processMode: boolean;
+      readonly role?: DelegateRole | undefined;
+      readonly roleModels?: string | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly enabled?: ((instanceId: ProviderInstanceId) => boolean) | undefined;
+    }) =>
+      Effect.gen(function* () {
+        const commands: Array<unknown> = [];
+        let dispatchedTask: unknown;
+        const parent = () => {
+          const projection = parentProjection(dispatchedTask === undefined ? [] : [dispatchedTask]);
+          if (!options.processMode) return projection;
+          return {
+            ...projection,
+            thread: {
+              ...projection.thread,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment:mcp-providers"),
+                runId: "run:process-contract",
+                workflow: "process-bug-fix",
+                step: "fix",
+              },
+            },
+          } as unknown as OrchestrationV2ThreadProjection;
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            isProviderInstanceEnabledForProject: ({ instanceId }) =>
+              Effect.succeed(options.enabled?.(instanceId) ?? true),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parent() : childProjection),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                const request = command as unknown as DelegatedRequest;
+                dispatchedTask = {
+                  id: taskId,
+                  threadId: parentThreadId,
+                  runId: parentRunId,
+                  parentNodeId,
+                  origin: "app_owned",
+                  providerInstanceId: request.modelSelection.instanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  childThreadId,
+                  model: request.modelSelection.model,
+                  status: "running",
+                  result: null,
+                };
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: dispatchedTask } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(
+            options.roleModels === undefined ? {} : { roleModels: options.roleModels },
+          ),
+          providerRegistryLayer(options.providers),
+          adapterRegistryLayer(options.providers.map((provider) => provider.instanceId)),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        return yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.delegateTask(scope, {
+            task: "Trace the flaky reconnect test.",
+            ...(options.role === undefined ? {} : { role: options.role }),
+            mode: "async",
+            clientRequestId: `p32-${options.processMode}-${options.role ?? "none"}`,
+          });
+          return {
+            result,
+            request: commands[0] as unknown as DelegatedRequest,
+          };
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      });
+
+    it.effect("inlines the worker contract at the head of a process-mode delegation", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+        });
+        assert.isTrue(request.task.startsWith(WORKER_CONTRACT.text));
+        assert.include(request.task, "Trace the flaky reconnect test.");
+        assert.equal(request.modelSelection.model, "gpt-5.4");
+        assert.equal(result.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+      }),
+    );
+
+    it.effect("keeps a non-process delegation exactly as the caller wrote it", () =>
+      Effect.gen(function* () {
+        const { request } = yield* runDelegation({
+          processMode: false,
+          role: "review",
+          roleModels: "interrogate reviewers: gpt-5.9",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.9"])],
+        });
+        assert.equal(
+          request.task,
+          "Act as the review sub-agent for this task.\n\nTrace the flaky reconnect test.",
+        );
+        assert.equal(request.modelSelection.model, "gpt-5.4");
+      }),
+    );
+
+    it.effect("maps the role through roleModels, keeping its reasoning effort", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          role: "implementation",
+          roleModels: "feature, refactoring: gpt-5.5 xhigh\n",
+          providers: [
+            providerWithModels(
+              codexInstanceId,
+              ["gpt-5.4", "gpt-5.5"],
+              ["low", "medium", "high", "xhigh"],
+            ),
+          ],
+        });
+        assert.equal(request.modelSelection.model, "gpt-5.5");
+        assert.deepEqual(request.modelSelection.options, [
+          { id: "reasoningEffort", value: "xhigh" },
+        ]);
+        assert.notInclude(result.next ?? "", "fallback role");
+      }),
+    );
+
+    it.effect("falls back in the fixed order and declares it in the result", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          role: "review",
+          roleModels: "judgment and prose: gpt-5.6\n",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.6"])],
+        });
+        assert.equal(request.modelSelection.model, "gpt-5.6");
+        assert.include(result.next ?? "", 'used fallback role "judgment and prose"');
+        assert.include(result.next ?? "", "gpt-5.6");
+      }),
+    );
+
+    it.effect("walks the fixed fallback order past an unusable role", () =>
+      Effect.gen(function* () {
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          role: "review",
+          roleModels: "judgment and prose: gpt-5.8\nfeature, refactoring: gpt-5.7\n",
+          providers: [
+            providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.7"]),
+            providerWithModels(altInstanceId, ["gpt-5.8"]),
+          ],
+          enabled: (instanceId) => instanceId !== altInstanceId,
+        });
+        assert.equal(request.modelSelection.model, "gpt-5.7");
+        assert.include(result.next ?? "", 'used fallback role "feature, refactoring"');
+      }),
+    );
+
+    it.effect("skips a role model only an instance disabled for the project advertises", () =>
+      Effect.gen(function* () {
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          role: "research",
+          roleModels: "judgment and prose: gpt-5.5\n",
+          providers: [
+            providerWithModels(codexInstanceId, ["gpt-5.4"]),
+            providerWithModels(altInstanceId, ["gpt-5.5"]),
+          ],
+          enabled: (instanceId) => instanceId !== altInstanceId,
+        });
+        assert.equal(request.modelSelection.instanceId, codexInstanceId);
+        assert.equal(request.modelSelection.model, "gpt-5.4");
+        assert.include(result.next ?? "", "no roleModels model enabled for this project");
+      }),
+    );
+
+    it.effect("falls back to the parent model when roleModels has no usable line", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runDelegation({
+          processMode: true,
+          role: "design",
+          roleModels: "",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+        });
+        assert.equal(request.modelSelection.model, "gpt-5.4");
+        assert.include(result.next ?? "", "no roleModels model enabled for this project");
+      }),
+    );
+
+    it("keeps the worker contract out of the delegate_task tool description", () => {
+      const description = OrchestratorToolkit.tools.delegate_task.description;
+      assert.notInclude(description, WORKER_CONTRACT.text);
+      assert.notInclude(description, "working for the operator");
+    });
+  });
+
   describe("resolveRuntimeMode", () => {
     const muse = {
       modelSelection: { instanceId: ProviderInstanceId.make("muse"), model: "muse-model" },
@@ -4221,6 +4473,43 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         assert.equal(yield* resolveRuntimeMode("full-access", "inherit", muse), "full-access");
         assert.equal(yield* resolveRuntimeMode("auto", undefined, muse), "approval-required");
+      }),
+    );
+
+    // I8: a derived thread's runtime mode is never broader than the initiator's. The seeded
+    // generator keeps a failure reproducible; every success either equals or narrows the parent.
+    it.effect("I8: never returns a mode broader than the parent", () =>
+      Effect.gen(function* () {
+        const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
+        let state = 0x9e37_79b9;
+        const next = () => {
+          state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+          return state / 2 ** 32;
+        };
+        for (let index = 0; index < 250; index += 1) {
+          const parent = modes[Math.floor(next() * modes.length)]!;
+          const requested =
+            index % 3 === 0
+              ? undefined
+              : index % 3 === 1
+                ? ("inherit" as const)
+                : modes[Math.floor(next() * modes.length)]!;
+          const supported = index % 4 === 0 ? undefined : modes.filter(() => next() < 0.6);
+          const target =
+            supported === undefined
+              ? undefined
+              : {
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make("probe"),
+                    model: "probe-model",
+                  },
+                  supportedRuntimeModes: supported,
+                };
+          const outcome = yield* Effect.result(resolveRuntimeMode(parent, requested, target));
+          if (Result.isSuccess(outcome)) {
+            assert.isAtMost(runtimeModeRank(outcome.success), runtimeModeRank(parent));
+          }
+        }
       }),
     );
   });
