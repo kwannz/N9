@@ -15456,6 +15456,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "The requested native subagent cannot be stopped on this run.",
       });
     }
+    // A Stop that arrives after the task ended is an idempotent no-op, even if the provider
+    // instance is gone by then; the capability lookup must not turn it into a dispatch error.
+    if (!["pending", "running", "waiting"].includes(subagent.status)) return;
     const stopAdapter = yield* providerAdapters
       .get(subagent.providerInstanceId)
       .pipe(mapDispatchError(command));
@@ -15467,7 +15470,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "The requested native subagent cannot be stopped on this run.",
       });
     }
-    if (!["pending", "running", "waiting"].includes(subagent.status)) return;
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === run?.providerThreadId,
     );

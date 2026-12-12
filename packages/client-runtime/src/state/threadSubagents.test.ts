@@ -287,8 +287,16 @@ describe("resolveSubagentStopTarget", () => {
     expect(
       resolveSubagentStopTarget({ ...native, canStopProviderNativeWorkflows: false }),
     ).toBeNull();
+    // A record written before the field existed keeps the one provider that could stop then.
     expect(
       resolveSubagentStopTarget({ ...native, canStopProviderNativeWorkflows: undefined }),
+    ).not.toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...native,
+        canStopProviderNativeWorkflows: undefined,
+        driver: ProviderDriverKind.make("codex"),
+      }),
     ).toBeNull();
   });
 
@@ -303,6 +311,9 @@ describe("resolveSubagentStopTarget", () => {
     expect(
       resolveSubagentStopTarget({ ...native, workflow, canStopProviderNativeWorkflows: false }),
     ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({ ...native, workflow, canStopProviderNativeWorkflows: undefined }),
+    ).not.toBeNull();
     expect(resolveSubagentStopTarget({ ...native, workflow, nativeTaskRef: null })).toBeNull();
     expect(
       resolveSubagentStopTarget({

@@ -190,6 +190,15 @@ export function subagentThreadTarget(
     : { ...target, linked: { viaEnvironmentId: environmentId, label: remote.label } };
 }
 
+/**
+ * Whether the provider declared native workflow stop. Records written before the capability
+ * existed have no field; Claude was the only provider that could stop then, so they keep that
+ * behavior until a newer record carries the declaration. Absent and false mean different things.
+ */
+export const declaresNativeWorkflowStop = (
+  subagent: Pick<Subagent, "driver" | "canStopProviderNativeWorkflows">,
+): boolean => subagent.canStopProviderNativeWorkflows ?? subagent.driver === "claudeAgent";
+
 /** How an agent row's Stop reaches the agent, or null when it offers none. */
 export function resolveSubagentStopTarget(
   subagent: Pick<
@@ -210,7 +219,7 @@ export function resolveSubagentStopTarget(
   if (subagent.workflow !== undefined) {
     return subagent.status === "running" &&
       subagent.origin === "provider_native" &&
-      subagent.canStopProviderNativeWorkflows === true &&
+      declaresNativeWorkflowStop(subagent) &&
       Boolean(subagent.nativeTaskRef?.nativeId)
       ? {
           kind: "workflow" as const,
@@ -226,7 +235,7 @@ export function resolveSubagentStopTarget(
   }
   if (
     subagent.origin === "provider_native" &&
-    subagent.canStopProviderNativeWorkflows === true &&
+    declaresNativeWorkflowStop(subagent) &&
     subagent.runId !== null &&
     subagent.nativeTaskRef?.strength === "strong" &&
     subagent.nativeTaskRef.nativeId !== null

@@ -24,7 +24,10 @@ import {
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t4tools/client-runtime/state/thread-relationships";
-import { partitionProjectionSubagents } from "@t4tools/client-runtime/state/thread-subagents";
+import {
+  declaresNativeWorkflowStop,
+  partitionProjectionSubagents,
+} from "@t4tools/client-runtime/state/thread-subagents";
 import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
@@ -901,7 +904,8 @@ export function ThreadRelationshipsPanel(props: {
       agent &&
       (agent.origin === "app_owned" ||
         (agent.origin === "provider_native" &&
-          projectedAgent?.canStopProviderNativeWorkflows === true &&
+          projectedAgent !== undefined &&
+          declaresNativeWorkflowStop(projectedAgent) &&
           agent.runId != null &&
           agent.nativeTaskRef?.strength === "strong" &&
           agent.nativeTaskRef.nativeId !== null &&
@@ -929,7 +933,8 @@ export function ThreadRelationshipsPanel(props: {
       canOperateWorkflow &&
       workflowGroup?.workflow.status === "running" &&
       agent?.origin === "provider_native" &&
-      projectedAgent?.canStopProviderNativeWorkflows === true;
+      projectedAgent !== undefined &&
+      declaresNativeWorkflowStop(projectedAgent);
     const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop)
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
