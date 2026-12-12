@@ -233,6 +233,7 @@ export function IssuesPage() {
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
+  const [readyOnly, setReadyOnly] = useState(false);
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
@@ -241,6 +242,7 @@ export function IssuesPage() {
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
+    ...(readyOnly ? { ready: true } : {}),
     ...(search.order ? { sort: search.order } : {}),
   };
   const everyProjectHidden =
@@ -615,10 +617,14 @@ export function IssuesPage() {
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>
-          <T>No trackers to read</T>
+          {readyOnly ? <T>Nothing matches that.</T> : <T>No trackers to read</T>}
         </EmptyTitle>
         <EmptyDescription>
-          <T>Add a project whose remote is on a supported tracker.</T>
+          {readyOnly ? (
+            <T>No issues under these filters.</T>
+          ) : (
+            <T>Add a project whose remote is on a supported tracker.</T>
+          )}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -790,6 +796,14 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
+                <Button
+                  size="sm"
+                  variant={readyOnly ? "secondary" : "outline"}
+                  aria-pressed={readyOnly}
+                  onClick={() => setReadyOnly((value) => !value)}
+                >
+                  <T>Ready</T>
+                </Button>
                 <PullRequestCompactFilterMenu
                   label={gt`Sort issues`}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}

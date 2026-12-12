@@ -40,7 +40,7 @@ import {
   issueTrackerBindingScopes,
   type IssueUpdateInput,
   type OrchestrationProjectShell,
-  type ProjectId,
+  ProjectId,
 } from "@t4tools/contracts";
 import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -60,6 +60,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import * as LocalIssueTracker from "./LocalIssueTracker.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
@@ -269,22 +270,36 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * Where a project's issues live: its bound standalone tracker, its git host's, and its own
+   * local issues. The tracker bound in Settings leads, as the one the user chose; the local
+   * tracker comes last so a remote tracker stays the project's default scope.
    */
-  const resolveProjectTracker = (
+  const resolveProjectTracker = Effect.fn("IssueService.resolveProjectTracker")(function* (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
-  ) =>
-    (project.repositoryIdentity != null
-      ? Effect.succeed(project.repositoryIdentity)
-      : repositoryIdentities.resolve(project.workspaceRoot)
-    ).pipe(
-      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
-        ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-      ]),
-    );
+  ) {
+    const repositoryIdentity =
+      project.repositoryIdentity != null
+        ? project.repositoryIdentity
+        : yield* repositoryIdentities.resolve(project.workspaceRoot);
+    const standalone = yield* resolveStandaloneBindings(binding);
+    const local = yield* registry.get(LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND);
+    return [
+      ...standalone,
+      ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+      ...(local === null
+        ? []
+        : [
+            {
+              tracker: LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+              host: LocalIssueTracker.LOCAL_ISSUE_TRACKER_HOST,
+              // The project id is the local tracker's container, so issues stay per project.
+              scope: project.id,
+              accountId: null,
+            },
+          ]),
+    ];
+  });
 
   const listProjects = (filter: {
     readonly projectId?: IssueListInput["projectId"];
@@ -292,6 +307,8 @@ const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     /** The link's `host:port`, for a host whose binding keeps its port. */
     readonly authority?: string | undefined;
+    /** Keeps only trackers that can answer a readiness question. */
+    readonly ready?: boolean | undefined;
   }) =>
     (filter.projectId === undefined
       ? projects.listShells()
@@ -361,6 +378,8 @@ const make = Effect.gen(function* () {
               else counted.projectIds.add(candidate.project.id);
               continue;
             }
+            // Readiness is a question only a tracker with dependency edges can answer.
+            if (filter.ready !== undefined && api.capabilities.dependencies !== true) continue;
             supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
           }
           return { supported, unimplemented };
@@ -437,6 +456,11 @@ const make = Effect.gen(function* () {
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
+          // Local issues are scoped to one project; lending another project's scope here would
+          // read (or block) across projects, which the tracker's own scope check must prevent.
+          if (served.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND && own === undefined) {
+            return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+          }
           return { ...served, scope, writable: own !== undefined };
         }),
       ),
@@ -456,6 +480,7 @@ const make = Effect.gen(function* () {
     const { supported, unimplemented } = yield* listProjects({
       projectId: input.projectId,
       excludeProjectIds: input.excludeProjectIds,
+      ready: input.ready,
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
@@ -550,6 +575,7 @@ const make = Effect.gen(function* () {
                 query: input.query,
                 labels: input.labels,
                 assignee: input.assignee,
+                ready: input.ready,
                 sort,
                 cursor,
                 refresh: input.refresh,
@@ -650,22 +676,25 @@ const make = Effect.gen(function* () {
       Effect.tap((project) =>
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
-      Effect.flatMap((project) =>
-        Cache.get(
+      Effect.flatMap((project) => {
+        const read = project.api
+          .getIssue({
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
+          })
+          .pipe(Effect.mapError(toIssueError("detail")));
+        // Readiness is derived from other issues, so a shared read could keep a downstream issue
+        // ready after an upstream reopen. Dependency trackers are cheap; read them fresh.
+        if (project.api.capabilities.dependencies === true) {
+          return read.pipe(Effect.map((issue) => toDetail(project, issue)));
+        }
+        return Cache.get(
           details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
-      ),
+          new DetailRead(detailCacheKey(project, input.key), read),
+        ).pipe(Effect.map((issue) => toDetail(project, issue)));
+      }),
     );
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
@@ -784,7 +813,13 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
         const wantsWords = input.title !== undefined || input.body !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+        const wantsBlockers = input.blockedBy !== undefined;
+        if (
+          !wantsWords &&
+          input.labels === undefined &&
+          input.assignees === undefined &&
+          !wantsBlockers
+        ) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
           );
@@ -796,6 +831,8 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "labels"));
         if (input.assignees !== undefined && !capabilities.assignees)
           return Effect.fail(unsupported("update", "assignees"));
+        if (wantsBlockers && capabilities.dependencies !== true)
+          return Effect.fail(unsupported("update", "issue dependencies"));
         return project.api
           .update({
             cwd: project.project.workspaceRoot,
@@ -806,6 +843,7 @@ const make = Effect.gen(function* () {
             body: input.body,
             labels: input.labels,
             assignees: input.assignees,
+            blockedBy: input.blockedBy,
           })
           .pipe(
             Effect.mapError(toIssueError("update")),
@@ -900,6 +938,30 @@ const make = Effect.gen(function* () {
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId) {
+      // A local issue's URL names the project that holds it, so it needs no repository lookup.
+      const local = LocalIssueTracker.parseLocalIssueUrl(url);
+      if (local !== null) {
+        const projectId = ProjectId.make(local.projectId);
+        const { supported } = yield* listProjects({ projectId });
+        const served = supported.find(
+          (candidate) => candidate.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+        );
+        if (served === undefined) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "No project in T4 holds that local issue.",
+          });
+        }
+        return {
+          projectId: served.project.id,
+          tracker: served.tracker,
+          host: served.host,
+          scope: served.scope,
+          key: local.key,
+          writable: true,
+        };
+      }
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;

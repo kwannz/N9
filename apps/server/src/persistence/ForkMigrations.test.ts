@@ -47,10 +47,50 @@ describe("fork migrations", () => {
       ]);
       assert.deepStrictEqual(yield* forkHistory, [
         [1, "F001_ForkLedgerBaseline"],
+        [2, "F002_LocalIssues"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
       assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("creates the branch's local issue tables through the fork ledger", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name LIKE 'local_issue%'
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(
+        tables.map((table) => table.name),
+        ["local_issue_blockers", "local_issue_comments", "local_issues"],
+      );
+      const columns = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_info('local_issues')
+      `;
+      assert.deepStrictEqual(
+        columns.map((column) => column.name),
+        [
+          "project_id",
+          "number",
+          "title",
+          "body",
+          "state",
+          "author",
+          "labels_json",
+          "assignees_json",
+          "created_at",
+          "updated_at",
+          "closed_at",
+        ],
+      );
+      assert.deepStrictEqual(yield* forkHistory, [
+        [1, "F001_ForkLedgerBaseline"],
+        [2, "F002_LocalIssues"],
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -117,7 +157,10 @@ describe("fork migrations", () => {
 
       assert.isTrue(Exit.isFailure(exit));
       assert.include(String(exit), "Found duplicate migration id's");
-      assert.deepStrictEqual(yield* forkHistory, [[1, "F001_ForkLedgerBaseline"]]);
+      assert.deepStrictEqual(yield* forkHistory, [
+        [1, "F001_ForkLedgerBaseline"],
+        [2, "F002_LocalIssues"],
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

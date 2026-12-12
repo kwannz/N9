@@ -114,6 +114,18 @@ export const IssueCandidatesInput = Schema.Struct({
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
+/**
+ * An issue that must close before another can start. A dependency edge is only meaningful within
+ * one tracker scope, so the key is that scope's own, and its state is what readiness compares.
+ */
+export const IssueBlocker = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  state: IssueState,
+});
+export type IssueBlocker = typeof IssueBlocker.Type;
+
 /** One row of a listing. Carries everything a list needs and nothing a detail needs. */
 export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -132,6 +144,13 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  /** Issues that must close first; absent from a tracker that keeps no dependencies. */
+  blockedBy: Schema.optional(Schema.Array(IssueBlocker)),
+  /**
+   * Derived, never stored: the issue is open, has not started, and every blocker is closed.
+   * Computed at read time so reopening an upstream issue makes a downstream one unready at once.
+   */
+  ready: Schema.optional(Schema.Boolean),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 
@@ -233,6 +252,8 @@ export const IssueCapabilities = Schema.Struct({
   search: Schema.Boolean,
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
+  /** The tracker keeps dependency edges between its own issues, so `blockedBy` and `ready` apply. */
+  dependencies: Schema.optional(Schema.Boolean),
 });
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
@@ -334,6 +355,11 @@ export const IssueListInput = Schema.Struct({
   ),
   /** An assignee's `login`, as an issue of that tracker names them. */
   assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+  /**
+   * Only issues whose derived readiness matches. A tracker without dependency edges cannot
+   * answer it, so such scopes are left out of the listing while this is set.
+   */
+  ready: Schema.optional(Schema.Boolean),
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
 });
@@ -417,6 +443,15 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  /**
+   * The whole set of issues that must close first, by key within the same scope. The tracker
+   * refuses a set that would make the dependency graph cyclic; omitted leaves the edges untouched.
+   */
+  blockedBy: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(
+      Schema.isMaxLength(50),
+    ),
+  ),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

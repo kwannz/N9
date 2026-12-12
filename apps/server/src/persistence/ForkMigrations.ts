@@ -6,6 +6,8 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import F002_LocalIssues from "./ForkMigrations/F002_LocalIssues.ts";
+
 export const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
 
 export type ForkMigration = readonly [
@@ -16,6 +18,7 @@ export type ForkMigration = readonly [
 // F001 是账本基线，保证空账本也能被创建并留下可审计的第一行。
 export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F001_ForkLedgerBaseline", Effect.void],
+  ["F002_LocalIssues", F002_LocalIssues],
 ];
 
 const forkMigrationId = (name: string): number => {

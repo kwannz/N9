@@ -128,6 +128,8 @@ export interface IssueTrackerApi {
         readonly labels?: ReadonlyArray<string> | undefined;
         /** The `login` of an assignee, as this tracker's own issues name them. */
         readonly assignee?: string | undefined;
+        /** Only issues whose derived readiness matches; ignored without `dependencies`. */
+        readonly ready?: boolean | undefined;
         readonly sort: IssueListSort;
         /** A cursor this tracker handed back from an earlier page. Absent asks for the first. */
         readonly cursor?: string | undefined;
@@ -169,7 +171,8 @@ export interface IssueTrackerApi {
 
   /**
    * Rewrites the present fields. Only called with a field the tracker declared it can write
-   * (`edit` for title and body, `labels`, `assignees`), and never with all of them absent.
+   * (`edit` for title and body, `labels`, `assignees`, `dependencies` for `blockedBy`), and never
+   * with all of them absent.
    */
   readonly update?: (
     input: IssueTarget & {
@@ -177,6 +180,8 @@ export interface IssueTrackerApi {
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
+      /** Replaces the set of issues that must close first; only with `capabilities.dependencies`. */
+      readonly blockedBy?: ReadonlyArray<string> | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
 
