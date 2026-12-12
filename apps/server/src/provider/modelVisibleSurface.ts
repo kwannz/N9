@@ -90,6 +90,14 @@ import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
 import { intentBrief, reviewerBrief, verifierBrief } from "../workflows/builtin/interrogate.ts";
 import { PROCESS_MODEL_VISIBLE_TEXT } from "../workflows/builtin/playbooks/briefs.ts";
+import {
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_TASK_BUDGET,
+  evaluationBrief as recursiveDevEvaluationBrief,
+  implementationBrief as recursiveDevImplementationBrief,
+  resolverBrief as recursiveDevResolverBrief,
+  scriptVerificationBrief as recursiveDevScriptVerificationBrief,
+} from "../workflows/builtin/recursiveDev.ts";
 import { retryBrief, workerBrief } from "../workflows/builtin/swarm.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
@@ -347,6 +355,26 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
         { id: "filter", brief: "Only return issues whose blockers are closed." },
         ["commit"],
       ),
+      recursiveDevEvaluationBrief({
+        task: "Add a rate-limit filter with a CLI flag and tests.",
+        depth: 0,
+        maxDepth: DEFAULT_MAX_DEPTH,
+        budget: DEFAULT_TASK_BUDGET,
+      }),
+      recursiveDevImplementationBrief(
+        "Add a rate-limit filter with a CLI flag and tests.",
+        undefined,
+      ),
+      recursiveDevImplementationBrief(
+        "Add a rate-limit filter with a CLI flag and tests.",
+        "Verification failed: test exited 1.",
+      ),
+      recursiveDevScriptVerificationBrief([{ id: "test", command: "pnpm test" }]),
+      recursiveDevResolverBrief({
+        task: "Add a rate-limit filter with a CLI flag and tests.",
+        childCommit: "0123456789abcdef0123456789abcdef01234567",
+        files: ["src/filter.ts"],
+      }),
     ].join("\n---\n"),
     "turn-end-gate-continuation": gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
     "turn-end-gate-exhausted-notice": gateExhaustedNotice(GATE_TEXT_SNAPSHOT_SAMPLE.scriptName),
