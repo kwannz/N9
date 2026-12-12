@@ -128,6 +128,18 @@ export interface ModelVisibleSurfaceDiffItem {
   readonly after: ModelVisibleSurfaceEntry | null;
 }
 
+// The compaction prompt lives in harness-core and is not a dependency of apps/server; extract the
+// literal so the snapshot records the model-visible text rather than the file's comments.
+const extractCompactionSummaryPrompt = (source: string): string => {
+  const match = /export const COMPACTION_SUMMARY_PROMPT = `([\s\S]*?)`;/.exec(source);
+  if (match?.[1] === undefined) {
+    throw new Error(
+      "Could not find COMPACTION_SUMMARY_PROMPT in the harness-core compaction prompt.",
+    );
+  }
+  return match[1];
+};
+
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 const sha256Hex = (text: string): string =>
   NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
@@ -292,6 +304,7 @@ const orchestrationInstructionsText = (): string =>
 export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "codex-additional-context": string;
+  readonly "compaction-summary-prompt": string;
   readonly "mcp-tool-list-json": string;
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
@@ -309,10 +322,12 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* path.fromFileUrl(REPO_ROOT_URL);
-  const [piExtensionSource, workflowSkill] = yield* Effect.all([
+  const [piExtensionSource, workflowSkill, compactionPromptSource] = yield* Effect.all([
     fs.readFileString(path.join(repoRoot, "packages/provider-pi/src/server/mcpExtensionSource.ts")),
     fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
+    fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
   ]);
+  const compactionPrompt = extractCompactionSummaryPrompt(compactionPromptSource);
   const piInstructions = [
     T4_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
     PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -323,6 +338,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   return {
     "claude-system-append": claudeSystemAppendText(),
     "codex-additional-context": codexAdditionalContextText(),
+    "compaction-summary-prompt": compactionPrompt,
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,

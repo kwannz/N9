@@ -1,0 +1,317 @@
+// 职责：四阶段混合压缩管线：结果预算守卫 → 微压缩 → 窗口裁剪加配对修复 → 摘要加确定性审计。
+// 边界：纯编排，模型调用由绑定层注入；不读写文件、不启动进程、不依赖 Pi 类型。
+// 不变量：I17 每次重试的估算令牌严格下降且至多 3 次；底座超过阈值立即失败；两类超限错误走同一条泄洪路径。
+
+import { estimateTokens } from "./estimate.ts";
+import { type AgentMessageLike, applyResultBudget, microcompactMessages } from "./messages.ts";
+import { type OverflowErrorClass, classifyOverflowError } from "./overflow.ts";
+import {
+  type BranchEntryLike,
+  entryMessage,
+  entryTokens,
+  estimateEntriesTokens,
+  selectPrunedCut,
+} from "./prune.ts";
+import {
+  type SummaryAudit,
+  auditSummary,
+  buildSummaryRequest,
+  deterministicSummary,
+  extractKeyIdentifiers,
+} from "./summary.ts";
+import { type CompactionThresholds, thresholdsForWindow } from "./thresholds.ts";
+
+/** 至多重试次数；超过即失败，绝不无限压缩。 */
+export const MAX_COMPACTION_ATTEMPTS = 3;
+
+export interface CompactionSummarizeRequest {
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly maxTokens: number;
+}
+
+export interface CompactionSummarizeResult {
+  readonly text: string;
+  readonly usage?: unknown;
+}
+
+export type CompactionSummarize = (
+  request: CompactionSummarizeRequest,
+  signal?: AbortSignal,
+) => Promise<CompactionSummarizeResult>;
+
+export interface CompactionPipelineInput {
+  readonly contextWindow: number;
+  readonly reserveTokens: number;
+  readonly tokensBefore: number;
+  readonly firstKeptEntryId: string;
+  readonly branchEntries: ReadonlyArray<BranchEntryLike>;
+  readonly messagesToSummarize: ReadonlyArray<AgentMessageLike>;
+  readonly turnPrefixMessages: ReadonlyArray<AgentMessageLike>;
+  readonly previousSummary?: string | undefined;
+  readonly customInstructions?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  /** 关闭确定性兜底后，审计失败的模型摘要直接计为一次失败重试（测试用）。 */
+  readonly deterministicFallback?: boolean | undefined;
+}
+
+export interface CompactionAttempt {
+  readonly attempt: number;
+  readonly estimatedTokensAfter: number;
+  readonly keptTokens: number;
+  readonly summaryTokens: number;
+  readonly summarySource: "model" | "deterministic";
+  readonly audit: SummaryAudit;
+  readonly overflow?: OverflowErrorClass | undefined;
+  readonly failure?: "summary-error" | "audit" | "does-not-fit" | undefined;
+}
+
+export type CompactionFailureReason =
+  | "invalid-window"
+  | "cut-not-found"
+  | "base-over-threshold"
+  | "no-progress"
+  | "summary-failed"
+  | "attempts-exhausted";
+
+export type CompactionOutcome =
+  | {
+      readonly ok: true;
+      readonly summary: string;
+      readonly firstKeptEntryId: string;
+      readonly tokensBefore: number;
+      readonly estimatedTokensAfter: number;
+      readonly summarySource: "model" | "deterministic";
+      readonly usage?: unknown;
+      readonly attempts: ReadonlyArray<CompactionAttempt>;
+      readonly thresholds: CompactionThresholds;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: CompactionFailureReason;
+      readonly detail?: string;
+      readonly attempts: ReadonlyArray<CompactionAttempt>;
+      readonly thresholds: CompactionThresholds;
+    };
+
+interface SummaryCandidate {
+  readonly text: string;
+  readonly usage?: unknown;
+  readonly source: "model" | "deterministic";
+  readonly audit: SummaryAudit;
+  readonly estimatedTokensAfter: number;
+  readonly overflow?: OverflowErrorClass | undefined;
+}
+
+function attemptScale(attempt: number): number {
+  return Math.max(0.5, 1 - 0.25 * (attempt - 1));
+}
+
+/**
+ * 依次执行四个阶段，必要时重试至多 3 次。
+ * 模型摘要缺失、抛超限错误或审计不通过时，默认退到确定性摘要（泄洪路径）；
+ * 任何一次重试的估算值没有严格下降，立即以 `no-progress` 失败。
+ */
+export async function runCompactionPipeline(
+  input: CompactionPipelineInput,
+  summarize?: CompactionSummarize,
+): Promise<CompactionOutcome> {
+  if (!Number.isFinite(input.contextWindow) || input.contextWindow <= 0) {
+    return {
+      ok: false,
+      reason: "invalid-window",
+      attempts: [],
+      thresholds: thresholdsForWindow(1, 0),
+    };
+  }
+  const thresholds = thresholdsForWindow(input.contextWindow, input.reserveTokens);
+  const originalIndex = input.branchEntries.findIndex(
+    (entry) => entry.id === input.firstKeptEntryId,
+  );
+  if (originalIndex === -1) {
+    return { ok: false, reason: "cut-not-found", attempts: [], thresholds };
+  }
+
+  // 底座 = 不可压缩的系统与工具开销（tokensBefore 减去会话条目估算）+ 最后一条消息。
+  // 原切点之后的内容可以继续向前裁剪并纳入摘要，不算底座。
+  const entryTokensTotal = estimateEntriesTokens(input.branchEntries);
+  const nonEntryOverhead = Math.max(0, input.tokensBefore - entryTokensTotal);
+  let lastMessageIndex = -1;
+  for (let index = input.branchEntries.length - 1; index >= 0; index -= 1) {
+    if (entryMessage(input.branchEntries[index] as BranchEntryLike) !== undefined) {
+      lastMessageIndex = index;
+      break;
+    }
+  }
+  const lastMessageTokens =
+    lastMessageIndex === -1
+      ? 0
+      : entryTokens(input.branchEntries[lastMessageIndex] as BranchEntryLike);
+  const baseTokens = nonEntryOverhead + lastMessageTokens;
+  if (baseTokens > thresholds.baseLimitTokens) {
+    return {
+      ok: false,
+      reason: "base-over-threshold",
+      detail: `base ${baseTokens} exceeds ${thresholds.baseLimitTokens} tokens`,
+      attempts: [],
+      thresholds,
+    };
+  }
+
+  const attempts: Array<CompactionAttempt> = [];
+  let lastEstimate: number | undefined;
+  let lastFailure: CompactionAttempt["failure"] | undefined;
+  let lastOverflow: OverflowErrorClass | undefined;
+  let lastErrorDetail: string | undefined;
+
+  for (let attempt = 1; attempt <= MAX_COMPACTION_ATTEMPTS; attempt += 1) {
+    const scale = attemptScale(attempt);
+    const summaryMax = Math.max(1, Math.floor(thresholds.summaryMaxTokens * scale));
+    const keptTarget = Math.max(0, Math.floor(thresholds.pruneTargetTokens * scale) - summaryMax);
+    const cut = selectPrunedCut({
+      entries: input.branchEntries,
+      firstKeptEntryId: input.firstKeptEntryId,
+      targetTokens: keptTarget,
+    });
+    if (!cut.ok) {
+      return {
+        ok: false,
+        reason: "cut-not-found",
+        detail: cut.reason,
+        attempts,
+        thresholds,
+      };
+    }
+
+    // 裁剪把切点前移时，原切点到新切点之间的条目也会被替换成摘要；
+    // 它们必须进入摘要输入，否则会被静默丢弃。
+    const extraMessages = input.branchEntries
+      .slice(originalIndex, cut.cut.index)
+      .flatMap((entry) => {
+        const message = entryMessage(entry);
+        return message === undefined ? [] : [message];
+      });
+    const summarizedMessages = [
+      ...input.messagesToSummarize,
+      ...input.turnPrefixMessages,
+      ...extraMessages,
+    ];
+    const requiredIdentifiers = extractKeyIdentifiers(summarizedMessages);
+    const budgeted = applyResultBudget(summarizedMessages, thresholds.resultBudgetTokens);
+    const micro = microcompactMessages(
+      budgeted.messages,
+      Math.max(1, Math.floor(thresholds.microcompactKeepTokens * scale)),
+    );
+    const request = buildSummaryRequest({
+      messages: micro.messages,
+      requiredIdentifiers,
+      previousSummary: input.previousSummary,
+      customInstructions: input.customInstructions,
+      maxTokens: summaryMax,
+      maxInputTokens: Math.max(1, Math.floor(thresholds.summaryInputTokens * scale)),
+    });
+
+    let candidate: SummaryCandidate | undefined;
+    let overflow: OverflowErrorClass | undefined;
+    let modelCallFailed = false;
+    if (summarize !== undefined) {
+      try {
+        const result = await summarize(request, input.signal);
+        const audit = auditSummary({ summary: result.text, requiredIdentifiers });
+        candidate = {
+          text: result.text,
+          usage: result.usage,
+          source: "model",
+          audit,
+          estimatedTokensAfter: estimateTokens(result.text) + cut.cut.keptTokens + nonEntryOverhead,
+        };
+        if (input.deterministicFallback !== false && !audit.ok) candidate = undefined;
+        if (candidate === undefined) lastFailure = "audit";
+      } catch (error) {
+        overflow = classifyOverflowError(error);
+        lastOverflow = overflow ?? lastOverflow;
+        lastErrorDetail = error instanceof Error ? error.message : String(error);
+        modelCallFailed = true;
+        if (overflow === undefined) lastFailure = "summary-error";
+      }
+    }
+
+    // 模型调用本身失败（非超限）时不兜底，先重试；超限、审计失败或未注入摘要函数时用确定性摘要。
+    const shouldFallback =
+      input.deterministicFallback !== false &&
+      (summarize === undefined ||
+        overflow !== undefined ||
+        (candidate === undefined && !modelCallFailed));
+    if (candidate === undefined && shouldFallback) {
+      const text = deterministicSummary({ messages: micro.messages, requiredIdentifiers });
+      const audit = auditSummary({ summary: text, requiredIdentifiers });
+      candidate = {
+        text,
+        source: "deterministic",
+        audit,
+        estimatedTokensAfter: estimateTokens(text) + cut.cut.keptTokens + nonEntryOverhead,
+        ...(overflow === undefined ? {} : { overflow }),
+      };
+    }
+
+    if (candidate === undefined) {
+      continue;
+    }
+
+    const estimated = candidate.estimatedTokensAfter;
+    // 压缩成功的上限是 Pi 的触发点（窗口减预留）；裁剪目标更激进，用于逐次重试。
+    const fits = estimated <= thresholds.usableTokens;
+    const failure = !candidate.audit.ok ? "audit" : fits ? undefined : "does-not-fit";
+    const record: CompactionAttempt = {
+      attempt,
+      estimatedTokensAfter: estimated,
+      keptTokens: cut.cut.keptTokens,
+      summaryTokens: estimateTokens(candidate.text),
+      summarySource: candidate.source,
+      audit: candidate.audit,
+      ...(candidate.overflow === undefined ? {} : { overflow: candidate.overflow }),
+      ...(failure === undefined ? {} : { failure }),
+    };
+    attempts.push(record);
+    lastFailure = failure;
+
+    if (lastEstimate !== undefined && estimated >= lastEstimate) {
+      return {
+        ok: false,
+        reason: "no-progress",
+        detail: `attempt ${attempt} estimated ${estimated} tokens, not below the previous ${lastEstimate}`,
+        attempts,
+        thresholds,
+      };
+    }
+    lastEstimate = estimated;
+
+    if (failure === undefined) {
+      return {
+        ok: true,
+        summary: candidate.text,
+        firstKeptEntryId: cut.cut.firstKeptEntryId,
+        tokensBefore: input.tokensBefore,
+        estimatedTokensAfter: estimated,
+        summarySource: candidate.source,
+        ...(candidate.usage === undefined ? {} : { usage: candidate.usage }),
+        attempts,
+        thresholds,
+      };
+    }
+  }
+
+  const reason: CompactionFailureReason =
+    lastFailure === "summary-error" ? "summary-failed" : "attempts-exhausted";
+  const detail =
+    lastOverflow !== undefined
+      ? `last overflow: ${lastOverflow}`
+      : (lastErrorDetail ?? (lastFailure === "audit" ? "summary audit did not pass" : undefined));
+  return {
+    ok: false,
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+    attempts,
+    thresholds,
+  };
+}

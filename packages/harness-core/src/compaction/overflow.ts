@@ -1,0 +1,75 @@
+// 职责：把超限错误按错误码归类：HTTP 413 与 400 `context_length_exceeded` 都算上下文泄洪信号。
+// 边界：只看错误对象/字符串里的状态码、错误码与消息；不发请求、不读环境。
+// 不变量：两类信号都映射到同一个 overflow 类别集合，调用方据此进入泄洪路径；限流与鉴权错误不算。
+
+/** 两类超限错误各有一个稳定的内部类别名。 */
+export type OverflowErrorClass = "http-413" | "context-length-exceeded";
+
+const CONTEXT_LENGTH_PATTERN = /context[_ ]?length[_ ]?exceeded/i;
+const STATUS_413_PATTERN = /(?:^|[^\d])413(?:[^\d]|$)/;
+
+interface ErrorFacts {
+  statuses: Array<number>;
+  codes: Array<string>;
+  messages: Array<string>;
+}
+
+function collectFacts(value: unknown, facts: ErrorFacts, depth: number): void {
+  if (depth > 3 || value === null || value === undefined) return;
+  if (typeof value === "number") {
+    facts.statuses.push(value);
+    return;
+  }
+  if (typeof value === "string") {
+    facts.messages.push(value);
+    return;
+  }
+  if (value instanceof Error) {
+    facts.messages.push(value.message);
+    collectFacts((value as Error & { readonly cause?: unknown }).cause, facts, depth + 1);
+    return;
+  }
+  if (typeof value !== "object") return;
+
+  const record = value as Record<string, unknown>;
+  for (const key of ["status", "statusCode", "httpStatus", "status_code"]) {
+    const status = record[key];
+    if (typeof status === "number") facts.statuses.push(status);
+    if (typeof status === "string" && /^\d{3}$/.test(status)) facts.statuses.push(Number(status));
+  }
+  for (const key of ["code", "type", "errorCode", "error_code"]) {
+    const code = record[key];
+    if (typeof code === "string") facts.codes.push(code);
+  }
+  for (const key of ["message", "detail", "errorMessage"]) {
+    const message = record[key];
+    if (typeof message === "string") facts.messages.push(message);
+  }
+  for (const key of ["error", "response", "cause", "data", "body"]) {
+    collectFacts(record[key], facts, depth + 1);
+  }
+}
+
+/**
+ * 返回超限类别；不是超限错误时返回 undefined。
+ * 413 不要求响应体；400 必须是 `context_length_exceeded`（错误码或消息里出现）。
+ */
+export function classifyOverflowError(error: unknown): OverflowErrorClass | undefined {
+  const facts: ErrorFacts = { statuses: [], codes: [], messages: [] };
+  collectFacts(error, facts, 0);
+
+  const has413 =
+    facts.statuses.includes(413) ||
+    facts.codes.some((code) => STATUS_413_PATTERN.test(code)) ||
+    facts.messages.some((message) => STATUS_413_PATTERN.test(message));
+  if (has413) return "http-413";
+
+  const hasContextLengthCode = facts.codes.some((code) => CONTEXT_LENGTH_PATTERN.test(code));
+  const hasContextLengthMessage = facts.messages.some((message) =>
+    CONTEXT_LENGTH_PATTERN.test(message),
+  );
+  if (!hasContextLengthCode && !hasContextLengthMessage) return undefined;
+  // 带 400 或没有状态码的 context_length_exceeded 都属于同一类泄洪信号。
+  const has400 = facts.statuses.includes(400);
+  return has400 || facts.statuses.length === 0 ? "context-length-exceeded" : undefined;
+}

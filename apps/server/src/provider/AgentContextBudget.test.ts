@@ -68,6 +68,7 @@ it.effect("exports every registered model-visible source deterministically", () 
     expect(firstSnapshot.entries.map((entry) => entry.id)).toEqual([
       "claude-system-append",
       "codex-additional-context",
+      "compaction-summary-prompt",
       "mcp-tool-list-json",
       "orchestration-instructions",
       "pi-injected-extension-instructions",
