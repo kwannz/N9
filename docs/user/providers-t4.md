@@ -16,11 +16,11 @@ T4 Harness 让 T4 用一个自定义 API 端点跑 agent 回合。它复用 Pi �
 
 ## 协议与端点路径
 
-| Protocol | Pi API | 请求路径（相对 Endpoint URL） |
-| --- | --- | --- |
-| OpenAI Chat Completions | `openai-completions` | `/chat/completions` |
-| Anthropic Messages | `anthropic-messages` | `/v1/messages` |
-| OpenAI Responses | `openai-responses` | `/responses` |
+| Protocol                | Pi API               | 请求路径（相对 Endpoint URL） |
+| ----------------------- | -------------------- | ----------------------------- |
+| OpenAI Chat Completions | `openai-completions` | `/chat/completions`           |
+| Anthropic Messages      | `anthropic-messages` | `/v1/messages`                |
+| OpenAI Responses        | `openai-responses`   | `/responses`                  |
 
 例如 DeepSeek：
 

@@ -20,7 +20,11 @@
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
-      "entry": ["workflow-authoring/fixtures/*.ts"],
+      "entry": [
+        "workflow-authoring/fixtures/*.ts",
+        "process-phases/cases/*.ts",
+        "process-routing/cases/*.ts",
+      ],
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
@@ -47,10 +51,15 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        "build-pi-extension.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t4` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
+    },
+    "packages/provider-pi": {
+      // The extension is bundled by scripts/build-pi-extension.ts, not imported at runtime.
+      "entry": ["src/extension/index.ts"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
