@@ -103,6 +103,61 @@ export function workflowRunRefreshKey(
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
 }
 
+/** What a composer send asks `workflows.start` for: the built-in playbook and the thread to run it in. */
+interface ProcessStartPlan {
+  readonly workflow: string;
+  readonly payload: { readonly thread: { readonly threadId: string } };
+  readonly idempotencyKey: string;
+}
+
+/** A route names its built-in playbook; `direct` runs none. Matches the server's `playbookNameFor`. */
+const processWorkflowForRoute = (route: string): string | undefined =>
+  route === "direct" ? undefined : `process-${route}`;
+
+/** A start for one existing thread, or nothing when the route runs no playbook. */
+export const processStartPlan = (input: {
+  readonly route: string;
+  readonly threadId: string;
+  readonly idempotencyKey: string;
+}): ProcessStartPlan | undefined => {
+  const workflow = processWorkflowForRoute(input.route);
+  return workflow === undefined
+    ? undefined
+    : {
+        workflow,
+        payload: { thread: { threadId: input.threadId } },
+        idempotencyKey: input.idempotencyKey,
+      };
+};
+
+/**
+ * Whether a composer send starts a process. Only an existing thread can carry one: a draft's
+ * thread id arrives after the send, and editing a queued message must not begin new work.
+ */
+export const composerProcessStartPlan = (input: {
+  readonly route: string;
+  readonly threadId: string | null;
+  readonly isDraftThread: boolean;
+  readonly isEditingQueuedMessage: boolean;
+  readonly workflowsEnabled: boolean;
+  readonly idempotencyKey: string;
+}): ProcessStartPlan | undefined => {
+  const threadId = input.threadId;
+  if (
+    threadId === null ||
+    input.isDraftThread ||
+    input.isEditingQueuedMessage ||
+    !input.workflowsEnabled
+  ) {
+    return undefined;
+  }
+  return processStartPlan({
+    route: input.route,
+    threadId,
+    idempotencyKey: input.idempotencyKey,
+  });
+};
+
 /**
  * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
  * it and its questions can be answered.

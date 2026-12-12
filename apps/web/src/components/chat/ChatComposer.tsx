@@ -16,6 +16,9 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -63,6 +66,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t4tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t4tools/client-runtime/connection";
+import { composerProcessStartPlan } from "@t4tools/client-runtime/workflows";
 import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -566,7 +570,7 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-  ) => void;
+  ) => void | Promise<unknown>;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -790,6 +794,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
+  const workflowsEnabled = useWorkflowEnvironmentIds().includes(environmentId);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -2831,13 +2837,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       return false;
     }
+    // A draft thread has no id until the send creates it, so the process starts only in an
+    // existing thread; the message there keeps today's behavior and names no playbook.
+    const processPlan =
+      processCommand !== undefined &&
+      submissionIntent !== "background" &&
+      activePendingProgress === null
+        ? composerProcessStartPlan({
+            route: processCommand.route,
+            threadId: activeThreadId,
+            isDraftThread: routeKind === "draft",
+            isEditingQueuedMessage,
+            workflowsEnabled,
+            idempotencyKey:
+              activeThreadId === null
+                ? `process:${randomUUID()}`
+                : `${activeThreadId}:${randomUUID()}`,
+          })
+        : undefined;
+    let sent: void | Promise<unknown> = undefined;
     const submission = submitComposerDraft({
       prompt: promptRef.current,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
+        sent = onSend(
           sendEvent,
           dispatchMode ??
             resolveComposerDispatchMode({
@@ -2853,6 +2878,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    // The message goes first: the phase's first queue step then waits behind its turn instead of
+    // racing it. The composer's send is async, so wait for the turn to be accepted before starting.
+    if (processPlan !== undefined) {
+      void Promise.resolve(sent).then(async () => {
+        const result = await startWorkflow({ environmentId, input: processPlan });
+        if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add({
+            type: "error",
+            title: gt`Could not start the process`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
+          });
+        }
+      });
+    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
