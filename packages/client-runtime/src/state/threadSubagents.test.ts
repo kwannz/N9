@@ -249,6 +249,7 @@ describe("resolveSubagentStopTarget", () => {
     origin: "provider_native" as const,
     driver: ProviderDriverKind.make("claudeAgent"),
     childThreadId: null,
+    canStopProviderNativeWorkflows: true,
     nativeTaskRef: {
       driver: ProviderDriverKind.make("claudeAgent"),
       strength: "strong" as const,
@@ -279,8 +280,23 @@ describe("resolveSubagentStopTarget", () => {
     ).toBeNull();
     expect(resolveSubagentStopTarget({ ...native, runId: null })).toBeNull();
     expect(resolveSubagentStopTarget({ ...native, status: "completed" })).toBeNull();
+    // The provider declares the capability; the driver name is not the decision.
     expect(
       resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("codex") }),
+    ).not.toBeNull();
+    expect(
+      resolveSubagentStopTarget({ ...native, canStopProviderNativeWorkflows: false }),
+    ).toBeNull();
+    // A record written before the field existed keeps the one provider that could stop then.
+    expect(
+      resolveSubagentStopTarget({ ...native, canStopProviderNativeWorkflows: undefined }),
+    ).not.toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...native,
+        canStopProviderNativeWorkflows: undefined,
+        driver: ProviderDriverKind.make("codex"),
+      }),
     ).toBeNull();
   });
 
@@ -292,6 +308,12 @@ describe("resolveSubagentStopTarget", () => {
     });
     expect(resolveSubagentStopTarget({ ...native, workflow, status: "waiting" })).toBeNull();
     expect(resolveSubagentStopTarget({ ...stopAgent, workflow })).toBeNull();
+    expect(
+      resolveSubagentStopTarget({ ...native, workflow, canStopProviderNativeWorkflows: false }),
+    ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({ ...native, workflow, canStopProviderNativeWorkflows: undefined }),
+    ).not.toBeNull();
     expect(resolveSubagentStopTarget({ ...native, workflow, nativeTaskRef: null })).toBeNull();
     expect(
       resolveSubagentStopTarget({

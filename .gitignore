@@ -56,3 +56,6 @@ node_modules/
 brain/
 .repos/
 /search.md
+
+# Workflow/subagent scratch worktrees (local only)
+.claude/worktrees/

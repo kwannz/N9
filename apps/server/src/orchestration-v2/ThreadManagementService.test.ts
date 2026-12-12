@@ -1429,3 +1429,99 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(killed).toBe(false);
   }),
 );
+
+it.effect.each([
+  {
+    name: "stops a provider that declares native workflow stop",
+    capability: true,
+    stops: true,
+  },
+  {
+    name: "refuses a provider that does not declare it",
+    capability: false,
+    stops: false,
+  },
+  {
+    name: "refuses a declaring provider with no stopTask",
+    capability: true,
+    stops: false,
+    missingStopTask: true,
+  },
+])("stopWorkflow $name", ({ capability, stops: shouldStop, ...row }) =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:thread-management:stop-workflow");
+    const subagentId = NodeId.make("node:thread-management:stop-workflow");
+    const providerSessionId = ProviderSessionId.make("provider-session:stop-workflow");
+    const providerThreadId = ProviderThreadId.make("provider-thread:stop-workflow");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providerInstanceId = ProviderInstanceId.make("fixture");
+    const stops: Array<string> = [];
+    const runtime = {
+      providerSession: {
+        capabilities: { subagents: { canStopProviderNativeWorkflows: capability } },
+      },
+      ...("missingStopTask" in row
+        ? {}
+        : {
+            stopTask: ({ taskId }: { readonly taskId: string }) =>
+              Effect.sync(() => {
+                stops.push(taskId);
+              }),
+          }),
+    };
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () => Effect.succeedSome(runtime as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: threadId, deletedAt: null },
+              subagents: [
+                {
+                  id: subagentId,
+                  threadId,
+                  runId: null,
+                  origin: "provider_native",
+                  driver,
+                  providerInstanceId,
+                  providerThreadId,
+                  status: "running",
+                  workflow: { name: "fixture", phases: [], agents: [] },
+                  nativeTaskRef: { driver, nativeId: "native-task", strength: "strong" },
+                },
+              ],
+              runs: [],
+              providerThreads: [
+                {
+                  id: providerThreadId,
+                  appThreadId: threadId,
+                  providerInstanceId,
+                  driver,
+                  providerSessionId,
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provideMerge(layerReceiptsTest),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const exit = yield* Effect.exit(service.stopWorkflow({ threadId, subagentId }));
+      if (shouldStop) {
+        expect(exit._tag).toBe("Success");
+        expect(stops).toEqual(["native-task"]);
+      } else {
+        expect(exit._tag).toBe("Failure");
+        expect(String(exit)).toContain("This provider cannot stop a workflow.");
+        expect(stops).toEqual([]);
+      }
+    }).pipe(Effect.provide(layerTest));
+  }),
+);

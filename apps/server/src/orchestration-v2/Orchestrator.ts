@@ -15447,7 +15447,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       subagent === undefined ||
       subagent.runId !== command.runId ||
       subagent.origin !== "provider_native" ||
-      subagent.driver !== "claudeAgent" ||
       subagent.nativeTaskRef?.strength !== "strong" ||
       subagent.nativeTaskRef.nativeId === null
     ) {
@@ -15457,7 +15456,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "The requested native subagent cannot be stopped on this run.",
       });
     }
+    // A Stop that arrives after the task ended is an idempotent no-op, even if the provider
+    // instance is gone by then; the capability lookup must not turn it into a dispatch error.
     if (!["pending", "running", "waiting"].includes(subagent.status)) return;
+    const stopAdapter = yield* providerAdapters
+      .get(subagent.providerInstanceId)
+      .pipe(mapDispatchError(command));
+    const stopCapabilities = yield* stopAdapter.getCapabilities().pipe(mapDispatchError(command));
+    if (stopCapabilities.subagents.canStopProviderNativeWorkflows !== true) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The requested native subagent cannot be stopped on this run.",
+      });
+    }
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === run?.providerThreadId,
     );
