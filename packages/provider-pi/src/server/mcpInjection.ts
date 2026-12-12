@@ -256,6 +256,8 @@ export function buildPiRpcLaunch(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
+  // Flavor extensions (T4 Harness); loaded after T4's bridge and never in short-lived helpers.
+  readonly extraExtensions?: ReadonlyArray<string> | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
   // T4 stops these processes as soon as they answer. They run --offline because Pi's startup
@@ -296,6 +298,13 @@ export function buildPiRpcLaunch(input: {
     !hasExplicitExtension(args, input.extensionPath)
   ) {
     args.push("--extension", input.extensionPath);
+  }
+  if (input.disableExtensions !== true) {
+    for (const extensionPath of input.extraExtensions ?? []) {
+      if (!hasExplicitExtension(args, extensionPath)) {
+        args.push("--extension", extensionPath);
+      }
+    }
   }
   const environment = { ...input.environment };
   // MCP credentials belong to this T4 session; discard inherited server/parent credentials.

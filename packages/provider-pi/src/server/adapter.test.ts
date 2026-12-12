@@ -1557,6 +1557,42 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("applies flavor injection without changing Pi defaults", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makePiAdapterV2({
+        instanceId: PI_INSTANCE_ID,
+        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        environment: { T4_BASE: "1" },
+        injection: {
+          mapSettings: (settings) => ({ ...settings, launchArgs: "--verbose" }),
+          extensions: ["/tmp/harness/pi-harness-extension.ts"],
+          environment: { T4_FLAVOR: "1" },
+          agentDir: "/tmp/harness/agent",
+          capabilities: { planning: { emitsPlanUpdated: true } },
+        },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      assert.isTrue((yield* adapter.getCapabilities()).planning.emitsPlanUpdated);
+      yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const spawn = fake.lastSpawn();
+      const extensions = spawn.args.flatMap((arg, index) =>
+        arg === "--extension" ? [spawn.args[index + 1]] : [],
+      );
+      assert.equal(extensions.length, 2);
+      assert.isTrue(extensions.some((path) => path?.endsWith("pi-t4-mcp-extension.ts")));
+      assert.include(extensions, "/tmp/harness/pi-harness-extension.ts");
+      assert.include(spawn.args, "--verbose");
+      assert.equal(spawn.env.T4_BASE, "1");
+      assert.equal(spawn.env.T4_FLAVOR, "1");
+      assert.equal(spawn.env.PI_CODING_AGENT_DIR, "/tmp/harness/agent");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect(
     "resumes a persisted session at spawn without replacing it or clearing model selection",
     () =>
