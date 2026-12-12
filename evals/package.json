@@ -14,6 +14,7 @@
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "process-phases": "node --env-file-if-exists=../.env process-phases/run.ts",
     "process-routing": "node --env-file-if-exists=../.env process-routing/run.ts",
+    "harness-conformance": "node --env-file-if-exists=../.env harness-conformance/run.ts",
     "adversarial-review": "node --env-file-if-exists=../.env adversarial-review/run.ts",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
