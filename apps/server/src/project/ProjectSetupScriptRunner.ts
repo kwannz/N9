@@ -72,7 +72,9 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectId?: string;
   readonly projectCwd?: string;
   readonly worktreePath: string;
-  readonly trigger?: "setup" | "settle";
+  readonly trigger?: "setup" | "settle" | "turn-end";
+  /** Selects the saved action named by `t4.json`'s `runOnTurnEnd` script; only for `turn-end`. */
+  readonly gateScriptName?: string;
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
@@ -513,7 +515,11 @@ export const make = Effect.gen(function* () {
     const trigger = input.trigger ?? "setup";
     const scripts = resolveProjectScripts(settings, project);
     const script =
-      trigger === "settle" ? settleProjectScript(scripts) : setupProjectScript(scripts);
+      trigger === "settle"
+        ? settleProjectScript(scripts)
+        : trigger === "turn-end"
+          ? (scripts.find((candidate) => candidate.name === input.gateScriptName) ?? null)
+          : setupProjectScript(scripts);
     if (!script) {
       return {
         status: "no-script",
@@ -521,12 +527,16 @@ export const make = Effect.gen(function* () {
     }
 
     // Earlier settle shells may still run foreground programs; do not type resumed settles into them.
+    // A gate runs once per turn, so it reuses one terminal and closes it first.
     const terminalId =
       trigger === "settle"
         ? `settle-${script.id}-${(yield* random.uuidV4()).slice(0, 8)}`
-        : `setup-${script.id}`;
-    // A surviving setup shell may still hold a deleted worktree directory.
-    if (trigger === "setup") {
+        : trigger === "turn-end"
+          ? `turn-end-${script.id}`
+          : `setup-${script.id}`;
+    // A surviving setup shell may still hold a deleted worktree directory; a gate shell may be
+    // left over from a timeout.
+    if (trigger === "setup" || trigger === "turn-end") {
       yield* terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
         Effect.mapError(
           (cause) =>
@@ -682,6 +692,18 @@ export const make = Effect.gen(function* () {
         ),
       ),
       Effect.tap(({ exitCode }) => {
+        // Turn-end gates run every turn; a failed shell must not pile up one terminal per turn.
+        if (trigger === "turn-end") {
+          return terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to close turn-end gate terminal", {
+                ...errorContext,
+                terminalId,
+                error: error.message,
+              }),
+            ),
+          );
+        }
         if (exitCode !== 0) return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.

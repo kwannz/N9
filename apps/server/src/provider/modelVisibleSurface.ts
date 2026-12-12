@@ -57,6 +57,11 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import {
+  GATE_TEXT_SNAPSHOT_SAMPLE,
+  gateContinuationMessage,
+  gateExhaustedNotice,
+} from "../orchestration-v2/turnEndGateText.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
@@ -277,6 +282,8 @@ export interface ModelVisibleTexts {
   readonly "pi-injected-extension-instructions": string;
   readonly "skill-t4-workflows": string;
   readonly "workflow-builtin-briefs": string;
+  readonly "turn-end-gate-continuation": string;
+  readonly "turn-end-gate-exhausted-notice": string;
 }
 
 export const collectModelVisibleTexts = Effect.gen(function* () {
@@ -303,6 +310,8 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "pi-injected-extension-instructions": piInstructions,
     "skill-t4-workflows": workflowSkill,
     "workflow-builtin-briefs": CONTINUE_THREAD_BRIEF,
+    "turn-end-gate-continuation": gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
+    "turn-end-gate-exhausted-notice": gateExhaustedNotice(GATE_TEXT_SNAPSHOT_SAMPLE.scriptName),
   } satisfies ModelVisibleTexts;
 });
 

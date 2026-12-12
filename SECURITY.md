@@ -101,6 +101,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - A full-access agent can do whatever the user can. Prompt injection that stays
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
+- Turn-end acceptance gates. `runOnTurnEnd` in `t4.json` only selects an action
+  already saved in the project, by name and an equal command digest; the server
+  executes the saved command, never the file's text. Only Full access threads
+  run a gate; below that mode it is skipped and only a status row appears. An
+  agent cannot enable the trigger through MCP (`t4_project_update` has no such
+  field), and a full-access agent could already run the command directly, so
+  the gate adds no authority.
 - A compromised relay signing key can mint for linked environments. That is
   the stated trust assumption; device approval is the mitigation.
 - `T4CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
@@ -139,6 +146,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
+- Turn-end acceptance gates: [`orchestration-v2/TurnEndGateService.ts`](apps/server/src/orchestration-v2/TurnEndGateService.ts)
 - T4 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 

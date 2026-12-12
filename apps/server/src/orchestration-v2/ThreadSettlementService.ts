@@ -17,6 +17,7 @@ import {
 import { makeDrainableWorker } from "@t4tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,8 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
+import * as EventSink from "./EventSink.ts";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -49,6 +52,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+import * as TurnEndGateService from "./TurnEndGateService.ts";
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
@@ -330,6 +334,10 @@ export const make = Effect.gen(function* () {
   });
   const terminals = yield* TerminalManager.TerminalManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+  // The turn-end gate shares this worker's stream; these services are provided beside it.
+  const eventSink = yield* EventSink.EventSinkV2;
+  const commandOutput = yield* CommandOutputHub.CommandOutputHub;
+  const digest = yield* Digest.Digest;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
@@ -994,6 +1002,24 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+    // The turn-end gate shares this worker's services and stream; it runs one check per ended run.
+    yield* TurnEndGateService.startTurnEndGates({
+      orchestrator,
+      projections,
+      projects: projectStore,
+      settings: settingsService,
+      maxRuntimeMode: settingsService.managedPolicy?.limits?.maxRuntimeMode,
+      runner: projectScripts,
+      eventSink,
+      commandOutput,
+      fileSystem,
+      path,
+      digestCommand: (command) =>
+        digest
+          .digestHex(Digest.sha256, new TextEncoder().encode(command))
+          .pipe(Effect.orElseSucceed(() => null)),
+      terminals,
+    });
   });
 
   return {

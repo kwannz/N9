@@ -48,6 +48,12 @@ export const T4ProjectFileScript = Schema.Struct({
         "When true, the script runs in the thread's worktree each time the thread settles, for example to delete build output. Threads without their own worktree skip it.",
     }),
   ),
+  runOnTurnEnd: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "When true, the project action with this exact name and command runs as an acceptance gate after each agent turn in a Full access thread. A non-zero exit sends the last 4096 bytes of output back to the agent as a follow-up message, at most three times. Lower access threads skip it and show a status row. The command runs from the action saved in the project, never from this file's text.",
+    }),
+  ),
   stopOnSettle: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
