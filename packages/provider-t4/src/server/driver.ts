@@ -43,6 +43,7 @@ import {
   T4HarnessSettings,
   t4HarnessAgentDirName,
 } from "../settings.ts";
+import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeT4HarnessModelsConfig } from "./modelsConfig.ts";
 
 const decodeT4HarnessSettings = Schema.decodeSync(T4HarnessSettings);
@@ -82,7 +83,7 @@ export function t4HarnessSnapshotModels(
     name: entry.name,
     isCustom: true,
     ...(index === 0 ? { isDefault: true } : {}),
-    capabilities: entry.capabilities,
+    capabilities: t4HarnessModelCapabilities(entry.capabilities),
   }));
 }
 

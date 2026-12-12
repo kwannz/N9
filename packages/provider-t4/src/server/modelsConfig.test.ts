@@ -14,12 +14,18 @@ import {
   T4_HARNESS_SELECTABLE_PROTOCOLS,
   T4HarnessSettings,
 } from "../settings.ts";
+import { t4HarnessSnapshotModels } from "./driver.ts";
 import {
   buildT4HarnessModelsConfig,
   encodeT4HarnessModelsConfig,
   isSafeHeaderValue,
   modelsConfigApiKey,
 } from "./modelsConfig.ts";
+import {
+  T4_HARNESS_ULTRACODE_OPTION_ID,
+  t4HarnessModelCapabilities,
+  t4HarnessUltracodeEnabled,
+} from "./modelCapabilities.ts";
 
 const decodeSettings = Schema.decodeUnknownSync(T4HarnessSettings);
 
@@ -163,6 +169,63 @@ describe("T4 Harness models config", () => {
         assert.deepEqual(ids, [...new Set(ids)]);
         for (const id of ids) assert.isAbove(id.trim().length, 0);
       }
+    }),
+  );
+
+  it.effect("advertises the boolean ultracode descriptor on every T4 Harness model", () =>
+    Effect.sync(() => {
+      const models = t4HarnessSnapshotModels(
+        makeSettings({
+          customModels: [
+            "deepseek-flash",
+            {
+              slug: "deepseek-v4-pro",
+              name: "DeepSeek V4 Pro",
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thinking",
+                    label: "Thinking",
+                    type: "select",
+                    options: [{ id: "high", label: "High" }],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+      assert.deepEqual(
+        models.map((model) =>
+          model.capabilities?.optionDescriptors?.find(
+            (descriptor) => descriptor.id === T4_HARNESS_ULTRACODE_OPTION_ID,
+          ),
+        ),
+        [
+          { id: "ultracode", label: "Ultracode", type: "boolean" },
+          { id: "ultracode", label: "Ultracode", type: "boolean" },
+        ],
+      );
+      assert.deepEqual(
+        models[1]!.capabilities?.optionDescriptors?.map((descriptor) => descriptor.id),
+        ["thinking", "ultracode"],
+      );
+      // A user-declared descriptor wins, so settings never get two ids with one meaning.
+      assert.deepEqual(
+        t4HarnessModelCapabilities({
+          optionDescriptors: [
+            { id: "ultracode", label: "Custom Ultracode", type: "boolean", currentValue: true },
+          ],
+        }),
+        {
+          optionDescriptors: [
+            { id: "ultracode", label: "Custom Ultracode", type: "boolean", currentValue: true },
+          ],
+        },
+      );
+      assert.isTrue(t4HarnessUltracodeEnabled([{ id: "ultracode", value: true }]));
+      assert.isFalse(t4HarnessUltracodeEnabled([{ id: "ultracode", value: "true" }]));
+      assert.isFalse(t4HarnessUltracodeEnabled(undefined));
     }),
   );
 

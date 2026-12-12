@@ -152,21 +152,34 @@ const routeAdmitted = (
     : { ...decision, kind: "rejected", reason: admission.reason };
 };
 
+/** Ultracode 画像开启时 `avoidDirect` 为 true：实质任务不取 direct。 */
+export interface RouteOptions {
+  readonly avoidDirect?: boolean;
+  readonly tier?: ProcessModeTier;
+}
+
 /**
  * 一次分类尝试返回 unknown；非法枚举或抛错都算一次无效尝试。
  * 第二次仍无效就停下问人，绝不把无法识别的任务塞进某个流程。
  * `tier` 是该线程当前模型的准入档位；C 档在路由到任何流程时被拒绝。
+ * `avoidDirect` 下 direct 同样算无效，重试一次后仍取 direct 也问人而不是照收。
  */
 export const routeTask = (
   text: string,
   classify: (attempt: 1 | 2) => unknown,
-  tier?: ProcessModeTier | undefined,
+  options?: RouteOptions | ProcessModeTier,
 ): RouteDecision => {
   const task = text.trim();
+  const routeOptions: RouteOptions =
+    typeof options === "string" ? { tier: options } : (options ?? {});
   const explicit = parseProcessCommand(task);
   if (explicit !== undefined) {
-    return routeAdmitted({ kind: "explicit", route: explicit.route, task: explicit.task }, tier);
+    return routeAdmitted(
+      { kind: "explicit", route: explicit.route, task: explicit.task },
+      routeOptions.tier,
+    );
   }
+  const avoidDirect = routeOptions.avoidDirect === true;
   for (const attempt of [1, 2] as const) {
     let raw: unknown;
     try {
@@ -175,14 +188,16 @@ export const routeTask = (
       raw = undefined;
     }
     const route = readRoute(raw);
-    if (route !== undefined) {
-      return routeAdmitted({ kind: "classified", route, task }, tier);
+    if (route !== undefined && !(avoidDirect && route === "direct")) {
+      return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
     }
   }
   return {
     kind: "ask-human",
     task,
-    reason: `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`,
+    reason: avoidDirect
+      ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${PROCESS_ROUTES.filter((route) => route !== "direct").join(", ")}.`
+      : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`,
   };
 };
 
