@@ -1,0 +1,248 @@
+// 职责：用假代理守住 interrogate：无命令丢弃、未复现计入 Dropped、同根因合并、跨厂商标注。
+// 边界：不启动 workflow 引擎、不建 worktree、不发模型请求；只调用 runInterrogate 与纯函数。
+// 核心不变量：只有被验证者明确复现的发现存活；同厂商结果 INCONCLUSIVE。
+
+import { assert, it } from "@effect/vitest";
+import { isRuntimeModeAbove } from "@t4tools/contracts";
+import * as Effect from "effect/Effect";
+
+import { NO_CROSS_VENDOR_DIVERSITY } from "../process/gates.ts";
+import { builtinDefinitions } from "./index.ts";
+import {
+  type InterrogateExecutor,
+  type InterrogatePayload,
+  type ReviewerReport,
+  type ReviewInput,
+  type VerifierReport,
+  type VerifyInput,
+  interrogationCheck,
+  reviewerOptions,
+  runInterrogate,
+  verifierOptions,
+} from "./interrogate.ts";
+
+const MODELS = [
+  { vendor: "anthropic", instanceId: "claude", model: "sonnet" },
+  { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+];
+
+const payload = (overrides: Partial<InterrogatePayload> = {}): InterrogatePayload => ({
+  goal: "Make thread search logarithmic.",
+  project: "project-1",
+  baseRef: "origin/main",
+  reviewers: MODELS,
+  runtimeMode: "approval-required",
+  ...overrides,
+});
+
+interface FakeOptions {
+  readonly intent?: string;
+  readonly reports: ReadonlyArray<ReviewerReport | undefined>;
+  readonly verifier?: VerifierReport;
+}
+
+const fake = (options: FakeOptions) => {
+  const calls: { readonly reviews: Array<ReviewInput>; readonly verifies: Array<VerifyInput> } = {
+    reviews: [],
+    verifies: [],
+  };
+  const executor: InterrogateExecutor = {
+    restate: () => Effect.succeed(options.intent),
+    review: (input) => {
+      calls.reviews.push(input);
+      return Effect.succeed(options.reports[input.index]);
+    },
+    verify: (input) => {
+      calls.verifies.push(input);
+      return Effect.succeed(options.verifier);
+    },
+  };
+  return { executor, calls };
+};
+
+it.effect("drops a finding without a command before any command is run", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fake({
+      intent: "Search should be logarithmic.",
+      reports: [
+        {
+          findings: [
+            { title: "No command", output: "the search is still linear" },
+            {
+              title: "Linear scan",
+              command: "pnpm test search",
+              output: "took 900ms",
+              expected: "under 10ms",
+            },
+          ],
+        },
+        { findings: [] },
+      ],
+      verifier: { results: [{ command: "pnpm test search", reproduced: true }] },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.deepStrictEqual(
+      result.findings.map((finding) => finding.title),
+      ["Linear scan"],
+    );
+    assert.deepStrictEqual(
+      result.dropped.map((finding) => [finding.title, finding.reason]),
+      [["No command", "The finding had no command."]],
+    );
+    assert.strictEqual(calls.verifies.length, 1);
+    assert.deepStrictEqual(
+      calls.verifies[0]?.findings.map((finding) => finding.command),
+      ["pnpm test search"],
+    );
+  }),
+);
+
+it.effect("drops a finding the verifier did not reproduce and counts it in Dropped", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            { title: "Still slow", command: "pnpm bench", output: "900ms", expected: "10ms" },
+          ],
+        },
+        {
+          findings: [
+            {
+              title: "Wrong result",
+              command: "pnpm test query",
+              output: "2 rows",
+              expected: "1 row",
+            },
+          ],
+        },
+      ],
+      verifier: {
+        results: [
+          { command: "pnpm bench", reproduced: false, detail: "the bench passed" },
+          { command: "pnpm test query", reproduced: true },
+        ],
+      },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.deepStrictEqual(
+      result.findings.map((finding) => finding.title),
+      ["Wrong result"],
+    );
+    assert.deepStrictEqual(
+      result.dropped.map((finding) => [finding.title, finding.reason]),
+      [["Still slow", "The verifier did not reproduce the finding."]],
+    );
+    assert.strictEqual(result.verdict, "NOT VERIFIED");
+  }),
+);
+
+it.effect("is INCONCLUSIVE when the verifier does not report", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            { title: "Still slow", command: "pnpm bench", output: "900ms", expected: "10ms" },
+          ],
+        },
+        { findings: [] },
+      ],
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.strictEqual(result.findings.length, 0);
+    assert.strictEqual(result.dropped.length, 1);
+    assert.include(result.note ?? "", "unverified");
+  }),
+);
+
+it.effect("merges findings with the same root cause", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            {
+              title: "Retry loop never ends",
+              command: "pnpm test retry",
+              output: "timeout",
+              expected: "exit 1",
+              rootCause: "retry counter is never incremented",
+            },
+            {
+              title: "Retry counter stays at zero",
+              command: "pnpm test counter",
+              output: "0",
+              expected: "1",
+              rootCause: "Retry counter is never incremented.",
+            },
+          ],
+        },
+        { findings: [] },
+      ],
+      verifier: {
+        results: [
+          { command: "pnpm test retry", reproduced: true },
+          { command: "pnpm test counter", reproduced: true },
+        ],
+      },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.strictEqual(result.findings.length, 1);
+    assert.strictEqual(result.dropped.length, 0);
+    assert.deepStrictEqual(interrogationCheck(result), {
+      reviewers: 2,
+      vendors: ["anthropic", "deepseek"],
+      findings: 1,
+    });
+  }),
+);
+
+it.effect("marks a same-vendor review INCONCLUSIVE with the diversity note", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [{ findings: [] }, { findings: [] }],
+    });
+    const result = yield* runInterrogate(
+      payload({
+        reviewers: [
+          { vendor: "Anthropic", instanceId: "claude", model: "sonnet" },
+          { vendor: "anthropic", instanceId: "claude", model: "haiku" },
+        ],
+      }),
+      executor,
+    );
+
+    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.strictEqual(result.note, NO_CROSS_VENDOR_DIVERSITY);
+    assert.deepStrictEqual(result.reviewers.vendors, ["anthropic"]);
+  }),
+);
+
+it("registers interrogate, arena, and swarm as built-in definitions", () => {
+  const names = builtinDefinitions.map((definition) => definition.name);
+  assert.deepStrictEqual(
+    names.filter((name) => ["interrogate", "arena", "swarm"].includes(name)),
+    ["interrogate", "arena", "swarm"],
+  );
+});
+
+it("never gives the verifier a runtime mode above the caller's", () => {
+  const input = payload({ runtimeMode: "auto-accept-edits" });
+  const reviewer = reviewerOptions(input, input.reviewers[0]!, "The intent.");
+  const verifier = verifierOptions(input, input.reviewers[0]!, "The intent.", []);
+
+  assert.strictEqual(reviewer.runtimeMode, "auto-accept-edits");
+  assert.strictEqual(verifier.runtimeMode, "auto-accept-edits");
+  assert.isFalse(isRuntimeModeAbove(verifier.runtimeMode, input.runtimeMode));
+  assert.deepStrictEqual(reviewer.workspace, {
+    type: "worktree",
+    baseRef: "origin/main",
+  });
+  assert.deepStrictEqual(verifier.workspace, reviewer.workspace);
+});

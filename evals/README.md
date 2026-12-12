@@ -13,6 +13,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t4-workflows` skill alone.                  |
 | [process-routing](process-routing/)       | Whether a model routes a task to the right process value, including direct for trivial work.         |
+| [adversarial-review](adversarial-review/) | Whether a reviewer finds known defects and stays quiet on clean controls.                            |
 
 ## Run an eval
 

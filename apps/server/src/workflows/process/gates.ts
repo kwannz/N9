@@ -1,7 +1,7 @@
 // 职责：把阶段提交与外部核查结果判成逐门禁的 Verdict，并给出可直接展示的说明。
 // 边界：纯逻辑，不执行命令、不读文件；核查结果由验证者代理或调用方经 GateChecks 注入。
-// 核心不变量：缺失证据与 INCONCLUSIVE 绝不判 VERIFIED；interrogate 在 P51 前一律落到人工门禁；
-// lint 只允许引用阶段指令已内联的原则。
+// 核心不变量：缺失证据与 INCONCLUSIVE 绝不判 VERIFIED；interrogate 只在有两个厂商的
+// 评审结果且零存活发现时通过；lint 只允许引用阶段指令已内联的原则。
 
 import * as Schema from "effect/Schema";
 
@@ -9,14 +9,23 @@ import {
   type EvidenceKind,
   type EvidenceRef,
   type Gate,
-  type HumanAsk,
   type PhaseSubmission,
   type ReplyRule,
   type Verdict,
 } from "./phase.ts";
 
-export const INTERROGATE_NOT_ENABLED =
-  "Interrogate is not enabled until P51 is merged; a person decides this gate instead.";
+/** 评审者不足两个厂商时的说明；该轮判 INCONCLUSIVE，不算通过。 */
+export const NO_CROSS_VENDOR_DIVERSITY = "Cross-vendor diversity was not established.";
+
+/** 一次对抗评审的汇总；由 interrogate 工作流产出后注入。 */
+export interface InterrogationCheck {
+  /** 完成并提交了结果的评审者数。 */
+  readonly reviewers: number;
+  /** 这些评审者声明的厂商；去重与大小写归一由判定方完成。 */
+  readonly vendors: ReadonlyArray<string>;
+  /** 重跑后仍然存活的发现数。 */
+  readonly findings: number;
+}
 
 /** 验证者代理的结构化回报；只含核查结果，不含它自己的判断。 */
 export const VerificationReport = Schema.Struct({
@@ -74,6 +83,7 @@ export interface GateChecks {
   readonly evidence?: ReadonlyArray<EvidenceCheck>;
   readonly reruns?: ReadonlyArray<RerunCheck>;
   readonly scripts?: ReadonlyArray<ScriptCheck>;
+  readonly interrogation?: InterrogationCheck;
   readonly human?: { readonly verified: boolean; readonly detail?: string };
 }
 
@@ -212,7 +222,30 @@ const judgeHuman = (checks: GateChecks): GateVerdict => {
     : notVerified(checks.human.detail ?? "The person did not approve this gate.");
 };
 
-/** 判一个门禁。interrogate 没有 P51 的评审服务，只用人工答案。 */
+const judgeInterrogate = (
+  gate: Extract<Gate, { kind: "interrogate" }>,
+  checks: GateChecks,
+): GateVerdict => {
+  const report = checks.interrogation;
+  // 没有评审结果时仍接受人工裁决：runner 还没接评审服务，不能让门禁静默通过。
+  if (report === undefined) return judgeHuman(checks);
+  if (report.reviewers < gate.reviewers) {
+    return inconclusive(
+      `The interrogation completed ${report.reviewers} of the ${gate.reviewers} reviewers it asked for.`,
+    );
+  }
+  const vendors = new Set(
+    report.vendors.map((vendor) => vendor.trim().toLowerCase()).filter((vendor) => vendor !== ""),
+  );
+  if (vendors.size < 2) return inconclusive(NO_CROSS_VENDOR_DIVERSITY);
+  return report.findings === 0
+    ? verified()
+    : notVerified(
+        `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+      );
+};
+
+/** 判一个门禁；interrogate 优先看评审汇总，没有汇总时才落到人工答案。 */
 export const evaluateGate = (
   gate: Gate,
   submission: PhaseSubmission | undefined,
@@ -228,7 +261,7 @@ export const evaluateGate = (
     case "rerun":
       return judgeRerun(gate, submission, checks);
     case "interrogate":
-      return judgeHuman(checks);
+      return judgeInterrogate(gate, checks);
     case "lint":
       return judgeLint(gate, submission);
     case "human":
@@ -236,38 +269,11 @@ export const evaluateGate = (
   }
 };
 
-/** interrogate 的说明；runner 把门禁裁决与它一起写进运行日志。 */
-const interrogateDetail = (reviewers: number): string =>
-  `${INTERROGATE_NOT_ENABLED} It asked for ${reviewers} reviewer${reviewers === 1 ? "" : "s"}.`;
-
 export const evaluateGates = (
   gates: ReadonlyArray<Gate>,
   submission: PhaseSubmission | undefined,
   checks: GateChecks,
-): ReadonlyArray<GateVerdict> =>
-  gates.map((gate) => {
-    const judged = evaluateGate(gate, submission, checks);
-    return gate.kind === "interrogate"
-      ? {
-          ...judged,
-          detail: [interrogateDetail(gate.reviewers), judged.detail].filter(Boolean).join(" "),
-        }
-      : judged;
-  });
-
-/** 把 interrogate 门禁换成人工门禁；P51 合入后用同一个函数打开评审服务。 */
-export const resolveGates = (gates: ReadonlyArray<Gate>): ReadonlyArray<Gate> =>
-  gates.map((gate): Gate =>
-    gate.kind === "interrogate" ? { kind: "human", ask: humanAskFor(gate.kind) } : gate,
-  );
-
-const humanAskFor = (kind: Gate["kind"]): HumanAsk => ({
-  title:
-    kind === "interrogate"
-      ? "Interrogate is not enabled yet. Decide this gate yourself."
-      : "Decide this gate.",
-  kind: "process",
-});
+): ReadonlyArray<GateVerdict> => gates.map((gate) => evaluateGate(gate, submission, checks));
 
 /** 需要外部核查的门禁种类；runner 据此决定是否运行验证者代理。 */
 export const needsVerification = (gates: ReadonlyArray<Gate>): boolean =>
