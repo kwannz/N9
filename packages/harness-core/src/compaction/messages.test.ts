@@ -1,0 +1,141 @@
+// 职责：守住结果预算、微压缩与配对检查：折叠或截断后 tool_use/tool_result 数量与 id 不变。
+// 边界：纯消息对象测试，不涉及 Pi 进程或网络。
+// 不变量（I15）：合法转录在任意预算与保留量下都保持零配对违规。
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  type AgentMessageLike,
+  applyResultBudget,
+  estimateMessageTokens,
+  estimateMessagesTokens,
+  messageText,
+  microcompactMessages,
+  toolPairViolations,
+  toolResultId,
+} from "./messages.ts";
+
+const user = (text: string): AgentMessageLike => ({
+  role: "user",
+  content: [{ type: "text", text }],
+});
+
+const assistant = (
+  text: string,
+  calls: ReadonlyArray<{ id: string; name: string; arguments?: unknown }> = [],
+): AgentMessageLike => ({
+  role: "assistant",
+  content: [
+    ...(text.length > 0 ? [{ type: "text", text }] : []),
+    ...calls.map((call) => ({
+      type: "toolCall",
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments ?? {},
+    })),
+  ],
+});
+
+const toolResult = (id: string, text: string, name = "read"): AgentMessageLike => ({
+  role: "toolResult",
+  toolCallId: id,
+  toolName: name,
+  content: [{ type: "text", text }],
+});
+
+function validTranscript(): ReadonlyArray<AgentMessageLike> {
+  return [
+    user("Read the client and fix the retry."),
+    assistant("Reading.", [{ id: "c1", name: "read", arguments: { path: "src/client.ts" } }]),
+    toolResult("c1", "export const client = 1;\n".repeat(500)),
+    assistant("Editing.", [{ id: "c2", name: "edit", arguments: { path: "src/client.ts" } }]),
+    toolResult("c2", "ok"),
+    user("Now run the tests."),
+    assistant("Running.", [{ id: "c3", name: "bash", arguments: { command: "pnpm test" } }]),
+    toolResult("c3", "PASS 42 tests\n".repeat(400), "bash"),
+  ];
+}
+
+describe("result budget guard", () => {
+  it("truncates oversized tool results to the budget and keeps their ids", () => {
+    const messages = validTranscript();
+    const before = messageText(messages[2] as AgentMessageLike).length;
+    const outcome = applyResultBudget(messages, 100);
+    expect(outcome.truncated).toBe(2);
+    for (const message of outcome.messages) {
+      if (toolResultId(message) === undefined) continue;
+      expect(estimateMessageTokens(message)).toBeLessThanOrEqual(100);
+    }
+    const truncated = messageText(outcome.messages[2] as AgentMessageLike);
+    expect(truncated).toContain("elided by T4 result budget");
+    expect(truncated).toContain(String(before));
+    expect(outcome.messages.map((message) => toolResultId(message))).toEqual(
+      messages.map((message) => toolResultId(message)),
+    );
+    expect(toolPairViolations(outcome.messages).total).toBe(0);
+  });
+
+  it("is idempotent and leaves results already within budget untouched", () => {
+    const once = applyResultBudget(validTranscript(), 100).messages;
+    const twice = applyResultBudget(once, 100);
+    expect(twice.truncated).toBe(0);
+    expect(twice.messages).toEqual(once);
+  });
+});
+
+describe("microcompaction", () => {
+  it("folds only older large tool results and preserves every tool call id", () => {
+    const messages = validTranscript();
+    const outcome = microcompactMessages(messages, 30);
+    expect(outcome.folded).toBeGreaterThanOrEqual(1);
+    const foldedText = outcome.messages
+      .filter((message) => toolResultId(message) !== undefined)
+      .map((message) => messageText(message));
+    expect(foldedText.some((text) => text.includes("T4 microcompaction"))).toBe(true);
+    expect(outcome.messages.map((message) => toolResultId(message))).toEqual(
+      messages.map((message) => toolResultId(message)),
+    );
+    expect(toolPairViolations(outcome.messages).total).toBe(0);
+  });
+
+  it("keeps the most recent results verbatim inside the keep budget", () => {
+    const messages = validTranscript();
+    const outcome = microcompactMessages(messages, 10_000);
+    expect(outcome.folded).toBe(0);
+    expect(outcome.messages).toEqual(messages);
+  });
+});
+
+describe("tool pairing (I15)", () => {
+  it("accepts a complete transcript", () => {
+    expect(toolPairViolations(validTranscript()).total).toBe(0);
+  });
+
+  it("reports orphan results, unanswered calls, and out-of-order results", () => {
+    const orphan = toolPairViolations([user("x"), toolResult("missing", "data")]);
+    expect(orphan.orphanResults).toEqual(["missing"]);
+
+    const unanswered = toolPairViolations([
+      assistant("calling", [{ id: "c1", name: "read" }]),
+      user("interrupt"),
+    ]);
+    expect(unanswered.unansweredCalls).toEqual(["c1"]);
+
+    const outOfOrder = toolPairViolations([
+      assistant("calling", [{ id: "c1", name: "read" }]),
+      toolResult("c2", "belongs to no call in this batch"),
+    ]);
+    expect(outOfOrder.outOfOrder).toEqual(["c2"]);
+    expect(outOfOrder.unansweredCalls).toEqual(["c1"]);
+  });
+});
+
+describe("message estimation", () => {
+  it("is deterministic and additive over messages", () => {
+    const messages = validTranscript();
+    expect(estimateMessagesTokens(messages)).toBe(
+      messages.reduce((total, message) => total + estimateMessageTokens(message), 0),
+    );
+    expect(estimateMessagesTokens(messages)).toBe(estimateMessagesTokens(messages));
+  });
+});

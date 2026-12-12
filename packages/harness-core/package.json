@@ -18,6 +18,10 @@
     "./context": {
       "types": "./src/context/index.ts",
       "import": "./src/context/index.ts"
+    },
+    "./compaction": {
+      "types": "./src/compaction/index.ts",
+      "import": "./src/compaction/index.ts"
     }
   },
   "scripts": {

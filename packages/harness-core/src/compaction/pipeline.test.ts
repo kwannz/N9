@@ -1,0 +1,303 @@
+// 职责：守住四阶段管线的熔断：I17 严格下降与最多 3 次、底座快速失败、两类超限进同一条泄洪路径。
+// 边界：纯管线测试，模型摘要用注入的假函数，不发请求。
+// 不变量：任意随机输入下重试次数不超过 3，相邻两次估算严格下降，否则以 no-progress 失败。
+
+import { describe, expect, it } from "vite-plus/test";
+
+import type { AgentMessageLike } from "./messages.ts";
+import {
+  type CompactionPipelineInput,
+  type CompactionSummarize,
+  MAX_COMPACTION_ATTEMPTS,
+  runCompactionPipeline,
+} from "./pipeline.ts";
+import type { BranchEntryLike } from "./prune.ts";
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 0x100000000;
+  };
+}
+
+const user = (text: string): AgentMessageLike => ({
+  role: "user",
+  content: [{ type: "text", text }],
+});
+
+const assistant = (
+  text: string,
+  calls: ReadonlyArray<{ id: string; name: string; arguments?: unknown }> = [],
+): AgentMessageLike => ({
+  role: "assistant",
+  content: [
+    ...(text.length > 0 ? [{ type: "text", text }] : []),
+    ...calls.map((call) => ({
+      type: "toolCall",
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments ?? {},
+    })),
+  ],
+});
+
+const toolResult = (id: string, text: string): AgentMessageLike => ({
+  role: "toolResult",
+  toolCallId: id,
+  toolName: "read",
+  content: [{ type: "text", text }],
+});
+
+const entry = (id: string, message: AgentMessageLike): BranchEntryLike => ({
+  id,
+  type: "message",
+  message,
+});
+
+function validSummary(): string {
+  return [
+    "## Goal",
+    "Refactor src/http/client.ts and keep Retry-After working.",
+    "",
+    "## Progress",
+    "Read src/http/client.ts and reproduced the timeout.",
+    "",
+    "## Files",
+    "- src/http/client.ts",
+    "",
+    "## Constraints",
+    "- The public API of requestWithRetry must not change.",
+    "- The Retry-After header must keep working.",
+    "",
+    "## Next steps",
+    "Run the tests.",
+  ].join("\n");
+}
+
+function scenario(
+  input: {
+    readonly keptText?: string;
+    readonly finalText?: string;
+    readonly summarizedResultSize?: number;
+  } = {},
+): CompactionPipelineInput {
+  const entries: ReadonlyArray<BranchEntryLike> = [
+    entry(
+      "e0",
+      user(
+        "Refactor `src/http/client.ts`. Do not change the public API of `requestWithRetry`; the `Retry-After` header must keep working.",
+      ),
+    ),
+    entry(
+      "e1",
+      assistant("Reading.", [
+        { id: "c1", name: "read", arguments: { path: "src/http/client.ts" } },
+      ]),
+    ),
+    entry("e2", toolResult("c1", "x".repeat(input.summarizedResultSize ?? 4_000))),
+    entry("e3", user("The `Retry-After` header must keep working.")),
+    entry("e4", assistant("Done reading.")),
+    entry("e5", user(input.keptText ?? "Next run the tests.")),
+    entry("e6", assistant(input.finalText ?? "Tests pass.")),
+  ];
+  const cutIndex = 5;
+  return {
+    contextWindow: 1_000,
+    reserveTokens: 200,
+    tokensBefore: 900,
+    firstKeptEntryId: "e5",
+    branchEntries: entries,
+    messagesToSummarize: entries
+      .slice(0, cutIndex)
+      .flatMap((item) => (item.message === undefined ? [] : [item.message])),
+    turnPrefixMessages: [],
+  };
+}
+
+function countingSummarize(
+  produce: (call: number) => Promise<{ text: string }> | { text: string },
+): { summarize: CompactionSummarize; calls: () => number } {
+  let calls = 0;
+  return {
+    summarize: async () => {
+      calls += 1;
+      return produce(calls);
+    },
+    calls: () => calls,
+  };
+}
+
+describe("four-stage pipeline", () => {
+  it("accepts a model summary that passes the deterministic audit", async () => {
+    const summarize = countingSummarize(() => ({ text: validSummary() }));
+    const outcome = await runCompactionPipeline(scenario(), summarize.summarize);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.summarySource).toBe("model");
+    expect(outcome.attempts).toHaveLength(1);
+    expect(outcome.attempts[0]?.audit.ok).toBe(true);
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.pruneTargetTokens);
+    expect(outcome.firstKeptEntryId).toBe("e5");
+  });
+
+  it("uses the deterministic summary when no model summarizer is injected", async () => {
+    const outcome = await runCompactionPipeline(scenario());
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.summarySource).toBe("deterministic");
+    expect(outcome.summary).toContain("src/http/client.ts");
+    expect(outcome.summary).toContain("Retry-After");
+  });
+
+  it("retries an audited summary only when the estimate strictly drops", async () => {
+    const summarize = countingSummarize((call) =>
+      call === 1 ? { text: "no required sections ".repeat(100) } : { text: validSummary() },
+    );
+    const outcome = await runCompactionPipeline(
+      { ...scenario(), deterministicFallback: false },
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(summarize.calls()).toBe(2);
+    expect(outcome.attempts).toHaveLength(2);
+    expect(outcome.attempts[0]?.audit.ok).toBe(false);
+    expect(outcome.attempts[0]?.failure).toBe("audit");
+    expect(outcome.attempts[1]?.audit.ok).toBe(true);
+    const [first, second] = outcome.attempts;
+    expect(first?.estimatedTokensAfter).toBeGreaterThan(second?.estimatedTokensAfter ?? 0);
+  });
+
+  it("fails with no-progress when a retry does not strictly lower the estimate", async () => {
+    const summarize = countingSummarize(() => ({ text: "same audited text ".repeat(60) }));
+    const outcome = await runCompactionPipeline(
+      { ...scenario(), deterministicFallback: false },
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("no-progress");
+    expect(outcome.attempts).toHaveLength(2);
+    expect(summarize.calls()).toBe(2);
+  });
+
+  it("stops after three attempts", async () => {
+    const summarize = countingSummarize((call) => ({
+      text: "missing sections ".repeat(500 - call * 100),
+    }));
+    const outcome = await runCompactionPipeline(
+      { ...scenario(), deterministicFallback: false },
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("attempts-exhausted");
+    expect(outcome.attempts).toHaveLength(MAX_COMPACTION_ATTEMPTS);
+    expect(summarize.calls()).toBe(MAX_COMPACTION_ATTEMPTS);
+  });
+
+  it("fails fast when the base already exceeds the threshold", async () => {
+    const summarize = countingSummarize(() => ({ text: validSummary() }));
+    const outcome = await runCompactionPipeline(
+      scenario({ finalText: "kept ".repeat(2_000) }),
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("base-over-threshold");
+    expect(outcome.attempts).toHaveLength(0);
+    expect(summarize.calls()).toBe(0);
+  });
+
+  it("counts system and tool overhead in the base", async () => {
+    const summarize = countingSummarize(() => ({ text: validSummary() }));
+    const outcome = await runCompactionPipeline(
+      { ...scenario(), tokensBefore: 10_000 },
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("base-over-threshold");
+    expect(summarize.calls()).toBe(0);
+  });
+
+  it("includes messages pruned past the original cut in the summary input", async () => {
+    const tailOnly = "Handle `src/pruned/tail.ts` before finishing. ";
+    const outcome = await runCompactionPipeline(
+      scenario({ keptText: tailOnly + "x".repeat(2_000) }),
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    // 原切点是 e5；它的文本超出裁剪目标，切点前移到 e6，e5 必须被摘要而不是丢掉。
+    expect(outcome.firstKeptEntryId).toBe("e6");
+    expect(outcome.summary).toContain("src/pruned/tail.ts");
+  });
+
+  it("routes both overflow shapes into the same flood path", async () => {
+    for (const error of [
+      { status: 413, message: "payload too large" },
+      { status: 400, code: "context_length_exceeded", message: "too many tokens" },
+    ]) {
+      const summarize = countingSummarize(async () => {
+        throw error;
+      });
+      const outcome = await runCompactionPipeline(scenario(), summarize.summarize);
+      expect(outcome.ok).toBe(true);
+      if (!outcome.ok) continue;
+      expect(outcome.summarySource).toBe("deterministic");
+      expect(outcome.attempts[0]?.overflow).toBe(
+        error.status === 413 ? "http-413" : "context-length-exceeded",
+      );
+    }
+  });
+
+  it("does not fall back on non-overflow model errors and reports summary-failed", async () => {
+    const summarize = countingSummarize(async () => {
+      throw { status: 429, code: "rate_limit_exceeded" };
+    });
+    const outcome = await runCompactionPipeline(scenario(), summarize.summarize);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("summary-failed");
+    expect(summarize.calls()).toBe(MAX_COMPACTION_ATTEMPTS);
+  });
+});
+
+describe("I17: retries strictly lower the estimated token count", () => {
+  it("holds for arbitrary texts and failure modes", async () => {
+    const random = seededRandom(0x17_2026);
+    for (let sample = 0; sample < 200; sample += 1) {
+      const modes = ["valid", "invalid", "overflow", "error"] as const;
+      const mode = modes[Math.floor(random() * modes.length)] ?? "valid";
+      const summarize = countingSummarize((call) => {
+        if (mode === "overflow") throw { status: 413 };
+        if (mode === "error") throw new Error("boom");
+        if (mode === "invalid") {
+          return { text: "nope ".repeat(20 + Math.floor(random() * 300) + call) };
+        }
+        return { text: validSummary().repeat(1 + Math.floor(random() * 2)) };
+      });
+      const outcome = await runCompactionPipeline(
+        { ...scenario(), deterministicFallback: random() < 0.5 },
+        summarize.summarize,
+      );
+      expect(outcome.attempts.length).toBeLessThanOrEqual(MAX_COMPACTION_ATTEMPTS);
+      if (!outcome.ok && outcome.reason === "no-progress") {
+        const last = outcome.attempts.at(-1);
+        const before = outcome.attempts.at(-2);
+        expect(last?.estimatedTokensAfter).toBeGreaterThanOrEqual(
+          before?.estimatedTokensAfter ?? 0,
+        );
+        continue;
+      }
+      for (let index = 1; index < outcome.attempts.length; index += 1) {
+        const previous = outcome.attempts[index - 1];
+        const current = outcome.attempts[index];
+        expect(current?.estimatedTokensAfter).toBeLessThan(previous?.estimatedTokensAfter ?? 0);
+      }
+    }
+  });
+});
