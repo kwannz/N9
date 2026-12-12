@@ -33,6 +33,7 @@ Providers enforce permissions differently, and some read-only actions proceed ev
 - **Muse Code**: No **Auto-accept edits** (falls back to Supervised).
 - **Kiro**: Only **Supervised** and **Full access** (other modes fall back to Supervised). In Supervised, Kiro also asks you to review turn file changes; see [Kiro](./providers-kiro.md#permission-modes).
 - **Antigravity**: May still send native approval prompts in **Full access**.
+- **T4 Harness**: No **Auto** mode; a thread set to Auto runs as **Supervised**. In **Auto-accept edits**, only writes to unprotected workspace paths are automatic. Below **Full access**, writes to `.git/`, permission and hook files, and T4's home folder ask for approval every time; **Full access** skips those prompts. Force-pushing a shared branch, deploying, deleting data, and sending messages outside the workspace ask in every mode. Rules come from your user settings and administrator policy; a project's `.pi/permissions.json` can only add ask or deny rules, never allow. An allow rule never removes an approval the selected mode requires.
 - **ACP Registry agents**: T4 answers their approval requests according to the selected mode; see [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
 See the [provider guides](./install.md#providers) for provider-specific setup and limits.

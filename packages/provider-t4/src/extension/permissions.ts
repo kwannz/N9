@@ -1,0 +1,403 @@
+// oxlint-disable effecttsgo/node-builtin-import, t4code/no-global-process-runtime -- Pi extensions run outside Effect and read the host process and filesystem directly.
+// 职责：T4 Harness 的 Pi 权限绑定：把 harness-core 的纯求值接到 tool_call，并读取本地策略与项目规则。
+// 边界：运行在 Pi 进程内，只读 Pi 公开扩展 API、环境变量与本地文件；不访问网络、不写文件。
+// 不变量：读取或解析失败一律 fail closed 到询问；项目层 allow 永不生效；不可逆操作的审批文案每次唯一。
+
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import {
+  EMPTY_PERMISSION_POLICY,
+  deniedToolNames,
+  evaluateToolPermission,
+  parsePermissionPolicyJson,
+  parseProjectPermissionRulesJson,
+  permissionToolKind,
+  tighteningRules,
+  type PermissionPolicy,
+  type PermissionRule,
+} from "@t4tools/harness-core/permissions";
+
+/** Pi 注入扩展共享的模式变量，与 provider-pi 的常量保持一致。 */
+export const T4_HARNESS_PI_RUNTIME_MODE_ENV = "T4_PI_RUNTIME_MODE";
+export const T4_HARNESS_MANAGED_MAX_MODE_ENV = "T4_HARNESS_MANAGED_MAX_MODE";
+export const T4_HARNESS_PERMISSION_POLICY_ENV = "T4_HARNESS_PERMISSION_POLICY";
+export const T4_HARNESS_PROJECT_PERMISSIONS_ENV = "T4_HARNESS_PROJECT_PERMISSIONS";
+export const T4_HARNESS_T4_HOME_ENV = "T4_HARNESS_T4_HOME";
+export const T4_HARNESS_PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
+
+/** 项目层规则文件，相对工作区根；只能收紧。 */
+export const T4_HARNESS_PROJECT_PERMISSIONS_PATH = NodePath.join(".pi", "permissions.json");
+
+/** 策略与项目规则文件的上限；超出时策略按不可读处理，项目文件直接忽略。 */
+const MAX_POLICY_FILE_LENGTH = 64 * 1024;
+
+export interface T4HarnessExtensionUi {
+  confirm(
+    title: string,
+    detail: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<boolean>;
+}
+
+export interface T4HarnessExtensionContext {
+  readonly cwd: string;
+  readonly signal: AbortSignal;
+  readonly ui: T4HarnessExtensionUi;
+}
+
+export interface T4HarnessToolCallEvent {
+  readonly toolName: string;
+  readonly input: unknown;
+}
+
+export type T4HarnessToolCallResult = { readonly block: true; readonly reason: string } | undefined;
+
+/**
+ * Pi 按事件名调用处理器；绑定层只注册不调用，因此参数用 never，
+ * 让具体事件签名与生命周期签名都能赋给同一个 on。
+ */
+export type T4HarnessExtensionHandler = (event: never, ctx: T4HarnessExtensionContext) => unknown;
+
+export interface T4HarnessExtensionApi {
+  on(event: string, handler: T4HarnessExtensionHandler): void;
+  getAllTools?(): ReadonlyArray<{ readonly name: string }>;
+  getActiveTools?(): ReadonlyArray<string>;
+  setActiveTools?(names: ReadonlyArray<string>): void;
+}
+
+export interface T4HarnessPermissionsOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  /** 测试用：跳过策略文件。 */
+  readonly policy?: PermissionPolicy | undefined;
+  /** 测试用：跳过项目规则文件。 */
+  readonly projectRules?: ReadonlyArray<PermissionRule> | undefined;
+  readonly readFile?: ((path: string) => Promise<string>) | undefined;
+  readonly realpath?: ((path: string) => Promise<string>) | undefined;
+}
+
+interface ResolvedOptions {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly platform: NodeJS.Platform;
+  readonly policy: PermissionPolicy | undefined;
+  readonly projectRules: ReadonlyArray<PermissionRule> | undefined;
+  readonly readFile: (path: string) => Promise<string>;
+  readonly realpath: (path: string) => Promise<string>;
+}
+
+function envValue(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string | undefined {
+  const value = env[name];
+  return value === undefined || value.length === 0 ? undefined : value;
+}
+
+function resolveOptions(options: T4HarnessPermissionsOptions): ResolvedOptions {
+  return {
+    env: options.env ?? process.env,
+    platform: options.platform ?? process.platform,
+    policy: options.policy,
+    projectRules: options.projectRules,
+    readFile: options.readFile ?? ((path) => NodeFSP.readFile(path, "utf8")),
+    realpath: options.realpath ?? ((path) => NodeFSP.realpath(path)),
+  };
+}
+
+function isNotFound(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+function expandPath(raw: string, cwd: string): string | undefined {
+  let value = raw.trim();
+  if (value.startsWith("@")) value = value.slice(1);
+  if (value === "~") value = NodeOS.homedir();
+  else if (value.startsWith("~/") || value.startsWith("~\\")) {
+    value = NodePath.join(NodeOS.homedir(), value.slice(2));
+  }
+  if (value.startsWith("file://")) {
+    try {
+      value = NodeURL.fileURLToPath(value);
+    } catch {
+      return undefined;
+    }
+  }
+  if (value.length === 0 || value.includes("\0")) return undefined;
+  return NodePath.resolve(cwd, value);
+}
+
+function rawWritePath(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+  const record = input as Record<string, unknown>;
+  for (const key of ["path", "file_path", "filePath"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return undefined;
+}
+
+/**
+ * 解析写入目标的真实路径。目标不存在时退到最近存在的祖先再拼回剩余段；
+ * 悬空符号链接、多硬链接文件与权限错误一律返回 undefined，让求值降为询问。
+ * 多硬链接会把工作区内的路径变成工作区外数据的别名，不能按工作区写入自动批准。
+ */
+async function resolveWriteTargetRealPath(
+  raw: string,
+  cwd: string,
+  realpath: (path: string) => Promise<string>,
+): Promise<string | undefined> {
+  const expanded = expandPath(raw, cwd);
+  if (expanded === undefined) return undefined;
+  let candidate = expanded;
+  for (;;) {
+    try {
+      const real = await realpath(candidate);
+      const stats = await NodeFSP.lstat(real).catch(() => undefined);
+      if (stats !== undefined && stats.isFile() && stats.nlink > 1) return undefined;
+      return real;
+    } catch (error) {
+      if (!isNotFound(error)) {
+        // 悬空链接或权限问题：不能证明它落在工作区内。
+        const exists = await NodeFSP.lstat(candidate).then(
+          () => true,
+          (statError: NodeJS.ErrnoException) => statError.code !== "ENOENT",
+        );
+        if (exists) return undefined;
+      }
+      const parent = NodePath.dirname(candidate);
+      if (parent === candidate) return undefined;
+      try {
+        const realParent = await realpath(parent);
+        return NodePath.join(realParent, NodePath.relative(parent, expanded));
+      } catch {
+        candidate = parent;
+      }
+    }
+  }
+}
+
+async function readPolicy(
+  path: string | undefined,
+  options: ResolvedOptions,
+): Promise<PermissionPolicy> {
+  if (options.policy !== undefined) return options.policy;
+  if (path === undefined) return EMPTY_PERMISSION_POLICY;
+  try {
+    const text = await options.readFile(path);
+    if (text.length > MAX_POLICY_FILE_LENGTH) {
+      return { managed: [], user: [], unreadable: true };
+    }
+    return parsePermissionPolicyJson(text);
+  } catch (error) {
+    if (isNotFound(error)) return EMPTY_PERMISSION_POLICY;
+    return { managed: [], user: [], unreadable: true };
+  }
+}
+
+async function readProjectRules(
+  path: string,
+  options: ResolvedOptions,
+): Promise<ReadonlyArray<PermissionRule>> {
+  if (options.projectRules !== undefined) return options.projectRules;
+  try {
+    const text = await options.readFile(path);
+    if (text.length > MAX_POLICY_FILE_LENGTH) return [];
+    return parseProjectPermissionRulesJson(text);
+  } catch {
+    return [];
+  }
+}
+
+function policyPath(env: Readonly<Record<string, string | undefined>>, cwd: string) {
+  const configured = envValue(env, T4_HARNESS_PERMISSION_POLICY_ENV);
+  if (configured !== undefined) return expandPath(configured, cwd);
+  const agentDir = envValue(env, T4_HARNESS_PI_AGENT_DIR_ENV);
+  if (agentDir === undefined) return undefined;
+  const expanded = expandPath(agentDir, cwd);
+  return expanded === undefined ? undefined : NodePath.join(expanded, "permissions.json");
+}
+
+function projectRulesPath(env: Readonly<Record<string, string | undefined>>, cwd: string) {
+  const configured = envValue(env, T4_HARNESS_PROJECT_PERMISSIONS_ENV);
+  return configured === undefined
+    ? NodePath.join(cwd, T4_HARNESS_PROJECT_PERMISSIONS_PATH)
+    : expandPath(configured, cwd);
+}
+
+function toolInputSummary(input: unknown): string {
+  let text: string;
+  try {
+    text = JSON.stringify(input, null, 2) ?? String(input);
+  } catch {
+    text = String(input);
+  }
+  return text.length <= 4_000 ? text : `${text.slice(0, 4_000)}\n... truncated`;
+}
+
+/** 不可逆操作的每次审批都带唯一序号，防止 T4 的「本会话始终允许」按文案去重后自动放行。 */
+function approvalDetail(
+  input: unknown,
+  reasonDetail: string,
+  irreversibleRequest: number | undefined,
+): string {
+  const summary = toolInputSummary(input);
+  const lines = [summary];
+  if (reasonDetail.length > 0) lines.push(reasonDetail);
+  if (irreversibleRequest !== undefined) {
+    lines.push(`Irreversible operation #${irreversibleRequest}: approval is required every time.`);
+  }
+  return lines.join("\n\n");
+}
+
+export interface T4HarnessPermissionEnforcer {
+  check(
+    event: T4HarnessToolCallEvent,
+    ctx: T4HarnessExtensionContext,
+  ): Promise<T4HarnessToolCallResult>;
+  /** 当前目录下合并后的规则；供隐藏整工具 deny 使用。 */
+  rulesFor(cwd: string): Promise<ReadonlyArray<PermissionRule>>;
+}
+
+/** 构造一次会话的判定器；序号与策略缓存都按实例隔离。 */
+export function createT4HarnessPermissionEnforcer(
+  rawOptions: T4HarnessPermissionsOptions = {},
+): T4HarnessPermissionEnforcer {
+  const options = resolveOptions(rawOptions);
+  let irreversibleCount = 0;
+
+  const check = async (
+    event: T4HarnessToolCallEvent,
+    ctx: T4HarnessExtensionContext,
+  ): Promise<T4HarnessToolCallResult> => {
+    try {
+      const kind = permissionToolKind(event.toolName);
+      const root = (await options.realpath(ctx.cwd).catch(() => undefined)) ?? ctx.cwd;
+      const t4HomeExpanded =
+        expandPath(envValue(options.env, T4_HARNESS_T4_HOME_ENV) ?? "~/.t4", ctx.cwd) ??
+        NodePath.join(NodeOS.homedir(), ".t4");
+      const t4Home =
+        (await options.realpath(t4HomeExpanded).catch(() => undefined)) ?? t4HomeExpanded;
+      const policy = await readPolicy(policyPath(options.env, ctx.cwd), options);
+      const project = await readProjectRules(
+        projectRulesPath(options.env, ctx.cwd) ??
+          NodePath.join(ctx.cwd, T4_HARNESS_PROJECT_PERMISSIONS_PATH),
+        options,
+      );
+      let writeTargetRealPath: string | undefined;
+      if (kind === "file-change") {
+        const raw = rawWritePath(event.input);
+        writeTargetRealPath =
+          raw === undefined
+            ? undefined
+            : await resolveWriteTargetRealPath(raw, ctx.cwd, options.realpath);
+      }
+      const decision = evaluateToolPermission({
+        mode: envValue(options.env, T4_HARNESS_PI_RUNTIME_MODE_ENV),
+        managedCeiling: envValue(options.env, T4_HARNESS_MANAGED_MAX_MODE_ENV),
+        workspaceRoot: root,
+        t4HomeDir: t4Home,
+        toolName: event.toolName,
+        input: event.input,
+        ...(writeTargetRealPath === undefined ? {} : { writeTargetRealPath }),
+        rules: {
+          managed: policy.managed,
+          user: policy.user,
+          project,
+        },
+        policyUnreadable: policy.unreadable,
+        caseInsensitivePaths: options.platform === "darwin" || options.platform === "win32",
+      });
+      if (decision.action === "allow") return undefined;
+      if (decision.action === "deny") {
+        return { block: true, reason: `${event.toolName} is denied by policy.` };
+      }
+      const irreversibleRequest =
+        decision.reason === "irreversible" ? ++irreversibleCount : undefined;
+      let approved = false;
+      try {
+        approved = await ctx.ui.confirm(
+          `Allow ${event.toolName}?`,
+          approvalDetail(event.input, decision.detail, irreversibleRequest),
+          { signal: ctx.signal },
+        );
+      } catch {
+        // 审批通道异常等价于拒绝：绝不因为 UI 失败而放行。
+        approved = false;
+      }
+      return approved
+        ? undefined
+        : { block: true, reason: `${event.toolName} was declined in T4.` };
+    } catch {
+      // 绑定层自身的任何错误都 fail closed：先询问一次，而不是放行。
+      try {
+        const approved = await ctx.ui.confirm(
+          `Allow ${event.toolName}?`,
+          toolInputSummary(event.input),
+          { signal: ctx.signal },
+        );
+        return approved
+          ? undefined
+          : { block: true, reason: `${event.toolName} was declined in T4.` };
+      } catch {
+        return { block: true, reason: `${event.toolName} was declined in T4.` };
+      }
+    }
+  };
+
+  const rulesFor = async (cwd: string): Promise<ReadonlyArray<PermissionRule>> => {
+    const policy = await readPolicy(policyPath(options.env, cwd), options);
+    const project = await readProjectRules(
+      projectRulesPath(options.env, cwd) ?? NodePath.join(cwd, T4_HARNESS_PROJECT_PERMISSIONS_PATH),
+      options,
+    );
+    return [...policy.managed, ...policy.user, ...tighteningRules(project)];
+  };
+
+  return { check, rulesFor };
+}
+
+/** 把规则里整工具 deny 的工具从 Pi 的活动工具列表移除；没有该 API 时静默跳过。 */
+async function hideDeniedTools(
+  pi: T4HarnessExtensionApi,
+  enforcer: T4HarnessPermissionEnforcer,
+  cwd: string,
+): Promise<void> {
+  if (
+    pi.getAllTools === undefined ||
+    pi.getActiveTools === undefined ||
+    pi.setActiveTools === undefined
+  ) {
+    return;
+  }
+  const allTools = pi.getAllTools();
+  const rules = await enforcer.rulesFor(cwd);
+  const denied = deniedToolNames(
+    rules,
+    allTools.map((tool) => tool.name),
+  );
+  if (denied.length === 0) return;
+  const active = pi.getActiveTools();
+  const kept = active.filter((name) => !denied.includes(name));
+  if (kept.length !== active.length) pi.setActiveTools(kept);
+}
+
+export function registerT4HarnessPermissions(
+  pi: T4HarnessExtensionApi,
+  options: T4HarnessPermissionsOptions = {},
+): void {
+  const enforcer = createT4HarnessPermissionEnforcer(options);
+  pi.on("tool_call", (event, ctx) => {
+    return enforcer.check(event as T4HarnessToolCallEvent, ctx);
+  });
+  pi.on("session_start", (_event, ctx) => hideDeniedTools(pi, enforcer, ctx.cwd));
+  pi.on("model_select", (_event, ctx) => hideDeniedTools(pi, enforcer, ctx.cwd));
+}
+
+export default async function t4HarnessPermissionsExtension(
+  pi: T4HarnessExtensionApi,
+): Promise<void> {
+  registerT4HarnessPermissions(pi);
+}
