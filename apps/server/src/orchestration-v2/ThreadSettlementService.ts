@@ -334,10 +334,11 @@ export const make = Effect.gen(function* () {
   });
   const terminals = yield* TerminalManager.TerminalManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
-  // The turn-end gate shares this worker's stream; these services are provided beside it.
-  const eventSink = yield* EventSink.EventSinkV2;
-  const commandOutput = yield* CommandOutputHub.CommandOutputHub;
-  const digest = yield* Digest.Digest;
+  // The turn-end gate is optional: CLI paths and focused tests compose this service without
+  // the event sink; the server runtime provides all three and gets the gate.
+  const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
+  const commandOutput = yield* Effect.serviceOption(CommandOutputHub.CommandOutputHub);
+  const digest = yield* Effect.serviceOption(Digest.Digest);
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
@@ -1003,23 +1004,26 @@ export const make = Effect.gen(function* () {
       ),
     );
     // The turn-end gate shares this worker's services and stream; it runs one check per ended run.
-    yield* TurnEndGateService.startTurnEndGates({
-      orchestrator,
-      projections,
-      projects: projectStore,
-      settings: settingsService,
-      maxRuntimeMode: settingsService.managedPolicy?.limits?.maxRuntimeMode,
-      runner: projectScripts,
-      eventSink,
-      commandOutput,
-      fileSystem,
-      path,
-      digestCommand: (command) =>
-        digest
-          .digestHex(Digest.sha256, new TextEncoder().encode(command))
-          .pipe(Effect.orElseSucceed(() => null)),
-      terminals,
-    });
+    if (Option.isSome(eventSink) && Option.isSome(commandOutput) && Option.isSome(digest)) {
+      const digestService = digest.value;
+      yield* TurnEndGateService.startTurnEndGates({
+        orchestrator,
+        projections,
+        projects: projectStore,
+        settings: settingsService,
+        maxRuntimeMode: settingsService.managedPolicy?.limits?.maxRuntimeMode,
+        runner: projectScripts,
+        eventSink: eventSink.value,
+        commandOutput: commandOutput.value,
+        fileSystem,
+        path,
+        digestCommand: (command) =>
+          digestService
+            .digestHex(Digest.sha256, new TextEncoder().encode(command))
+            .pipe(Effect.orElseSucceed(() => null)),
+        terminals,
+      });
+    }
   });
 
   return {
