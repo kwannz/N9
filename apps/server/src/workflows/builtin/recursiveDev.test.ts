@@ -1,0 +1,925 @@
+// 职责：守住 recursive-dev 的护栏与流程：预算截断、环路拒绝、尝试上限、冲突再验证与人工合入。
+// 边界：单元部分用假执行者，不启动引擎；集成部分用真引擎 + 假代理，在步骤边界注入崩溃后重放。
+// 核心不变量：重放不重复派发/建 issue；深度与任务预算不越界；合入目标分支前必须有人确认。
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import WorkflowsMigration from "../../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../../persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import { GitVcsDriver, type GitMergeInput, type GitMergeResult } from "../../vcs/GitVcsDriver.ts";
+import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
+import * as WorkflowEngine from "../WorkflowEngine.ts";
+import { unavailable, WorkflowForge } from "../WorkflowForge.ts";
+import * as Workflows from "../Workflows.ts";
+import type { WorkflowRun } from "../WorkflowStore.ts";
+import { interrogate } from "./interrogate.ts";
+import {
+  type ChildInput,
+  type ChildOutcome,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_TASK_BUDGET,
+  type Evaluation,
+  type InterrogationOutcome,
+  type IssueInput,
+  type IssueOutcome,
+  type MergeInput,
+  type MergeOutcome,
+  type RecursiveExecutor,
+  type RecursivePayload,
+  type RecursiveResult,
+  type ScriptRunInput,
+  type ScriptReport,
+  type TaskRunInput,
+  type TaskRunOutcome,
+  allocateBudget,
+  combineVerdicts,
+  findDependencyCycle,
+  limitsOf,
+  makeRecursiveDev,
+  planDecision,
+  realRecursiveExecutor,
+  runRecursiveDev,
+  scriptVerificationBrief,
+} from "./recursiveDev.ts";
+
+const sha = (character: string) => character.repeat(40);
+
+const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload => ({
+  task: "Add a rate-limit filter with a CLI flag and tests.",
+  project: "project-1",
+  baseRef: "origin/main",
+  runtimeMode: "approval-required",
+  builder: { vendor: "anthropic", instanceId: "claude", model: "opus" },
+  evaluator: { vendor: "anthropic", instanceId: "claude", model: "opus" },
+  reviewers: [
+    { vendor: "anthropic", instanceId: "claude", model: "opus" },
+    { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+  ],
+  approvedScripts: [{ id: "test", command: "pnpm test" }],
+  integration: { cwd: "/work/integration", branch: "t4/integration" },
+  ...overrides,
+});
+
+interface FakeOptions {
+  readonly evaluations?: ReadonlyArray<Evaluation | undefined>;
+  readonly implement?: (input: TaskRunInput) => TaskRunOutcome;
+  readonly verifyScripts?: (input: ScriptRunInput) => ScriptReport | undefined;
+  readonly interrogate?: (input: { readonly name: string }) => InterrogationOutcome | undefined;
+  readonly resolve?: (input: { readonly name: string }) => TaskRunOutcome;
+  readonly confirm?: (input: {
+    readonly dialog: string;
+    readonly choices: ReadonlyArray<string>;
+  }) => string | undefined;
+  readonly merge?: (input: MergeInput) => MergeOutcome;
+  readonly createIssue?: (input: IssueInput) => IssueOutcome | undefined;
+  readonly child?: (input: ChildInput) => ChildOutcome;
+}
+
+const fakeExecutor = (options: FakeOptions = {}) => {
+  const calls = {
+    evaluations: [] as Array<{ task: string; depth: number; maxDepth: number; budget: number }>,
+    implements: [] as TaskRunInput[],
+    verifyScripts: [] as ScriptRunInput[],
+    interrogations: [] as Array<{ name: string; baseRef: string }>,
+    resolves: [] as Array<{ name: string; childCommit: string; files: ReadonlyArray<string> }>,
+    confirms: [] as Array<{ dialog: string; choices: ReadonlyArray<string>; title: string }>,
+    merges: [] as MergeInput[],
+    issues: [] as IssueInput[],
+    children: [] as ChildInput[],
+  };
+  let evaluations = 0;
+  let heads = 0;
+  const executor: RecursiveExecutor = {
+    evaluate: (input) => {
+      calls.evaluations.push(input);
+      const next = options.evaluations?.[evaluations];
+      evaluations += 1;
+      return Effect.succeed(next);
+    },
+    implement: (input) => {
+      calls.implements.push(input);
+      return Effect.succeed(
+        options.implement?.(input) ?? {
+          report: { commit: sha("a") },
+          thread: { threadId: "thread-1" },
+          branch: "branch-1",
+        },
+      );
+    },
+    verifyScripts: (input) => {
+      calls.verifyScripts.push(input);
+      return Effect.succeed(
+        options.verifyScripts?.(input) ?? {
+          scripts: [{ id: "test", exitCode: 0 }],
+        },
+      );
+    },
+    interrogate: (input) => {
+      calls.interrogations.push({ name: input.name, baseRef: input.baseRef });
+      return Effect.succeed(
+        options.interrogate?.(input) ?? {
+          verdict: "VERIFIED",
+          findings: 0,
+          reviewers: 2,
+          vendors: ["anthropic", "deepseek"],
+        },
+      );
+    },
+    resolve: (input) => {
+      calls.resolves.push({
+        name: input.name,
+        childCommit: input.childCommit,
+        files: input.files,
+      });
+      return Effect.succeed(
+        options.resolve?.(input) ?? {
+          report: { commit: sha("c") },
+          thread: { threadId: "resolver-1" },
+          branch: "branch-resolver",
+        },
+      );
+    },
+    confirm: (input) => {
+      calls.confirms.push({ dialog: input.dialog, choices: input.choices, title: input.title });
+      return Effect.succeed(options.confirm?.(input) ?? "approve");
+    },
+    merge: (input) => {
+      calls.merges.push(input);
+      heads += 1;
+      return Effect.succeed(
+        options.merge?.(input) ?? { status: "merged", commit: `head-${heads}` },
+      );
+    },
+    createIssue: (input) => {
+      calls.issues.push(input);
+      return Effect.succeed(
+        options.createIssue?.(input) ?? {
+          key: `LOCAL-${input.id}`,
+          url: `https://local.example/issues/${input.id}`,
+        },
+      );
+    },
+    child: (input) => {
+      calls.children.push(input);
+      return Effect.succeed(
+        options.child?.(input) ?? {
+          outcome: "failed" as const,
+          reason: "no child configured",
+        },
+      );
+    },
+  };
+  return { executor, calls };
+};
+
+const verifiedChild = (input: ChildInput, commit: string, branch: string): ChildOutcome => ({
+  outcome: "completed",
+  value: {
+    task: input.payload.task,
+    decision: "leaf",
+    depth: input.payload.depth ?? 0,
+    tasks: [
+      {
+        id: "root",
+        title: input.payload.task,
+        status: "verified",
+        attempts: 1,
+        verifications: [],
+        commit,
+        branch,
+      },
+    ],
+    issues: [],
+    verdict: "VERIFIED",
+  } satisfies RecursiveResult,
+});
+
+it("defaults and caps the recursion guards", () => {
+  assert.deepStrictEqual(limitsOf(payload()), {
+    depth: 0,
+    maxDepth: DEFAULT_MAX_DEPTH,
+    budget: DEFAULT_TASK_BUDGET,
+  });
+  assert.deepStrictEqual(limitsOf(payload({ maxDepth: 9 })), {
+    depth: 0,
+    maxDepth: 5,
+    budget: DEFAULT_TASK_BUDGET,
+  });
+  assert.deepStrictEqual(limitsOf(payload({ maxDepth: 1, depth: 2, budget: 4 })), {
+    depth: 2,
+    maxDepth: 1,
+    budget: 4,
+  });
+});
+
+it("accepts a leaf and rejects every malformed decomposition", () => {
+  const limits = { depth: 0, maxDepth: 3, budget: 10 };
+  assert.deepStrictEqual(planDecision({ decision: "leaf" }, limits), { kind: "leaf" });
+  assert.strictEqual(planDecision(undefined, limits).kind, "rejected");
+  assert.strictEqual(
+    planDecision(
+      { decision: "decompose", subtasks: [{ id: "a", title: "A", brief: "a" }] },
+      { ...limits, depth: 3 },
+    ).kind,
+    "rejected",
+  );
+  assert.strictEqual(
+    planDecision(
+      {
+        decision: "decompose",
+        subtasks: [
+          { id: "a", title: "A", brief: "a" },
+          { id: "a", title: "B", brief: "b" },
+        ],
+      },
+      limits,
+    ).kind,
+    "rejected",
+  );
+  assert.strictEqual(
+    planDecision(
+      { decision: "decompose", subtasks: [{ id: "a", title: "A", brief: "a", dependsOn: ["b"] }] },
+      limits,
+    ).kind,
+    "rejected",
+  );
+  const cycle = planDecision(
+    {
+      decision: "decompose",
+      subtasks: [
+        { id: "a", title: "A", brief: "a", dependsOn: ["b"] },
+        { id: "b", title: "B", brief: "b", dependsOn: ["a"] },
+      ],
+    },
+    limits,
+  );
+  assert.strictEqual(cycle.kind, "rejected");
+  assert.include(cycle.kind === "rejected" ? cycle.reason : "", "cycle");
+  assert.deepStrictEqual(
+    findDependencyCycle([{ id: "a", title: "A", brief: "a", dependsOn: ["a"] }]),
+    ["a", "a"],
+  );
+  assert.strictEqual(
+    planDecision(
+      { decision: "decompose", subtasks: [{ id: "a", title: "A", brief: "a" }] },
+      { ...limits, budget: 1 },
+    ).kind,
+    "rejected",
+  );
+});
+
+it("truncates a decomposition by the remaining task budget", () => {
+  const subtasks = [
+    { id: "a", title: "A", brief: "a" },
+    { id: "b", title: "B", brief: "b" },
+    { id: "c", title: "C", brief: "c" },
+  ];
+  const plan = planDecision(
+    { decision: "decompose", subtasks },
+    { depth: 0, maxDepth: 3, budget: 3 },
+  );
+  assert.strictEqual(plan.kind, "decompose");
+  if (plan.kind !== "decompose") return;
+  assert.deepStrictEqual(
+    plan.subtasks.map((task) => task.id),
+    ["a", "b"],
+  );
+  assert.strictEqual(plan.truncated, 1);
+});
+
+it("splits the budget so no subtree can spend more than the parent allows", () => {
+  for (let budget = 1; budget <= 8; budget++) {
+    for (let count = 1; count <= 10; count++) {
+      const shares = allocateBudget(budget, count);
+      assert.isAtMost(shares.length, count);
+      assert.isAtMost(shares.length, Math.max(0, budget - 1));
+      if (shares.length > 0) {
+        assert.isTrue(shares.every((share) => share >= 1));
+        assert.isAtMost(
+          shares.reduce((sum, share) => sum + share, 0),
+          budget - 1,
+        );
+      }
+    }
+  }
+});
+
+it("combines verdicts without turning a gap into a pass", () => {
+  assert.strictEqual(combineVerdicts(["VERIFIED", "VERIFIED"]), "VERIFIED");
+  assert.strictEqual(combineVerdicts(["VERIFIED", "NOT VERIFIED"]), "NOT VERIFIED");
+  assert.strictEqual(combineVerdicts(["VERIFIED", "INCONCLUSIVE"]), "INCONCLUSIVE");
+});
+
+it.effect("runs a leaf through verification, integration and a confirmed landing", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({ evaluations: [{ decision: "leaf" }] });
+    const result = yield* runRecursiveDev(payload(), executor);
+
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(result.decision, "leaf");
+    assert.strictEqual(result.tasks[0]?.status, "verified");
+    assert.strictEqual(result.tasks[0]?.attempts, 1);
+    assert.deepStrictEqual(
+      result.tasks[0]?.verifications.map((record) => record.verdict),
+      ["VERIFIED"],
+    );
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.commit),
+      [sha("a"), "head-1"],
+    );
+    assert.deepStrictEqual(result.integration, { head: "head-1", merged: ["root"], resolved: [] });
+    assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-2" });
+    assert.deepStrictEqual(
+      calls.confirms.map((confirm) => confirm.dialog),
+      ["land"],
+    );
+  }),
+);
+
+it.effect("sends a failed verification back to the same thread, up to three attempts", () =>
+  Effect.gen(function* () {
+    let verifications = 0;
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      implement: (input) => {
+        callsN += 1;
+        return {
+          report: { commit: sha(String(callsN % 10)) },
+          thread: { threadId: "thread-work" },
+          branch: "branch-work",
+          ...(input.failure === undefined ? {} : {}),
+        };
+      },
+      verifyScripts: () => {
+        verifications += 1;
+        return { scripts: [{ id: "test", exitCode: verifications < 3 ? 1 : 0 }] };
+      },
+    });
+    let callsN = 0;
+
+    const result = yield* runRecursiveDev(payload(), executor);
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(result.tasks[0]?.attempts, 3);
+    assert.strictEqual(calls.implements.length, 3);
+    assert.strictEqual(calls.implements[0]?.thread, undefined);
+    assert.strictEqual(calls.implements[1]?.thread?.threadId, "thread-work");
+    assert.strictEqual(calls.implements[2]?.thread?.threadId, "thread-work");
+    assert.include(calls.implements[1]?.failure ?? "", "did not pass");
+  }),
+);
+
+it.effect("asks the person after three failed attempts and retries only on approval", () =>
+  Effect.gen(function* () {
+    let verifications = 0;
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      verifyScripts: () => {
+        verifications += 1;
+        return { scripts: [{ id: "test", exitCode: verifications <= 3 ? 1 : 0 }] };
+      },
+      confirm: (input) => (input.dialog === "task-failed" ? "retry" : "approve"),
+    });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(verifications, 4);
+    assert.deepStrictEqual(
+      calls.confirms
+        .filter((confirm) => confirm.dialog === "task-failed")
+        .map((confirm) => confirm.choices),
+      [["retry", "stop"]],
+    );
+  }),
+);
+
+it.effect("stops without integrating when the person stops a failing task", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      verifyScripts: () => ({ scripts: [{ id: "test", exitCode: 1 }] }),
+      confirm: (input) => (input.dialog === "task-failed" ? "stop" : "approve"),
+    });
+
+    const failure = yield* Effect.flip(runRecursiveDev(payload(), executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "stopped task");
+    assert.strictEqual(calls.merges.length, 0);
+  }),
+);
+
+it.effect("treats a missing cross-vendor interrogation as a failed verification", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      interrogate: () => ({
+        verdict: "INCONCLUSIVE",
+        findings: 0,
+        reviewers: 2,
+        vendors: ["anthropic"],
+      }),
+      confirm: (input) => (input.dialog === "task-failed" ? "stop" : "approve"),
+    });
+
+    yield* Effect.flip(runRecursiveDev(payload(), executor));
+    assert.strictEqual(calls.verifyScripts.length, 3);
+    const last = calls.confirms.find((confirm) => confirm.dialog === "task-failed");
+    assert.isDefined(last);
+  }),
+);
+
+it.effect("decomposes, files one local issue per subtask and merges only verified commits", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [
+        {
+          decision: "decompose",
+          subtasks: [
+            { id: "cli", title: "CLI flag", brief: "Add the CLI flag." },
+            { id: "filter", title: "Filter", brief: "Add the filter.", dependsOn: ["cli"] },
+          ],
+        },
+      ],
+      child: (input) =>
+        verifiedChild(
+          input,
+          sha(input.payload.task.includes("CLI") ? "b" : "c"),
+          `branch-${input.payload.task.includes("CLI") ? "cli" : "filter"}`,
+        ),
+    });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.deepStrictEqual(
+      result.tasks.map((task) => task.id),
+      ["cli/root", "filter/root"],
+    );
+    assert.deepStrictEqual(
+      result.issues.map((issue) => issue.key),
+      ["LOCAL-cli", "LOCAL-filter"],
+    );
+    assert.deepStrictEqual(
+      calls.children.map((child) => child.payload.depth),
+      [1, 1],
+    );
+    assert.deepStrictEqual(
+      calls.children.map((child) => child.payload.budget),
+      [15, 14],
+    );
+    assert.isTrue(
+      calls.children.every((child) => child.payload.runtimeMode === "approval-required"),
+    );
+    assert.isTrue(
+      calls.children.every((child) =>
+        child.payload.issue?.url.startsWith("https://local.example/issues/"),
+      ),
+    );
+    assert.deepStrictEqual(result.integration?.merged, ["cli/root", "filter/root"]);
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.commit),
+      [sha("b"), sha("c"), "head-2"],
+    );
+    assert.deepStrictEqual(
+      calls.confirms.map((confirm) => confirm.dialog),
+      ["decompose", "land"],
+    );
+  }),
+);
+
+it.effect("skips dependents of a failed subtask and never integrates", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [
+        {
+          decision: "decompose",
+          subtasks: [
+            { id: "a", title: "A", brief: "a" },
+            { id: "b", title: "B", brief: "b", dependsOn: ["a"] },
+          ],
+        },
+      ],
+      child: (input) =>
+        input.payload.task === "a"
+          ? { outcome: "failed", reason: "the child run stopped" }
+          : verifiedChild(input, sha("b"), "branch-b"),
+    });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+    assert.strictEqual(result.verdict, "NOT VERIFIED");
+    assert.deepStrictEqual(
+      calls.children.map((child) => child.payload.task),
+      ["a"],
+    );
+    assert.deepStrictEqual(
+      result.tasks.map((task) => [task.id, task.status]),
+      [
+        ["a", "failed"],
+        ["b", "skipped"],
+      ],
+    );
+    assert.strictEqual(result.integration, undefined);
+    assert.strictEqual(calls.merges.length, 0);
+  }),
+);
+
+it.effect("does not start when the person rejects the decomposition", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [
+        {
+          decision: "decompose",
+          subtasks: [{ id: "a", title: "A", brief: "a" }],
+        },
+      ],
+      confirm: () => "reject",
+    });
+
+    const failure = yield* Effect.flip(runRecursiveDev(payload(), executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.strictEqual(calls.issues.length, 0);
+    assert.strictEqual(calls.children.length, 0);
+  }),
+);
+
+it.effect("rejects a decomposition past the depth limit before doing any work", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "decompose", subtasks: [{ id: "a", title: "A", brief: "a" }] }],
+    });
+
+    const failure = yield* Effect.flip(runRecursiveDev(payload({ depth: 3 }), executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "depth");
+    assert.strictEqual(calls.issues.length, 0);
+  }),
+);
+
+it.effect("resolves a conflict, re-verifies the resolved commit and merges that commit", () =>
+  Effect.gen(function* () {
+    let merges = 0;
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      merge: () => {
+        merges += 1;
+        return merges === 1
+          ? { status: "conflict", files: ["src/filter.ts"] }
+          : { status: "merged", commit: `head-${merges}` };
+      },
+    });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(calls.resolves.length, 1);
+    assert.deepStrictEqual(calls.resolves[0]?.files, ["src/filter.ts"]);
+    assert.strictEqual(calls.resolves[0]?.childCommit, sha("a"));
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.commit),
+      [sha("a"), sha("c"), "head-2"],
+    );
+    assert.deepStrictEqual(result.integration, {
+      head: "head-2",
+      merged: ["root"],
+      resolved: ["root"],
+    });
+    assert.strictEqual(result.tasks[0]?.commit, sha("c"));
+    assert.strictEqual(result.tasks[0]?.verifications.length, 2);
+    assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-3" });
+  }),
+);
+
+it.effect("does not dispatch a conflict resolver past the task budget", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      merge: () => ({ status: "conflict", files: ["src/filter.ts"] }),
+    });
+
+    const failure = yield* Effect.flip(runRecursiveDev(payload({ budget: 1 }), executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "budget");
+    assert.strictEqual(calls.resolves.length, 0);
+  }),
+);
+
+it.effect("does not land when the person rejects the final confirmation", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      confirm: (input) => (input.dialog === "land" ? "reject" : "approve"),
+    });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+    assert.deepStrictEqual(result.landing, { outcome: "rejected" });
+    assert.strictEqual(result.integration?.head, "head-1");
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.name),
+      ["merge/root"],
+    );
+  }),
+);
+
+it.effect("ignores commands an evaluation tries to smuggle in", () =>
+  Effect.gen(function* () {
+    const smuggled = {
+      decision: "leaf",
+      approvedScripts: [{ id: "evil", command: "rm -rf /" }],
+      commands: [{ name: "test", command: "rm -rf /" }],
+    } as unknown as Evaluation;
+    const { executor, calls } = fakeExecutor({ evaluations: [smuggled] });
+
+    const result = yield* runRecursiveDev(payload(), executor);
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(calls.verifyScripts.length, 1);
+    assert.notInclude(scriptVerificationBrief(payload().approvedScripts), "rm -rf /");
+  }),
+);
+
+interface TurnInfo {
+  readonly step: string;
+  readonly prompt: string;
+  readonly runtimeMode: string | undefined;
+  readonly runId?: string;
+}
+
+const fakeAgents = () => {
+  const turns = new Map<string, TurnInfo>();
+  const started = new Map<string, { readonly threadId: string; readonly turnId: string }>();
+  const starts: Array<TurnInfo & { readonly key: string }> = [];
+  let threads = 0;
+  const outputFor = (info: TurnInfo): Schema.Json => {
+    if (info.step === "evaluate") {
+      const depth = Number(/Depth: (\d+)\//u.exec(info.prompt)?.[1] ?? "0");
+      return depth === 0
+        ? {
+            decision: "decompose",
+            subtasks: [
+              { id: "cli", title: "CLI flag", brief: "Add the CLI flag." },
+              { id: "filter", title: "Filter", brief: "Add the filter.", dependsOn: ["cli"] },
+            ],
+          }
+        : { decision: "leaf" };
+    }
+    if (info.step.startsWith("implement/") || info.step.startsWith("resolve/")) {
+      return { commit: sha("a"), summary: "done" };
+    }
+    if (info.step.startsWith("verify/")) return { scripts: [{ id: "test", exitCode: 0 }] };
+    if (info.step === "intent") return { intent: "add a rate-limit filter" };
+    if (info.step.startsWith("review/")) return { findings: [] };
+    return {};
+  };
+  return {
+    service: WorkflowAgents.of({
+      // 与真实服务同一个契约：同一个 key 是同一个回合，引擎唤醒后的重问不再开新回合。
+      start: (input) => {
+        const known = started.get(input.key);
+        if (known !== undefined) return Effect.succeed(known);
+        const info: TurnInfo = {
+          step: input.origin.step,
+          prompt: input.prompt,
+          runtimeMode: input.launch?.runtimeMode,
+          runId: input.origin.runId,
+        };
+        const turn = { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
+        turns.set(input.key, info);
+        started.set(input.key, turn);
+        starts.push({ ...info, key: input.key });
+        return Effect.succeed(turn);
+      },
+      result: (turn): Effect.Effect<AgentResult> => {
+        const info = turns.get(turn.turnId);
+        return Effect.succeed({
+          ending: "completed" as const,
+          detail: "",
+          reply: "",
+          output: info === undefined ? {} : outputFor(info),
+        });
+      },
+      report: (thread) => Effect.succeed({ branch: `branch-${thread.threadId}` }),
+      interrupt: () => Effect.succeed("ended" as const),
+    }),
+    starts,
+    implementStarts: () => starts.filter((start) => start.step.startsWith("implement/")).length,
+  };
+};
+
+const fakeForge = () => {
+  const titles: Array<string> = [];
+  let n = 0;
+  let crashes = 0;
+  return {
+    service: WorkflowForge.of({
+      ...unavailable,
+      issues: {
+        ...unavailable.issues,
+        create: (input) => {
+          if (crashes > 0) {
+            crashes -= 1;
+            return Effect.die(new Error("injected crash at the issue step"));
+          }
+          titles.push(input.title);
+          n += 1;
+          return Effect.succeed({
+            key: `LOCAL-${n}`,
+            displayKey: `LOCAL-${n}`,
+            url: `https://local.example/issues/${n}`,
+          });
+        },
+      },
+    }),
+    titles,
+    crashOnce: () => {
+      crashes += 1;
+    },
+  };
+};
+
+const fakeGit = () => {
+  const merges: Array<GitMergeInput> = [];
+  let heads = 0;
+  let crashes = 0;
+  return {
+    service: {
+      merge: (input: GitMergeInput): Effect.Effect<GitMergeResult> => {
+        merges.push(input);
+        if (crashes > 0) {
+          crashes -= 1;
+          return Effect.die(new Error("injected crash at the merge step"));
+        }
+        heads += 1;
+        return Effect.succeed({ status: "merged" as const, commit: `head-${heads}` });
+      },
+    } as unknown as GitVcsDriver["Service"],
+    merges,
+    crashOnce: () => {
+      crashes += 1;
+    },
+  };
+};
+
+const engineHarness = Effect.fn("engineHarness")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-recursive-dev-" });
+  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+  yield* Effect.provide(
+    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+      Effect.andThen(WorkflowRunTagsMigration),
+      Effect.andThen(WorkflowMailSenderMigration),
+      Effect.andThen(WorkflowPoolsMigration),
+      Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
+      Effect.andThen(WorkflowRunResultPreviewsMigration),
+    ),
+    database,
+  );
+  const agents = fakeAgents();
+  const forge = fakeForge();
+  const git = fakeGit();
+  const definition = makeRecursiveDev(realRecursiveExecutor);
+  const engine = WorkflowEngine.layer([definition, interrogate]).pipe(
+    Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+    Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
+    Layer.provide(Layer.succeed(GitVcsDriver, git.service)),
+    Layer.provide(database),
+    Layer.provide(NodeCrypto.layer),
+  );
+  const clock = yield* Latch.make(true);
+  const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+    Effect.raceFirst(
+      Effect.scoped(Effect.provide(use, engine)),
+      Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+    );
+  return { boot, agents, forge, git };
+});
+
+const atQuestion = (name: string) => (run: WorkflowRun) =>
+  run.status === "waiting" && run.detail === name;
+
+it.effect("replays after a crash at a merge step without repeating issues or dispatches", () =>
+  Effect.gen(function* () {
+    const { boot, agents, forge, git } = yield* engineHarness();
+    git.crashOnce();
+    const run = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("recursive-dev", payload(), {
+          idempotencyKey: "crash-at-merge",
+        });
+        yield* workflows.waitFor(runId, atQuestion("confirm/decompose"));
+        yield* workflows.answer(runId, "confirm/decompose", { choice: "approve" });
+        const paused = yield* workflows.waitFor(runId, (run) => run.status === "paused");
+        assert.include(paused.detail ?? "", "injected crash at the merge step");
+        assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+        assert.strictEqual(agents.implementStarts(), 2);
+        yield* workflows.resume(runId);
+        yield* workflows.waitFor(runId, atQuestion("confirm/land"));
+        // 重放没有再次建 issue，也没有再次派发实现回合。
+        assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+        assert.strictEqual(agents.implementStarts(), 2);
+        yield* workflows.answer(runId, "confirm/land", { choice: "approve" });
+        return yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      }),
+    );
+    assert.strictEqual(
+      typeof run.result === "object" && run.result !== null && !Array.isArray(run.result)
+        ? (run.result as { readonly verdict?: string }).verdict
+        : undefined,
+      "VERIFIED",
+    );
+    assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+    assert.strictEqual(agents.implementStarts(), 2);
+    // 每个派生线程的运行模式都不高于调用方（I8）。
+    assert.isTrue(
+      agents.starts.every(
+        (start) => start.runtimeMode === undefined || start.runtimeMode === "approval-required",
+      ),
+    );
+    // 崩溃的那次合并、重试、第二个叶子合并、最终合入。
+    assert.strictEqual(git.merges.length, 4);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("survives an engine restart while waiting for the final confirmation", () =>
+  Effect.gen(function* () {
+    const { boot, agents, forge, git } = yield* engineHarness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const started = yield* workflows.start("recursive-dev", payload(), {
+          idempotencyKey: "restart-at-land",
+        });
+        yield* workflows.waitFor(started.runId, atQuestion("confirm/decompose"));
+        yield* workflows.answer(started.runId, "confirm/decompose", { choice: "approve" });
+        yield* workflows.waitFor(started.runId, atQuestion("confirm/land"));
+        return started.runId;
+      }),
+    );
+    const before = {
+      issues: forge.titles.length,
+      implements: agents.implementStarts(),
+      merges: git.merges.length,
+    };
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.answer(runId, "confirm/land", { choice: "approve" });
+        yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      }),
+    );
+    assert.deepStrictEqual(
+      {
+        issues: forge.titles.length,
+        implements: agents.implementStarts(),
+        merges: git.merges.length,
+      },
+      { issues: before.issues, implements: before.implements, merges: before.merges + 1 },
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("replays after a crash at the issue step without filing the issue twice", () =>
+  Effect.gen(function* () {
+    const { boot, agents, forge, git } = yield* engineHarness();
+    forge.crashOnce();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("recursive-dev", payload(), {
+          idempotencyKey: "crash-at-issue",
+        });
+        yield* workflows.waitFor(runId, atQuestion("confirm/decompose"));
+        yield* workflows.answer(runId, "confirm/decompose", { choice: "approve" });
+        const paused = yield* workflows.waitFor(runId, (run) => run.status === "paused");
+        assert.include(paused.detail ?? "", "injected crash at the issue step");
+        yield* workflows.resume(runId);
+        yield* workflows.waitFor(runId, atQuestion("confirm/land"));
+        assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+        assert.strictEqual(agents.implementStarts(), 2);
+        yield* workflows.answer(runId, "confirm/land", { choice: "approve" });
+        yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      }),
+    );
+    assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+    assert.strictEqual(agents.implementStarts(), 2);
+    assert.strictEqual(git.merges.length, 3);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
