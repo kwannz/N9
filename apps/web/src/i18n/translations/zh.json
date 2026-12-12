@@ -21781,9 +21781,9 @@
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
   "f105ebba00bd4f07": "无法开始生成审查导览",
-  "5a2924bb33182de8": ["Add a task after ",["command"],", for example: ",["example"],"."],
-  "bd711879fd3dc8dd": ["Open process run: ",["workflow"]],
-  "6dd77f6f5d3c51f6": ["Process ",{"i":1,"v":"v"},", step ",{"i":2,"v":"v"}],
-  "fb7fd213f1d9f1cf": ["Process: ",{"i":1,"v":"v"}],
+  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
+  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
+  "6dd77f6f5d3c51f6": ["Process ", { "i": 1, "v": "v" }, ", step ", { "i": 2, "v": "v" }],
+  "fb7fd213f1d9f1cf": ["Process: ", { "i": 1, "v": "v" }],
   "a697d09d9d25dd04": "Ready"
 }
