@@ -17,8 +17,7 @@ pnpm workflow-authoring --out runs/baseline
 pnpm workflow-authoring --out runs/shorter --skill /path/to/variant.md --baseline runs/baseline/results.ndjson
 ```
 
-- Models go through the `vibeproxy` CLIProxyAPI provider in `~/.codex/config.toml`. Default models:
-  `gpt-6.1-terra` and `gpt-6-luna`. Pass `--model` once per model to change them.
+- GPT models (`gpt-*`, default `gpt-6.1-terra` and `gpt-6-luna`) go through the `vibeproxy` CLIProxyAPI provider in `~/.codex/config.toml`. Claude models (`claude-*`) use `ANTHROPIC_API_KEY`, and DeepSeek models (`deepseek-flash`, `deepseek-v4-pro`) use `DEEPSEEK_API_KEY` against `https://api.deepseek.com/anthropic/v1` (where `cache_control` is ignored and tokens bill uncached). Pass `--model` once per model to select models; keys and endpoints are strictly paired by vendor before any request is sent.
 - Flags: `--skill <file>` (a variant of the skill), `--case <id>` (repeatable), `--samples <n>`
   (default 3), `--reasoning <level>` (default `low`), `--baseline <results.ndjson>`.
 - Each answer is saved next to the results as `<case>.<model>.<sample>.ts`, and `summary.md` lists

@@ -16,7 +16,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 ## Run an eval
 
 1. Run `vp i` at the repo root.
-2. Put the API keys the eval needs in the repo root `.env`. It is gitignored, and the eval scripts load it. Never print or commit a key.
+2. Put the API keys the eval needs in the repo root `.env` (`ANTHROPIC_API_KEY` for Claude models, `DEEPSEEK_API_KEY` for DeepSeek models; GPT models use the Codex CLIProxyAPI provider in `~/.codex/config.toml`). `.env` is gitignored, and the eval scripts load and validate keys (rejecting whitespace, invisible characters, and cross-vendor key/host mismatches) before sending any request. Never print or commit a key.
 3. From `evals/`, run `pnpm <eval> --out runs/<name>`. `runs/` is gitignored.
 
 Each eval's README lists its models, flags, and cost. Start with one case and one sample to check the setup.
