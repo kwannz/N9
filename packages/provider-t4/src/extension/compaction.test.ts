@@ -3,7 +3,11 @@
 // 不变量：没有上下文窗口时交回 undefined 让 Pi 原生压缩；失败必取消并通知。
 
 import { describe, expect, it } from "vite-plus/test";
-import { isRecord, type AgentMessageLike, type BranchEntryLike } from "@t4tools/harness-core/compaction";
+import {
+  isRecord,
+  type AgentMessageLike,
+  type BranchEntryLike,
+} from "@t4tools/harness-core/compaction";
 
 import t4HarnessCompactionExtension, {
   type T4HarnessCompactionContext,
@@ -146,10 +150,9 @@ describe("Pi compaction binding", () => {
     registerT4HarnessCompaction(pi, {
       notify: (message, level) => notices.push({ message, level }),
     });
-    const result = await handler()(
-      event("Next run the tests.", "kept ".repeat(2_000)),
-      { model: { contextWindow: 1_000 } },
-    );
+    const result = await handler()(event("Next run the tests.", "kept ".repeat(2_000)), {
+      model: { contextWindow: 1_000 },
+    });
     expect(result).toEqual({ cancel: true });
     expect(notices).toHaveLength(1);
     expect(notices[0]?.message).toContain("base-over-threshold");
@@ -157,10 +160,7 @@ describe("Pi compaction binding", () => {
   });
 
   it("routes both overflow error shapes into the flood path", async () => {
-    for (const error of [
-      { status: 413 },
-      { status: 400, code: "context_length_exceeded" },
-    ]) {
+    for (const error of [{ status: 413 }, { status: 400, code: "context_length_exceeded" }]) {
       const { pi, handler } = fakePi();
       registerT4HarnessCompaction(pi, {
         summarize: async () => {
