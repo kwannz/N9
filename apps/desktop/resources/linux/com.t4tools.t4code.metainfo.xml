@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.t4tools.t4code</id>
+  <name>T4</name>
+  <summary>Desktop GUI for coding agents</summary>
+  <developer id="personal.build">
+    <name>Personal Build</name>
+  </developer>
+  <description>
+    <p>
+      T4 is a personal desktop app for coding agents. Work with your
+      existing agent subscriptions, review code changes, and run commands in
+      your projects.
+    </p>
+    <p>
+      Connect from desktop, web, or mobile to continue working remotely.
+    </p>
+  </description>
+  <launchable type="desktop-id">t4code.desktop</launchable>
+  <icon type="stock">t4code</icon>
+  <provides>
+    <binary>t4code</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+
+  <url type="vcs-browser">https://github.com/pingdotgg/t4code</url>
+</component>

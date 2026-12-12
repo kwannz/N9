@@ -1,0 +1,13 @@
+Pod::Spec.new do |s|
+  s.name = 'T4WebSocket'
+  s.version = '1.0.0'
+  s.summary = 'WebSocket client with permessage-deflate for T4 mobile.'
+  s.description = 'React Native ships SocketRocket on iOS, which never negotiates compression. This module dials the T4 server through URLSessionWebSocketTask, which offers permessage-deflate on its own.'
+  s.author = 'T4'
+  s.homepage = 'https://t4tools.com'
+  s.platform = :ios, '18.0'
+  s.source = { :path => '.' }
+  s.static_framework = true
+  s.dependency 'ExpoModulesCore'
+  s.source_files = '*.swift'
+end

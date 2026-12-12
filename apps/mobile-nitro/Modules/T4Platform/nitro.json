@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "t4platform"],
+  "apple": {
+    "moduleName": "T4Platform"
+  },
+  "android": {
+    "namespace": ["app", "t4platform"],
+    "cxxLibName": "T4Platform"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

@@ -1,0 +1,13 @@
+Pod::Spec.new do |s|
+  s.name = 'T4VoiceTranscription'
+  s.version = '1.0.0'
+  s.summary = 'Local recording conversion for T4 dictation.'
+  s.author = 'T4'
+  s.homepage = 'https://t4tools.com'
+  s.platform = :ios, '18.0'
+  s.source = { :path => '.' }
+  s.static_framework = true
+  s.dependency 'ExpoModulesCore'
+  s.source_files = '*.swift'
+  s.frameworks = 'AudioToolbox'
+end

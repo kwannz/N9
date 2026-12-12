@@ -1,0 +1,15 @@
+{
+  "name": "@t4tools/secret-provider-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "dependencies": {
+    "@t4tools/secret-provider-core": "workspace:*",
+    "@t4tools/secret-provider-onepassword": "workspace:*"
+  }
+}

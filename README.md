@@ -1,0 +1,67 @@
+<h1 align="center">T4 — personal build</h1>
+
+<p align="center">A private, local-only build of T4.</p>
+
+This checkout is a personal fork, not an official release. It carries no license files or
+third-party notices, no product analytics or telemetry, no T4 Connect relay, and no update
+checks. The name is kept only as an internal label.
+
+T4 runs the coding agents on your machine and gives them one fast interface. It works with
+Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any
+[ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T4 can
+control it.
+
+## What you get
+
+- **Your subscriptions.** T4 does not resell tokens. It drives the agents you are already signed in to.
+- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
+- **Desktop, web, and phone.** One server, and every client shows the same threads. The mobile clients connect directly; there is no hosted relay.
+- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
+- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
+- **Open.** All the code is here. If you don't like something, change it.
+
+## Install
+
+This build is built from source; there are no hosted installers, package-manager taps, or store
+listings.
+
+### Desktop app
+
+```bash
+pnpm install
+pnpm run build:desktop
+```
+
+`pnpm run dist:desktop:dmg` (or the `linux`/`win` variants) packages an artifact locally.
+
+### Command line
+
+```bash
+pnpm install
+pnpm run dev
+```
+
+That starts the local server and opens the web app. The `t4` binary built from this checkout is
+the CLI.
+
+### Sign in to an agent
+
+T4 needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+
+[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T4](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+
+## Documentation
+
+- [Install and first run](./docs/user/install.md)
+- [Remote access from a phone or another machine](./docs/user/remote-access.md)
+- [Permission modes](./docs/user/permission-modes.md)
+- [Source control](./docs/user/source-control.md)
+- [Connect outside agents over MCP](./docs/user/outside-agents.md)
+- [FAQ](./docs/user/faq.md)
+
+[All docs](./docs/README.md) has the full list.
+
+## Contributing
+
+This is a private personal project, so there is no contribution process. Build it, change it, keep
+your own notes.
