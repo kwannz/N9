@@ -1,0 +1,154 @@
+// 职责：定义 T4 Harness 驱动的共享设置 schema、协议到 Pi API 的映射，以及协议夹具登记。
+// 边界：浏览器安全，不得引入 Node 模块；服务端 modelsConfig 只读取这里的纯常量。
+// 不变量：协议下拉只列出 fixtures/ 下有真实录制夹具的协议；apiKey 必须标注为 secretSetting。
+import {
+  CustomModelSetting,
+  makeBinaryPathSetting,
+  makeProviderSettingsSchema,
+  ProviderDriverKind,
+  secretSetting,
+  SettingsSecretValue,
+  TrimmedString,
+} from "@t4tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+export const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
+
+/** The provider id T4 writes into Pi's models.json and prefixes every model slug with. */
+export const T4_HARNESS_PI_PROVIDER_ID = "t4-harness";
+
+export interface T4HarnessProtocol {
+  /** Value stored in settings and shown in the form. */
+  readonly id: string;
+  readonly label: string;
+  /** Pi's models.json `api` value for this wire protocol. */
+  readonly piApi: string;
+  /** Fixture file stem under `fixtures/` holding a recorded streaming response. */
+  readonly fixture: string;
+}
+
+/**
+ * Wire protocols Pi can speak. `google` is listed because Pi supports it, but it has no
+ * recorded fixture, so it is not offered (plan 4.8 rule 5).
+ */
+export const T4_HARNESS_PROTOCOLS: ReadonlyArray<T4HarnessProtocol> = [
+  {
+    id: "openai-chat",
+    label: "OpenAI Chat Completions",
+    piApi: "openai-completions",
+    fixture: "openai_chat",
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic Messages",
+    piApi: "anthropic-messages",
+    fixture: "anthropic",
+  },
+  {
+    id: "openai-responses",
+    label: "OpenAI Responses",
+    piApi: "openai-responses",
+    fixture: "openai_responses",
+  },
+  {
+    id: "google",
+    label: "Google Generative AI",
+    piApi: "google-generative-ai",
+    fixture: "google",
+  },
+];
+
+/**
+ * Protocols with a checked-in recorded fixture. Kept apart from T4_HARNESS_PROTOCOLS so the
+ * dropdown cannot offer a protocol nobody recorded; modelsConfig.test.ts proves the two agree.
+ */
+export const T4_HARNESS_RECORDED_PROTOCOLS: ReadonlyArray<string> = [
+  "openai-chat",
+  "anthropic",
+  "openai-responses",
+];
+
+export const T4_HARNESS_SELECTABLE_PROTOCOLS: ReadonlyArray<T4HarnessProtocol> =
+  T4_HARNESS_PROTOCOLS.filter((protocol) => T4_HARNESS_RECORDED_PROTOCOLS.includes(protocol.id));
+
+export const T4HarnessProtocolSetting = Schema.Literals(
+  T4_HARNESS_SELECTABLE_PROTOCOLS.map((protocol) => protocol.id),
+);
+export type T4HarnessProtocolSetting = typeof T4HarnessProtocolSetting.Type;
+
+export function piApiForProtocol(protocol: T4HarnessProtocolSetting): string {
+  const entry = T4_HARNESS_PROTOCOLS.find((candidate) => candidate.id === protocol);
+  if (entry === undefined) {
+    throw new Error(`Unknown T4 Harness protocol '${protocol}'.`);
+  }
+  return entry.piApi;
+}
+
+export const T4HarnessSettings = makeProviderSettingsSchema(
+  {
+    enabled: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    binaryPath: makeBinaryPathSetting("pi").pipe(
+      Schema.annotateKey({
+        title: "Binary path",
+        description: "Path to the Pi coding agent binary that runs this endpoint.",
+        providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
+      }),
+    ),
+    baseUrl: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Endpoint URL",
+        description: "Base URL of the API endpoint, for example https://api.deepseek.com.",
+        providerSettingsForm: {
+          placeholder: "https://api.example.com/v1",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    protocol: T4HarnessProtocolSetting.pipe(
+      Schema.withDecodingDefault(Effect.succeed("openai-chat")),
+      Schema.annotateKey({
+        title: "Protocol",
+        description: "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+        providerSettingsForm: {
+          control: "select",
+          options: T4_HARNESS_SELECTABLE_PROTOCOLS.map((protocol) => ({
+            value: protocol.id,
+            label: protocol.label,
+          })),
+        },
+      }),
+    ),
+    apiKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "API key",
+        description:
+          "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+        providerSettingsForm: {
+          control: "password",
+          placeholder: "Optional",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    customModels: Schema.Array(CustomModelSetting).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  {
+    order: ["binaryPath", "baseUrl", "protocol", "apiKey"],
+  },
+);
+export type T4HarnessSettings = typeof T4HarnessSettings.Type;
+
+/** The agent directory each instance owns, so no two endpoints share models or auth. */
+export function t4HarnessAgentDirName(instanceId: string): string {
+  return `t4-harness/${instanceId}`;
+}

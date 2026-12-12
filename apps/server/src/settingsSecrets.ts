@@ -4,6 +4,7 @@ import {
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
+  type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -22,6 +23,7 @@ import { kiroClient } from "@t4tools/provider-kiro/client";
 import { museClient } from "@t4tools/provider-muse/client";
 import { openCodeClient } from "@t4tools/provider-opencode/client";
 import { piClient } from "@t4tools/provider-pi/client";
+import { t4HarnessClient } from "@t4tools/provider-t4/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -35,11 +37,24 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[cursorClient, kiroClient, museClient, openCodeClient, piClient, acpRegistryClient].map(
+  ...[
+    cursorClient,
+    kiroClient,
+    museClient,
+    openCodeClient,
+    piClient,
+    t4HarnessClient,
+    acpRegistryClient,
+  ].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
 ]);
+/** Secret fields registered for one driver, for the completeness test over built-in drivers. */
+export function providerSecretFieldsForDriver(driver: ProviderDriverKind): ReadonlyArray<string> {
+  return providerSecretFields.get(driver) ?? [];
+}
+
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -298,7 +313,15 @@ const destination = (url: unknown) => {
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
+  [t4HarnessClient.driverKind, ["apiKey", "baseUrl"]],
 ]);
+
+/** The secret field bound to an address field for one driver, for the completeness test. */
+export function providerSecretDestinationFor(
+  driver: ProviderDriverKind,
+): readonly [secret: string, url: string] | undefined {
+  return providerSecretDestinations.get(driver);
+}
 
 /**
  * `next` with a kept secret cleared when the address it is sent to changed: a saved secret goes

@@ -9598,6 +9598,7 @@
   "27462e1470f4846e": "Förbereder röstinmatning",
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
+  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
   "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
   "4735b9b3b4d00deb": "Svarar på",
   "10f20fe7ed18a8e2": "Avbryt svar",
@@ -10414,6 +10415,26 @@
   "c49793ad30124210": "Maximera panelen",
   "624adfca6a962529": ["Återställ panelens storlek (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximera panelen (", ["shortcut"], ")"],
+  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
+  "fb7fd213f1d9f1cf": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6dd77f6f5d3c51f6": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6235ffd3f9e6e53e": "Urklipps-API:t är inte tillgängligt vid kopiering av planen.",
   "b2087513c8c98673": "Kunde inte kopiera planen till urklipp.",
   "4ec45d8f95fdcfe2": "Kunde inte kopiera planen",
@@ -13095,7 +13116,9 @@
   "05853523f71247da": "Filtrera efter ärendehanterare",
   "bae60e3f04d27020": "Uppdatera ärenden",
   "df23678c28c56593": "Alla projekt är dolda",
+  "952ef13679903db1": "Inget matchar det.",
   "2ccf231996dc89c2": "Inga ärendehanterare att läsa",
+  "50d0eefcbc70f840": "Inga ärenden med de här filtren.",
   "ffdb63a22901a1fa": "Lägg till ett projekt vars fjärr finns i en ärendehanterare som stöds.",
   "bde6b3c04b760b43": [
     {
@@ -13104,10 +13127,9 @@
     },
     " Visar de ärenden som lästes in."
   ],
-  "952ef13679903db1": "Inget matchar det.",
-  "50d0eefcbc70f840": "Inga ärenden med de här filtren.",
   "c9cae7bac5f42342": "Läs in fler",
   "54f59582f641cbaf": "Ärenden",
+  "a697d09d9d25dd04": "Ready",
   "5e187b57c02408b8": "Ärenden tilldelade till mig",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Åtkomst",
@@ -17688,6 +17710,8 @@
   "6601877529f4e924": "Mapprader på två rader",
   "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
   "d5955ff43dc976f4": "Fristående trådfönster",
+  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Gästlänkar",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -18437,6 +18461,15 @@
   "03061f8b23d9e122": "Google-konto",
   "acb057fb20f6832a": "Gemini API-nyckel",
   "100e50358fc96dc1": "Lokalt kommando",
+  "f5b1b8a844c0bd76": "Endpoint URL",
+  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocol",
+  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
+  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f764a8f82953c36f": "OpenAI Chat Completions",
+  "750fa4be77a01f04": "Anthropic Messages",
+  "fbacf4dd4b41e567": "OpenAI Responses",
   "f22bc7b2110bce2c": "Körbar fil",
   "b3cc9547be2143e3": "Namn eller sökväg för den körbara filen i den här miljön.",
   "179f379d4573d10f": "t.ex. dsh",
@@ -21186,14 +21219,14 @@
   "bba997742bff6876": "Medel",
   "822b2e379e3b5146": "Hög",
   "e2e8d16bb34d30c9": "Extra hög",
+  "3b240ec4e6df5717": "Av",
+  "a520461deea14bce": "Minimal",
+  "a2095e1dd5ceb0a2": "Max",
   "e3b9b812bf577bde": "Hastighet",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Snabb",
-  "a2095e1dd5ceb0a2": "Max",
   "21c4783f565470ea": "Snabbläge",
   "6c454ad3dfb0f8f3": "Tänkande",
-  "3b240ec4e6df5717": "Av",
-  "a520461deea14bce": "Minimal",
   "9c53bd6985434b6b": "Build",
   "6ed51e90d2c55baf": "Plan",
   "9e38d44d094d1f21": ["Alternativ ", ["position"], " behöver ett id."],
@@ -21382,6 +21415,7 @@
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
+  "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
@@ -23138,10 +23172,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
-  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
-  "6dd77f6f5d3c51f6": ["Process ", { "i": 1, "v": "v" }, ", step ", { "i": 2, "v": "v" }],
-  "fb7fd213f1d9f1cf": ["Process: ", { "i": 1, "v": "v" }],
-  "a697d09d9d25dd04": "Ready"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

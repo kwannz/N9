@@ -10,6 +10,7 @@ import { FxDriver, type FxDriverEnv } from "@t4tools/provider-fx/server";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t4tools/provider-opencode/server";
 import { MuseDriver, type MuseDriverEnv } from "@t4tools/provider-muse/server";
 import { PiDriver, type PiDriverEnv } from "@t4tools/provider-pi/server";
+import { T4HarnessDriver, type T4HarnessDriverEnv } from "@t4tools/provider-t4/server";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -26,6 +27,7 @@ export type BuiltInDriversEnv =
   | KiroDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
+  | T4HarnessDriverEnv
   | MuseDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
@@ -37,6 +39,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   AntigravityDriver,
   KiroDriver,
   PiDriver,
+  T4HarnessDriver,
   MuseDriver,
   AcpRegistryDriver,
 ];

@@ -9704,6 +9704,7 @@
   "27462e1470f4846e": "Préparation de la saisie vocale",
   "3711f35d0ee40449": "Ajout du contexte joint à ce message en cours.",
   "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
+  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
   "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
   "4735b9b3b4d00deb": "En réponse à",
   "10f20fe7ed18a8e2": "Annuler la réponse",
@@ -10524,6 +10525,26 @@
   "c49793ad30124210": "Agrandir le panneau",
   "624adfca6a962529": ["Rétablir la taille du panneau (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Agrandir le panneau (", ["shortcut"], ")"],
+  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
+  "fb7fd213f1d9f1cf": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6dd77f6f5d3c51f6": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6235ffd3f9e6e53e": "L’API Presse-papiers n’est pas disponible pour copier le plan.",
   "b2087513c8c98673": "Impossible de copier le plan dans le presse-papiers.",
   "4ec45d8f95fdcfe2": "Impossible de copier le plan",
@@ -13221,7 +13242,9 @@
   "05853523f71247da": "Filtrer par gestionnaire de tickets",
   "bae60e3f04d27020": "Actualiser les tickets",
   "df23678c28c56593": "Tous les projets sont masqués",
+  "952ef13679903db1": "Rien ne correspond.",
   "2ccf231996dc89c2": "Aucun gestionnaire de tickets à lire",
+  "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "ffdb63a22901a1fa": "Ajoutez un projet dont le remote est sur un gestionnaire de tickets pris en charge.",
   "bde6b3c04b760b43": [
     {
@@ -13230,10 +13253,9 @@
     },
     " Affichage des tickets chargés."
   ],
-  "952ef13679903db1": "Rien ne correspond.",
-  "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "c9cae7bac5f42342": "Charger plus",
   "54f59582f641cbaf": "Tickets",
+  "a697d09d9d25dd04": "Ready",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Accès",
@@ -17856,6 +17878,8 @@
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
   "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
+  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Liens invités",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -18614,6 +18638,15 @@
   "03061f8b23d9e122": "Compte Google",
   "acb057fb20f6832a": "Clé d’API Gemini",
   "100e50358fc96dc1": "Commande locale",
+  "f5b1b8a844c0bd76": "Endpoint URL",
+  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocol",
+  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
+  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f764a8f82953c36f": "OpenAI Chat Completions",
+  "750fa4be77a01f04": "Anthropic Messages",
+  "fbacf4dd4b41e567": "OpenAI Responses",
   "f22bc7b2110bce2c": "Exécutable",
   "b3cc9547be2143e3": "Nom ou chemin de l’exécutable dans cet environnement.",
   "179f379d4573d10f": "ex. dsh",
@@ -21394,14 +21427,14 @@
   "bba997742bff6876": "Moyen",
   "822b2e379e3b5146": "Élevé",
   "e2e8d16bb34d30c9": "Très élevé",
+  "3b240ec4e6df5717": "Désactivé",
+  "a520461deea14bce": "Minimal",
+  "a2095e1dd5ceb0a2": "Max",
   "e3b9b812bf577bde": "Vitesse",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Rapide",
-  "a2095e1dd5ceb0a2": "Max",
   "21c4783f565470ea": "Mode rapide",
   "6c454ad3dfb0f8f3": "Réflexion",
-  "3b240ec4e6df5717": "Désactivé",
-  "a520461deea14bce": "Minimal",
   "9c53bd6985434b6b": "Build",
   "6ed51e90d2c55baf": "Plan",
   "9e38d44d094d1f21": ["L’option ", ["position"], " nécessite un ID."],
@@ -21594,6 +21627,7 @@
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
+  "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
@@ -23386,10 +23420,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
-  "bd711879fd3dc8dd": ["Open process run: ", ["workflow"]],
-  "6dd77f6f5d3c51f6": ["Process ", { "i": 1, "v": "v" }, ", step ", { "i": 2, "v": "v" }],
-  "fb7fd213f1d9f1cf": ["Process: ", { "i": 1, "v": "v" }],
-  "a697d09d9d25dd04": "Ready"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

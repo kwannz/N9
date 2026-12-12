@@ -22,6 +22,7 @@ import { kiroClient } from "@t4tools/provider-kiro/client";
 import { museClient } from "@t4tools/provider-muse/client";
 import { openCodeClient } from "@t4tools/provider-opencode/client";
 import { piClient } from "@t4tools/provider-pi/client";
+import { t4HarnessClient } from "@t4tools/provider-t4/client";
 import type { ProviderClientDefinition } from "@t4tools/provider-core/client";
 
 interface KnownDriver {
@@ -48,6 +49,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
+  t4HarnessClient,
   acpRegistryClient,
 ];
 
@@ -95,6 +97,7 @@ const LAUNCH_CONFIG_FIELDS = [
   "commandPath",
   "commandArgs",
   "serverUrl",
+  "baseUrl",
 ] as const;
 
 export type ProviderWriteVerdict =

@@ -127,6 +127,14 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.
+- A user-configured T4 Harness endpoint runs agent turns on the Pi runtime. The
+  endpoint sees the prompts, tool definitions, and tool results it is sent, and
+  its responses steer an agent with the user's authority; that is the chosen
+  trade. It is a finding when the instance key reaches a different origin than
+  the one it was saved for, the client settings snapshot or logs, another
+  instance's directory, or a subprocess environment, or when a managed policy
+  locks `baseUrl` and the instance still sends the key to the locked-away
+  address.
 - A custom frontend explicitly selected in the native desktop menu is trusted
   app code, including future edits, until the user clears or replaces it.
   Loading a frontend without that choice, or accepting a different server
