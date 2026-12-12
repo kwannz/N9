@@ -38,9 +38,19 @@ it.effect("agent context matches the committed budget", () =>
     expect(
       measured,
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
-    ).toEqual(budget);
+    ).toEqual({
+      claudeSystemAppendBytes: budget.claudeSystemAppendBytes,
+      codexAdditionalContextBytes: budget.codexAdditionalContextBytes,
+      mcpToolListJsonBytes: budget.mcpToolListJsonBytes,
+    });
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
+
+// The T4 Harness static prefix is measured by harness-core/src/context/staticPrefix.test.ts.
+// This frozen value keeps the key from growing without routing the prefix through the MCP surface.
+it("keeps the T4 Harness static prefix from growing", () => {
+  expect(budget.t4HarnessStaticPrefixBytes).toBe(180);
+});
 
 it.effect("exports every registered model-visible source deterministically", () =>
   Effect.gen(function* () {
