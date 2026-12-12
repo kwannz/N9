@@ -24,7 +24,6 @@ import {
 } from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -85,6 +84,14 @@ import {
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
+import {
+  callMessagesModel,
+  isDeepSeekModel,
+  type MessagesApiResponse,
+  readConfiguredEvalSecrets,
+  redactEvalSecrets,
+  resolveMessagesTarget,
+} from "../shared/messages.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
@@ -112,6 +119,8 @@ const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-opus-5-5": "Opus 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
+  "deepseek-flash": "DeepSeek Flash",
+  "deepseek-v4-pro": "DeepSeek V4 Pro",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6.2-astra": "GPT-6.2 Astra",
   "gpt-6-astra": "GPT-6 Astra",
@@ -122,11 +131,13 @@ type Model = keyof typeof MODELS;
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
   model.startsWith("gpt-");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-// USD per million tokens. Cache writes use the 5-minute rate.
+// USD per million tokens. DeepSeek's Anthropic endpoint ignores cache_control, so all input bills uncached.
 export const PRICES = {
   "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
   "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  "deepseek-flash": { input: 0.28, output: 0.42, cacheWrite: 0.28, cacheRead: 0.28 },
+  "deepseek-v4-pro": { input: 0.28, output: 0.42, cacheWrite: 0.28, cacheRead: 0.28 },
 };
 type PricedModel = keyof typeof PRICES;
 /** GPT models that can play the shell through CLIProxyAPI, when no Anthropic key is at hand. */
@@ -454,20 +465,8 @@ const isToolUse = Schema.is(ToolUse);
 const isText = Schema.is(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }));
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const Count = Schema.optional(Schema.NullOr(Schema.Number));
-const ApiResponse = Schema.Struct({
-  content: Schema.Array(AnyBlock),
-  stop_reason: Schema.NullOr(Schema.String),
-  usage: Schema.Struct({
-    input_tokens: Schema.Number,
-    output_tokens: Schema.Number,
-    cache_creation_input_tokens: Count,
-    cache_read_input_tokens: Count,
-  }),
-});
-
 const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
-const addUsage = (total: Usage, usage: typeof ApiResponse.Type.usage) => {
+const addUsage = (total: Usage, usage: MessagesApiResponse["usage"]) => {
   total.input += usage.input_tokens;
   total.output += usage.output_tokens;
   total.cacheWrite += usage.cache_creation_input_tokens ?? 0;
@@ -2166,7 +2165,9 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
     model,
     max_tokens: 8_000,
     // The "facts" field keeps the simulator's reasoning out of the output the agent sees.
-    output_config: { effort: "low", format: { type: "json_schema", schema: SHELL_REPLY_SCHEMA } },
+    output_config: isDeepSeekModel(model)
+      ? { effort: "low" }
+      : { effort: "low", format: { type: "json_schema", schema: SHELL_REPLY_SCHEMA } },
     // A case with devices also gets agent-device's own CLI, so T4's launchers answer as it does.
     system: devices ? `${SHELL_PROMPT}\n\n${AGENT_DEVICE_SHELL}` : SHELL_PROMPT,
     messages: [
@@ -2196,10 +2197,18 @@ export const shellResponsesRequest = (body: ReturnType<typeof shellRequest>) => 
   })),
 });
 
+const unwrapOptionalFence = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("```")) return trimmed;
+  const newline = trimmed.indexOf("\n");
+  const closing = trimmed.lastIndexOf("```");
+  return newline !== -1 && closing > newline ? trimmed.slice(newline + 1, closing).trim() : trimmed;
+};
+
 /** The tool output in the simulator's JSON reply, or its raw text if that is not JSON. */
 export const shellOutput = (content: ReadonlyArray<Block>) => {
   const reply = content.flatMap((block) => (isText(block) ? [block.text] : [])).join("");
-  return Option.match(decodeShellReply(reply), {
+  return Option.match(decodeShellReply(unwrapOptionalFence(reply)), {
     onNone: () => reply.trim(),
     onSome: ({ output }) => output.trim(),
   });
@@ -2224,7 +2233,7 @@ export const mockOutput = (sample: Sample, command: string) =>
     : shellMocksFor(sample, command).find((mock) => new RegExp(mock.match).test(command))?.output;
 
 type Config = {
-  readonly apiKey: string;
+  readonly apiKey?: string;
   readonly model: Model;
   readonly proxy?: { readonly url: string; readonly headers: Readonly<Record<string, string>> };
   readonly effort: string;
@@ -2252,7 +2261,7 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
   if (output === undefined) {
     const body = shellRequest(sample, call, config.shellModel);
     const response = isPricedModel(config.shellModel)
-      ? yield* callModel(config.apiKey, body, config.apiKey ? undefined : config.proxy)
+      ? yield* callMessagesModel({ model: config.shellModel, body })
       : yield* callCodex(config, shellResponsesRequest(body));
     addUsage(sample.shellUsage, response.usage);
     output = shellOutput(response.content);
@@ -2990,11 +2999,49 @@ const CodexResponse = Schema.Struct({
 const decodeCodexResponse = Schema.decodeUnknownEffect(CodexResponse);
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+// Concurrent runs share an organization's rate limits. Backing off for up to about 4 minutes
+// lets a sample wait out a busy spell, with jitter so samples do not retry in step.
+const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("1 minute")]).pipe(
+  Schedule.jittered,
+);
+
+const postCodexResponses = Effect.fn("evaluateMcpToolUse.postCodexResponses")(function* (
+  body: unknown,
+  proxy: NonNullable<Config["proxy"]>,
+) {
+  const client = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.filterStatus((status) => status !== 529),
+    HttpClient.retryTransient({
+      retryOn: "errors-and-responses",
+      while: (error) =>
+        error.reason._tag === "StatusCodeError" && error.reason.response.status === 529,
+      schedule: RETRY,
+      times: 8,
+    }),
+  );
+  const response = yield* HttpClientRequest.post(`${proxy.url.replace(/\/+$/, "")}/responses`).pipe(
+    HttpClientRequest.setHeaders(proxy.headers),
+    HttpClientRequest.bodyJson(body),
+    Effect.flatMap(client.execute),
+  );
+  if (response.status !== 200) {
+    const rawError = yield* response.text;
+    const safeError = redactEvalSecrets(rawError, Object.values(proxy.headers));
+    return yield* Effect.die(new Error(`Model API ${response.status}: ${safeError}`));
+  }
+  return yield* response.text;
+});
+
 const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
   config: Config,
   body: unknown,
 ) {
-  const raw = yield* postModel("", body, config.proxy, true);
+  if (!config.proxy) {
+    return yield* Effect.die(
+      new Error("Codex responses model requires CLIProxyAPI configuration."),
+    );
+  }
+  const raw = yield* postCodexResponses(body, config.proxy);
   const completed = raw
     .split("\n")
     .filter((line) => line.startsWith("data: "))
@@ -3032,56 +3079,6 @@ const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
     },
   };
 });
-
-// Concurrent runs share an organization's rate limits. Backing off for up to about 4 minutes
-// lets a sample wait out a busy spell, with jitter so samples do not retry in step.
-const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("1 minute")]).pipe(
-  Schedule.jittered,
-);
-
-const postModel = Effect.fn("evaluateMcpToolUse.postModel")(function* (
-  apiKey: string,
-  body: unknown,
-  proxy?: Config["proxy"],
-  responses = false,
-) {
-  const client = (yield* HttpClient.HttpClient).pipe(
-    // Anthropic answers 529 when it is overloaded; retryTransient already retries 429 and 5xx.
-    HttpClient.filterStatus((status) => status !== 529),
-    HttpClient.retryTransient({
-      retryOn: "errors-and-responses",
-      while: (error) =>
-        error.reason._tag === "StatusCodeError" && error.reason.response.status === 529,
-      schedule: RETRY,
-      times: 8,
-    }),
-  );
-  const anthropicUrl = yield* Config.String("T4CODE_EVAL_ANTHROPIC_URL").pipe(
-    Config.withDefault("https://api.anthropic.com/v1"),
-  );
-  const response = yield* HttpClientRequest.post(
-    `${(proxy?.url ?? anthropicUrl).replace(/\/+$/, "")}/${responses ? "responses" : "messages"}`,
-  ).pipe(
-    HttpClientRequest.setHeaders({
-      ...(apiKey ? { "x-api-key": apiKey } : {}),
-      "anthropic-version": "2023-06-01",
-      // Claude Code sends this beta for `defer_loading` tools and `tool_reference` results.
-      "anthropic-beta": "advanced-tool-use-2025-11-20",
-      ...proxy?.headers,
-    }),
-    HttpClientRequest.bodyJson(body),
-    Effect.flatMap(client.execute),
-  );
-  if (response.status !== 200) {
-    const body = yield* response.text;
-    return yield* Effect.die(new Error(`Model API ${response.status}: ${body}`));
-  }
-  return yield* response.text;
-});
-const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
-  postModel(apiKey, body, proxy).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ApiResponse))),
-  );
 
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
 const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
@@ -3146,7 +3143,10 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     modelCalls++;
     const response = input
       ? yield* callCodex(config, codexRequest(base, input))
-      : yield* callModel(config.apiKey, requestBody(sample, config.effort, messages));
+      : yield* callMessagesModel({
+          model: sample.base.model,
+          body: requestBody(sample, config.effort, messages),
+        });
     addUsage(usage, response.usage);
     if ("raw" in response) {
       input?.push(...response.raw);
@@ -3610,16 +3610,18 @@ const main = Effect.gen(function* () {
     }
     return;
   }
-  // oxlint-disable-next-line t4code/prefer-redacted-config -- the runner strips this key from its own output through privateValues
-  const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
-  if ((!apiKey && !codex) || out === undefined) {
-    const message =
-      "Set ANTHROPIC_API_KEY and pass --out <directory>. ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL are never used; set T4CODE_EVAL_ANTHROPIC_URL to use another endpoint.";
-    return yield* Effect.die(new Error(message));
+  if (out === undefined) {
+    return yield* Effect.die(new Error("Pass --out <directory> to save eval results."));
   }
+  if (!codex) {
+    yield* resolveMessagesTarget(flags.model);
+  }
+  if (isPricedModel(flags["shell-model"])) {
+    yield* resolveMessagesTarget(flags["shell-model"]);
+  }
+  const configuredSecrets = yield* readConfiguredEvalSecrets;
   const config: Config = {
-    apiKey,
     model: flags.model,
     ...(codex || !isPricedModel(flags["shell-model"]) ? { proxy: proxyConfig() } : {}),
     effort,
@@ -3647,6 +3649,7 @@ const main = Effect.gen(function* () {
     ),
   );
   const inFlight = yield* Semaphore.make(flags.concurrency);
+  const privateValues = [...configuredSecrets, ...Object.values(config.proxy?.headers ?? {})];
   const runOne = (testCase: McpToolUseCase) => {
     const { id, kind, pattern } = testCase;
     const identity = {
@@ -3658,9 +3661,6 @@ const main = Effect.gen(function* () {
       shellModel: config.shellModel,
     };
     const usage = { usage: emptyUsage(), shellUsage: emptyUsage() };
-    const privateValues = [config.apiKey, ...Object.values(config.proxy?.headers ?? {})]
-      .flatMap((value) => [value, value.replace(/^Bearer /i, "")])
-      .filter(Boolean);
     return runSample(testCase, config, baseFor(testCase), usage).pipe(
       inFlight.withPermits(1),
       Effect.matchCause({
@@ -3669,10 +3669,7 @@ const main = Effect.gen(function* () {
           ...identity,
           ...usage,
           pass: false,
-          error: privateValues.reduce(
-            (message, value) => message.replaceAll(value, "[redacted]"),
-            Cause.pretty(cause),
-          ),
+          error: redactEvalSecrets(Cause.pretty(cause), privateValues),
         }),
         onSuccess: (sample) => {
           const checks = gradeSample(
