@@ -45,6 +45,11 @@ import * as SourceControlRepositoryService from "../../../sourceControl/SourceCo
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+// An agent may not set or rewrite a command the server later executes (invariant I10).
+// Project scripts stay a person's setting, so MCP neither creates nor edits them.
+const { scripts: _createScripts, ...agentProjectCreateFields } = ProjectCreatePayload.fields;
+const { scripts: _updateScripts, ...agentProjectUpdateFields } = ProjectUpdatePayload.fields;
+
 const shared = {
   success: Project,
   failure: OrchestratorMcpFailure,
@@ -88,7 +93,7 @@ const ProjectCreateTool = Tool.make("t4_project_create", {
     "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t4_project_clone` if needed.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...ProjectCreatePayload.fields,
+    ...agentProjectCreateFields,
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
@@ -101,7 +106,7 @@ const ProjectUpdateTool = Tool.make("t4_project_update", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
-    ...ProjectUpdatePayload.fields,
+    ...agentProjectUpdateFields,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
 }).annotate(Tool.Destructive, true);

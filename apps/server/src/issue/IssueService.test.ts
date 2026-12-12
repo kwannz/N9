@@ -888,3 +888,39 @@ describe("IssueService with the local tracker", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
+
+it.effect("passes blockers given at create time through to the tracker", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const local = yield* LocalIssueTracker.make;
+    const service = yield* makeService({
+      projects: [project({ id: "notes" })],
+      trackers: [local],
+    });
+    const scope = yield* service.projectScope("notes" as ProjectId);
+    const upstream = yield* service.create({
+      ...scope,
+      title: "upstream",
+      body: "",
+      labels: [],
+      assignees: [],
+    });
+    const downstream = yield* service.create({
+      ...scope,
+      title: "downstream",
+      body: "",
+      labels: [],
+      assignees: [],
+      blockedBy: [upstream.key],
+    });
+
+    const detail = yield* service.detail({
+      projectId: "notes" as ProjectId,
+      tracker: LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
+      scope: "notes",
+      key: downstream.key,
+    });
+    expect(detail.blockedBy?.map((blocker) => blocker.key)).toEqual([upstream.key]);
+    expect(detail.ready).toBe(false);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

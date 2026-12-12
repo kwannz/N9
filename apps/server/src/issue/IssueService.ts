@@ -761,8 +761,11 @@ const make = Effect.gen(function* () {
 
   const create: IssueService["Service"]["create"] = (input) =>
     requireWritable(input, "create").pipe(
-      Effect.flatMap((project) =>
-        project.api.create === undefined || !project.api.capabilities.create
+      Effect.flatMap((project) => {
+        if (input.blockedBy !== undefined && project.api.capabilities.dependencies !== true) {
+          return Effect.fail(unsupported("create", "issue dependencies"));
+        }
+        return project.api.create === undefined || !project.api.capabilities.create
           ? Effect.fail(unsupported("create", "filing issues"))
           : project.api
               .create({
@@ -773,9 +776,10 @@ const make = Effect.gen(function* () {
                 body: input.body,
                 labels: input.labels,
                 assignees: input.assignees,
+                ...(input.blockedBy === undefined ? {} : { blockedBy: input.blockedBy }),
               })
-              .pipe(Effect.mapError(toIssueError("create"))),
-      ),
+              .pipe(Effect.mapError(toIssueError("create")));
+      }),
     );
 
   const comment: IssueService["Service"]["comment"] = (input) =>

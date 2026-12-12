@@ -136,3 +136,17 @@ it("advertises null for t4_queue beforeRunId, which moves a queued message to th
     anyOf: [{ type: "string" }, { type: "null" }],
   });
 });
+
+it("never exposes server-executed project scripts to an agent", () => {
+  for (const tool of [
+    ProjectToolkit.tools.t4_project_create,
+    ProjectToolkit.tools.t4_project_update,
+  ]) {
+    const fields = tool.parametersSchema.fields as Record<string, unknown>;
+    expect(fields, tool.name).not.toHaveProperty("scripts");
+    const json = JSON.stringify(advertisedJsonSchema(tool));
+    expect(json, tool.name).not.toContain("runOnWorktreeCreate");
+    expect(json, tool.name).not.toContain("runOnSettle");
+    expect(json, tool.name).not.toContain("command");
+  }
+});
