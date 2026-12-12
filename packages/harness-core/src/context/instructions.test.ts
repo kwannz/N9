@@ -1,0 +1,329 @@
+// 职责：I6 属性测试与边界用例：@path 出界、软链接、4 跳深度、循环引用、路径门控懒加载。
+// 边界：虚拟 FS 覆盖任意布局；真实临时目录只用来证明 Node realpath 对软链接的处置。
+// 不变量：任何被读取文件的实际路径都在工作区根或用户指令根内；未命中的规则文件不被读取。
+
+// oxlint-disable effecttsgo/node-builtin-import -- 真实临时目录与软链接是 I6 边界证明的一部分。
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import {
+  type InstructionReader,
+  type PathGatedRuleSource,
+  isPathInside,
+  loadActivePathRules,
+  loadInstructionTree,
+  matchesPathPattern,
+  parseAtPaths,
+} from "./instructions.ts";
+
+/** 固定种子的 xorshift32，给属性测试提供可复现的任意布局。 */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 0x100000000;
+  };
+}
+
+const pick = <T>(random: () => number, values: ReadonlyArray<T>): T =>
+  values[Math.floor(random() * values.length)]!;
+
+class VirtualReader implements InstructionReader {
+  readonly files = new Map<string, string>();
+  readonly links = new Map<string, string>();
+  readonly reads: string[] = [];
+
+  async readFile(absolutePath: string): Promise<string> {
+    this.reads.push(absolutePath);
+    const content = this.files.get(absolutePath);
+    if (content === undefined) throw new Error(`missing ${absolutePath}`);
+    return content;
+  }
+
+  async realPath(absolutePath: string): Promise<string> {
+    return this.links.get(absolutePath) ?? absolutePath;
+  }
+}
+
+const ALLOWED_ROOTS = ["/ws", "/user"] as const;
+
+describe("I6 instruction path containment", () => {
+  it("rejects out-of-bounds, symlinked, and missing @path imports", async () => {
+    const reader = new VirtualReader();
+    reader.files.set(
+      "/ws/AGENTS.md",
+      ["root", "@../outside/secret.md", "@link-out", "@missing.md", "@dir/inner.md"].join("\n"),
+    );
+    reader.files.set("/ws/dir/inner.md", "inner");
+    reader.files.set("/outside/secret.md", "secret");
+    reader.links.set("/ws/link-out", "/outside/secret.md");
+
+    const loaded = await loadInstructionTree(reader, { workspaceRoot: "/ws" }, ["/ws/AGENTS.md"]);
+
+    expect(loaded.sections.map((section) => section.realPath)).toEqual([
+      "/ws/AGENTS.md",
+      "/ws/dir/inner.md",
+    ]);
+    expect(loaded.diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual([
+      "missing",
+      "outside-root",
+      "outside-root",
+    ]);
+    expect(reader.reads).not.toContain("/outside/secret.md");
+    expect(
+      reader.reads.every((read) => ALLOWED_ROOTS.some((root) => isPathInside(root, read))),
+    ).toBe(true);
+  });
+
+  it("loads four hops of @path and stops the fifth", async () => {
+    const reader = new VirtualReader();
+    reader.files.set("/ws/entry.md", "@hop1.md");
+    reader.files.set("/ws/hop1.md", "@hop2.md");
+    reader.files.set("/ws/hop2.md", "@hop3.md");
+    reader.files.set("/ws/hop3.md", "@hop4.md");
+    reader.files.set("/ws/hop4.md", "@hop5.md");
+    reader.files.set("/ws/hop5.md", "too far");
+
+    const loaded = await loadInstructionTree(reader, { workspaceRoot: "/ws" }, ["/ws/entry.md"]);
+
+    expect(loaded.sections.map((section) => section.realPath)).toEqual([
+      "/ws/entry.md",
+      "/ws/hop1.md",
+      "/ws/hop2.md",
+      "/ws/hop3.md",
+      "/ws/hop4.md",
+    ]);
+    expect(loaded.sections.map((section) => section.depth)).toEqual([0, 1, 2, 3, 4]);
+    expect(loaded.diagnostics).toEqual([{ path: "/ws/hop5.md", code: "depth-exceeded" }]);
+    expect(reader.reads).not.toContain("/ws/hop5.md");
+  });
+
+  it("visits a circular import once and reports the cycle", async () => {
+    const reader = new VirtualReader();
+    reader.files.set("/ws/a.md", "a @b.md");
+    reader.files.set("/ws/b.md", "b @a.md");
+
+    const loaded = await loadInstructionTree(reader, { workspaceRoot: "/ws" }, ["/ws/a.md"]);
+
+    expect(loaded.sections.map((section) => section.realPath)).toEqual(["/ws/a.md", "/ws/b.md"]);
+    expect(loaded.diagnostics).toEqual([{ path: "/ws/a.md", code: "cycle", detail: "/ws/a.md" }]);
+    expect(reader.reads.filter((read) => read === "/ws/a.md")).toHaveLength(1);
+  });
+
+  it("allows absolute imports only inside the workspace or user instruction roots", async () => {
+    const reader = new VirtualReader();
+    reader.files.set("/ws/AGENTS.md", "@../user/prefs.md @/outside/secret.md");
+    reader.files.set("/user/prefs.md", "user prefs");
+    reader.files.set("/outside/secret.md", "secret");
+
+    const loaded = await loadInstructionTree(
+      reader,
+      { workspaceRoot: "/ws", userInstructionRoots: ["/user"] },
+      ["/ws/AGENTS.md"],
+    );
+
+    expect(loaded.sections.map((section) => section.realPath)).toEqual([
+      "/ws/AGENTS.md",
+      "/user/prefs.md",
+    ]);
+    expect(loaded.diagnostics).toEqual([
+      { path: "/outside/secret.md", code: "outside-root", detail: "/outside/secret.md" },
+    ]);
+  });
+
+  it("holds I6 for every generated layout", async () => {
+    const candidates = [
+      "/ws/a.md",
+      "/ws/dir/b.md",
+      "/ws/deep/nested/c.md",
+      "/user/u.md",
+      "/outside/secret.md",
+      "/ws/link-out",
+      "/ws/link-in",
+    ] as const;
+    for (let seed = 1; seed <= 64; seed++) {
+      const random = seededRandom(seed);
+      const reader = new VirtualReader();
+      reader.links.set("/ws/link-out", "/outside/secret.md");
+      reader.links.set("/ws/link-in", "/ws/dir/b.md");
+      for (const candidate of candidates) {
+        if (candidate === "/ws/link-out" || candidate === "/ws/link-in") continue;
+        const mentions = Array.from({ length: Math.floor(random() * 3) }, () => {
+          const target = pick(random, candidates);
+          return `@${target.startsWith("/ws/") ? target.slice(4) : target}`;
+        });
+        reader.files.set(candidate, [`file ${candidate}`, ...mentions].join("\n"));
+      }
+      const entry = pick(random, candidates);
+
+      const first = await loadInstructionTree(
+        reader,
+        { workspaceRoot: "/ws", userInstructionRoots: ["/user"] },
+        [entry],
+      );
+      const firstReads = [...reader.reads];
+      reader.reads.length = 0;
+      const second = await loadInstructionTree(
+        reader,
+        { workspaceRoot: "/ws", userInstructionRoots: ["/user"] },
+        [entry],
+      );
+
+      expect(second.sections).toEqual(first.sections);
+      expect(second.diagnostics).toEqual(first.diagnostics);
+      expect(reader.reads).toEqual(firstReads);
+      for (const section of first.sections) {
+        expect(ALLOWED_ROOTS.some((root) => isPathInside(root, section.realPath))).toBe(true);
+      }
+      for (const read of firstReads) {
+        expect(ALLOWED_ROOTS.some((root) => isPathInside(root, read))).toBe(true);
+      }
+      expect(new Set(firstReads).size).toBe(firstReads.length);
+    }
+  });
+});
+
+describe("path-gated rules", () => {
+  const source: PathGatedRuleSource = {
+    id: "src-rules",
+    paths: ["src/**"],
+    file: "/ws/rules/src.md",
+  };
+
+  it("does not read a rule file before a matching file was read", async () => {
+    const reader = new VirtualReader();
+    reader.files.set("/ws/rules/src.md", "always use the helper");
+
+    const dormant = await loadActivePathRules(reader, { workspaceRoot: "/ws" }, [source], []);
+    expect(dormant.active).toEqual([]);
+    expect(reader.reads).toEqual([]);
+
+    const unrelated = await loadActivePathRules(
+      reader,
+      { workspaceRoot: "/ws" },
+      [source],
+      ["/ws/docs/readme.md"],
+    );
+    expect(unrelated.active).toEqual([]);
+    expect(reader.reads).toEqual([]);
+  });
+
+  it("activates and reads the rule after a matching read", async () => {
+    const reader = new VirtualReader();
+    reader.files.set("/ws/rules/src.md", "always use the helper");
+
+    const active = await loadActivePathRules(
+      reader,
+      { workspaceRoot: "/ws" },
+      [source],
+      ["/ws/src/app.ts"],
+    );
+    expect(active.active).toEqual([
+      {
+        id: "src-rules",
+        file: "/ws/rules/src.md",
+        realFile: "/ws/rules/src.md",
+        body: "always use the helper",
+      },
+    ]);
+    expect(reader.reads).toEqual(["/ws/rules/src.md"]);
+  });
+
+  it("ignores reads that escape through a symlink", async () => {
+    const reader = new VirtualReader();
+    reader.links.set("/ws/link-out", "/outside/secret.md");
+    reader.files.set("/ws/rules/all.md", "rule");
+    const all: PathGatedRuleSource = { id: "all", paths: ["**"], file: "/ws/rules/all.md" };
+
+    const loaded = await loadActivePathRules(
+      reader,
+      { workspaceRoot: "/ws" },
+      [all],
+      ["/ws/link-out"],
+    );
+    expect(loaded.active).toEqual([]);
+    expect(reader.reads).toEqual([]);
+  });
+
+  it("refuses to read a rule file outside the allowed roots", async () => {
+    const reader = new VirtualReader();
+    reader.links.set("/ws/rules/link.md", "/outside/secret.md");
+    reader.files.set("/outside/secret.md", "secret");
+    const linked: PathGatedRuleSource = { id: "linked", paths: ["**"], file: "/ws/rules/link.md" };
+
+    const loaded = await loadActivePathRules(
+      reader,
+      { workspaceRoot: "/ws" },
+      [linked],
+      ["/ws/src/app.ts"],
+    );
+    expect(loaded.active).toEqual([]);
+    expect(loaded.diagnostics).toEqual([
+      { path: "/ws/rules/link.md", code: "outside-root", detail: "/outside/secret.md" },
+    ]);
+    expect(reader.reads).toEqual([]);
+  });
+});
+
+describe("path helpers", () => {
+  it("matches globs segment by segment", () => {
+    expect(matchesPathPattern("src/**", "src/app.ts")).toBe(true);
+    expect(matchesPathPattern("src/**", "src/deep/app.ts")).toBe(true);
+    expect(matchesPathPattern("src/*.ts", "src/deep/app.ts")).toBe(false);
+    expect(matchesPathPattern("**/*.md", "docs/a/b.md")).toBe(true);
+    expect(matchesPathPattern("**/*.md", "README.md")).toBe(true);
+    expect(matchesPathPattern("src/?.ts", "src/a.ts")).toBe(true);
+    expect(matchesPathPattern("src/?.ts", "src/ab.ts")).toBe(false);
+    expect(matchesPathPattern("src/**", "src-other/app.ts")).toBe(false);
+  });
+
+  it("parses @path mentions without emails or URLs", () => {
+    expect(parseAtPaths("Read @docs/a.md and @docs/a.md, then @/abs/b.md")).toEqual([
+      "docs/a.md",
+      "/abs/b.md",
+    ]);
+    expect(parseAtPaths("mail me at dev@example.com and see https://example.com")).toEqual([]);
+  });
+});
+
+describe("real filesystem symlink policy", () => {
+  let base: string;
+  let reader: InstructionReader;
+  const reads: string[] = [];
+
+  beforeAll(async () => {
+    base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-context-i6-"));
+    await NodeFSP.mkdir(NodePath.join(base, "ws", "rules"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(base, "outside"), { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(base, "ws", "AGENTS.md"), "root\n@rules/linked.md\n");
+    await NodeFSP.writeFile(NodePath.join(base, "outside", "secret.md"), "secret");
+    await NodeFSP.symlink(
+      NodePath.join(base, "outside", "secret.md"),
+      NodePath.join(base, "ws", "rules", "linked.md"),
+    );
+    reader = {
+      readFile: async (absolutePath) => {
+        reads.push(absolutePath);
+        return NodeFSP.readFile(absolutePath, "utf8");
+      },
+      realPath: async (absolutePath) => NodeFSP.realpath(absolutePath),
+    };
+  });
+
+  afterAll(async () => {
+    await NodeFSP.rm(base, { recursive: true, force: true });
+  });
+
+  it("resolves the symlink and refuses the outside target", async () => {
+    const loaded = await loadInstructionTree(reader, { workspaceRoot: NodePath.join(base, "ws") }, [
+      NodePath.join(base, "ws", "AGENTS.md"),
+    ]);
+    expect(loaded.sections.map((section) => section.content)).toEqual(["root\n@rules/linked.md\n"]);
+    expect(loaded.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["outside-root"]);
+    expect(reads.some((read) => read.endsWith("secret.md"))).toBe(false);
+  });
+});

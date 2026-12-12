@@ -1,0 +1,432 @@
+// 职责：加载分层指令与路径门控规则，递归展开 @path，并守住 I6 的真实路径边界。
+// 边界：文件读写通过 InstructionReader 注入；本模块只做路径、包含关系与确定性排序。
+// 不变量：只读取 realPath 落在工作区根或用户指令根内的文件；循环只访问一次，深度上限 4 跳。
+
+export interface InstructionReader {
+  /** 读取 UTF-8 文本。实现方必须把路径当作已解析的真实路径。 */
+  readFile(absolutePath: string): Promise<string>;
+  /** 解析软链接后的真实路径；路径不存在时拒绝。 */
+  realPath(absolutePath: string): Promise<string>;
+}
+
+export interface InstructionRoots {
+  readonly workspaceRoot: string;
+  readonly userInstructionRoots?: readonly string[];
+}
+
+export type InstructionDiagnosticCode = "outside-root" | "missing" | "cycle" | "depth-exceeded";
+
+export interface InstructionDiagnostic {
+  readonly path: string;
+  readonly code: InstructionDiagnosticCode;
+  readonly detail?: string;
+}
+
+export interface InstructionSection {
+  readonly path: string;
+  readonly realPath: string;
+  readonly content: string;
+  readonly depth: number;
+}
+
+export interface LoadedInstructions {
+  readonly sections: readonly InstructionSection[];
+  readonly diagnostics: readonly InstructionDiagnostic[];
+}
+
+export interface PathGatedRuleSource {
+  readonly id: string;
+  /** 相对工作区根的 glob；命中任意一个已读文件后规则才激活。 */
+  readonly paths: readonly string[];
+  readonly file: string;
+}
+
+export interface PathGatedRule {
+  readonly id: string;
+  readonly file: string;
+  readonly realFile: string;
+  readonly body: string;
+}
+
+export interface LoadedPathRules {
+  readonly active: readonly PathGatedRule[];
+  readonly diagnostics: readonly InstructionDiagnostic[];
+}
+
+export const MAX_INSTRUCTION_DEPTH = 4;
+
+const DRIVE_PREFIX = /^[A-Za-z]:/;
+
+/** 统一分隔符并折叠 `.`/`..`；绝对路径保持绝对，相对路径保持相对。 */
+export function normalizePath(value: string): string {
+  const slashed = value.replaceAll("\\", "/");
+  const driveMatch = /^([A-Za-z]:)(?:\/|$)/.exec(slashed);
+  const drive = driveMatch?.[1] ?? "";
+  const rest = drive === "" ? slashed : slashed.slice(drive.length);
+  const absolute = rest.startsWith("/") || drive !== "";
+  const segments: string[] = [];
+  for (const segment of rest.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length > 0 && segments[segments.length - 1] !== "..") {
+        segments.pop();
+      } else if (!absolute) {
+        segments.push("..");
+      }
+      continue;
+    }
+    segments.push(segment);
+  }
+  const joined = segments.join("/");
+  if (drive !== "") return joined === "" ? `${drive}/` : `${drive}/${joined}`;
+  return absolute ? `/${joined}` : joined === "" ? "." : joined;
+}
+
+export function isAbsolutePath(value: string): boolean {
+  const normalized = value.replaceAll("\\", "/");
+  return normalized.startsWith("/") || DRIVE_PREFIX.test(normalized);
+}
+
+/** 按路径段比较，避免 /repo 误判为包含 /repo-other。 */
+export function isPathInside(root: string, candidate: string): boolean {
+  const normalizedRoot = normalizePath(root);
+  const normalizedCandidate = normalizePath(candidate);
+  if (!isAbsolutePath(normalizedCandidate)) return false;
+  if (normalizedRoot === "/" || /^[A-Za-z]:\/$/.test(normalizedRoot)) {
+    return normalizedCandidate.startsWith(normalizedRoot);
+  }
+  return (
+    normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}/`)
+  );
+}
+
+export function dirnamePath(value: string): string {
+  const normalized = normalizePath(value);
+  const index = normalized.lastIndexOf("/");
+  if (index < 0) return ".";
+  if (index === 0) return "/";
+  const head = normalized.slice(0, index);
+  return DRIVE_PREFIX.test(head) ? `${head}/` : head;
+}
+
+export function joinPath(base: string, reference: string): string {
+  return isAbsolutePath(reference)
+    ? normalizePath(reference)
+    : normalizePath(`${base}/${reference}`);
+}
+
+const AT_PATH_PATTERN = /(?:^|[\s([{])@([^\s<>"'`]+)/gu;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/u;
+
+/** 提取正文里的 @path 提及，按出现顺序去重；URL 与空标记忽略。 */
+export function parseAtPaths(content: string): readonly string[] {
+  const mentions: string[] = [];
+  const seen = new Set<string>();
+  for (const match of content.matchAll(AT_PATH_PATTERN)) {
+    const raw = match[1] ?? "";
+    const trimmed = raw.replace(TRAILING_PUNCTUATION, "");
+    if (trimmed.length === 0 || trimmed.includes("://")) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    mentions.push(trimmed);
+  }
+  return mentions;
+}
+
+async function resolveRoot(reader: InstructionReader, root: string): Promise<string | undefined> {
+  try {
+    return normalizePath(await reader.realPath(root));
+  } catch {
+    return undefined;
+  }
+}
+
+interface ResolvedRoots {
+  readonly workspaceRoot: string | undefined;
+  readonly allowed: readonly string[];
+  readonly diagnostics: readonly InstructionDiagnostic[];
+}
+
+async function resolveRoots(
+  reader: InstructionReader,
+  roots: InstructionRoots,
+): Promise<ResolvedRoots> {
+  const diagnostics: InstructionDiagnostic[] = [];
+  const workspaceRoot = await resolveRoot(reader, roots.workspaceRoot);
+  if (workspaceRoot === undefined) {
+    diagnostics.push({ path: roots.workspaceRoot, code: "missing", detail: "workspace root" });
+  }
+  const allowed = workspaceRoot === undefined ? [] : [workspaceRoot];
+  for (const userRoot of roots.userInstructionRoots ?? []) {
+    const resolved = await resolveRoot(reader, userRoot);
+    if (resolved === undefined) {
+      diagnostics.push({ path: userRoot, code: "missing", detail: "user instruction root" });
+      continue;
+    }
+    if (!allowed.includes(resolved)) allowed.push(resolved);
+  }
+  return { workspaceRoot, allowed, diagnostics };
+}
+
+const isAllowed = (allowed: readonly string[], realPath: string): boolean =>
+  allowed.some((root) => isPathInside(root, realPath));
+
+export interface LoadInstructionOptions {
+  readonly maxDepth?: number;
+}
+
+/**
+ * 递归加载入口指令与它们的 @path 引用。访问顺序固定为前序、按提及顺序，
+ * 同一真实文件最多读取一次。
+ */
+export async function loadInstructionTree(
+  reader: InstructionReader,
+  roots: InstructionRoots,
+  entryPaths: readonly string[],
+  options: LoadInstructionOptions = {},
+): Promise<LoadedInstructions> {
+  const maxDepth = options.maxDepth ?? MAX_INSTRUCTION_DEPTH;
+  const resolvedRoots = await resolveRoots(reader, roots);
+  const diagnostics: InstructionDiagnostic[] = [...resolvedRoots.diagnostics];
+  if (resolvedRoots.workspaceRoot === undefined) {
+    return { sections: [], diagnostics };
+  }
+
+  const sections: InstructionSection[] = [];
+  const visited = new Set<string>();
+  const stack = new Set<string>();
+
+  const visit = async (requestedPath: string, depth: number): Promise<void> => {
+    if (depth > maxDepth) {
+      diagnostics.push({ path: requestedPath, code: "depth-exceeded" });
+      return;
+    }
+    let realPath: string;
+    try {
+      realPath = normalizePath(await reader.realPath(requestedPath));
+    } catch {
+      diagnostics.push({ path: requestedPath, code: "missing" });
+      return;
+    }
+    if (!isAllowed(resolvedRoots.allowed, realPath)) {
+      diagnostics.push({ path: requestedPath, code: "outside-root", detail: realPath });
+      return;
+    }
+    if (stack.has(realPath)) {
+      diagnostics.push({ path: requestedPath, code: "cycle", detail: realPath });
+      return;
+    }
+    if (visited.has(realPath)) return;
+
+    let content: string;
+    try {
+      content = await reader.readFile(realPath);
+    } catch {
+      diagnostics.push({ path: requestedPath, code: "missing" });
+      return;
+    }
+    visited.add(realPath);
+    stack.add(realPath);
+    sections.push({ path: requestedPath, realPath, content, depth });
+
+    const base = dirnamePath(realPath);
+    for (const mention of parseAtPaths(content)) {
+      await visit(joinPath(base, mention), depth + 1);
+    }
+    stack.delete(realPath);
+  };
+
+  for (const entryPath of entryPaths) {
+    await visit(entryPath, 0);
+  }
+  return { sections, diagnostics };
+}
+
+function segmentMatches(pattern: string, value: string): boolean {
+  let patternIndex = 0;
+  let valueIndex = 0;
+  let starIndex = -1;
+  let starValueIndex = -1;
+  while (valueIndex < value.length) {
+    const patternChar = pattern[patternIndex];
+    if (patternChar === "?" || patternChar === value[valueIndex]) {
+      patternIndex++;
+      valueIndex++;
+      continue;
+    }
+    if (patternChar === "*") {
+      starIndex = patternIndex;
+      starValueIndex = valueIndex;
+      patternIndex++;
+      continue;
+    }
+    if (starIndex >= 0) {
+      patternIndex = starIndex + 1;
+      starValueIndex++;
+      valueIndex = starValueIndex;
+      continue;
+    }
+    return false;
+  }
+  while (pattern[patternIndex] === "*") patternIndex++;
+  return patternIndex === pattern.length;
+}
+
+function matchSegments(pattern: readonly string[], path: readonly string[]): boolean {
+  const memo = new Map<string, boolean>();
+  const match = (patternIndex: number, pathIndex: number): boolean => {
+    const key = `${patternIndex}:${pathIndex}`;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+    let result: boolean;
+    if (patternIndex === pattern.length) {
+      result = pathIndex === path.length;
+    } else if (pattern[patternIndex] === "**") {
+      result =
+        match(patternIndex + 1, pathIndex) ||
+        (pathIndex < path.length && match(patternIndex, pathIndex + 1));
+    } else {
+      const segment = pattern[patternIndex];
+      result =
+        pathIndex < path.length &&
+        segment !== undefined &&
+        segmentMatches(segment, path[pathIndex] ?? "") &&
+        match(patternIndex + 1, pathIndex + 1);
+    }
+    memo.set(key, result);
+    return result;
+  };
+  return match(0, 0);
+}
+
+/** 相对路径 glob：`*`/`?` 不跨目录，`**` 跨任意多段，大小写敏感。 */
+export function matchesPathPattern(pattern: string, relativePath: string): boolean {
+  const normalizedPattern = normalizePath(pattern);
+  const normalizedPath = normalizePath(relativePath);
+  if (normalizedPattern === "." || normalizedPath === ".") return false;
+  const patternSegments = normalizedPattern.split("/").filter((segment) => segment.length > 0);
+  const pathSegments = normalizedPath.split("/").filter((segment) => segment.length > 0);
+  if (patternSegments.length === 0 || pathSegments.length === 0) return false;
+  return matchSegments(patternSegments, pathSegments);
+}
+
+function relativeToRoot(root: string, candidate: string): string | undefined {
+  if (!isPathInside(root, candidate)) return undefined;
+  if (candidate === root) return "";
+  return normalizePath(candidate.slice(root.length + (root.endsWith("/") ? 0 : 1)));
+}
+
+async function readAllowedFile(
+  reader: InstructionReader,
+  allowed: readonly string[],
+  requestedPath: string,
+): Promise<{ readonly realPath: string; readonly content: string } | InstructionDiagnostic> {
+  let realPath: string;
+  try {
+    realPath = normalizePath(await reader.realPath(requestedPath));
+  } catch {
+    return { path: requestedPath, code: "missing" };
+  }
+  if (!isAllowed(allowed, realPath)) {
+    return { path: requestedPath, code: "outside-root", detail: realPath };
+  }
+  try {
+    return { realPath, content: await reader.readFile(realPath) };
+  } catch {
+    return { path: requestedPath, code: "missing" };
+  }
+}
+
+const isDiagnostic = (
+  value: { readonly realPath: string; readonly content: string } | InstructionDiagnostic,
+): value is InstructionDiagnostic => "code" in value;
+
+/**
+ * 懒加载路径门控规则：先按已读文件匹配，只有命中的规则文件才会被读取。
+ * 未命中的规则既不读文件，也不产生诊断。
+ */
+export async function loadActivePathRules(
+  reader: InstructionReader,
+  roots: InstructionRoots,
+  sources: readonly PathGatedRuleSource[],
+  readPaths: readonly string[],
+): Promise<LoadedPathRules> {
+  const resolvedRoots = await resolveRoots(reader, roots);
+  const diagnostics: InstructionDiagnostic[] = [...resolvedRoots.diagnostics];
+  if (resolvedRoots.workspaceRoot === undefined) {
+    return { active: [], diagnostics };
+  }
+
+  const relativeReads: string[] = [];
+  for (const readPath of readPaths) {
+    let realPath: string;
+    try {
+      realPath = normalizePath(await reader.realPath(readPath));
+    } catch {
+      continue;
+    }
+    if (!isAllowed(resolvedRoots.allowed, realPath)) continue;
+    const relative = relativeToRoot(resolvedRoots.workspaceRoot, realPath);
+    if (relative !== undefined && relative !== "") relativeReads.push(relative);
+  }
+
+  const active: PathGatedRule[] = [];
+  const readFiles = new Map<string, { readonly body: string; readonly realFile: string }>();
+  for (const source of sources) {
+    const matched = source.paths.some((pattern) =>
+      relativeReads.some((relative) => matchesPathPattern(pattern, relative)),
+    );
+    if (!matched) continue;
+
+    let body: string;
+    let realFile: string;
+    const cached = readFiles.get(source.file);
+    if (cached !== undefined) {
+      body = cached.body;
+      realFile = cached.realFile;
+    } else {
+      const loaded = await readAllowedFile(reader, resolvedRoots.allowed, source.file);
+      if (isDiagnostic(loaded)) {
+        diagnostics.push(loaded);
+        continue;
+      }
+      body = loaded.content;
+      realFile = loaded.realPath;
+      readFiles.set(source.file, { body, realFile });
+    }
+    active.push({ id: source.id, file: source.file, realFile, body });
+  }
+  return { active, diagnostics };
+}
+
+function escapeAttribute(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+}
+
+const neutralizeClosingTags = (value: string, tags: readonly string[]): string =>
+  tags.reduce((text, tag) => text.replaceAll(`</${tag}>`, `&lt;/${tag}&gt;`), value);
+
+/** 分层指令块的确定性渲染；顺序即加载顺序。 */
+export function renderInstructionSections(sections: readonly InstructionSection[]): string {
+  return sections
+    .map(
+      (section) =>
+        `<instructions path="${escapeAttribute(section.path)}">\n${neutralizeClosingTags(
+          section.content.trim(),
+          ["instructions"],
+        )}\n</instructions>`,
+    )
+    .join("\n\n");
+}
+
+/** 路径门控规则的确定性渲染，作为 <system-reminder> 的正文。 */
+export function renderPathRulesReminder(rules: readonly PathGatedRule[]): string {
+  const blocks = rules.map(
+    (rule) =>
+      `<rule id="${escapeAttribute(rule.id)}">\n${neutralizeClosingTags(rule.body.trim(), [
+        "rule",
+        "path_gated_rules",
+      ])}\n</rule>`,
+  );
+  return ["<path_gated_rules>", ...blocks, "</path_gated_rules>"].join("\n");
+}

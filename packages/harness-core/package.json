@@ -14,6 +14,10 @@
     "./conformance/tiering": {
       "types": "./src/conformance/tiering.ts",
       "import": "./src/conformance/tiering.ts"
+    },
+    "./context": {
+      "types": "./src/context/index.ts",
+      "import": "./src/context/index.ts"
     }
   },
   "scripts": {
