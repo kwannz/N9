@@ -61,6 +61,8 @@ it.effect("exports every registered model-visible source deterministically", () 
       "mcp-tool-list-json",
       "orchestration-instructions",
       "pi-injected-extension-instructions",
+      "process-routing-prompt",
+      "process-verifier-brief",
       "skill-t4-workflows",
       "turn-end-gate-continuation",
       "turn-end-gate-exhausted-notice",

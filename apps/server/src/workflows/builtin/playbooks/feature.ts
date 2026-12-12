@@ -15,17 +15,17 @@ import {
 import { phaseReturns, submission } from "./runner.ts";
 
 const Design = submission({
-  dataShape: Schema.String,
-  candidates: Schema.Array(Schema.String),
-  tradeoffs: Schema.String,
+  dataShape: Schema.String.check(Schema.isMinLength(1)),
+  candidates: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+  tradeoffs: Schema.String.check(Schema.isMinLength(1)),
 });
 
 const Throughput = submission({
   throughput: Schema.Struct({
-    hotPath: Schema.String,
-    budget: Schema.String,
-    measurement: Schema.String,
-    fallback: Schema.String,
+    hotPath: Schema.String.check(Schema.isMinLength(1)),
+    budget: Schema.String.check(Schema.isMinLength(1)),
+    measurement: Schema.String.check(Schema.isMinLength(1)),
+    fallback: Schema.String.check(Schema.isMinLength(1)),
   }),
 });
 

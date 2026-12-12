@@ -184,13 +184,16 @@ const gateTitle = (gate: Gate): string =>
     ? gate.ask.title
     : "Interrogate is not enabled until P51 is merged. Decide this gate yourself.";
 
+export const VERIFICATION_BRIEF_PREFIX =
+  "You are the verifier for one process phase. Check only the facts below; do not change the work.";
+
 const verificationBrief = (
   phase: PhaseDefinition,
   submission: PhaseSubmission,
   approvedScripts: ReadonlyArray<{ readonly id: string; readonly command: string }>,
 ): string => {
   const lines = [
-    "You are the verifier for one process phase. Check only the facts below; do not change the work.",
+    VERIFICATION_BRIEF_PREFIX,
     "Return JSON with `evidence`, `reruns`, and `scripts` entries that say what you saw.",
     "",
   ];
@@ -350,6 +353,16 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
           }),
     });
     yield* executor.journal({ name: `gate/${phase.id}/${attemptNo}`, value: verdicts });
+    // A submission that declares itself inconclusive cannot pass, whatever its gates say.
+    if (submitted !== undefined && phase.inconclusiveWhen?.(submitted) === true) {
+      state = { ...state, status: "awaiting-human" };
+      yield* executor.journal({
+        name: `state/${phase.id}/${attemptNo}/inconclusive`,
+        value: state,
+      });
+      attemptNo += 1;
+      continue;
+    }
     state = recordVerdicts(
       recordEvidence(state, evidenceOf(submitted)),
       verdicts,
@@ -470,6 +483,8 @@ export const defineProcessPlaybook = (spec: ProcessPlaybookSpec) =>
       payload: ProcessPayload,
       returns: ProcessReport,
       asks: { process: "Process gate" },
+      // A user Stop pauses the process; only a person resumes it, never the clock.
+      resumeAfter: [],
     },
     (payload, run) =>
       Effect.gen(function* () {

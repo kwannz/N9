@@ -69,6 +69,8 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     gates: [{ kind: "schema" }, { kind: "rerun", field: "measure", expect: "passes" }],
     maxCorrections: 2,
     onExhausted: "escalate-model",
+    inconclusiveWhen: (submitted) =>
+      (submitted as unknown as { decision?: string }).decision === "inconclusive",
   },
   {
     id: "handoff",

@@ -84,6 +84,8 @@ import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
+import { ROUTE_SYSTEM } from "../workflows/process/router.ts";
+import { VERIFICATION_BRIEF_PREFIX } from "../workflows/builtin/playbooks/runner.ts";
 import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
 import { intentBrief, reviewerBrief, verifierBrief } from "../workflows/builtin/interrogate.ts";
@@ -284,6 +286,8 @@ export interface ModelVisibleTexts {
   readonly "mcp-tool-list-json": string;
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
+  readonly "process-routing-prompt": string;
+  readonly "process-verifier-brief": string;
   readonly "skill-t4-workflows": string;
   readonly "workflow-builtin-briefs": string;
   readonly "turn-end-gate-continuation": string;
@@ -312,6 +316,8 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
+    "process-routing-prompt": ROUTE_SYSTEM,
+    "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
     "skill-t4-workflows": workflowSkill,
     "workflow-builtin-briefs": [
       CONTINUE_THREAD_BRIEF,

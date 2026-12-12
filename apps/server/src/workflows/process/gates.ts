@@ -193,7 +193,9 @@ const PRINCIPLE_ID = /principle-[a-z0-9][a-z0-9-]*/gu;
 
 const lintProblem = (rule: ReplyRule, text: string): string | undefined => {
   if (rule.kind === "inlined-principles") {
-    const cited = text.match(PRINCIPLE_ID) ?? [];
+    // Case and Unicode dashes must not let a cited principle slip past the check.
+    const normalized = text.toLowerCase().replace(/[\u2010-\u2015\u2212]/gu, "-");
+    const cited = normalized.match(PRINCIPLE_ID) ?? [];
     const unknown = [...new Set(cited)].filter((id) => !rule.inlined.includes(id));
     return unknown.length === 0 ? undefined : `${rule.problem} (${unknown.join(", ")})`;
   }

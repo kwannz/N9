@@ -13,8 +13,14 @@ const Frame = submission({
 });
 
 const Build = submission({
-  prototypePath: Schema.String,
-  variants: Schema.Array(Schema.String),
+  prototypePath: Schema.String.check(
+    Schema.makeFilter((path: string) =>
+      !/(^|\/)(?:apps|packages)\//u.test(path) && !/(^|\/)src\//u.test(path)
+        ? true
+        : "Put the prototype outside the production source tree.",
+    ),
+  ),
+  variants: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
 });
 
 const Suggest = submission({
@@ -41,6 +47,10 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     ],
     maxCorrections: 2,
     onExhausted: "ask-human",
+    inconclusiveWhen: (submitted) =>
+      /^\s*(?:none|no decision|n\/a)?\s*$/iu.test(
+        (submitted as unknown as { decision?: string }).decision ?? "",
+      ),
   },
   {
     id: "build",

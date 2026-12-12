@@ -80,6 +80,11 @@ export interface PhaseDefinition {
   readonly gates: ReadonlyArray<Gate>;
   readonly maxCorrections: 2;
   readonly onExhausted: "escalate-model" | "ask-human";
+  /**
+   * The submission itself says the result cannot be judged (an inconclusive measurement, a
+   * decision to stop). Such a phase never advances; it pauses for a person.
+   */
+  readonly inconclusiveWhen?: (submission: PhaseSubmission) => boolean;
 }
 
 /** 阶段定义里用于展示与日志的部分，不携带 schema。 */
@@ -248,14 +253,15 @@ export const advance = (state: ProcessState, verdicts: ReadonlyArray<unknown>): 
     return { outcome, state: recordAttempt(next, read, outcome) };
   }
 
-  if (state.exhaustion[state.current] === "ask-human") {
-    const next: ProcessState = { ...state, status: "awaiting-human" };
-    return { outcome: "ask-human", state: recordAttempt(next, read, "ask-human") };
-  }
-
+  // Even a phase that ends at a person gets its corrections first; nothing skips the bound.
   if (state.corrections < limitOf(state)) {
     const next: ProcessState = { ...state, corrections: state.corrections + 1 };
     return { outcome: "retry", state: recordAttempt(next, read, "retry") };
+  }
+
+  if (state.exhaustion[state.current] === "ask-human") {
+    const next: ProcessState = { ...state, status: "awaiting-human" };
+    return { outcome: "ask-human", state: recordAttempt(next, read, "ask-human") };
   }
 
   const nextRung = rungIndex(state.rung) + 1;

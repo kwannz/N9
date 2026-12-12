@@ -11,8 +11,13 @@ const cut = (text: string): string =>
   text.length <= MAX_HANDOFF_CHARS ? text : `${text.slice(0, MAX_HANDOFF_CHARS - 1)}…`;
 
 const evidenceLine = (state: ProcessState): string => {
-  const refs = state.evidence.map(
-    (record) => `${record.phase}: ${record.ref.kind} ${record.ref.ref}`,
+  // Evidence recorded for the current phase may come from a failed attempt, so it is labeled
+  // rather than presented as something the next model can rely on.
+  const currentPhase = state.phaseIds[state.current] ?? "";
+  const refs = state.evidence.map((record) =>
+    record.phase === currentPhase
+      ? `${record.phase}: ${record.ref.kind} ${record.ref.ref} (this attempt, not yet verified)`
+      : `${record.phase}: ${record.ref.kind} ${record.ref.ref}`,
   );
   const unique = [...new Set(refs)];
   return unique.length === 0
@@ -23,9 +28,18 @@ const evidenceLine = (state: ProcessState): string => {
         .join("\n");
 };
 
-/** 已通过的门禁列表；只有 VERIFIED 的记录算数。 */
+/** 已通过的门禁列表；只有当前阶段最近一次尝试的 VERIFIED 记录与已通过阶段算数。 */
 const passedLine = (state: ProcessState): string => {
-  const passed = state.records.filter((record) => record.verdict === "VERIFIED");
+  const currentPhase = state.phaseIds[state.current] ?? "";
+  const gateCount = state.gateCounts[state.current] ?? 0;
+  const currentRecords = state.records.filter((record) => record.phase === currentPhase);
+  const latestCurrent = currentRecords.slice(-gateCount);
+  const passed = [
+    ...state.records.filter(
+      (record) => record.verdict === "VERIFIED" && record.phase !== currentPhase,
+    ),
+    ...latestCurrent.filter((record) => record.verdict === "VERIFIED"),
+  ];
   return passed.length === 0
     ? "  (none yet)"
     : passed
