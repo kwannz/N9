@@ -1,11 +1,18 @@
 // A test of an eval script, which works on plain file paths.
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodePath from "node:path";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import type { HttpClientRequest } from "effect/http";
 
 import { expect, it } from "vite-plus/test";
 
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
+import { callWorkflowAuthoringModel } from "./run.ts";
 
 const fixture = (name: string) => NodePath.join(import.meta.dirname, "fixtures", `${name}.ts`);
 const entry = (id: string) => cases.find((candidate) => candidate.id === id)!;
@@ -34,4 +41,92 @@ it("an answer to another task fails with the reason", async () => {
   expect(
     await grade(fixture("webhook-filter-and-dedupe"), entry("replay-keeps-what-it-read")),
   ).toEqual(["restart while waiting: No workflow named stamp is defined."]);
+});
+
+const runCaptured = async (
+  model: string,
+  env: Readonly<Record<string, string>>,
+): Promise<{
+  readonly requests: ReadonlyArray<HttpClientRequest.HttpClientRequest>;
+  readonly exit: Exit.Exit<{ readonly reply: string; readonly tokens: number }, unknown>;
+}> => {
+  const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+  const fakeClient = HttpClient.make((request) => {
+    requests.push(request);
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "```ts\nexport default [];\n```" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 12, output_tokens: 8 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+  });
+  const provider = ConfigProvider.fromUnknown(env);
+  const exit = await Effect.runPromiseExit(
+    callWorkflowAuthoringModel({
+      model,
+      instructions: "system",
+      task: "write workflow",
+      reasoning: "low",
+    }).pipe(
+      Effect.provide(Layer.succeed(HttpClient.HttpClient, fakeClient)),
+      Effect.provide(ConfigProvider.layer(provider)),
+    ),
+  );
+  return { requests, exit };
+};
+
+it("routes DeepSeek and Claude models to their paired endpoints and enforces all four guards", async () => {
+  const dsKey = `ds_${"fixture_token"}`;
+  const antKey = `${"sk"}-${"ant"}-fixture`;
+
+  const okDs = await runCaptured("deepseek-flash", {
+    DEEPSEEK_API_KEY: dsKey,
+    ANTHROPIC_API_KEY: antKey,
+    T4CODE_EVAL_ANTHROPIC_URL: "https://custom-proxy.example/v1",
+  });
+  expect(Exit.isSuccess(okDs.exit)).toBe(true);
+  expect(okDs.requests).toHaveLength(1);
+  expect(okDs.requests[0]!.url).toBe("https://api.deepseek.com/anthropic/v1/messages");
+  expect(okDs.requests[0]!.headers["x-api-key"]).toBe(dsKey);
+
+  const missingDs = await runCaptured("deepseek-v4-pro", { ANTHROPIC_API_KEY: antKey });
+  expect(Exit.isFailure(missingDs.exit)).toBe(true);
+  expect(String(missingDs.exit)).toContain("DEEPSEEK_API_KEY");
+  expect(missingDs.requests).toHaveLength(0);
+
+  const missingAnt = await runCaptured("claude-sonnet-5-5", { DEEPSEEK_API_KEY: dsKey });
+  expect(Exit.isFailure(missingAnt.exit)).toBe(true);
+  expect(String(missingAnt.exit)).toContain("ANTHROPIC_API_KEY");
+  expect(missingAnt.requests).toHaveLength(0);
+
+  const dsKeyToAnt = await runCaptured("claude-sonnet-5-5", { ANTHROPIC_API_KEY: dsKey });
+  expect(Exit.isFailure(dsKeyToAnt.exit)).toBe(true);
+  expect(dsKeyToAnt.requests).toHaveLength(0);
+
+  const antKeyToDs = await runCaptured("deepseek-flash", { DEEPSEEK_API_KEY: antKey });
+  expect(Exit.isFailure(antKeyToDs.exit)).toBe(true);
+  expect(antKeyToDs.requests).toHaveLength(0);
+
+  const claudeToDs = await runCaptured("claude-opus-5-5", {
+    ANTHROPIC_API_KEY: antKey,
+    T4CODE_EVAL_ANTHROPIC_URL: "https://api.deepseek.com/anthropic/v1",
+  });
+  expect(Exit.isFailure(claudeToDs.exit)).toBe(true);
+  expect(claudeToDs.requests).toHaveLength(0);
+
+  const dirtyMarker = "dirty_value_99182";
+  const dirty = await runCaptured("deepseek-flash", {
+    DEEPSEEK_API_KEY: `${dirtyMarker}\u2028`,
+  });
+  expect(Exit.isFailure(dirty.exit)).toBe(true);
+  expect(String(dirty.exit)).toContain("DEEPSEEK_API_KEY");
+  expect(String(dirty.exit)).not.toContain(dirtyMarker);
+  expect(dirty.requests).toHaveLength(0);
 });

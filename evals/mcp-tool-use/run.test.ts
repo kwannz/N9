@@ -2,10 +2,18 @@
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientResponse,
+  type HttpClientRequest,
+} from "effect/http";
+import { callMessagesModel, redactEvalSecrets } from "../shared/messages.ts";
 import { assert, expect, it } from "@effect/vitest";
 
 import {
@@ -878,3 +886,195 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+const hasInvalidKeyChar = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 33 || code > 126) return true;
+  }
+  return false;
+};
+
+const stripInvalidKeyChars = (value: string): string =>
+  Array.from(value)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 33 && code <= 126;
+    })
+    .join("");
+
+const captureMessagesCall = async (model: string, env: Readonly<Record<string, string>>) => {
+  const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+  const fakeClient = HttpClient.make((request) => {
+    requests.push(request);
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "ok" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 5, output_tokens: 3 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+  });
+  const exit = await Effect.runPromiseExit(
+    callMessagesModel({ model, body: { model, max_tokens: 16, messages: [] } }).pipe(
+      Effect.provide(Layer.succeed(HttpClient.HttpClient, fakeClient)),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+    ),
+  );
+  return { requests, exit };
+};
+
+it("supports DeepSeek models in buildBase and enforces DeepSeek routing plus all four guards", async () => {
+  const dsBase = buildBase(template, { model: "deepseek-flash", keepUserInstructions: false });
+  assert.include(
+    String(dsBase.system[2]?.text),
+    "model named DeepSeek Flash. The exact model ID is deepseek-flash.",
+  );
+  const dsProBase = buildBase(template, { model: "deepseek-v4-pro", keepUserInstructions: false });
+  assert.include(
+    String(dsProBase.system[2]?.text),
+    "model named DeepSeek V4 Pro. The exact model ID is deepseek-v4-pro.",
+  );
+
+  const antPrefix = `${"sk"}-${"ant"}-`;
+  const dsKey = `ds_${"fixture_token"}`;
+  const antKey = `${antPrefix}fixture`;
+  const lineSep = String.fromCharCode(8232);
+
+  const okDs = await captureMessagesCall("deepseek-flash", {
+    DEEPSEEK_API_KEY: dsKey,
+    ANTHROPIC_API_KEY: antKey,
+    T4CODE_EVAL_ANTHROPIC_URL: "https://custom-proxy.example/v1",
+  });
+  assert.isTrue(Exit.isSuccess(okDs.exit));
+  assert.lengthOf(okDs.requests, 1);
+  assert.equal(okDs.requests[0]!.url, "https://api.deepseek.com/anthropic/v1/messages");
+  assert.equal(okDs.requests[0]!.headers["x-api-key"], dsKey);
+
+  const noDsKey = await captureMessagesCall("deepseek-v4-pro", { ANTHROPIC_API_KEY: antKey });
+  assert.isTrue(Exit.isFailure(noDsKey.exit));
+  assert.include(String(noDsKey.exit), "DEEPSEEK_API_KEY");
+  assert.lengthOf(noDsKey.requests, 0);
+
+  const noAntKey = await captureMessagesCall("claude-sonnet-5-5", { DEEPSEEK_API_KEY: dsKey });
+  assert.isTrue(Exit.isFailure(noAntKey.exit));
+  assert.include(String(noAntKey.exit), "ANTHROPIC_API_KEY");
+  assert.lengthOf(noAntKey.requests, 0);
+
+  const wrongAntPrefix = await captureMessagesCall("claude-sonnet-5-5", {
+    ANTHROPIC_API_KEY: dsKey,
+  });
+  assert.isTrue(Exit.isFailure(wrongAntPrefix.exit));
+  assert.lengthOf(wrongAntPrefix.requests, 0);
+
+  const wrongDsPrefix = await captureMessagesCall("deepseek-flash", {
+    DEEPSEEK_API_KEY: antKey,
+  });
+  assert.isTrue(Exit.isFailure(wrongDsPrefix.exit));
+  assert.lengthOf(wrongDsPrefix.requests, 0);
+
+  const claudeToDeepSeek = await captureMessagesCall("claude-sonnet-5-5", {
+    ANTHROPIC_API_KEY: antKey,
+    T4CODE_EVAL_ANTHROPIC_URL: "https://api.deepseek.com/anthropic/v1",
+  });
+  assert.isTrue(Exit.isFailure(claudeToDeepSeek.exit));
+  assert.lengthOf(claudeToDeepSeek.requests, 0);
+
+  const dirtyMarker = "dirty_value_99182";
+  const dirty = await captureMessagesCall("deepseek-flash", {
+    DEEPSEEK_API_KEY: ` ${dirtyMarker}${lineSep}`,
+  });
+  assert.isTrue(Exit.isFailure(dirty.exit));
+  assert.include(String(dirty.exit), "DEEPSEEK_API_KEY");
+  assert.notInclude(String(dirty.exit), dirtyMarker);
+  assert.lengthOf(dirty.requests, 0);
+});
+
+it("I26 property: for all model families and config combinations, endpoint and key stay paired and non-printable characters fail closed", async () => {
+  let state = 1369947887;
+  const pick = <T>(items: ReadonlyArray<T>): T => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return items[state % items.length]!;
+  };
+  const antPrefix = `${"sk"}-${"ant"}-`;
+  const anthropicHost = ["api", "anthropic", "com"].join(".");
+  const models = [
+    "deepseek-flash",
+    "deepseek-v4-pro",
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-haiku-5-5",
+  ] as const;
+  const nonPrintable = [9, 10, 13, 31, 32, 127, 160, 8203, 8232, 65279];
+  const candidates = [
+    undefined,
+    "",
+    `${antPrefix}alpha`,
+    "ds_beta",
+    "proxy_gamma",
+    ...nonPrintable.map((code, idx) => `ds_case_${idx}${String.fromCharCode(code)}end`),
+    ...nonPrintable.map((code, idx) => `${antPrefix}case_${idx}${String.fromCharCode(code)}end`),
+  ];
+  const urls = [
+    undefined,
+    "https://custom-proxy.example/v1",
+    "https://api.deepseek.com/anthropic/v1",
+  ];
+
+  for (let i = 0; i < 360; i++) {
+    const model = pick(models);
+    const dsCandidate = pick(candidates);
+    const antCandidate = pick(candidates);
+    const urlCandidate = pick(urls);
+    const configMap: Record<string, string> = {
+      ...(dsCandidate !== undefined ? { DEEPSEEK_API_KEY: dsCandidate } : {}),
+      ...(antCandidate !== undefined ? { ANTHROPIC_API_KEY: antCandidate } : {}),
+      ...(urlCandidate !== undefined ? { T4CODE_EVAL_ANTHROPIC_URL: urlCandidate } : {}),
+    };
+
+    const { requests, exit } = await captureMessagesCall(model, configMap);
+    const isDeepSeek = model.startsWith("deepseek-");
+    const chosen = isDeepSeek ? dsCandidate : antCandidate;
+
+    if (!chosen || hasInvalidKeyChar(chosen)) {
+      assert.isTrue(Exit.isFailure(exit));
+      assert.lengthOf(requests, 0);
+      const stripped = chosen ? stripInvalidKeyChars(chosen) : "";
+      if (stripped.length >= 6) {
+        assert.notInclude(String(exit), stripped);
+      }
+      continue;
+    }
+
+    if (Exit.isFailure(exit)) {
+      assert.lengthOf(requests, 0);
+      continue;
+    }
+
+    assert.lengthOf(requests, 1);
+    const request = requests[0]!;
+    const headerVal = request.headers["x-api-key"] ?? "";
+    const host = new URL(request.url).hostname.toLowerCase();
+
+    if (isDeepSeek) {
+      assert.equal(host, "api.deepseek.com");
+      assert.equal(headerVal, dsCandidate);
+      assert.isFalse(headerVal.startsWith(antPrefix));
+    } else {
+      assert.isFalse(host === "deepseek.com" || host.endsWith(".deepseek.com"));
+      assert.equal(headerVal, antCandidate);
+      if (host === anthropicHost) {
+        assert.isTrue(headerVal.startsWith(antPrefix));
+      }
+    }
+
+    const scrubbed = redactEvalSecrets(`Failure with ${headerVal}`, [headerVal]);
+    assert.notInclude(scrubbed, headerVal);
+  }
+});
