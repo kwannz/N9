@@ -1,10 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import {
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+} from "@t4tools/shared/databaseMigrationLog";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
   forkMigrationManifest,
@@ -34,7 +39,7 @@ const extraMigrations: ReadonlyArray<ForkMigration> = [
 describe("fork migrations", () => {
   it.effect("runs every fork migration when the fork ledger is empty", () =>
     Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* runMigrations();
 
       assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), [
         [101, "F101_CreateFirst"],
@@ -62,9 +67,47 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("does not run fork migrations during partial main-ledger migrations", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 54 });
+      const tables = yield* sql`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
+      `;
+      assert.deepStrictEqual(tables, []);
+      assert.isTrue(yield* hasPendingMigrations());
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "emits both started and finished migration logs when only fork migrations are pending",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`DROP TABLE ${sql(FORK_MIGRATIONS_TABLE)}`;
+        assert.isTrue(yield* hasPendingMigrations());
+
+        const messages: Array<string> = [];
+        const captureLogger = Logger.make(({ message }) => {
+          messages.push(Array.isArray(message) ? message.map(String).join(" ") : String(message));
+        });
+
+        yield* runMigrations().pipe(Effect.provide(Logger.layer([captureLogger])));
+        assert.isTrue(
+          messages.some((msg) => msg.includes(DATABASE_MIGRATIONS_STARTED_MESSAGE)),
+          `expected started log in ${JSON.stringify(messages)}`,
+        );
+        assert.isTrue(
+          messages.some((msg) => msg.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE)),
+          `expected finished log in ${JSON.stringify(messages)}`,
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("rejects a duplicate fork migration number", () =>
     Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* runMigrations();
       const exit = yield* Effect.exit(
         runForkMigrations([
           ["F101_First", createTable("fork_dup_first")],

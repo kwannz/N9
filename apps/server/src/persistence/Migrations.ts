@@ -421,11 +421,15 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  // 分支账本只在主账本全部成功后运行，避免主账本失败时分支表先于上游 schema 落地。
-  if (yield* hasPendingForkMigrations()) {
-    yield* runForkMigrations();
-  }
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  // 分支账本只在完整主账本全部成功后运行，避免部分迁移或主账本失败时分支表先于上游 schema 落地。
+  const runsFullMainLedger =
+    toMigrationInclusive === undefined || toMigrationInclusive >= latestMigrationId;
+  const executedForkMigrations =
+    runsFullMainLedger && (yield* hasPendingForkMigrations()) ? yield* runForkMigrations() : [];
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...executedForkMigrations.map(([, name]) => name),
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
