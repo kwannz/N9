@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t4code/no-raw-mcp-registration -- read-only inspection of McpHttpServer's registered tool schemas for model-visible snapshots.
 import { McpSchema, McpServer } from "effect/ai";
 
+import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -297,6 +298,7 @@ export interface ModelVisibleTexts {
   readonly "process-routing-prompt": string;
   readonly "process-verifier-brief": string;
   readonly "skill-t4-workflows": string;
+  readonly "t4-harness-tool-contract": string;
   readonly "workflow-builtin-briefs": string;
   readonly "turn-end-gate-continuation": string;
   readonly "turn-end-gate-exhausted-notice": string;
@@ -327,6 +329,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "process-routing-prompt": ROUTE_SYSTEM,
     "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
     "skill-t4-workflows": workflowSkill,
+    "t4-harness-tool-contract": toolContractModelVisibleText(),
     "workflow-builtin-briefs": [
       CONTINUE_THREAD_BRIEF,
       PROCESS_MODEL_VISIBLE_TEXT,
