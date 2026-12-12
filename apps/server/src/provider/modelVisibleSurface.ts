@@ -1,0 +1,361 @@
+// 职责：集中登记仓库内全部模型可见文本来源，生成确定性的字节数与 SHA-256 清单并支持前后对比。
+// 边界：供 AgentContextBudget.test.ts 与 scripts/model-visible-snapshot.ts 调用；新增模型可见文本的单元必须在此登记。
+// 不变量：相同代码基线下任意两次导出的条目顺序、字节数与 SHA-256 逐字节一致，不含时间戳、随机值或机器路径。
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- deterministic synchronous SHA-256 digest of UTF-8 snapshot strings.
+import * as NodeCrypto from "node:crypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t4tools/contracts";
+import { McpProviderSessions } from "@t4tools/provider-core/server/McpProviderSessions";
+import {
+  T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T4_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  T4_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t4AcpPromptWithInstructions,
+  t4CodeOrchestrationSections,
+} from "@t4tools/provider-core/server/orchestrationInstructions";
+import {
+  buildRuntimeInstructions,
+  buildWorkspaceInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t4tools/provider-core/server/runtimeInstructions";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+// oxlint-disable-next-line t4code/no-raw-mcp-registration -- read-only inspection of McpHttpServer's registered tool schemas for model-visible snapshots.
+import { McpSchema, McpServer } from "effect/ai";
+
+import { AssetSigner } from "../assets/AssetSigner.ts";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { ServerConfig } from "../config.ts";
+import { DeviceService } from "../device/DeviceService.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { FeedbackStore } from "../feedback/FeedbackStore.ts";
+import { GitManager } from "../git/GitManager.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { IssueService } from "../issue/IssueService.ts";
+import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
+import { McpSignIn } from "../mcpApps/McpSignIn.ts";
+import {
+  CLAUDE_PROVIDER,
+  makeClaudeQueryOptions,
+} from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
+import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
+import { PreviewManager } from "../preview/Manager.ts";
+import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
+import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
+import { PullRequestService } from "../pullRequest/PullRequestService.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { SecretRequests } from "../secrets/SecretRequests.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import { Workflows } from "../workflows/Workflows.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
+import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
+import { DocumentText } from "./DocumentText.ts";
+import { ProviderRegistry } from "./ProviderRegistry.ts";
+
+const REPO_ROOT_URL = new URL("../../../..", import.meta.url);
+
+export const ModelVisibleSurfaceEntrySchema = Schema.Struct({
+  id: Schema.String,
+  bytes: Schema.Number,
+  sha256: Schema.String,
+});
+export type ModelVisibleSurfaceEntry = typeof ModelVisibleSurfaceEntrySchema.Type;
+
+export const ModelVisibleSurfaceSnapshotSchema = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  entries: Schema.Array(ModelVisibleSurfaceEntrySchema),
+});
+export type ModelVisibleSurfaceSnapshot = typeof ModelVisibleSurfaceSnapshotSchema.Type;
+
+export interface ModelVisibleSurfaceDiffItem {
+  readonly id: string;
+  readonly kind: "added" | "removed" | "changed";
+  readonly before: ModelVisibleSurfaceEntry | null;
+  readonly after: ModelVisibleSurfaceEntry | null;
+}
+
+const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
+const sha256Hex = (text: string): string =>
+  NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
+
+// Registration only stores tool definitions, so the handlers' services are never called.
+const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(AnalyticsService)({}),
+  Layer.mock(AssetSigner)({}),
+  Layer.mock(DeviceService)({}),
+  Layer.mock(DocumentText)({}),
+  Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(GitVcsDriver)({}),
+  Layer.mock(GitWorkflowService)({}),
+  Layer.mock(HostResources)({}),
+  Layer.mock(McpSignIn)({}),
+  Layer.mock(TaskFolders)({}),
+  Layer.mock(WorkspaceFolders)({}),
+  Layer.mock(IssueService)({}),
+  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
+  Layer.mock(McpProviderSessions)({}),
+  ThreadViewers.layer,
+  Layer.mock(OrchestratorV2)({}),
+  Layer.mock(PeerForwarding)({}),
+  Layer.mock(PeerLinkRequests)({}),
+  Layer.mock(PeerLinks)({}),
+  Layer.mock(PreviewAutomationBroker)({}),
+  Layer.mock(PreviewBrowser)({}),
+  Layer.mock(PreviewManager)({}),
+  Layer.mock(Workflows)({}),
+  Layer.mock(ProjectCloneTracker)({}),
+  Layer.mock(ProjectService)({}),
+  Layer.mock(ProjectSetupScriptRunner)({}),
+  Layer.mock(ProviderAdapterRegistryV2)({}),
+  Layer.mock(ProviderRegistry)({}),
+  Layer.mock(PullRequestReviewGuideService)({}),
+  Layer.mock(PullRequestService)({}),
+  Layer.mock(GitManager)({}),
+  Layer.mock(RemoteDelegation)({}),
+  Layer.mock(ScheduledTaskService)({}),
+  Layer.mock(SecretRequests)({}),
+  Layer.mock(FeedbackStore)({}),
+  NodeSqliteClient.layer({ filename: ":memory:" }),
+  ServerConfig.layerTest("/repo", { prefix: "t4-agent-context-budget-" }),
+  Layer.mock(ServerEnvironment)({}),
+  Layer.mock(ServerSecretStore)({}),
+  Layer.mock(ServerSettingsService)({}),
+  Layer.mock(SourceControlRepositoryService)({}),
+  Layer.mock(ThreadIssueService)({}),
+  Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(ThreadImportService)({}),
+  HandoffTestkit.layerUnused,
+  Layer.mock(ThreadManagementService)({}),
+  Layer.mock(ThreadSearch)({}),
+  Layer.mock(VcsStatusBroadcaster)({}),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)));
+
+export const layerModelVisibleSurface = McpHttpServer.layerTools.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provide(toolHandlerServices),
+);
+
+const claudeSystemAppendText = (): string => {
+  const { systemPrompt } = makeClaudeQueryOptions({
+    modelSelection: {
+      instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
+      model: "claude-opus-5-5",
+    },
+    nativeThreadId: "context-budget",
+    resume: false,
+    cwd: null,
+    mcpServers: { "t4-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+  });
+  return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
+};
+
+const codexAdditionalContextText = (): string =>
+  Object.values(
+    buildCodexAdditionalContext(
+      { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
+      { browser: true, device: true },
+    ),
+  )
+    .map((entry) => entry.value)
+    .join("");
+
+type McpServerInstance = Context.Service.Shape<typeof McpServer.McpServer>;
+
+const mcpToolListJsonText = (mcp: McpServerInstance): string =>
+  JSON.stringify(
+    mcp.tools
+      .filter(({ annotations }) => {
+        const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+        return (
+          enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+          enabledWhen !== McpInvocationContext.linkedCallersOnly
+        );
+      })
+      .map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      })),
+  );
+
+const orchestrationInstructionsText = (): string =>
+  [
+    ...t4CodeOrchestrationSections(true, { themeRouting: false }),
+    ...t4CodeOrchestrationSections(false, { themeRouting: true }),
+    T4_CODE_ORCHESTRATION_INSTRUCTIONS,
+    T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
+    T4_CODE_DEVICE_TOOL_INSTRUCTIONS,
+    T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+    t4AcpPromptWithInstructions({
+      prompt: "task",
+      state: {
+        interactionMode: "default",
+        hasT4Mcp: true,
+        hasDeviceTools: true,
+        hasBrowserTools: true,
+        toolExposure: "deferred-proxy",
+      },
+    }),
+    t4AcpPromptWithInstructions({
+      prompt: "task",
+      state: {
+        interactionMode: "plan",
+        hasT4Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    }),
+    buildRuntimeInstructions({
+      harness: "Claude",
+      agentFeedback: "off",
+      model: "claude-opus-5-5",
+      modelName: "Opus 5.5",
+      reasoningEffort: "high",
+    }),
+    buildRuntimeInstructions({
+      harness: "Claude",
+      agentFeedback: "on-request",
+    }),
+    buildRuntimeInstructions({
+      harness: "Claude",
+      agentFeedback: "auto",
+    }),
+    buildWorkspaceInstructions({
+      cwd: "/workspace/app",
+      workspace: {
+        folders: [
+          { name: "app", path: "/workspace/app", isGitRepository: true },
+          { name: "docs", path: "/workspace/docs", isGitRepository: false },
+        ],
+        extraRoots: [],
+      },
+    }),
+    taskPrompt({ task: "Implement feature", role: "general" }),
+    taskPrompt({ task: "Implement feature", role: "implementation" }),
+  ].join("\n---\n");
+
+export interface ModelVisibleTexts {
+  readonly "claude-system-append": string;
+  readonly "codex-additional-context": string;
+  readonly "mcp-tool-list-json": string;
+  readonly "orchestration-instructions": string;
+  readonly "pi-injected-extension-instructions": string;
+  readonly "skill-t4-workflows": string;
+}
+
+export const collectModelVisibleTexts = Effect.gen(function* () {
+  const mcp = yield* McpServer.McpServer;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const repoRoot = yield* path.fromFileUrl(REPO_ROOT_URL);
+  const [piExtensionSource, workflowSkill] = yield* Effect.all([
+    fs.readFileString(path.join(repoRoot, "packages/provider-pi/src/server/mcpExtensionSource.ts")),
+    fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
+  ]);
+  const piInstructions = [
+    T4_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+    PULL_REQUEST_LINKING_INSTRUCTIONS,
+    T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+    piExtensionSource,
+  ].join("\n\n");
+
+  return {
+    "claude-system-append": claudeSystemAppendText(),
+    "codex-additional-context": codexAdditionalContextText(),
+    "mcp-tool-list-json": mcpToolListJsonText(mcp),
+    "orchestration-instructions": orchestrationInstructionsText(),
+    "pi-injected-extension-instructions": piInstructions,
+    "skill-t4-workflows": workflowSkill,
+  } satisfies ModelVisibleTexts;
+});
+
+export const measureBudgetFromTexts = (texts: ModelVisibleTexts) => ({
+  claudeSystemAppendBytes: utf8Bytes(texts["claude-system-append"]),
+  codexAdditionalContextBytes: utf8Bytes(texts["codex-additional-context"]),
+  mcpToolListJsonBytes: utf8Bytes(texts["mcp-tool-list-json"]),
+});
+
+export const snapshotFromModelVisibleTexts = (
+  texts: Readonly<Record<string, string>>,
+): ModelVisibleSurfaceSnapshot => ({
+  schemaVersion: 1,
+  entries: Object.keys(texts)
+    .toSorted()
+    .map((id) => {
+      const value = texts[id] ?? "";
+      return {
+        id,
+        bytes: utf8Bytes(value),
+        sha256: sha256Hex(value),
+      };
+    }),
+});
+
+export const buildModelVisibleSnapshot = collectModelVisibleTexts.pipe(
+  Effect.map(snapshotFromModelVisibleTexts),
+);
+
+export const compareModelVisibleSnapshots = (
+  before: ModelVisibleSurfaceSnapshot,
+  after: ModelVisibleSurfaceSnapshot,
+): {
+  readonly hasDiff: boolean;
+  readonly diffs: ReadonlyArray<ModelVisibleSurfaceDiffItem>;
+} => {
+  const beforeMap = new Map(before.entries.map((entry) => [entry.id, entry]));
+  const afterMap = new Map(after.entries.map((entry) => [entry.id, entry]));
+  const allIds = [...new Set([...beforeMap.keys(), ...afterMap.keys()])].toSorted();
+  const diffs: Array<ModelVisibleSurfaceDiffItem> = [];
+
+  for (const id of allIds) {
+    const prev = beforeMap.get(id) ?? null;
+    const next = afterMap.get(id) ?? null;
+    if (prev === null && next !== null) {
+      diffs.push({ id, kind: "added", before: null, after: next });
+    } else if (prev !== null && next === null) {
+      diffs.push({ id, kind: "removed", before: prev, after: null });
+    } else if (
+      prev !== null &&
+      next !== null &&
+      (prev.bytes !== next.bytes || prev.sha256 !== next.sha256)
+    ) {
+      diffs.push({ id, kind: "changed", before: prev, after: next });
+    }
+  }
+
+  return { hasDiff: diffs.length > 0, diffs };
+};
