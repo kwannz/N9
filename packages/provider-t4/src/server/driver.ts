@@ -269,12 +269,23 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    const checkProvider = DateTime.now.pipe(
-      Effect.map((now) =>
-        buildSnapshot(effectiveConfig, effectiveEnabled, DateTime.formatIso(now), labsEnabled),
-      ),
-      Effect.map(stampIdentity),
-    );
+    // Re-read the Labs switch on every check: turning it off must disable existing instances.
+    const checkProvider = Effect.gen(function* () {
+      // A failed read falls back to the settings this instance started with; a check must not
+      // fail because the Labs switch could not be read.
+      const settingsNow = yield* host.settings.get.pipe(Effect.orElseSucceed(() => serverSettings));
+      const labsNow = settingsNow.t4HarnessEnabled === true;
+      const enabledNow = enabled && labsNow;
+      const now = yield* DateTime.now;
+      return stampIdentity(
+        buildSnapshot(
+          { ...config, enabled: enabledNow },
+          enabledNow,
+          DateTime.formatIso(now),
+          labsNow,
+        ),
+      );
+    });
 
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<T4HarnessSettings>>({
       resolveMaintenance: () =>

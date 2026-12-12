@@ -611,13 +611,22 @@ const DELEGATE_ROLE_MODEL_ROLE: Readonly<Partial<Record<OrchestratorMcpTaskRole,
 /** Fixed order after a role's own line is missing or unusable; matches process escalation. */
 const DELEGATE_ROLE_FALLBACKS = ["judgment and prose", "feature, refactoring", "bug-fix"] as const;
 
-/** Built-in process playbooks are named `process-<route>`; a step's thread names its run. */
-const PROCESS_WORKFLOW_PREFIX = "process-";
+/** The seven built-in process playbooks; a user workflow with a `process-` name is not one. */
+const PROCESS_PLAYBOOK_WORKFLOWS: ReadonlySet<string> = new Set([
+  "process-investigation",
+  "process-bug-fix",
+  "process-feature",
+  "process-refactoring",
+  "process-perf-issue",
+  "process-prototype",
+  "process-figure-it-out",
+]);
 
-/** A thread that is an agent step of a process run is in process mode. */
+/** A thread that is an agent step of a built-in process run is in process mode. */
 const threadInProcessMode = (thread: {
   readonly workflowRun?: { readonly workflow: string } | undefined;
-}): boolean => thread.workflowRun?.workflow.startsWith(PROCESS_WORKFLOW_PREFIX) === true;
+}): boolean =>
+  thread.workflowRun !== undefined && PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow);
 
 /** `model` or `model effort`; effort is one of pstack's reasoning levels. */
 const splitRoleModelValue = (value: string): { model: string; effort: string | undefined } => {
@@ -3465,9 +3474,20 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        // A linked environment builds its own child prompt, so the worker contract must
+        // travel in the task text; role-to-target mapping stays a local-process concern.
+        const remoteCaller = yield* loadThreadCaller(callerScope, "delegate_task");
+        const remoteProcessMode = threadInProcessMode(remoteCaller.parent.thread);
+        const remoteInput = remoteProcessMode
+          ? {
+              ...input,
+              task: `${WORKER_CONTRACT_TEXT}\n\n${taskPrompt(input)}`,
+              role: undefined,
+            }
+          : input;
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
+          ...remoteInput,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
@@ -3626,7 +3646,9 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: delegationPrompt,
-              ...(title === undefined ? {} : { title }),
+              ...(title === undefined && !processMode
+                ? {}
+                : { title: title ?? firstLineTitle(input.task) ?? undefined }),
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,
