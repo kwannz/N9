@@ -482,8 +482,7 @@ export default function WorkflowDefinitionEditor({
     </>
   );
 
-  const shown =
-    file === null ? null : (files.find((candidate) => candidate.name === file) ?? null);
+  const shown = file === null ? null : (files.find((candidate) => candidate.name === file) ?? null);
   // A built-in definition has no file behind it to edit: picking one shows the list instead.
   if (file !== null && shown?.readOnly !== true) {
     return (

@@ -387,7 +387,7 @@ it.live("a file loads again with the current version of the helpers it imports",
     yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
     yield* fileSystem.writeFileString(
       at("demo.ts"),
-      'import { x } from "./_helpers.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
+      'import { x } from "./_helpers.ts";\nT4.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
     );
     const twice = `
       import * as NodeFS from "node:fs";
@@ -470,7 +470,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(
       at("demo.ts"),
-      'import { value } from "./helpers/value.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
+      'import { value } from "./helpers/value.ts";\nT4.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
     );
     const twice = `
       import * as NodeFS from "node:fs";
@@ -479,6 +479,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       import * as Effect from "effect/Effect";
       import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
       const file = process.argv.at(-1);
+      const base = NodeFS.realpathSync(NodePath.dirname(file));
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
         const missing = new Set();
@@ -489,8 +490,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
         const loaded = yield* loadDefinitions(file, 2, found);
         return [
           failed._tag,
-          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
-          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...missing].map((path) => NodePath.relative(base, path)),
+          [...found].map((path) => NodePath.relative(base, path)),
           loaded.length,
         ];
       });

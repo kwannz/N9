@@ -79,6 +79,7 @@ import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
+import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
@@ -275,6 +276,7 @@ export interface ModelVisibleTexts {
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
   readonly "skill-t4-workflows": string;
+  readonly "workflow-builtin-briefs": string;
 }
 
 export const collectModelVisibleTexts = Effect.gen(function* () {
@@ -300,6 +302,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "skill-t4-workflows": workflowSkill,
+    "workflow-builtin-briefs": CONTINUE_THREAD_BRIEF,
   } satisfies ModelVisibleTexts;
 });
 

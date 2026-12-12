@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { workflow } from "../workflow.ts";
 import { agent } from "../workflowAgent.ts";
+import { CONTINUE_THREAD_BRIEF } from "./briefs.ts";
 
 /** What the continued thread must submit: a JSON object saying what it did. */
 const ContinuedReport = Schema.Struct({ summary: Schema.String });
@@ -21,8 +22,7 @@ export const continueThread = workflow(
     Effect.gen(function* () {
       const continued = yield* agent("continue", {
         thread: { threadId: payload.thread.threadId },
-        brief:
-          "Continue the work in this thread. When you are done, call `t4_submit_output` with a JSON object whose `summary` says what you did.",
+        brief: CONTINUE_THREAD_BRIEF,
         returns: ContinuedReport,
       });
       return continued.value;
