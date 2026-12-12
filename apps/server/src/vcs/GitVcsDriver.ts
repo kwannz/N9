@@ -483,7 +483,8 @@ const mergeVerified = (
         driver.execute({
           operation,
           cwd: input.cwd,
-          args,
+          // Merge work must not start a repository-configured fsmonitor command.
+          args: ["-c", "core.fsmonitor=false", ...args],
           ...(allowNonZeroExit ? { allowNonZeroExit: true } : {}),
           timeoutMs: operation === MERGE_OPERATION ? MERGE_TIMEOUT_MS : 20_000,
         });
@@ -530,8 +531,32 @@ const mergeVerified = (
         });
       }
 
+      // The verified commit is a full SHA and the source is a branch name. Resolving a moving
+      // ref here would let a branch that already advanced past the verification merge anyway.
+      if (!/^[0-9a-f]{40}$/u.test(input.commit)) {
+        return yield* new GitMergeRefusedError({
+          reason: `A merge needs the full commit SHA that was verified, not ${input.commit}.`,
+          cwd: input.cwd,
+          source: input.source,
+        });
+      }
+      if (
+        /^[0-9a-f]{40}$/u.test(input.source) ||
+        input.source.startsWith("refs/") ||
+        input.source.startsWith("-") ||
+        input.source.includes("..")
+      ) {
+        return yield* new GitMergeRefusedError({
+          reason: `The source must be a branch name, not ${input.source}.`,
+          cwd: input.cwd,
+          source: input.source,
+        });
+      }
       const expected = yield* commitOf(input.commit, "GitVcsDriver.merge.resolve");
-      const sourceHead = yield* commitOf(input.source, "GitVcsDriver.merge.resolveSource");
+      const sourceHead = yield* commitOf(
+        `refs/heads/${input.source}`,
+        "GitVcsDriver.merge.resolveSource",
+      );
       if (sourceHead !== expected) {
         return yield* new GitMergeRefusedError({
           reason: `The head of ${input.source} is ${sourceHead}, not the verified commit ${expected}. Nothing was merged.`,

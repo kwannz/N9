@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -992,5 +993,13 @@ describe("Pi skill references", () => {
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }
+  });
+});
+
+it("keeps the generated extension source in sync with src/extension", () => {
+  const repoRoot = NodePath.resolve(import.meta.dirname, "../../../..");
+  NodeChildProcess.execFileSync(process.execPath, ["scripts/build-pi-extension.ts", "--check"], {
+    cwd: repoRoot,
+    stdio: "pipe",
   });
 });

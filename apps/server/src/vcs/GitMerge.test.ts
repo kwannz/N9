@@ -257,3 +257,19 @@ it.effect("replaying the same merge N times is one merge", () =>
     { discard: true },
   ).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("refuses a moving ref as the verified commit or as the source", () =>
+  Effect.gen(function* () {
+    const cwd = yield* tempRepo();
+    const feature = yield* commitOn(cwd, "feature", "feature.txt", "work\n");
+    yield* git(cwd, ["switch", "-q", "main"]);
+
+    const commitIsBranch = yield* mergeOf(cwd, "feature", "feature").pipe(Effect.flip);
+    assert.equal(commitIsBranch._tag, "GitMergeRefusedError");
+
+    const sourceIsSha = yield* mergeOf(cwd, feature, feature).pipe(Effect.flip);
+    assert.equal(sourceIsSha._tag, "GitMergeRefusedError");
+    assert.isTrue(yield* statusClean(cwd));
+    assert.isTrue(yield* noMergeHead(cwd));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
