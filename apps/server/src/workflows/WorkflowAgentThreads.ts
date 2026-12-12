@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   ProjectId,
   ProviderInstanceId,
+  type RunAttemptId,
   type RunId,
   ThreadId,
 } from "@t4tools/contracts";
@@ -34,6 +35,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  type AgentReport,
+  agentUsageOf,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -167,6 +170,32 @@ const make = Effect.gen(function* () {
     }
     return found.value.id;
   });
+
+  /** The attempts of `runId` on the thread, so usage counts every retry it took, not the last one. */
+  const attemptsOf = Effect.fn("WorkflowAgentThreads.attemptsOf")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(threadId, ["attempts"])
+      .pipe(Effect.mapError(failed("Could not read the turn's attempts")));
+    return records.attempts
+      .filter((attempt) => attempt.runId === runId)
+      .map((attempt) => attempt.id);
+  });
+
+  /** What the provider turns of these attempts reported, if any did. */
+  const usageOf = (threadId: ThreadId, attemptIds: ReadonlyArray<RunAttemptId>) =>
+    threads
+      .getThreadRecords(threadId, ["providerTurns"], {
+        providerTurnAttemptIds: attemptIds,
+      })
+      .pipe(
+        Effect.map((records) => agentUsageOf(records.providerTurns)),
+        Effect.mapError(failed("Could not read the turn's usage")),
+      );
+
+  const branchOf = (branch: string | null): AgentReport => (branch === null ? {} : { branch });
 
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
@@ -320,10 +349,25 @@ const make = Effect.gen(function* () {
           quietSince = latest.timedOut ? quietSince : latest.run.ordinal;
         }
         yield* noteLinked(threadId, turn.startedAt);
+        const attempts = yield* attemptsOf(threadId, run.id);
+        // A projection older than its attempt rows still names the attempt the run is on.
+        const attemptIds =
+          attempts.length > 0
+            ? attempts
+            : run.activeAttemptId === null
+              ? []
+              : [run.activeAttemptId];
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
-          return { ending, detail: run.status, reply: "" };
+          const usage = yield* usageOf(threadId, attemptIds);
+          return {
+            ending,
+            detail: run.status,
+            reply: "",
+            ...branchOf(shell.branch),
+            ...(usage === undefined ? {} : { usage }),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
@@ -331,16 +375,51 @@ const make = Effect.gen(function* () {
             messageRunIds: [run.id],
             turnItemRunId: run.id,
             turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-            providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+            providerTurnAttemptIds: attemptIds,
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
+        const usage = agentUsageOf(records.providerTurns);
         return {
           ending: "completed" as const,
           detail: "",
           reply: subagentResultForRun(records, run).text,
           ...(run.output === undefined ? {} : { output: run.output.value }),
+          ...branchOf(shell.branch),
+          ...(usage === undefined ? {} : { usage }),
         };
       }
+    }),
+    report: Effect.fn("WorkflowAgentThreads.report")(function* (target) {
+      const environment = elsewhere(target.environment);
+      // A linked environment's records live there; this server cannot read its usage.
+      if (environment !== undefined) return {};
+      const threadId = ThreadId.make(target.threadId);
+      const shell = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(failed("Could not read the thread")));
+      if (shell === null) return {};
+      const records = yield* threads
+        .getThreadRecords(threadId, ["providerTurns"])
+        .pipe(Effect.mapError(failed("Could not read the turn's usage")));
+      const instant = (value: string | undefined) => {
+        const millis = value === undefined ? undefined : Date.parse(value);
+        return millis === undefined || Number.isNaN(millis) ? undefined : millis;
+      };
+      const since = instant(target.since);
+      const until = instant(target.until);
+      const turns = records.providerTurns.filter((turn) => {
+        if (since === undefined && until === undefined) return true;
+        if (turn.startedAt === null) return false;
+        const started = DateTime.toEpochMillis(turn.startedAt);
+        return (
+          (since === undefined || started >= since) && (until === undefined || started <= until)
+        );
+      });
+      const usage = agentUsageOf(turns);
+      return {
+        ...branchOf(shell.branch),
+        ...(usage === undefined ? {} : { usage }),
+      };
     }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target, options) {
       const environment = elsewhere(target.environment);

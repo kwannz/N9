@@ -419,6 +419,220 @@ export const BackgroundGitWork = Context.Reference<boolean>("t4/vcs/BackgroundGi
   defaultValue: () => false,
 });
 
+/** What `merge` takes: a commit someone verified, the branch that must still be at it, and where. */
+export interface GitMergeInput {
+  readonly cwd: string;
+  /** The branch whose head must be exactly `commit`. */
+  readonly source: string;
+  /** The verified commit to merge. A source branch that moved past it is refused. */
+  readonly commit: string;
+  /** The branch checked out at `cwd`. Another one there, or a detached HEAD, is refused. */
+  readonly target?: string | undefined;
+  /** The merge commit's message. */
+  readonly message?: string | undefined;
+}
+
+/** A merge that happened, or conflicted and was ended with the worktree as it was. */
+export type GitMergeResult =
+  | {
+      readonly status: "merged";
+      /** The target branch's head after the merge; the same on every replay. */
+      readonly commit: string;
+    }
+  | {
+      readonly status: "conflict";
+      /** The paths Git reported as conflicted. */
+      readonly files: ReadonlyArray<string>;
+      /** The target branch's head, unchanged. */
+      readonly head: string;
+    };
+
+/** A merge that did not start: a moved source branch, a dirty checkout, or another branch. */
+export class GitMergeRefusedError extends Schema.TaggedError<GitMergeRefusedError>()(
+  "GitMergeRefusedError",
+  {
+    reason: Schema.String,
+    cwd: Schema.String,
+    source: Schema.optional(Schema.String),
+    /** The commit the caller verified. */
+    expected: Schema.optional(Schema.String),
+    /** The head actually found for `source`, when that is why the merge was refused. */
+    head: Schema.optional(Schema.NullOr(Schema.String)),
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const MERGE_OPERATION = "GitVcsDriver.merge";
+const MERGE_TIMEOUT_MS = 120_000;
+
+/**
+ * The `merge` a Git driver adds: it checks the source branch is still at the verified commit,
+ * merges that commit with a merge commit, and runs with the repository's hooks disabled whatever
+ * the caller's policy is. A conflict is data, after `git merge --abort` leaves the worktree clean.
+ * Replaying it is one merge: a commit already in the target's history returns the target's head.
+ */
+const mergeVerified = (
+  driver: Pick<GitVcsDriver["Service"], "execute" | "invalidateRefs">,
+): NonNullable<GitVcsDriver["Service"]["merge"]> =>
+  Effect.fn("GitVcsDriver.merge")(
+    function* (input) {
+      const run = (operation: string, args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+        driver.execute({
+          operation,
+          cwd: input.cwd,
+          args,
+          ...(allowNonZeroExit ? { allowNonZeroExit: true } : {}),
+          timeoutMs: operation === MERGE_OPERATION ? MERGE_TIMEOUT_MS : 20_000,
+        });
+      const commandError = (operation: string, detail: string, exitCode?: number) =>
+        new GitCommandError({
+          operation,
+          command: "git",
+          cwd: input.cwd,
+          detail,
+          ...(exitCode === undefined ? {} : { exitCode }),
+        });
+      const commitOf = Effect.fnUntraced(function* (rev: string, operation: string) {
+        const result = yield* run(
+          operation,
+          ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
+          true,
+        );
+        const commit = result.stdout.trim();
+        if (result.exitCode !== 0 || commit === "") {
+          return yield* new GitMergeRefusedError({
+            reason: `${rev} is not a commit in ${input.cwd}.`,
+            cwd: input.cwd,
+          });
+        }
+        return commit;
+      });
+
+      const branch = yield* run(
+        "GitVcsDriver.merge.branch",
+        ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        true,
+      );
+      if (branch.exitCode !== 0) {
+        return yield* new GitMergeRefusedError({
+          reason: "A merge needs a branch checked out, not a detached HEAD.",
+          cwd: input.cwd,
+        });
+      }
+      const target = branch.stdout.trim();
+      if (input.target !== undefined && input.target !== target) {
+        return yield* new GitMergeRefusedError({
+          reason: `The checkout is on ${target}, not ${input.target}.`,
+          cwd: input.cwd,
+        });
+      }
+
+      const expected = yield* commitOf(input.commit, "GitVcsDriver.merge.resolve");
+      const sourceHead = yield* commitOf(input.source, "GitVcsDriver.merge.resolveSource");
+      if (sourceHead !== expected) {
+        return yield* new GitMergeRefusedError({
+          reason: `The head of ${input.source} is ${sourceHead}, not the verified commit ${expected}. Nothing was merged.`,
+          cwd: input.cwd,
+          source: input.source,
+          expected,
+          head: sourceHead,
+        });
+      }
+      const status = yield* run("GitVcsDriver.merge.status", ["status", "--porcelain", "-z"], true);
+      if (status.exitCode !== 0) {
+        return yield* commandError(
+          "GitVcsDriver.merge.status",
+          status.stderr.trim() || "git status failed",
+          status.exitCode,
+        );
+      }
+      if (status.stdout !== "") {
+        return yield* new GitMergeRefusedError({
+          reason: "The checkout has changes; a merge needs it clean.",
+          cwd: input.cwd,
+          source: input.source,
+        });
+      }
+
+      const head = yield* commitOf("HEAD", "GitVcsDriver.merge.head");
+      // Already in the target's history, so a replay of this merge is the first one.
+      const ancestor = yield* run(
+        "GitVcsDriver.merge.ancestor",
+        ["merge-base", "--is-ancestor", expected, "HEAD"],
+        true,
+      );
+      if (ancestor.exitCode === 0) {
+        yield* driver.invalidateRefs(input.cwd);
+        return { status: "merged" as const, commit: head };
+      }
+      if (ancestor.exitCode !== 1) {
+        return yield* commandError(
+          "GitVcsDriver.merge.ancestor",
+          ancestor.stderr.trim() || "git merge-base failed",
+          ancestor.exitCode,
+        );
+      }
+
+      const message =
+        input.message ?? `Merge commit ${expected} from ${input.source} into ${target}`;
+      // The hooks policy is made "none" around this whole method, so no hook can start the merge,
+      // make its commit or run after it.
+      const merged = yield* run(
+        MERGE_OPERATION,
+        ["merge", "--no-ff", "-m", message, expected],
+        true,
+      );
+      if (merged.exitCode === 0) {
+        const after = yield* commitOf("HEAD", "GitVcsDriver.merge.result");
+        yield* driver.invalidateRefs(input.cwd);
+        return { status: "merged" as const, commit: after };
+      }
+
+      const conflicts = splitNullSeparatedGitStdoutPaths(
+        yield* run(
+          "GitVcsDriver.merge.conflicts",
+          ["diff", "--name-only", "--diff-filter=U", "-z"],
+          true,
+        ),
+      );
+      const merging = yield* run(
+        "GitVcsDriver.merge.merging",
+        ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
+        true,
+      );
+      if (merging.exitCode === 0) {
+        const aborted = yield* run("GitVcsDriver.merge.abort", ["merge", "--abort"], true);
+        if (aborted.exitCode !== 0) {
+          yield* driver.invalidateRefs(input.cwd);
+          return yield* commandError(
+            "GitVcsDriver.merge.abort",
+            aborted.stderr.trim() || "git merge --abort did not end the merge",
+            aborted.exitCode,
+          );
+        }
+      }
+      const after = yield* run("GitVcsDriver.merge.clean", ["status", "--porcelain", "-z"], true);
+      yield* driver.invalidateRefs(input.cwd);
+      if (after.exitCode !== 0 || after.stdout !== "") {
+        return yield* commandError(
+          "GitVcsDriver.merge.clean",
+          "The worktree is not clean after the merge failed.",
+          after.exitCode === 0 ? undefined : after.exitCode,
+        );
+      }
+      if (conflicts.length > 0) return { status: "conflict" as const, files: conflicts, head };
+      return yield* commandError(
+        MERGE_OPERATION,
+        merged.stderr.trim() || merged.stdout.trim() || `git merge exited ${merged.exitCode}`,
+        merged.exitCode,
+      );
+    },
+    Effect.provideService(RepositoryHooks, { _tag: "none" }),
+  );
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -608,6 +822,14 @@ export class GitVcsDriver extends Context.Service<
     /** Drops cached refs after something outside this driver changed them, such as a clone into `cwd`. */
     readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /**
+     * Merges the verified commit `commit` of `source` into the checked-out branch with a merge
+     * commit, repository hooks off. A conflict is data, with the worktree left clean; a source
+     * branch that moved past `commit` is refused. Replaying the same merge is one merge.
+     */
+    readonly merge?: (
+      input: GitMergeInput,
+    ) => Effect.Effect<GitMergeResult, GitCommandError | GitMergeRefusedError>;
   }
 >()("t4/vcs/GitVcsDriver") {}
 
@@ -3050,7 +3272,8 @@ export const makeVcsDriver = Effect.gen(function* () {
 
 export const make = Effect.gen(function* () {
   const git = yield* makeGitVcsDriverCore();
-  return GitVcsDriver.of(git);
+  // Added here rather than in the core so the merge and its hook policy stay one implementation.
+  return GitVcsDriver.of({ ...git, merge: mergeVerified(git) });
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);

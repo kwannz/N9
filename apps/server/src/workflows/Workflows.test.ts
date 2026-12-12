@@ -61,6 +61,7 @@ import {
   WorkflowForgeError,
 } from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
+import { agent as reportedAgent } from "./api.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -294,6 +295,24 @@ const definitions = (
   ];
 };
 
+/** A chain of runs, each invoking the next; `depth1` is the bottom. */
+const depthChain: Array<WorkflowDefinition<{}, string>> = [];
+for (let level = 1; level <= 6; level++) {
+  const next = depthChain[level - 2];
+  depthChain.push(
+    workflow(
+      `depth${level}`,
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () =>
+        next === undefined
+          ? Effect.succeed("bottom")
+          : Effect.map(invoke("next", next, {}), (ended) =>
+              ended.outcome === "completed" ? ended.value : `failed: ${ended.reason}`,
+            ),
+    ),
+  );
+}
+
 const kid = workflow(
   "kid",
   {
@@ -360,6 +379,15 @@ const family = [
         { concurrency: 2 },
       ),
       ([left, right]) => `${left.value} ${right.value}`,
+    ),
+  ),
+  ...depthChain,
+  /** Reports what a definitions file sees of its agent step: the branch and usage it carries. */
+  workflow("reported", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+    Effect.map(
+      reportedAgent("look", { brief: "Look.", project: "p1" }),
+      (result) =>
+        `${result.branch ?? "none"}:${result.usage?.turns ?? "none"}:${result.usage?.inputTokens ?? "none"}`,
     ),
   ),
 ];
@@ -696,6 +724,12 @@ const fakeAgents = () => {
         }
         return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
       },
+      // What a definitions file's agent step adds to its result: the thread's branch and usage.
+      report: (thread) =>
+        Effect.succeed({
+          branch: `branch-${thread.threadId}`,
+          usage: { turns: 2, inputTokens: 30 },
+        }),
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -2106,6 +2140,54 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
           (yield* workflows.waitFor(byName.runId, status("paused"))).detail ?? "",
           "invoke takes the workflow definition, not its name",
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an agent step's result carries the branch and usage a definitions file reads", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("reported", {}, { idempotencyKey: "reported" });
+        yield* agents.started(run.runId, "look/0");
+        yield* agents.end(run.runId, "look/0", { reply: "Looked." });
+        const ended = yield* workflows.waitFor(run.runId, status("completed"));
+        // The stand-in agent reports these for its thread; the step's result carries both.
+        assert.equal(ended.result, "branch-thread-1:2:30");
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an invoke chain deeper than the hard limit fails as data, not as a paused run", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // Five runs in a chain is the limit: the top one and the four it invokes.
+        const allowed = yield* workflows.start("depth5", {}, { idempotencyKey: "depth/5" });
+        assert.equal(
+          (yield* workflows.waitFor(allowed.runId, status("completed"))).result,
+          "bottom",
+        );
+
+        const over = yield* workflows.start("depth6", {}, { idempotencyKey: "depth/6" });
+        const ended = yield* workflows.waitFor(over.runId, status("completed"));
+        assert.include(String(ended.result), "deeper than");
+        // The refused invoke started nothing, so the chain holds five runs and depth1 is absent.
+        const chain: Array<string> = [];
+        let runId: string | undefined = over.runId;
+        while (runId !== undefined) {
+          const children: ReadonlyArray<WorkflowRun> = (yield* workflows.get(runId)).children ?? [];
+          assert.isAtMost(children.length, 1);
+          runId = children[0]?.runId;
+          if (runId !== undefined) chain.push(children[0]!.workflow);
+        }
+        assert.deepEqual(chain, ["depth5", "depth4", "depth3", "depth2"]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
