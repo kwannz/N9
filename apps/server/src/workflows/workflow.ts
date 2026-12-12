@@ -14,6 +14,8 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { makeWorkflowGit, WorkflowGit } from "./gitApi.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import {
   EngineLink,
@@ -915,10 +917,14 @@ export interface RunEnd {
   readonly reason: string | undefined;
 }
 
+/** How many runs may be nested through `invoke`, the one asking included. */
+const MAX_INVOKE_DEPTH = 5;
+
 /**
  * Run another workflow as part of this one and wait for how it ends. The other run is a run of
  * its own, listed and resumable by itself; cancelling this run cancels it. A run that paused has
- * not ended, so this waits on while someone resumes it.
+ * not ended, so this waits on while someone resumes it. Past `MAX_INVOKE_DEPTH` nested runs it
+ * comes back as `failed` data and starts nothing.
  */
 export const invoke = <P, A>(
   name: string,
@@ -927,6 +933,7 @@ export const invoke = <P, A>(
   options?: { readonly key?: string },
 ): Effect.Effect<
   | { readonly outcome: "completed"; readonly value: A }
+  | { readonly outcome: "failed"; readonly reason: string }
   | { readonly outcome: "stopped" | "skipped" | "cancelled"; readonly reason: string },
   never,
   InRun
@@ -950,12 +957,29 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
   options?: { readonly key?: string },
 ): Effect.fn.Return<
   | { readonly outcome: "completed"; readonly value: A }
+  | { readonly outcome: "failed"; readonly reason: string }
   | { readonly outcome: "stopped" | "skipped" | "cancelled"; readonly reason: string },
   StepFailed,
   InRun
 > {
   // Taken before the child starts: a name already used would refuse the wait after the start.
   const run = yield* claim(name);
+  // The chain of runs that invoked this one, this run included. Read before anything starts, so
+  // a refused invoke leaves no run behind and says why as data a workflow can branch on.
+  let depth = 1;
+  let ancestor = yield* run.store.run(run.runId);
+  const seen = new Set<string>();
+  while (ancestor !== undefined && ancestor.parent_run_id !== null && !seen.has(ancestor.run_id)) {
+    seen.add(ancestor.run_id);
+    depth += 1;
+    ancestor = yield* run.store.run(ancestor.parent_run_id);
+  }
+  if (depth >= MAX_INVOKE_DEPTH) {
+    return {
+      outcome: "failed" as const,
+      reason: `invoke("${name}") would nest runs deeper than ${MAX_INVOKE_DEPTH}.`,
+    };
+  }
   yield* step(
     `${name}/start`,
     { returns: Schema.String },
@@ -1113,6 +1137,12 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
       const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      // A server with a Git driver lends it to steps; tests and minimal engines get none, and a
+      // step that calls `git.merge` there fails with a reason instead of a missing service.
+      const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+      const gitForSteps = Option.isSome(git)
+        ? Context.make(WorkflowGit, makeWorkflowGit(git.value))
+        : Context.empty();
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1189,7 +1219,8 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             workflow: definition.name,
             store,
             names: new Set(),
-            forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
+            forStep: (name) =>
+              Context.merge(forStep(store, keyValues, link, forge, runId, name), gitForSteps),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);

@@ -48,6 +48,117 @@ export const AgentTurn = Schema.Struct({
 });
 export type AgentTurn = typeof AgentTurn.Type;
 
+/** What a step's provider turns reported. Absent counts were not reported; they are never 0. */
+export const AgentUsage = Schema.Struct({
+  /** Provider turns that reported a usage record for the step. */
+  turns: Schema.Number,
+  inputTokens: Schema.optional(Schema.Number),
+  cachedInputTokens: Schema.optional(Schema.Number),
+  cacheCreationTokens: Schema.optional(Schema.Number),
+  outputTokens: Schema.optional(Schema.Number),
+  reasoningTokens: Schema.optional(Schema.Number),
+});
+export type AgentUsage = typeof AgentUsage.Type;
+
+/** What an agent step knows besides what its agent said: where it worked and what it cost. */
+export const AgentReport = Schema.Struct({
+  /** The branch of the thread's checkout; absent for a linked environment or no branch. */
+  branch: Schema.optional(Schema.String),
+  /** Absent when no provider turn recorded usage. */
+  usage: Schema.optional(AgentUsage),
+});
+export type AgentReport = typeof AgentReport.Type;
+
+/** A provider turn as the usage reading sees it, so tests need no whole projection row. */
+interface AgentUsageTurn {
+  readonly turnTokenUsage?:
+    | {
+        readonly usageStatus: "complete" | "partial" | "unavailable";
+        readonly inputTokens?: number | undefined;
+        readonly cachedInputTokens?: number | undefined;
+        readonly cacheCreationTokens?: number | undefined;
+        readonly outputTokens?: number | undefined;
+        readonly reasoningTokens?: number | undefined;
+        readonly localCommand?: boolean | undefined;
+      }
+    | undefined;
+  readonly tokenUsage?:
+    | {
+        readonly usedTokens?: number | undefined;
+        readonly inputTokens?: number | undefined;
+        readonly cachedInputTokens?: number | undefined;
+        readonly outputTokens?: number | undefined;
+        readonly reasoningOutputTokens?: number | undefined;
+        readonly updatedAt?: string | undefined;
+      }
+    | undefined;
+}
+
+const usageFields = [
+  "inputTokens",
+  "cachedInputTokens",
+  "cacheCreationTokens",
+  "outputTokens",
+  "reasoningTokens",
+] as const;
+
+/**
+ * The usage `turns` reported, summed: a field absent from every report stays absent, so a turn
+ * that did not say is not counted as zero. Turns with only the older `tokenUsage` are read too,
+ * and a local command's counters are left out because they are not model work.
+ */
+export const agentUsageOf = (turns: ReadonlyArray<AgentUsageTurn>): AgentUsage | undefined => {
+  const read = (turn: AgentUsageTurn): Partial<Record<(typeof usageFields)[number], number>> => {
+    const usage = turn.turnTokenUsage;
+    if (usage !== undefined) {
+      if (usage.localCommand === true) return {};
+      return {
+        ...(usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
+        ...(usage.cachedInputTokens === undefined
+          ? {}
+          : { cachedInputTokens: usage.cachedInputTokens }),
+        ...(usage.cacheCreationTokens === undefined
+          ? {}
+          : { cacheCreationTokens: usage.cacheCreationTokens }),
+        ...(usage.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
+        ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
+      };
+    }
+    const older = turn.tokenUsage;
+    if (older === undefined) return {};
+    return {
+      ...(older.inputTokens === undefined ? {} : { inputTokens: older.inputTokens }),
+      ...(older.cachedInputTokens === undefined
+        ? {}
+        : { cachedInputTokens: older.cachedInputTokens }),
+      ...(older.outputTokens === undefined ? {} : { outputTokens: older.outputTokens }),
+      ...(older.reasoningOutputTokens === undefined
+        ? {}
+        : { reasoningTokens: older.reasoningOutputTokens }),
+    };
+  };
+  const counted = turns.flatMap((turn) => {
+    if (turn.turnTokenUsage?.localCommand === true) return [];
+    const fields = read(turn);
+    return Object.keys(fields).length > 0 ||
+      turn.turnTokenUsage !== undefined ||
+      turn.tokenUsage !== undefined
+      ? [fields]
+      : [];
+  });
+  if (counted.length === 0) return undefined;
+  const summed: Record<string, number> = {};
+  for (const field of usageFields) {
+    let total: number | undefined;
+    for (const fields of counted) {
+      const value = fields[field];
+      if (value !== undefined) total = (total ?? 0) + value;
+    }
+    if (total !== undefined) summed[field] = total;
+  }
+  return { turns: counted.length, ...summed } as AgentUsage;
+};
+
 export const AgentResult = Schema.Struct({
   /**
    * How the turn ended. `stopped` is someone ending it on purpose, which is not a reason to try
@@ -58,6 +169,7 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  ...AgentReport.fields,
 });
 export type AgentResult = typeof AgentResult.Type;
 
@@ -105,6 +217,18 @@ export class WorkflowAgents extends Context.Service<
       turn: AgentTurn,
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
+    /**
+     * What the thread of a finished agent step worked on and spent: its branch, and the usage of
+     * its provider turns since `since` (an ISO time, usually the step's start). Optional: a stand-in
+     * for the service in tests may only know the three operations above.
+     */
+    readonly report?: (thread: {
+      readonly threadId: string;
+      readonly environment?: string | undefined;
+      /** ISO times that bound the step's turns: its start, and its end. */
+      readonly since?: string | undefined;
+      readonly until?: string | undefined;
+    }) => Effect.Effect<AgentReport, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
      * to stop: the turn had already ended.
