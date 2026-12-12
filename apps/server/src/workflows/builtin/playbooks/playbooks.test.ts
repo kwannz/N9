@@ -1,10 +1,9 @@
 // 职责：守住首批 7 个 playbook 的形状：阶段序列、门禁解析、原则内联与模型可见面登记。
 // 边界：只读定义数据，不跑 workflow、不调用模型。
-// 核心不变量：playbook 名字唯一；阶段序列与 plan 3.2 一致；interrogate 在 P51 前落到人工门禁。
+// 核心不变量：playbook 名字唯一；阶段序列与 plan 3.2 一致；interrogate 保持为真实门禁。
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveGates } from "../../process/gates.ts";
 import { INLINED_PRINCIPLE_IDS, PROCESS_MODEL_VISIBLE_TEXT } from "./briefs.ts";
 import { PROCESS_PLAYBOOKS, processPlaybookDefinitions } from "./index.ts";
 
@@ -57,12 +56,10 @@ describe("first batch of playbooks", () => {
     }
   });
 
-  it("shows interrogate as not enabled and falls back to a person", () => {
+  it("keeps the interrogate gate rather than rewriting it to a person", () => {
     const bugFix = PROCESS_PLAYBOOKS.find((playbook) => playbook.name === "process-bug-fix");
     const adversarial = bugFix?.phases.find((phase) => phase.id === "adversarial");
     expect(adversarial?.gates).toEqual([{ kind: "interrogate", reviewers: 2 }]);
-    const resolved = resolveGates(adversarial?.gates ?? []);
-    expect(resolved[0]?.kind).toBe("human");
   });
 
   it("registers every phase brief in the model-visible aggregate", () => {

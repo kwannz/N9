@@ -1,16 +1,15 @@
 // 职责：守住门禁判定：缺失证据、未核查、脚本未批、重跑不符预期都不得 VERIFIED；
-// interrogate 在 P51 前只接受人工答案；lint 只能引用已内联原则。
+// interrogate 只在跨厂商评审且零存活发现时通过；lint 只能引用已内联原则。
 // 边界：纯逻辑测试，不执行命令、不读文件。
 // 核心不变量：任何不确定状态返回 INCONCLUSIVE 而不是通过。
 
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  INTERROGATE_NOT_ENABLED,
+  NO_CROSS_VENDOR_DIVERSITY,
   evaluateGate,
   evaluateGates,
   needsVerification,
-  resolveGates,
 } from "./gates.ts";
 import type { Gate, PhaseSubmission } from "./phase.ts";
 
@@ -107,18 +106,37 @@ describe("script and rerun gates", () => {
 describe("interrogate and human gates", () => {
   const interrogate: Gate = { kind: "interrogate", reviewers: 2 };
 
-  it("falls back to a person while P51 is missing", () => {
+  it("does not pass without an interrogation report or a person", () => {
     expect(evaluateGate(interrogate, submission(), {}).verdict).toBe("INCONCLUSIVE");
     const judged = evaluateGates([interrogate], submission(), {
       human: { verified: true },
     })[0];
     expect(judged?.verdict).toBe("VERIFIED");
-    expect(judged?.detail).toContain(INTERROGATE_NOT_ENABLED);
   });
 
-  it("resolves to a human gate rather than silently passing", () => {
-    const [resolved] = resolveGates([interrogate]);
-    expect(resolved?.kind).toBe("human");
+  it("passes only with enough cross-vendor reviewers and no surviving finding", () => {
+    const clean = { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 };
+    expect(evaluateGate(interrogate, submission(), { interrogation: clean }).verdict).toBe(
+      "VERIFIED",
+    );
+    expect(
+      evaluateGate(interrogate, submission(), {
+        interrogation: { ...clean, findings: 1 },
+      }).verdict,
+    ).toBe("NOT VERIFIED");
+    expect(
+      evaluateGate(interrogate, submission(), {
+        interrogation: { reviewers: 1, vendors: ["anthropic", "deepseek"], findings: 0 },
+      }).verdict,
+    ).toBe("INCONCLUSIVE");
+  });
+
+  it("judges a same-vendor review INCONCLUSIVE and says why", () => {
+    const same = evaluateGate(interrogate, submission(), {
+      interrogation: { reviewers: 2, vendors: ["Anthropic", "anthropic"], findings: 0 },
+    });
+    expect(same.verdict).toBe("INCONCLUSIVE");
+    expect(same.detail).toContain(NO_CROSS_VENDOR_DIVERSITY);
   });
 
   it("asks a person for a human gate", () => {

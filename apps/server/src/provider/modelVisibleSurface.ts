@@ -84,8 +84,11 @@ import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
+import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
+import { intentBrief, reviewerBrief, verifierBrief } from "../workflows/builtin/interrogate.ts";
 import { PROCESS_MODEL_VISIBLE_TEXT } from "../workflows/builtin/playbooks/briefs.ts";
+import { retryBrief, workerBrief } from "../workflows/builtin/swarm.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
@@ -310,7 +313,35 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "skill-t4-workflows": workflowSkill,
-    "workflow-builtin-briefs": `${CONTINUE_THREAD_BRIEF}\n---\n${PROCESS_MODEL_VISIBLE_TEXT}`,
+    "workflow-builtin-briefs": [
+      CONTINUE_THREAD_BRIEF,
+      PROCESS_MODEL_VISIBLE_TEXT,
+      intentBrief("Make thread search logarithmic."),
+      reviewerBrief("The change makes search logarithmic.", "origin/main"),
+      verifierBrief("The change makes search logarithmic.", [
+        {
+          title: "Linear scan",
+          command: "pnpm test search",
+          output: "900ms",
+          expected: "10ms",
+        },
+      ]),
+      candidateBrief("Make the thread list render 1,000 threads."),
+      judgeBrief(
+        "Make the thread list render 1,000 threads.",
+        ["keeps scrolling at 60fps"],
+        [{ id: "candidate-0", summary: "virtualized the list", commit: "abc1234" }],
+      ),
+      workerBrief("Add dependency filtering.", {
+        id: "filter",
+        brief: "Only return issues whose blockers are closed.",
+      }),
+      retryBrief(
+        "Add dependency filtering.",
+        { id: "filter", brief: "Only return issues whose blockers are closed." },
+        ["commit"],
+      ),
+    ].join("\n---\n"),
     "turn-end-gate-continuation": gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
     "turn-end-gate-exhausted-notice": gateExhaustedNotice(GATE_TEXT_SNAPSHOT_SAMPLE.scriptName),
   } satisfies ModelVisibleTexts;
