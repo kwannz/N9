@@ -444,6 +444,8 @@ export const OrchestrationV2SubagentCapabilities = Schema.Struct({
   canWaitForSubagents: Schema.Boolean,
   canCloseSubagents: Schema.Boolean,
   canForkSubagentThread: Schema.Boolean,
+  /** Optional so snapshots and events recorded before this capability still decode. */
+  canStopProviderNativeWorkflows: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2SubagentCapabilities = typeof OrchestrationV2SubagentCapabilities.Type;
 
@@ -1163,6 +1165,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
     "interrupted",
   ]),
   progress: Schema.optional(Schema.String),
+  /** Copied from the provider's declared capability so every client hides Stop the same way. */
+  canStopProviderNativeWorkflows: Schema.optional(Schema.Boolean),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),

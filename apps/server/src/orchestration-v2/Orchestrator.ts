@@ -15447,10 +15447,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       subagent === undefined ||
       subagent.runId !== command.runId ||
       subagent.origin !== "provider_native" ||
-      subagent.driver !== "claudeAgent" ||
       subagent.nativeTaskRef?.strength !== "strong" ||
       subagent.nativeTaskRef.nativeId === null
     ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The requested native subagent cannot be stopped on this run.",
+      });
+    }
+    const stopAdapter = yield* providerAdapters
+      .get(subagent.providerInstanceId)
+      .pipe(mapDispatchError(command));
+    const stopCapabilities = yield* stopAdapter.getCapabilities().pipe(mapDispatchError(command));
+    if (stopCapabilities.subagents.canStopProviderNativeWorkflows !== true) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,

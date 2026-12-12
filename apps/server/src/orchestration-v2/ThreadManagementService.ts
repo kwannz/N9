@@ -1858,7 +1858,7 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
       }
-      if (task.origin !== "provider_native" || task.driver !== "claudeAgent") {
+      if (task.origin !== "provider_native") {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });
       }
       const providerThreadId =
@@ -1885,6 +1885,13 @@ const make = Effect.gen(function* () {
         );
       if (Option.isNone(runtime)) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
+      }
+      // The session's capabilities are authoritative: a provider that never declared native
+      // workflow stop gets `unsupported` even if another adapter for the same driver would stop.
+      if (
+        runtime.value.providerSession.capabilities.subagents.canStopProviderNativeWorkflows !== true
+      ) {
+        return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });
       }
       if (runtime.value.stopTask === undefined) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });

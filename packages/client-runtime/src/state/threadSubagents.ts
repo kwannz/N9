@@ -203,13 +203,14 @@ export function resolveSubagentStopTarget(
     | "runId"
     | "nativeTaskRef"
     | "workflow"
+    | "canStopProviderNativeWorkflows"
   >,
 ) {
   if (!isActiveSubagentStatus(subagent.status)) return null;
   if (subagent.workflow !== undefined) {
     return subagent.status === "running" &&
       subagent.origin === "provider_native" &&
-      subagent.driver === "claudeAgent" &&
+      subagent.canStopProviderNativeWorkflows === true &&
       Boolean(subagent.nativeTaskRef?.nativeId)
       ? {
           kind: "workflow" as const,
@@ -225,7 +226,7 @@ export function resolveSubagentStopTarget(
   }
   if (
     subagent.origin === "provider_native" &&
-    subagent.driver === "claudeAgent" &&
+    subagent.canStopProviderNativeWorkflows === true &&
     subagent.runId !== null &&
     subagent.nativeTaskRef?.strength === "strong" &&
     subagent.nativeTaskRef.nativeId !== null
