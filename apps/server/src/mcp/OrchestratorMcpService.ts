@@ -36,6 +36,7 @@ import {
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
+  type OrchestratorMcpTaskRole,
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
@@ -54,6 +55,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -72,6 +74,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t4tools/contracts";
+import { parseRoleModels } from "@t4tools/pstack/roleModels";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t4tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
@@ -574,6 +577,120 @@ function knownOptions(
   if (options === undefined || descriptors === undefined) return options;
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
 }
+
+/**
+ * The 9 pstack worker rules, inlined because the dev server and evals run under plain Node,
+ * which cannot load pstack's `?raw` vendor import. A test pins this prefix to `WORKER_CONTRACT.text`.
+ */
+const WORKER_CONTRACT_TEXT = [
+  "You are working for the operator. The operator is the person this whole run works for, not the agent that wrote your kickoff. These rules hold for every task even where your kickoff does not repeat them. Your kickoff overrides one only when it says so in so many words.",
+  "",
+  "- If you start an agent, the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file.",
+  "- The bar in your kickoff is the whole bar. Add no check, gate, sign-off or review round above it.",
+  "- With no bar stated, the change must be no worse than its base and pass its own tests.",
+  "- Hold or block only for a failing run at this head or a bug a user would hit. Report a problem the base already has in one line.",
+  "- Never call a tool that shows a person a question. Make any choice you can undo, then say what you chose and why. Stop only for a deploy, deleted data, a force-push to a shared branch, or a message to someone outside the run.",
+  "- Open every PR ready for review, never as a draft.",
+  "- PR title: `type(scope): subject`.",
+  "- PR body: 40 lines at most, with these `##` headings in this order, empty ones dropped: `Why`, `What changed`, `Scope`, `Tradeoffs`, `Blast Radius`, `Verification`.",
+  "- Put evidence logs, run histories and long tables in a file or a PR comment, and link to them from the body.",
+].join("\n");
+
+/**
+ * The pstack role a delegated T4 role takes its model from. `general` keeps the parent's model;
+ * the mapping is fixed here because role-table labels describe work, not the task roles T4 offers.
+ */
+const DELEGATE_ROLE_MODEL_ROLE: Readonly<Partial<Record<OrchestratorMcpTaskRole, string>>> = {
+  implementation: "feature, refactoring",
+  research: "judgment and prose",
+  design: "judgment and prose",
+  review: "interrogate reviewers",
+  test: "feature, refactoring",
+};
+
+/** Fixed order after a role's own line is missing or unusable; matches process escalation. */
+const DELEGATE_ROLE_FALLBACKS = ["judgment and prose", "feature, refactoring", "bug-fix"] as const;
+
+/** Built-in process playbooks are named `process-<route>`; a step's thread names its run. */
+const PROCESS_WORKFLOW_PREFIX = "process-";
+
+/** A thread that is an agent step of a process run is in process mode. */
+const threadInProcessMode = (thread: {
+  readonly workflowRun?: { readonly workflow: string } | undefined;
+}): boolean => thread.workflowRun?.workflow.startsWith(PROCESS_WORKFLOW_PREFIX) === true;
+
+/** `model` or `model effort`; effort is one of pstack's reasoning levels. */
+const splitRoleModelValue = (value: string): { model: string; effort: string | undefined } => {
+  const [model = "", effort] = value.trim().split(/\s+/u);
+  return { model, effort };
+};
+
+/** The provider's reasoning option for an effort, when the model declares one. */
+const roleEffortOption = (
+  provider: ServerProvider,
+  model: string,
+  effort: string,
+): ProviderOptionSelection | undefined => {
+  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors ?? [];
+  const descriptor = descriptors.find(
+    (candidate): candidate is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+      candidate.type === "select" &&
+      (candidate.role === "reasoning" ||
+        candidate.id === "effort" ||
+        candidate.id === "reasoningEffort") &&
+      candidate.options.some((choice) => choice.id === effort),
+  );
+  return descriptor === undefined ? undefined : { id: descriptor.id, value: effort };
+};
+
+/** Caller options override the role's effort; a role with no option keeps the caller's list. */
+const mergeRoleTargetOptions = (
+  roleOptions: ReadonlyArray<ProviderOptionSelection> | undefined,
+  requestedOptions: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined => {
+  if (requestedOptions !== undefined) return requestedOptions;
+  return roleOptions === undefined || roleOptions.length === 0 ? undefined : roleOptions;
+};
+
+/** The role model as a target, with the caller's explicit fields kept. */
+const mergeDelegationTarget = (
+  requested: OrchestratorMcpTarget | undefined,
+  roleTarget: OrchestratorMcpTarget | undefined,
+): OrchestratorMcpTarget | undefined => {
+  if (roleTarget === undefined) return requested;
+  if (requested === undefined) return roleTarget;
+  const options = mergeRoleTargetOptions(roleTarget.options, requested.options);
+  return {
+    ...((requested.providerInstanceId ?? roleTarget.providerInstanceId) === undefined
+      ? {}
+      : { providerInstanceId: requested.providerInstanceId ?? roleTarget.providerInstanceId }),
+    ...((requested.driverKind ?? roleTarget.driverKind) === undefined
+      ? {}
+      : { driverKind: requested.driverKind ?? roleTarget.driverKind }),
+    ...((requested.model ?? roleTarget.model) === undefined
+      ? {}
+      : { model: requested.model ?? roleTarget.model }),
+    ...((requested.environmentId ?? roleTarget.environmentId) === undefined
+      ? {}
+      : { environmentId: requested.environmentId ?? roleTarget.environmentId }),
+    ...((requested.projectId ?? roleTarget.projectId) === undefined
+      ? {}
+      : { projectId: requested.projectId ?? roleTarget.projectId }),
+    ...(options === undefined ? {} : { options }),
+  };
+};
+
+const roleFallbackDeclaration = (
+  role: OrchestratorMcpTaskRole,
+  usedRole: string,
+  target: string,
+): string => `Role "${role}" used fallback role "${usedRole}"; this task runs on ${target}.`;
+
+const roleInheritDeclaration = (role: OrchestratorMcpTaskRole, usedRole: string): string =>
+  `Role "${role}" used fallback role "${usedRole}", which inherits the parent model.`;
+
+const roleUnusableDeclaration = (role: OrchestratorMcpTaskRole): string =>
+  `Role "${role}" has no roleModels model enabled for this project; this task runs on the parent model.`;
 
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
 function invalidOptionSelections(
@@ -2064,6 +2181,153 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /**
+   * A role model as a delegation target. It stays on the caller's instance when that instance
+   * advertises the model, and otherwise moves to the first enabled orchestration instance that
+   * does. `skipProjectEnablementFilter` replays an accepted command, which starts no work.
+   */
+  const roleModelOnInstance = Effect.fn("OrchestratorMcpService.roleModelOnInstance")(
+    function* (input: {
+      readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+      readonly model: string;
+      readonly effort: string | undefined;
+      readonly target: OrchestratorMcpTarget | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly capable: ReadonlySet<ProviderInstanceId>;
+      readonly skipProjectEnablementFilter: boolean;
+    }): Effect.fn.Return<
+      | {
+          readonly provider: ServerProvider;
+          readonly model: string;
+          readonly options: ReadonlyArray<ProviderOptionSelection> | undefined;
+        }
+      | undefined,
+      OrchestratorMcpFailure
+    > {
+      const explicitInstance = input.target?.providerInstanceId;
+      const driver = input.target?.driverKind;
+      const parentInstance = input.parent.thread.modelSelection.instanceId;
+      const candidates = input.providers
+        .filter((provider) => {
+          if (explicitInstance !== undefined && provider.instanceId !== explicitInstance)
+            return false;
+          if (driver !== undefined && provider.driver !== driver) return false;
+          if (!input.capable.has(provider.instanceId)) return false;
+          if (providerConstraints(provider, true).length > 0) return false;
+          return (
+            provider.models.length === 0 || advertisedModel(provider, input.model) !== undefined
+          );
+        })
+        .toSorted(
+          (left, right) =>
+            Number(right.instanceId === parentInstance) -
+            Number(left.instanceId === parentInstance),
+        );
+      for (const provider of candidates) {
+        if (!input.skipProjectEnablementFilter) {
+          const enabled = yield* threadManagement
+            .isProviderInstanceEnabledForProject({
+              projectId: input.parent.thread.projectId,
+              instanceId: provider.instanceId,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          if (!enabled) continue;
+        }
+        const advertised = advertisedModel(provider, input.model);
+        const model = advertised?.slug ?? input.model;
+        const effortOption =
+          input.effort === undefined ? undefined : roleEffortOption(provider, model, input.effort);
+        return {
+          provider,
+          model,
+          options: mergeRoleTargetOptions(
+            effortOption === undefined ? undefined : [effortOption],
+            input.target?.options,
+          ),
+        };
+      }
+      return undefined;
+    },
+  );
+
+  /**
+   * The role table's model for a delegated role, with pstack's fixed fallback order. A declaration
+   * is returned only when the role's own line was missing or unusable, so callers can surface it.
+   */
+  const roleModelTarget = Effect.fn("OrchestratorMcpService.roleModelTarget")(function* (input: {
+    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly role: OrchestratorMcpTaskRole | undefined;
+    readonly target: OrchestratorMcpTarget | undefined;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly skipProjectEnablementFilter: boolean;
+  }): Effect.fn.Return<
+    {
+      readonly target: OrchestratorMcpTarget | undefined;
+      readonly declaration: string | undefined;
+    },
+    OrchestratorMcpFailure
+  > {
+    const role = input.role;
+    const requestedRole = role === undefined ? undefined : DELEGATE_ROLE_MODEL_ROLE[role];
+    // An explicit model is the caller's choice; `general` and role-less calls inherit the parent.
+    if (
+      role === undefined ||
+      role === "general" ||
+      requestedRole === undefined ||
+      input.target?.model !== undefined
+    ) {
+      return { target: undefined, declaration: undefined };
+    }
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const table = parseRoleModels(settings.roleModels);
+    const capable = yield* loadOrchestrationCapableInstanceIds();
+    const candidateRoles = [requestedRole, ...DELEGATE_ROLE_FALLBACKS].filter(
+      (candidate, index, all) => all.indexOf(candidate) === index,
+    );
+    for (const candidateRole of candidateRoles) {
+      const value = table.roles.find((entry) => entry.role === candidateRole)?.models[0];
+      if (value === undefined) continue;
+      if (value === "inherit-parent" || value === "auto") {
+        return {
+          target: undefined,
+          declaration:
+            candidateRole === requestedRole
+              ? undefined
+              : roleInheritDeclaration(role, candidateRole),
+        };
+      }
+      const { model, effort } = splitRoleModelValue(value);
+      const resolved = yield* roleModelOnInstance({
+        parent: input.parent,
+        model,
+        effort,
+        target: input.target,
+        providers: input.providers,
+        capable,
+        skipProjectEnablementFilter: input.skipProjectEnablementFilter,
+      });
+      if (resolved === undefined) continue;
+      return {
+        target: {
+          providerInstanceId: resolved.provider.instanceId,
+          model: resolved.model,
+          ...(resolved.options === undefined ? {} : { options: resolved.options }),
+        },
+        declaration:
+          candidateRole === requestedRole
+            ? undefined
+            : roleFallbackDeclaration(
+                role,
+                candidateRole,
+                `model ${resolved.model} (${resolved.provider.instanceId})`,
+              ),
+      };
+    }
+    return { target: undefined, declaration: roleUnusableDeclaration(role) };
+  });
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -3242,14 +3506,29 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // Process mode reaches local children only: a linked environment builds its own child prompt.
+      const processMode = threadInProcessMode(parent.thread);
+      const roleResolution = processMode
+        ? yield* roleModelTarget({
+            parent,
+            role: input.role,
+            target: input.target,
+            providers,
+            skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+          })
+        : { target: undefined, declaration: undefined };
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: mergeDelegationTarget(input.target, roleResolution.target),
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // The contract leads the kickoff so a child's first line is the bar it works to.
+      const delegationPrompt = processMode
+        ? `${WORKER_CONTRACT_TEXT}\n\n${taskPrompt(input)}`
+        : taskPrompt(input);
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3346,7 +3625,7 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: delegationPrompt,
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
@@ -3395,9 +3674,19 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          // The result is the only model-visible place for a role fallback.
+          return roleResolution.declaration === undefined
+            ? taskResult
+            : {
+                ...taskResult,
+                next:
+                  taskResult.next === undefined
+                    ? roleResolution.declaration
+                    : `${taskResult.next}\n\n${roleResolution.declaration}`,
+              };
         }),
       );
     }),
