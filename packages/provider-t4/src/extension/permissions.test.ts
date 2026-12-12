@@ -1,0 +1,341 @@
+// 职责：T4 Harness 权限绑定的回放与边界：审批出现、拒绝后工具返回拒绝且回合继续、
+// 三种模式、受保护路径、不可逆操作每次询问、项目层只收紧与坏策略 fail closed。
+// 边界：不启动 Pi；用结构化的假 ExtensionApi 回放真实的事件顺序，另有一例真实符号链接。
+// 不变量：任何路径都不存在“拒绝后中断回合”或“自动放行受保护/不可逆操作”的分支。
+
+// oxlint-disable effecttsgo/node-builtin-import -- 回放需要真实临时目录与符号链接；Pi 绑定本身运行在 Effect 之外。
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  T4_HARNESS_MANAGED_MAX_MODE_ENV,
+  T4_HARNESS_PERMISSION_POLICY_ENV,
+  T4_HARNESS_PI_RUNTIME_MODE_ENV,
+  T4_HARNESS_T4_HOME_ENV,
+  registerT4HarnessPermissions,
+  type T4HarnessExtensionApi,
+  type T4HarnessExtensionContext,
+  type T4HarnessExtensionHandler,
+} from "./permissions.ts";
+
+interface ConfirmCall {
+  readonly title: string;
+  readonly detail: string;
+}
+
+function makeHarness(cwd = "/repo") {
+  const handlers = new Map<string, T4HarnessExtensionHandler>();
+  const confirmCalls: Array<ConfirmCall> = [];
+  const decisions: Array<boolean> = [];
+  let activeTools = ["bash", "edit", "write", "read", "mcp__send_message"];
+  const allTools = activeTools.map((name) => ({ name }));
+  const pi: T4HarnessExtensionApi = {
+    on(event, handler) {
+      handlers.set(event, handler);
+    },
+    getAllTools: () => allTools,
+    getActiveTools: () => [...activeTools],
+    setActiveTools: (names) => {
+      activeTools = [...names];
+    },
+  };
+  const context: T4HarnessExtensionContext = {
+    cwd,
+    signal: new AbortController().signal,
+    ui: {
+      confirm: async (title, detail) => {
+        confirmCalls.push({ title, detail });
+        return decisions.shift() ?? false;
+      },
+    },
+  };
+  return {
+    pi,
+    context,
+    confirmCalls,
+    decisions,
+    invoke: (event: string, payload: unknown) => handlers.get(event)!(payload as never, context),
+    activeTools: () => activeTools,
+  };
+}
+
+const baseEnv = (mode: string, extra: Record<string, string | undefined> = {}) => ({
+  [T4_HARNESS_PI_RUNTIME_MODE_ENV]: mode,
+  [T4_HARNESS_T4_HOME_ENV]: "/home/user/.t4",
+  ...extra,
+});
+
+const identityRealpath = async (path: string) => path;
+
+describe("permission binding replay", () => {
+  it("shows an approval in supervised mode; a decline returns a tool denial and the turn continues", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("approval-required"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+
+    harness.decisions.push(false);
+    const declined = await harness.invoke("tool_call", {
+      toolName: "bash",
+      input: { command: "git status" },
+    });
+    expect(harness.confirmCalls).toHaveLength(1);
+    expect(harness.confirmCalls[0]!.title).toBe("Allow bash?");
+    expect(declined).toEqual({ block: true, reason: "bash was declined in T4." });
+
+    // 拒绝返回的是工具结果而不是异常：只读调用与后续编辑继续走同一个回合。
+    expect(
+      await harness.invoke("tool_call", { toolName: "read", input: { path: "README.md" } }),
+    ).toBeUndefined();
+    harness.decisions.push(true);
+    expect(
+      await harness.invoke("tool_call", { toolName: "edit", input: { path: "src/a.ts" } }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(2);
+    expect(harness.confirmCalls[1]!.title).toBe("Allow edit?");
+  });
+
+  it("auto-accept-edits approves workspace edits but asks for protected paths", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+
+    expect(
+      await harness.invoke("tool_call", { toolName: "edit", input: { path: "src/a.ts" } }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(0);
+
+    harness.decisions.push(true);
+    expect(
+      await harness.invoke("tool_call", { toolName: "edit", input: { path: ".git/config" } }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(1);
+    expect(harness.confirmCalls[0]!.detail).toContain("always need approval below Full access");
+
+    harness.decisions.push(true);
+    expect(
+      await harness.invoke("tool_call", {
+        toolName: "write",
+        input: { path: ".claude/settings.json" },
+      }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(2);
+  });
+
+  it("full access skips protected paths but asks for every irreversible action", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+
+    expect(
+      await harness.invoke("tool_call", { toolName: "edit", input: { path: ".git/config" } }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(0);
+
+    harness.decisions.push(true, true);
+    await harness.invoke("tool_call", {
+      toolName: "bash",
+      input: { command: "git push --force origin main" },
+    });
+    await harness.invoke("tool_call", {
+      toolName: "bash",
+      input: { command: "git push --force origin main" },
+    });
+    expect(harness.confirmCalls).toHaveLength(2);
+    expect(harness.confirmCalls[0]!.detail).toContain("force-pushes");
+    // 「本会话始终允许」按文案去重；每次请求带唯一序号，第二次仍会询问。
+    expect(harness.confirmCalls[0]!.detail).toContain("Irreversible operation #1");
+    expect(harness.confirmCalls[1]!.detail).toContain("Irreversible operation #2");
+    expect(harness.confirmCalls[0]!.detail).not.toBe(harness.confirmCalls[1]!.detail);
+  });
+
+  it("project rules can only tighten; project allow never lowers an approval", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      realpath: identityRealpath,
+      projectRules: [{ effect: "allow", tool: "bash" }],
+    });
+    harness.decisions.push(false);
+    expect(
+      await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
+    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    expect(harness.confirmCalls).toHaveLength(1);
+
+    const denyHarness = makeHarness();
+    registerT4HarnessPermissions(denyHarness.pi, {
+      env: baseEnv("full-access"),
+      platform: "linux",
+      realpath: identityRealpath,
+      projectRules: [{ effect: "deny", tool: "bash" }],
+    });
+    expect(
+      await denyHarness.invoke("tool_call", {
+        toolName: "bash",
+        input: { command: "git status" },
+      }),
+    ).toEqual({ block: true, reason: "bash is denied by policy." });
+    expect(denyHarness.confirmCalls).toHaveLength(0);
+  });
+
+  it("denies a read-only tool when a rule disables it", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access"),
+      platform: "linux",
+      realpath: identityRealpath,
+      policy: {
+        managed: [{ effect: "deny", tool: "read" }],
+        user: [],
+        unreadable: false,
+      },
+    });
+    expect(
+      await harness.invoke("tool_call", { toolName: "read", input: { path: "README.md" } }),
+    ).toEqual({ block: true, reason: "read is denied by policy." });
+    expect(harness.confirmCalls).toHaveLength(0);
+  });
+
+  it("hides wholly disabled tools from the active tool list", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access"),
+      platform: "linux",
+      realpath: identityRealpath,
+      policy: {
+        managed: [{ effect: "deny", tool: "bash" }],
+        user: [],
+        unreadable: false,
+      },
+    });
+    await harness.invoke("session_start", {});
+    expect(harness.activeTools()).not.toContain("bash");
+    expect(harness.activeTools()).toContain("edit");
+  });
+
+  it("fails closed when the policy file is malformed", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access", {
+        [T4_HARNESS_PERMISSION_POLICY_ENV]: "/policy/permissions.json",
+      }),
+      platform: "linux",
+      realpath: identityRealpath,
+      readFile: async () => "{ not json",
+    });
+    harness.decisions.push(false);
+    expect(
+      await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
+    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    expect(harness.confirmCalls).toHaveLength(1);
+  });
+
+  it("asks when the write target cannot be resolved", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      realpath: async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+    });
+    harness.decisions.push(false);
+    expect(
+      await harness.invoke("tool_call", { toolName: "edit", input: { path: "src/a.ts" } }),
+    ).toEqual({ block: true, reason: "edit was declined in T4." });
+    expect(harness.confirmCalls).toHaveLength(1);
+    expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
+  });
+
+  it("asks when a write follows a symlink outside the workspace", async () => {
+    const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-harness-permissions-"));
+    const workspace = NodePath.join(base, "workspace");
+    const outside = NodePath.join(base, "outside");
+    try {
+      await NodeFSP.mkdir(workspace);
+      await NodeFSP.mkdir(outside);
+      await NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "secret");
+      await NodeFSP.symlink(outside, NodePath.join(workspace, "link"));
+      await NodeFSP.writeFile(NodePath.join(workspace, "inside.txt"), "ok");
+
+      const harness = makeHarness(workspace);
+      registerT4HarnessPermissions(harness.pi, {
+        env: baseEnv("auto-accept-edits"),
+        platform: "linux",
+      });
+      expect(
+        await harness.invoke("tool_call", { toolName: "edit", input: { path: "inside.txt" } }),
+      ).toBeUndefined();
+      expect(harness.confirmCalls).toHaveLength(0);
+
+      harness.decisions.push(false);
+      expect(
+        await harness.invoke("tool_call", {
+          toolName: "edit",
+          input: { path: "link/secret.txt" },
+        }),
+      ).toEqual({ block: true, reason: "edit was declined in T4." });
+      expect(harness.confirmCalls).toHaveLength(1);
+      expect(harness.confirmCalls[0]!.detail).toContain("outside the workspace");
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("asks when a workspace path is a hard link to a file outside", async () => {
+    const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-harness-permissions-"));
+    const workspace = NodePath.join(base, "workspace");
+    const outside = NodePath.join(base, "outside");
+    try {
+      await NodeFSP.mkdir(workspace);
+      await NodeFSP.mkdir(outside);
+      await NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "secret");
+      await NodeFSP.link(
+        NodePath.join(outside, "secret.txt"),
+        NodePath.join(workspace, "hard.txt"),
+      );
+
+      const harness = makeHarness(workspace);
+      registerT4HarnessPermissions(harness.pi, {
+        env: baseEnv("auto-accept-edits"),
+        platform: "linux",
+      });
+      harness.decisions.push(false);
+      expect(
+        await harness.invoke("tool_call", { toolName: "edit", input: { path: "hard.txt" } }),
+      ).toEqual({ block: true, reason: "edit was declined in T4." });
+      expect(harness.confirmCalls).toHaveLength(1);
+      expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("applies the managed ceiling on top of the thread mode", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access", {
+        [T4_HARNESS_MANAGED_MAX_MODE_ENV]: "approval-required",
+      }),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+    harness.decisions.push(false);
+    expect(
+      await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
+    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    expect(harness.confirmCalls).toHaveLength(1);
+  });
+});

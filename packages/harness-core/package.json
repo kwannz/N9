@@ -22,6 +22,10 @@
     "./compaction": {
       "types": "./src/compaction/index.ts",
       "import": "./src/compaction/index.ts"
+    },
+    "./permissions": {
+      "types": "./src/permissions/index.ts",
+      "import": "./src/permissions/index.ts"
     }
   },
   "scripts": {

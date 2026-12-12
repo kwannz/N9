@@ -135,6 +135,18 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   instance's directory, or a subprocess environment, or when a managed policy
   locks `baseUrl` and the instance still sends the key to the locked-away
   address.
+- T4 Harness permissions. The T4-injected Pi extension evaluates every tool
+  call before it runs. The thread's runtime mode, capped by managed policy, is a
+  hard ceiling: rules, hook verdicts, and classifier verdicts can add approvals
+  but never remove one. Below Full access, automatic writes must resolve inside
+  the workspace and outside `.git/`, permission and hook files, and T4's home
+  directory, with symlinks resolved first. Force-pushing a shared branch,
+  deploying, deleting data, and sending external messages ask in every mode,
+  Full access included. A project's `.pi/permissions.json` may only add ask or
+  deny rules; its allow entries are ignored. `auto` is not offered and runs as
+  Supervised. The boundary is the injected extension, so a finding is a call
+  that runs without passing that evaluation or one auto-approved outside the
+  paths above.
 - A custom frontend explicitly selected in the native desktop menu is trusted
   app code, including future edits, until the user clears or replaces it.
   Loading a frontend without that choice, or accepting a different server
