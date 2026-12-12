@@ -84,6 +84,7 @@ import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
@@ -179,7 +180,23 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as Path from "effect/Path";
+import WorkflowsMigration from "./persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "./persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "./persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "./persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "./persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "./persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "./persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "./persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "./persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as WorkflowEngine from "./workflows/WorkflowEngine.ts";
+import { WorkflowAgents } from "./workflows/WorkflowAgents.ts";
+import { WorkflowForge } from "./workflows/WorkflowForge.ts";
+import { builtinDefinitions } from "./workflows/builtin/index.ts";
+import { processPlaybookDefinitions } from "./workflows/builtin/playbooks/index.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
@@ -4809,6 +4826,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
 );
 
 const workflowTags = [
+  WS_METHODS.workflowsStart,
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
   WS_METHODS.workflowsResume,
@@ -4856,11 +4874,13 @@ const workflowStep: WorkflowStep = {
 };
 
 /** A client for the workflow RPCs whose session holds `scopes`; `calls` records what reached the service. */
-const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
-  scopes: ReadonlyArray<AuthEnvironmentScope>,
-  calls: Array<unknown>,
-) {
-  const services = Layer.mergeAll(
+type WorkflowClientOptions = {
+  /** A real Workflows runtime, for a test that runs a shipped playbook rather than recording calls. */
+  readonly workflows?: Layer.Layer<Workflows.Workflows>;
+};
+
+const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptions) =>
+  Layer.mergeAll(
     layerUnusedConfigRpcServices,
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
@@ -4879,6 +4899,11 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         ] as never),
     }),
     Layer.mock(Workflows.Workflows)({
+      start: (workflow, input, options) =>
+        Effect.sync(() => {
+          calls.push({ start: workflow, input, options });
+          return { runId: "run-started" };
+        }),
       get: (runId) =>
         runId === workflowRun.runId
           ? Effect.succeed({
@@ -4893,8 +4918,27 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),
+    ...(options.workflows === undefined ? [] : [options.workflows]),
   );
-  return yield* RpcTest.makeClient(workflowRpcs).pipe(
+
+/**
+ * Runs `use` with the workflow RPC handlers and their services alive. A client kept past its
+ * layer would outlive a stateful runtime's database, so a real runtime's calls run inside.
+ */
+const withWorkflowClient = Effect.fn("test.withWorkflowClient")(function* <A, E>(
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+  options: WorkflowClientOptions,
+  use: Effect.Effect<
+    A,
+    E,
+    | Rpc.ToHandler<RpcGroup.Rpcs<typeof workflowRpcs>>
+    | Rpc.Middleware<RpcGroup.Rpcs<typeof workflowRpcs>>
+    | Rpc.MiddlewareClient<RpcGroup.Rpcs<typeof workflowRpcs>>
+    | Scope.Scope
+  >,
+) {
+  return yield* use.pipe(
     Effect.provide(
       layerWsRpc(
         {
@@ -4907,9 +4951,20 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ).pipe(
+        Layer.provide(workflowRpcServices(calls, options)),
+        Layer.merge(RpcAuthorization.layer(scopes)),
+      ),
     ),
   );
+});
+
+const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+  options: WorkflowClientOptions = {},
+) {
+  return yield* withWorkflowClient(scopes, calls, options, RpcTest.makeClient(workflowRpcs));
 });
 const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
@@ -5024,6 +5079,11 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 
     assert.equal((yield* client[WS_METHODS.workflowsGet]({ runId: "run-1" })).run.runId, "run-1");
     const refused = yield* Effect.all([
+      client[WS_METHODS.workflowsStart]({
+        workflow: "process-bug-fix",
+        payload: { thread: { threadId: "thread-1" } },
+        idempotencyKey: "key",
+      }).pipe(Effect.flip),
       client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" }).pipe(
         Effect.flip,
       ),
@@ -5032,10 +5092,104 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     ]);
     assert.deepEqual(
       refused.map((error) => error._tag),
-      Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
+      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("a session that can operate starts the built-in process-bug-fix playbook", () =>
+  Effect.gen(function* () {
+    // The name the composer sends is a real shipped playbook, not a free-form workflow id.
+    assert.isTrue(
+      builtinDefinitions.some(
+        (definition) => definition.name === "process-bug-fix" && definition.version === 1,
+      ),
+    );
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient([AuthOrchestrationOperateScope], calls);
+    const input = {
+      workflow: "process-bug-fix",
+      payload: { thread: { threadId: "thread-1" } },
+      idempotencyKey: "thread-1:message-1",
+    };
+
+    const started = yield* client[WS_METHODS.workflowsStart](input);
+    const retried = yield* client[WS_METHODS.workflowsStart](input);
+
+    assert.deepEqual(started, { runId: "run-started" });
+    // The same key carries the retry to the same run; the key is the caller's, not the RPC's.
+    assert.deepEqual(retried, started);
+    assert.deepEqual(calls, [
+      {
+        start: "process-bug-fix",
+        input: input.payload,
+        options: { idempotencyKey: input.idempotencyKey },
+      },
+      {
+        start: "process-bug-fix",
+        input: input.payload,
+        options: { idempotencyKey: input.idempotencyKey },
+      },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("workflows.start runs the shipped process-bug-fix playbook for its thread", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ws-process-" });
+    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+    yield* Effect.provide(
+      Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+        Effect.andThen(WorkflowRunTagsMigration),
+        Effect.andThen(WorkflowMailSenderMigration),
+        Effect.andThen(WorkflowPoolsMigration),
+        Effect.andThen(WorkflowRunSubjectMigration),
+        Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+        Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunResultPreviewsMigration),
+      ),
+      database,
+    );
+    const definition = processPlaybookDefinitions.find(
+      (candidate) => candidate.name === "process-bug-fix",
+    );
+    if (definition === undefined) return yield* Effect.die("process-bug-fix is not registered");
+    const real = Layer.orDie(
+      WorkflowEngine.layer([definition]).pipe(
+        Layer.provide(
+          // The first phase waits on this turn forever; the run exists as soon as start dispatches it.
+          Layer.succeed(WorkflowAgents, {
+            start: () => Effect.never,
+          } as unknown as WorkflowAgents["Service"]),
+        ),
+        Layer.provide(Layer.mock(WorkflowForge)({ issues: {}, pullRequests: {} } as never)),
+        Layer.provide(database),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    );
+    const detail = yield* withWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      [],
+      { workflows: real },
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(workflowRpcs);
+        const { runId } = yield* client[WS_METHODS.workflowsStart]({
+          workflow: "process-bug-fix",
+          payload: { thread: { threadId: "thread-1" } },
+          idempotencyKey: "thread-1:message-1",
+        });
+        const started = yield* client[WS_METHODS.workflowsGet]({ runId });
+        yield* client[WS_METHODS.workflowsCancel]({ runId });
+        return started;
+      }),
+    );
+
+    assert.equal(detail.run.workflow, "process-bug-fix");
+    assert.equal(detail.run.version, 1);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, layerWorkflowRpcTest)), Effect.scoped),
 );
 
 const omittableShellTags = [

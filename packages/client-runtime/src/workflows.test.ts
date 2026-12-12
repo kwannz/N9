@@ -10,6 +10,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  composerProcessStartPlan,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
   groupWorkflowRuns,
@@ -17,6 +18,7 @@ import {
   workflowAgentSummary,
   workflowChip,
   workflowFlowFocus,
+  processStartPlan,
   workflowPausedBeat,
   workflowRunInvolves,
   workflowRunLists,
@@ -474,5 +476,45 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("composerProcessStartPlan", () => {
+  it("maps a route to its built-in playbook and keeps the thread as the payload", () => {
+    const plan = (route: string) =>
+      processStartPlan({ route, threadId: "thread-1", idempotencyKey: "key" });
+    expect(plan("bug-fix")?.workflow).toBe("process-bug-fix");
+    expect(plan("figure-it-out")?.workflow).toBe("process-figure-it-out");
+    expect(plan("direct")).toBeUndefined();
+    expect(
+      composerProcessStartPlan({
+        route: "bug-fix",
+        threadId: "thread-1",
+        isDraftThread: false,
+        isEditingQueuedMessage: false,
+        workflowsEnabled: true,
+        idempotencyKey: "thread-1:message-1",
+      }),
+    ).toEqual({
+      workflow: "process-bug-fix",
+      payload: { thread: { threadId: "thread-1" } },
+      idempotencyKey: "thread-1:message-1",
+    });
+  });
+
+  it("starts nothing without an existing thread, a workflow run, or a routable command", () => {
+    const base = {
+      route: "bug-fix",
+      threadId: "thread-1",
+      isDraftThread: false,
+      isEditingQueuedMessage: false,
+      workflowsEnabled: true,
+      idempotencyKey: "key",
+    } as const;
+    expect(composerProcessStartPlan({ ...base, route: "direct" })).toBeUndefined();
+    expect(composerProcessStartPlan({ ...base, isDraftThread: true })).toBeUndefined();
+    expect(composerProcessStartPlan({ ...base, isEditingQueuedMessage: true })).toBeUndefined();
+    expect(composerProcessStartPlan({ ...base, workflowsEnabled: false })).toBeUndefined();
+    expect(composerProcessStartPlan({ ...base, threadId: null })).toBeUndefined();
   });
 });

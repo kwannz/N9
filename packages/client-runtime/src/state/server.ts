@@ -1940,6 +1940,17 @@ export function createServerEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { runId: string } }) =>
       JSON.stringify([environmentId, input.runId]),
   };
+  // One start per caller-owned key: a double click or a retried reply cannot begin the work twice.
+  const workflowStartConcurrency = {
+    mode: "singleFlight" as const,
+    key: ({
+      environmentId,
+      input,
+    }: {
+      environmentId: EnvironmentId;
+      input: { workflow: string; idempotencyKey: string };
+    }) => JSON.stringify([environmentId, input.workflow, input.idempotencyKey]),
+  };
   const workflowDefinitionScheduler = createAtomCommandScheduler();
   const workflowDefinitionConcurrency = {
     mode: "serial" as const,
@@ -2203,6 +2214,15 @@ export function createServerEnvironmentAtoms<R, E>(
     workflowRunsAbout: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:about",
       tag: WS_METHODS.workflowsAbout,
+      // A thread's header shows a process as it starts, so the read follows the live runs.
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) =>
+          snapshot(get)
+            ?.runs.map((run) => `${run.runId}:${run.status}:${run.updatedAt}`)
+            .join("|"),
+        );
+      },
     }),
     // Read again whenever the server loads the files or finds them wrong, which `revision` says.
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -2594,6 +2614,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    startWorkflow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:start",
+      tag: WS_METHODS.workflowsStart,
+      concurrency: workflowStartConcurrency,
     }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
