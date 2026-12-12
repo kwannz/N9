@@ -1,0 +1,33 @@
+{
+  "name": "@t4tools/pstack",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./playbooks": {
+      "types": "./src/playbooks.ts",
+      "import": "./src/playbooks.ts"
+    },
+    "./principles": {
+      "types": "./src/principles.ts",
+      "import": "./src/principles.ts"
+    },
+    "./roleModels": {
+      "types": "./src/roleModels.ts",
+      "import": "./src/roleModels.ts"
+    },
+    "./workerContract": {
+      "types": "./src/workerContract.ts",
+      "import": "./src/workerContract.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
