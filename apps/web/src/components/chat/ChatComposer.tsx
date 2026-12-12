@@ -140,6 +140,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { readProcessCommandEntry } from "./processCommand";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -2819,6 +2820,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    // 服务端 process/router.ts 负责路由决策；composer 先挡住没有任务的空命令，
+    // 否则 `/bug-fix` 会被当普通消息发出去而看不出缺了什么。
+    const processCommand = readProcessCommandEntry(promptRef.current);
+    if (processCommand !== undefined && processCommand.task === "") {
+      event?.preventDefault();
+      setComposerSubmissionError(
+        gt`Add a task after ${{ command: processCommand.command }}, for example: ${{ example: `${processCommand.command} the failing checkout test` }}.`,
+      );
+      return false;
     }
     const submission = submitComposerDraft({
       prompt: promptRef.current,

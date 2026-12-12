@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ProcessIndicator, type ThreadProcessRun } from "./ProcessIndicator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -68,6 +69,14 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** 当前线程所属的流程运行；没有流程时不显示。 */
+  processRun?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+        readonly fallback?: ThreadProcessRun | undefined;
+      }
+    | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -93,6 +102,7 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  processRun,
 }: ChatHeaderProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -429,6 +439,13 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && processRun ? (
+            <ProcessIndicator
+              environmentId={processRun.environmentId}
+              threadId={processRun.threadId}
+              fallback={processRun.fallback}
+            />
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

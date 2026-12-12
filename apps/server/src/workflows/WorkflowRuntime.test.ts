@@ -759,7 +759,14 @@ it.effect(
           read.files
             .filter((file) => file.readOnly === true)
             .map((file) => [file.name, file.source, file.workflows, file.problems]),
-          [["<built-in>", "", ["continue-thread@1"], []]],
+          [
+            [
+              "<built-in>",
+              "",
+              builtinDefinitions.map((definition) => `${definition.name}@${definition.version}`),
+              [],
+            ],
+          ],
         );
         // A user file that would define the same name and version is refused before it is written.
         const tried = yield* definitions.save(
@@ -842,7 +849,7 @@ it.effect("built-in definitions are not loaded while workflows are off", () =>
         (yield* definitions.read).files
           .filter((file) => file.readOnly === true)
           .map((file) => file.workflows),
-        [["continue-thread@1"]],
+        [builtinDefinitions.map((definition) => `${definition.name}@${definition.version}`)],
       );
       yield* turn(false);
       assert.deepStrictEqual((yield* definitions.read).files, []);

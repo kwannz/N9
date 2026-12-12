@@ -1584,6 +1584,10 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T4 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** 流程模式默认对所有线程开启；线程上可改路由或关闭（反向状态）。 */
+  processModeDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** pstack 角色模型表，每角色一行，沿用 pstack 的 `role: model` 格式。 */
+  roleModels: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),

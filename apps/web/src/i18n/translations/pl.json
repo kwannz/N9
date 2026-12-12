@@ -24931,5 +24931,10 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "5a2924bb33182de8": ["Add a task after ",["command"],", for example: ",["example"],"."],
+  "bd711879fd3dc8dd": ["Open process run: ",["workflow"]],
+  "6dd77f6f5d3c51f6": ["Process ",{"i":1,"v":"v"},", step ",{"i":2,"v":"v"}],
+  "fb7fd213f1d9f1cf": ["Process: ",{"i":1,"v":"v"}],
+  "a697d09d9d25dd04": "Ready"
 }
