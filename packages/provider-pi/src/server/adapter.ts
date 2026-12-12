@@ -211,14 +211,56 @@ const PiProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export interface PiAdapterV2Options {
+/** Per-section capability overrides a Pi flavor (T4 Harness) may declare. */
+export type PiAdapterCapabilityOverrides = {
+  readonly [K in keyof OrchestrationV2ProviderCapabilities]?: Partial<
+    OrchestrationV2ProviderCapabilities[K]
+  >;
+};
+
+/** Injection points for Pi-based flavors, without changing the Pi driver's own behavior. */
+export interface PiAdapterV2Injection<TSettings = PiSettings> {
+  /** Maps the flavor's settings onto the Pi settings the runtime consumes. */
+  readonly mapSettings?: (settings: TSettings) => PiSettings;
+  /** Extra extension entry points loaded after T4's bridge on full sessions. */
+  readonly extensions?: ReadonlyArray<string>;
+  /** Extra environment for every Pi launch; T4-owned variables still win. */
+  readonly environment?: NodeJS.ProcessEnv;
+  /** Isolated Pi agent directory, exported as PI_CODING_AGENT_DIR. */
+  readonly agentDir?: string;
+  /** Capability overrides merged over Pi's declared capabilities. */
+  readonly capabilities?: PiAdapterCapabilityOverrides;
+}
+
+export interface PiAdapterV2Options<TSettings = PiSettings> {
   readonly instanceId: ProviderInstanceId;
-  readonly settings: PiSettings;
+  readonly settings: TSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
+  };
+  readonly injection?: PiAdapterV2Injection<TSettings>;
+}
+
+function mergePiCapabilities(
+  overrides: PiAdapterCapabilityOverrides | undefined,
+): OrchestrationV2ProviderCapabilities {
+  if (overrides === undefined) return PiProviderCapabilitiesV2;
+  return {
+    sessions: { ...PiProviderCapabilitiesV2.sessions, ...overrides.sessions },
+    threads: { ...PiProviderCapabilitiesV2.threads, ...overrides.threads },
+    turns: { ...PiProviderCapabilitiesV2.turns, ...overrides.turns },
+    streaming: { ...PiProviderCapabilitiesV2.streaming, ...overrides.streaming },
+    tools: { ...PiProviderCapabilitiesV2.tools, ...overrides.tools },
+    approvals: { ...PiProviderCapabilitiesV2.approvals, ...overrides.approvals },
+    planning: { ...PiProviderCapabilitiesV2.planning, ...overrides.planning },
+    subagents: { ...PiProviderCapabilitiesV2.subagents, ...overrides.subagents },
+    context: { ...PiProviderCapabilitiesV2.context, ...overrides.context },
+    checkpointing: { ...PiProviderCapabilitiesV2.checkpointing, ...overrides.checkpointing },
+    identity: { ...PiProviderCapabilitiesV2.identity, ...overrides.identity },
+    runtimePolicy: { ...PiProviderCapabilitiesV2.runtimePolicy, ...overrides.runtimePolicy },
   };
 }
 
@@ -486,8 +528,17 @@ interface PiWake {
   readonly events: Array<PiRpcRecord>;
 }
 
-export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
-  options: PiAdapterV2Options,
+interface PiAdapterV2ResolvedOptions {
+  readonly instanceId: ProviderInstanceId;
+  readonly settings: PiSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
+  readonly extensions: ReadonlyArray<string>;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+}
+
+const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
+  options: PiAdapterV2ResolvedOptions,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
@@ -509,7 +560,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
-      return Effect.succeed(PiProviderCapabilitiesV2);
+      return Effect.succeed(options.capabilities);
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -580,6 +631,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            extraExtensions: options.extensions,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -645,7 +697,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         status: "ready",
         cwd,
         model: input.modelSelection.model,
-        capabilities: PiProviderCapabilitiesV2,
+        capabilities: options.capabilities,
         extensionStatuses: [],
         createdAt: now,
         updatedAt: now,
@@ -3200,6 +3252,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           environment: options.environment,
           mcpSession: undefined,
           extensionPath: undefined,
+          extraExtensions: options.extensions,
           shortLived: true,
           disableExtensions: true,
           disableTools: true,
@@ -3338,6 +3391,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               environment: options.environment,
               mcpSession: undefined,
               extensionPath: undefined,
+              extraExtensions: options.extensions,
               shortLived: true,
               disableExtensions: true,
               disableTools: true,
@@ -4970,6 +5024,31 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     }),
   });
 });
+
+/**
+ * Builds a Pi adapter, optionally as a flavor (T4 Harness): `injection` maps another
+ * driver's settings onto Pi settings and adds extensions, environment, agent directory,
+ * or capability overrides. Without it, behavior is exactly the Pi driver's.
+ */
+export function makePiAdapterV2<TSettings = PiSettings>(
+  options: PiAdapterV2Options<TSettings>,
+): ReturnType<typeof makePiAdapterV2Resolved> {
+  const injection = options.injection;
+  return makePiAdapterV2Resolved({
+    instanceId: options.instanceId,
+    settings: injection?.mapSettings?.(options.settings) ?? (options.settings as PiSettings),
+    environment: {
+      ...options.environment,
+      ...injection?.environment,
+      ...(injection?.agentDir === undefined ? {} : { PI_CODING_AGENT_DIR: injection.agentDir }),
+    },
+    ...(options.continuationRequests === undefined
+      ? {}
+      : { continuationRequests: options.continuationRequests }),
+    extensions: injection?.extensions ?? [],
+    capabilities: mergePiCapabilities(injection?.capabilities),
+  });
+}
 
 const decodeSessionLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
