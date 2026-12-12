@@ -1,0 +1,245 @@
+// 职责：守护 Ultracode 画像：描述符门控、feature 阶段展开、降级提示与路由不取 direct。
+// 边界：纯逻辑加一次真实选项校验；不启动 workflow 引擎、不调用模型。
+// 核心不变量：没有布尔描述符或选择非 true 时画像关闭；Workflows 关闭只降级不展开。
+
+import { it as effectIt } from "@effect/vitest";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ModelCapabilities,
+  type ProviderOptionSelection,
+  type ServerProvider,
+} from "@t4tools/contracts";
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
+
+import { validateModelOptions } from "../../mcp/OrchestratorMcpService.ts";
+import { feature } from "../builtin/playbooks/feature.ts";
+import { routeTask } from "./router.ts";
+import {
+  type UltracodeProfile,
+  type UltracodeProfileInput,
+  ULTRACODE_OPTION_ID,
+  ULTRACODE_WORKFLOWS_OFF_NOTICE,
+  expandFeaturePhases,
+  ultracodeProfile,
+} from "./ultracode.ts";
+
+const capabilitiesWithUltracode: ModelCapabilities = {
+  optionDescriptors: [{ id: ULTRACODE_OPTION_ID, label: "Ultracode", type: "boolean" }],
+};
+
+const capabilitiesWithThinking: ModelCapabilities = {
+  optionDescriptors: [
+    { id: "thinking", label: "Thinking", type: "select", options: [{ id: "high", label: "High" }] },
+  ],
+};
+
+const selected: ReadonlyArray<ProviderOptionSelection> = [{ id: ULTRACODE_OPTION_ID, value: true }];
+
+const settings = (overrides: Partial<UltracodeProfileInput> = {}): UltracodeProfileInput => ({
+  capabilities: capabilitiesWithUltracode,
+  options: selected,
+  workflowsEnabled: true,
+  ...overrides,
+});
+
+describe("ultracode profile", () => {
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly input: UltracodeProfileInput;
+    readonly kind: UltracodeProfile["kind"];
+  }> = [
+    {
+      name: "off without the boolean descriptor",
+      input: settings({ capabilities: capabilitiesWithThinking }),
+      kind: "off",
+    },
+    {
+      name: "off when the selection is false",
+      input: settings({ options: [{ id: ULTRACODE_OPTION_ID, value: false }] }),
+      kind: "off",
+    },
+    {
+      name: "off when the selection is a string",
+      input: settings({ options: [{ id: ULTRACODE_OPTION_ID, value: "true" }] }),
+      kind: "off",
+    },
+    {
+      name: "degrades with a notice when Workflows are off",
+      input: settings({ workflowsEnabled: false }),
+      kind: "degraded",
+    },
+    {
+      name: "active with arena by default",
+      input: settings(),
+      kind: "active",
+    },
+    {
+      name: "active with swarm when the caller picks slice-parallel work",
+      input: settings({ implementation: "swarm" }),
+      kind: "active",
+    },
+  ] as const;
+
+  it.each(cases)("$name", (testCase) => {
+    const profile = ultracodeProfile(testCase.input);
+    expect(profile.kind).toBe(testCase.kind);
+    if (profile.kind === "degraded") {
+      expect(profile.notice).toBe(ULTRACODE_WORKFLOWS_OFF_NOTICE);
+      expect(profile.notice).toContain("delegate_task");
+      expect(profile.notice).toContain("Workflows");
+    }
+    if (profile.kind === "active") {
+      expect(profile.route.avoidDirect).toBe(true);
+      expect(profile.verification).toEqual({ gate: "interrogate", reviewers: 2 });
+      expect(profile.childOptions).toEqual(selected);
+    }
+  });
+
+  it("keeps the chosen implementation strategy", () => {
+    const arena = ultracodeProfile(settings());
+    const swarm = ultracodeProfile(settings({ implementation: "swarm" }));
+    expect(arena.kind === "active" ? arena.implementation : null).toBe("arena");
+    expect(swarm.kind === "active" ? swarm.implementation : null).toBe("swarm");
+  });
+});
+
+describe("feature phase expansion", () => {
+  it.each(["arena", "swarm"] as const)(
+    "runs the implement phase as %s and forces interrogate on verify",
+    (implementation) => {
+      const profile = ultracodeProfile(settings({ implementation }));
+      if (profile.kind !== "active") throw new Error("expected an active profile");
+      const expanded = expandFeaturePhases(feature.phases, profile);
+
+      expect(expanded.map((phase) => phase.id)).toEqual([
+        "design",
+        "throughput",
+        implementation,
+        "verify",
+        "report",
+      ]);
+      const verify = expanded.find((phase) => phase.id === "verify");
+      expect(verify?.gates).toContainEqual({ kind: "interrogate", reviewers: 2 });
+      expect(verify?.gates.filter((gate) => gate.kind === "evidence")).toHaveLength(1);
+      expect(verify?.gates.filter((gate) => gate.kind === "script")).toHaveLength(1);
+
+      const implement = feature.phases.find((phase) => phase.id === "implement");
+      const expandedImplement = expanded.find((phase) => phase.id === implementation);
+      expect(expandedImplement?.gates).toEqual(implement?.gates);
+      expect(expandedImplement?.returns).toBe(implement?.returns);
+
+      // The expansion reuses the existing briefs verbatim, so it adds no model-visible text.
+      const originalBriefs = new Set(feature.phases.map((phase) => phase.brief));
+      for (const phase of expanded) expect(originalBriefs.has(phase.brief)).toBe(true);
+    },
+  );
+
+  it("leaves phase lists without the feature ids unchanged", () => {
+    const profile = ultracodeProfile(settings());
+    if (profile.kind !== "active") throw new Error("expected an active profile");
+    const phases = feature.phases.filter((phase) => phase.id === "design");
+    expect(expandFeaturePhases(phases, profile)).toEqual(phases);
+  });
+});
+
+describe("ultracode routing", () => {
+  it("does not take direct for a substantive task", () => {
+    const attempts: Array<number> = [];
+    const decision = routeTask(
+      "rework the checkout flow",
+      (attempt) => {
+        attempts.push(attempt);
+        return "direct";
+      },
+      { avoidDirect: true },
+    );
+    expect(attempts).toEqual([1, 2]);
+    expect(decision.kind).toBe("ask-human");
+    if (decision.kind === "ask-human") {
+      expect(decision.reason).toContain("Ultracode");
+      expect(decision.reason).toContain("direct");
+    }
+  });
+
+  it("takes a valid process route from the second attempt", () => {
+    const decision = routeTask(
+      "rework the checkout flow",
+      (attempt) => (attempt === 1 ? "direct" : "feature"),
+      { avoidDirect: true },
+    );
+    expect(decision).toEqual({
+      kind: "classified",
+      route: "feature",
+      task: "rework the checkout flow",
+    });
+  });
+
+  it("keeps explicit commands and still allows direct without Ultracode", () => {
+    expect(
+      routeTask("/feature rework the checkout flow", () => "direct", { avoidDirect: true }),
+    ).toEqual({
+      kind: "explicit",
+      route: "feature",
+      task: "rework the checkout flow",
+    });
+    expect(routeTask("rename a local variable", () => "direct").kind).toBe("classified");
+  });
+});
+
+describe("delegation validation", () => {
+  const model = "t4-harness/deepseek-flash";
+  const provider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("t4-harness"),
+    driver: ProviderDriverKind.make("t4"),
+    enabled: true,
+    installed: true,
+    version: "test",
+    status: "ready",
+    auth: { status: "unknown" },
+    checkedAt: "2026-12-13T00:00:00.000Z",
+    models: [
+      {
+        slug: model,
+        name: "DeepSeek Flash",
+        isCustom: true,
+        capabilities: capabilitiesWithUltracode,
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+  };
+
+  effectIt.effect("accepts the boolean descriptor and hands it to child tasks", () =>
+    Effect.gen(function* () {
+      expect(yield* validateModelOptions(provider, model, selected)).toEqual(selected);
+
+      const profile = ultracodeProfile(settings());
+      if (profile.kind !== "active") throw new Error("expected an active profile");
+      expect(yield* validateModelOptions(provider, model, profile.childOptions)).toEqual([
+        { id: ULTRACODE_OPTION_ID, value: true },
+      ]);
+    }),
+  );
+
+  effectIt.effect("rejects a non-boolean value for the boolean descriptor", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        validateModelOptions(provider, model, [{ id: ULTRACODE_OPTION_ID, value: "true" }]),
+      );
+      expect(error.message).toContain("expects a boolean value");
+    }),
+  );
+
+  effectIt.effect("rejects the option when the model does not advertise it", () =>
+    Effect.gen(function* () {
+      const withoutUltracode: ServerProvider = {
+        ...provider,
+        models: [{ ...provider.models[0]!, capabilities: capabilitiesWithThinking }],
+      };
+      const error = yield* Effect.flip(validateModelOptions(withoutUltracode, model, selected));
+      expect(error.message).toContain("Unknown option ultracode");
+    }),
+  );
+});
