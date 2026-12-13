@@ -644,6 +644,16 @@ it("interrupts a script that runs past its deadline instead of hanging the host"
   expect(result.error?.message).toMatch(/interrupt/u);
 });
 
+it("interrupts a runaway loop even when the caller passes no wall-clock deadline", async () => {
+  const result = await runWorkflow({
+    script: script(`while (true) {}`),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: 50,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
 it("stops queued agents before they start and leaves their journal entries unfinished", async () => {
   const started: string[] = [];
   const firstStarted = deferred<void>();

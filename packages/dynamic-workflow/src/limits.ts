@@ -10,6 +10,16 @@ export const MAX_AGENT_CALLS_PER_RUN = 1000;
 export const MAX_WORKFLOW_NESTING = 1;
 export const MAX_CONCURRENCY = 256;
 
+/** 解释器看门狗：显式墙钟到期，或访客连续执行超过 idle 预算（期间没有宿主回调落地）。 */
+export const shouldInterruptGuest = (input: {
+  readonly now: number;
+  readonly lastHostSettleAt: number;
+  readonly idleLimitMs: number;
+  readonly deadline: number | undefined;
+}): boolean =>
+  (input.deadline !== undefined && input.now >= input.deadline) ||
+  input.now - input.lastHostSettleAt > input.idleLimitMs;
+
 export type LimitErrorCode = "items" | "agent-calls" | "concurrency" | "nesting";
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- 本包不进入 Effect 失败通道，错误由 runtime 显式转换。

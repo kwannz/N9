@@ -13,6 +13,7 @@ import {
   MAX_CONCURRENCY,
   MAX_ITEMS_PER_CALL,
   resolveConcurrency,
+  shouldInterruptGuest,
 } from "./limits.ts";
 
 async function flushMicrotasks(): Promise<void> {
@@ -88,4 +89,37 @@ it("allows one workflow nesting level and rejects the second", () => {
   expect(() => assertWorkflowDepth(0)).not.toThrow();
   expect(() => assertWorkflowDepth(1)).not.toThrow();
   expect(() => assertWorkflowDepth(2)).toThrow(/depth limit/);
+});
+
+it("interrupts the guest only after the idle budget since the last host settle", () => {
+  const idleLimitMs = 100;
+  expect(
+    shouldInterruptGuest({ now: 1_050, lastHostSettleAt: 1_000, idleLimitMs, deadline: undefined }),
+  ).toBe(false);
+  expect(
+    shouldInterruptGuest({ now: 1_101, lastHostSettleAt: 1_000, idleLimitMs, deadline: undefined }),
+  ).toBe(true);
+  // 宿主回调刚落地即重置预算：等待 agent 的墙钟时间不计入。
+  expect(
+    shouldInterruptGuest({ now: 5_000, lastHostSettleAt: 4_950, idleLimitMs, deadline: undefined }),
+  ).toBe(false);
+});
+
+it("keeps the explicit wall-clock deadline independent of host settles", () => {
+  expect(
+    shouldInterruptGuest({
+      now: 2_000,
+      lastHostSettleAt: 1_999,
+      idleLimitMs: 100,
+      deadline: 2_000,
+    }),
+  ).toBe(true);
+  expect(
+    shouldInterruptGuest({
+      now: 1_999,
+      lastHostSettleAt: 1_990,
+      idleLimitMs: 100,
+      deadline: 2_000,
+    }),
+  ).toBe(false);
 });

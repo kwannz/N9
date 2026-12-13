@@ -7,7 +7,6 @@
 import {
   isFail,
   newQuickJSWASMModuleFromVariant,
-  shouldInterruptAfterDeadline,
   type QuickJSContext,
   type QuickJSDeferredPromise,
   type QuickJSHandle,
@@ -21,6 +20,7 @@ import {
   MAX_ITEMS_PER_CALL,
   MAX_WORKFLOW_NESTING,
   resolveConcurrency,
+  shouldInterruptGuest,
 } from "./limits.ts";
 import {
   agentSignature,
@@ -47,6 +47,11 @@ import type {
 const SCRIPT_FILENAME = "script.js";
 const PRELUDE_FILENAME = "prelude.js";
 const DEFAULT_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
+/** 访客代码在没有任何宿主回调落地时最多连续执行的时间；超过即判定为失控循环。 */
+const DEFAULT_IDLE_EXECUTION_LIMIT_MS = 10_000;
+
+// oxlint-disable-next-line effecttsgo/global-date -- 解释器中断钩子需要单调墙钟，这里不在 Effect fiber 内
+const monotonicNow = (): number => Date.now();
 
 let quickjsModulePromise: Promise<QuickJSWASMModule> | undefined;
 
@@ -72,6 +77,8 @@ export interface DynamicWorkflowRunOptions {
   readonly memoryLimitBytes?: number;
   /** Wall-clock budget for guest execution; exceeding it interrupts the interpreter. */
   readonly deadlineMs?: number;
+  /** 访客代码在无宿主回调落地时的最长连续执行时间；默认 10 秒，测试可调小。 */
+  readonly idleExecutionLimitMs?: number;
 }
 
 export interface DynamicWorkflowError {
@@ -417,6 +424,8 @@ interface SharedRun {
   };
   readonly groups: { next: number };
   readonly concurrency: number;
+  /** 最近一次宿主回调落地或访客会话开始的时刻，供失控循环看门狗使用。 */
+  readonly progress: { lastHostSettleAt: number };
 }
 
 interface GuestOutcome {
@@ -819,6 +828,7 @@ class GuestSession {
 
   private resolveDeferred(deferred: QuickJSDeferredPromise, payload: string): void {
     if (!deferred.alive) return;
+    this.shared.progress.lastHostSettleAt = monotonicNow();
     const value = this.context.newString(payload);
     deferred.resolve(value);
     value.dispose();
@@ -827,6 +837,7 @@ class GuestSession {
 
   private rejectDeferred(deferred: QuickJSDeferredPromise, message: string): void {
     if (!deferred.alive) return;
+    this.shared.progress.lastHostSettleAt = monotonicNow();
     const error = this.context.newError(new Error(message));
     deferred.reject(error);
     error.dispose();
@@ -1293,6 +1304,8 @@ async function executeGuestScript(
   depth: number,
   finalize: boolean,
 ): Promise<GuestOutcome> {
+  // 每个访客会话（含嵌套 workflow）都重新获得完整的同步执行预算。
+  shared.progress.lastHostSettleAt = monotonicNow();
   const context = runtime.newContext();
   let session: GuestSession | undefined;
   try {
@@ -1359,12 +1372,22 @@ async function executeRun(
     }
     runtime = module.newRuntime();
     runtime.setMemoryLimit(shared.options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES);
-    if (shared.options.deadlineMs !== undefined) {
-      // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
-      // oxlint-disable-next-line effecttsgo/global-date -- plain async runtime, not an Effect fiber; the VM needs wall-clock time
-      const deadline = Date.now() + shared.options.deadlineMs;
-      runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline));
-    }
+    // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
+    // 即使调用方没给墙钟截止时间，也要用“无宿主回调落地”的看门狗兜底：脚本纯同步死循环
+    // 会在 10 秒内被中断，而不是冻结整个服务进程；等待 agent 的时间不计入这个窗口。
+    const deadline =
+      shared.options.deadlineMs === undefined
+        ? undefined
+        : monotonicNow() + shared.options.deadlineMs;
+    const idleLimit = shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
+    runtime.setInterruptHandler(() =>
+      shouldInterruptGuest({
+        now: monotonicNow(),
+        lastHostSettleAt: shared.progress.lastHostSettleAt,
+        idleLimitMs: idleLimit,
+        deadline,
+      }),
+    );
     const outcome = await executeGuestScript(
       shared,
       runtime,
@@ -1449,6 +1472,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     },
     groups: { next: 0 },
     concurrency,
+    progress: { lastHostSettleAt: monotonicNow() },
   };
 }
 
