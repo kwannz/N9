@@ -48,6 +48,11 @@ interface FakeScript {
       ? A
       : never
   >;
+  readonly interrogation?: Awaited<
+    ReturnType<ProcessExecutor["interrogate"]>
+  > extends Effect.Effect<infer A, never, never>
+    ? A
+    : never;
   readonly gateAnswers?: ReadonlyArray<string>;
   readonly humanAnswers?: ReadonlyArray<string | undefined>;
 }
@@ -83,6 +88,10 @@ const fake = (script: FakeScript) => {
           thread: { threadId: "thread-1" },
         },
       );
+    },
+    interrogate: (input) => {
+      state.log.push(`interrogate:${input.name}`);
+      return Effect.succeed(script.interrogation);
     },
     verify: (input) => {
       state.log.push(`verify:${input.name}`);
@@ -395,5 +404,33 @@ it.effect("same playbook and same model outputs give the same phase and gate seq
         .map((line) => line.split("/")[1]),
       ["one", "two", "three"],
     );
+  }),
+);
+
+it.effect("runs the interrogate workflow instead of asking a person", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 },
+      gateAnswers: ["reject"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-interrogate",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "interrogate:interrogate/adversarial/0");
+    assert.isFalse(state.log.some((line) => line.startsWith("gate:gate/adversarial")));
   }),
 );

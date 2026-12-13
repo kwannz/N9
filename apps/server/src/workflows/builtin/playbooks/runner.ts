@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import type { AgentModel } from "../../WorkflowAgents.ts";
 import { expandFeaturePhases } from "../../process/ultracode.ts";
 import { type AgentThread, agent, ask } from "../../workflowAgent.ts";
-import { type InRun, stop, step, subject, workflow } from "../../workflow.ts";
+import { type InRun, invoke, stop, step, subject, workflow } from "../../workflow.ts";
 import { store } from "../../stepServices.ts";
 import {
   type EvidenceRef,
@@ -29,6 +29,7 @@ import {
 import {
   type GateChecks,
   type GateVerdict,
+  type InterrogationCheck,
   VerificationReport,
   evaluateGates,
   needsVerification,
@@ -36,6 +37,7 @@ import {
 import { handoffSummary } from "../../process/handoff.ts";
 import type { WorkflowStop } from "../../workflow.ts";
 import { SAME_COMMAND_BRIEF } from "./briefs.ts";
+import { interrogate as interrogateWorkflow } from "../interrogate.ts";
 
 /** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
 const PROCESS_VERSION = 1;
@@ -65,6 +67,18 @@ const ProcessPayload = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   /** The server stamped the thread's Ultracode selection; expand the feature phases. */
   ultracode: Schema.optional(Schema.Boolean),
+  /** 对抗评审的评审者；服务端按不同驱动挑选，缺省时 interrogate 门禁落到人工。 */
+  reviewers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        vendor: Schema.NonEmptyString,
+        instanceId: Schema.NonEmptyString,
+        model: Schema.NonEmptyString,
+      }),
+    ),
+  ),
+  /** 被评审的改动所在分支或提交；服务端从线程壳填入。 */
+  baseRef: Schema.optional(Schema.NonEmptyString),
 });
 export type ProcessPayload = typeof ProcessPayload.Type;
 
@@ -152,10 +166,25 @@ export interface HumanAskInput {
   readonly choices: ReadonlyArray<string>;
 }
 
+export interface InterrogateInput {
+  readonly name: string;
+  readonly goal: string;
+  readonly baseRef: string;
+  readonly reviewers: ReadonlyArray<{
+    readonly vendor: string;
+    readonly instanceId: string;
+    readonly model: string;
+  }>;
+  readonly runtimeMode?: RuntimeMode | undefined;
+}
+
 /** 阶段执行者；真实实现走 agent/ask/step，测试用脚本化假模型。 */
 export interface ProcessExecutor<R = never> {
   readonly attempt: (input: PhaseAttemptInput) => Effect.Effect<PhaseAttempt, never, R>;
   readonly verify: (input: VerifyInput) => Effect.Effect<VerificationReport | undefined, never, R>;
+  readonly interrogate: (
+    input: InterrogateInput,
+  ) => Effect.Effect<InterrogationCheck | undefined, never, R>;
   readonly decideGate: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
   readonly askHuman: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
   readonly pause: (input: {
@@ -181,8 +210,9 @@ const readSubmission = (value: unknown): PhaseSubmission | undefined => {
 const evidenceOf = (submission: PhaseSubmission | undefined): ReadonlyArray<EvidenceRef> =>
   submission?.evidence ?? [];
 
-const humanGates = (gates: ReadonlyArray<Gate>): ReadonlyArray<Gate> =>
-  gates.filter((gate) => gate.kind === "human" || gate.kind === "interrogate");
+/** 需要人工裁决的门禁；对抗评审跑过之后就不再问人。 */
+const humanGates = (gates: ReadonlyArray<Gate>, interrogated: boolean): ReadonlyArray<Gate> =>
+  gates.filter((gate) => gate.kind === "human" || (gate.kind === "interrogate" && !interrogated));
 
 const gateTitle = (gate: Gate): string =>
   gate.kind === "human"
@@ -372,25 +402,42 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
     const submitted = attempt.outcome === "done" ? readSubmission(attempt.value) : undefined;
     const sameCommands = sameCommandsOf(phase, boundCommands);
-    const checks: GateChecks =
+    // 服务端给了评审者与基线就真跑对抗评审；没有就退回人工裁决。
+    const interrogation =
+      submitted !== undefined &&
+      payload.reviewers !== undefined &&
+      payload.baseRef !== undefined &&
+      phase.gates.some((gate) => gate.kind === "interrogate")
+        ? yield* executor.interrogate({
+            name: `interrogate/${phase.id}/${attemptNo}`,
+            goal: `${phase.id}: ${submitted.summary}`,
+            baseRef: payload.baseRef,
+            reviewers: payload.reviewers,
+            ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+          })
+        : undefined;
+    const verification =
       submitted !== undefined && needsVerification(phase.gates)
-        ? {
-            ...verificationChecks(
-              yield* executor.verify({
-                name: `verify/${phase.id}/${attemptNo}`,
-                thread,
-                brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
-                returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
-              }),
-            ),
-            ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
-          }
+        ? verificationChecks(
+            yield* executor.verify({
+              name: `verify/${phase.id}/${attemptNo}`,
+              thread,
+              brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
+              returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
+            }),
+          )
         : {};
+    const checks: GateChecks = {
+      ...verification,
+      ...(interrogation === undefined ? {} : { interrogation }),
+      ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
+    };
 
     // 没有提交就没有可确认的东西：只对完整的阶段提交问人。
     let humanApproved = submitted !== undefined;
+    const human = humanGates(phase.gates, interrogation !== undefined);
     if (submitted !== undefined) {
-      for (const gate of humanGates(phase.gates)) {
+      for (const gate of human) {
         const answer = yield* executor.decideGate({
           name: `gate/${phase.id}/${attemptNo}/${gate.kind}`,
           title: gateTitle(gate),
@@ -404,7 +451,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const verdicts = evaluateGates(phase.gates, submitted, {
       ...checks,
       schemaValid: attempt.outcome === "done",
-      ...(humanGates(phase.gates).length === 0
+      ...(human.length === 0
         ? {}
         : {
             human: {
@@ -500,6 +547,27 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
         returns: input.returns,
       })
       .pipe(Effect.map((result) => (result.outcome === "done" ? result.value : undefined))),
+  interrogate: (input) =>
+    payload.project === undefined
+      ? Effect.undefined
+      : invoke(input.name, interrogateWorkflow, {
+          goal: input.goal,
+          project: payload.project,
+          baseRef: input.baseRef,
+          reviewers: input.reviewers,
+          // 评审线程绝不比发起方更宽；没有来源时取最保守的模式。
+          runtimeMode: input.runtimeMode ?? "approval-required",
+        }).pipe(
+          Effect.map((result) =>
+            result.outcome === "completed"
+              ? {
+                  reviewers: result.value.reviewers.completed,
+                  vendors: result.value.reviewers.vendors,
+                  findings: result.value.findings.length,
+                }
+              : undefined,
+          ),
+        ),
   decideGate: (input) =>
     ask(input.name, {
       title: input.title,

@@ -2202,6 +2202,61 @@ export const layerWsRpc = (
           Option.isSome(project) ? project.value : null,
         );
       });
+      /**
+       * 对抗评审的两个席位：线程自己的模型，加一个不同驱动的实例的首个模型。
+       * 找不到第二家时只给一席，interrogate 会因缺少跨厂商多样性判 INCONCLUSIVE 并落到人工。
+       */
+      const withProcessReviewers = Effect.fn("ws.withProcessReviewers")(function* (input: {
+        readonly workflow: string;
+        readonly payload: unknown;
+        readonly idempotencyKey: string;
+      }) {
+        if (!input.workflow.startsWith("process-")) return input;
+        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
+        const rawThreadId = payload.thread?.threadId;
+        if (typeof rawThreadId !== "string") return input;
+        const shell = yield* threadManagement
+          .getThreadShell(ThreadId.make(rawThreadId))
+          .pipe(Effect.orElseSucceed(() => null));
+        const selection = (
+          shell as {
+            readonly modelSelection?: { readonly instanceId: string; readonly model: string };
+          } | null
+        )?.modelSelection;
+        if (selection === undefined) return input;
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (settings === undefined) return input;
+        const ownDriver = settings.providerInstances[selection.instanceId as never]?.driver;
+        if (ownDriver === undefined) return input;
+        const reviewers: Array<{ vendor: string; instanceId: string; model: string }> = [
+          { vendor: ownDriver, instanceId: selection.instanceId, model: selection.model },
+        ];
+        for (const [instanceId, config] of Object.entries(settings.providerInstances)) {
+          if (instanceId === selection.instanceId || config.driver === ownDriver) continue;
+          if (config.enabled === false) continue;
+          const other = yield* providerInstances
+            .getInstance(instanceId as never)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const snapshot =
+            other === undefined
+              ? undefined
+              : yield* other.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => undefined));
+          const model = snapshot?.models[0];
+          if (model === undefined) continue;
+          reviewers.push({
+            vendor: config.driver,
+            instanceId,
+            model: model.slug,
+          });
+          break;
+        }
+        return {
+          ...input,
+          payload: { ...(payload as object), reviewers },
+        };
+      });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const guestShares = yield* GuestShareService.GuestShareService;
@@ -3305,7 +3360,8 @@ export const layerWsRpc = (
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsStart]: Effect.fn("ws.workflowsStart")(function* (input) {
           const contextual = yield* withProcessStartContext(input);
-          const enriched = yield* withUltracodeStart(contextual);
+          const reviewed = yield* withProcessReviewers(contextual);
+          const enriched = yield* withUltracodeStart(reviewed);
           const admitted = yield* withProcessAdmission(enriched);
           yield* Effect.annotateCurrentSpan({ "workflow.name": admitted.workflow });
           return yield* workflows
