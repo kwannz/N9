@@ -10,6 +10,8 @@ import F002_LocalIssues from "./ForkMigrations/F002_LocalIssues.ts";
 import F003_Rooms from "./ForkMigrations/F003_Rooms.ts";
 import F004_RoomContext from "./ForkMigrations/F004_RoomContext.ts";
 
+import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
+
 export const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
 
 export type ForkMigration = readonly [
@@ -23,6 +25,8 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F002_LocalIssues", F002_LocalIssues],
   ["F003_Rooms", F003_Rooms],
   ["F004_RoomContext", F004_RoomContext],
+
+  ["F005_DynamicWorkflows", F005_DynamicWorkflows],
 ];
 
 const forkMigrationId = (name: string): number => {

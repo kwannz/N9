@@ -1,0 +1,569 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tests create temp workspaces and symlinks
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tests join the temp paths they made
+import * as NodePath from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import {
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RuntimeMode,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  ThreadId,
+} from "@t4tools/contracts";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import F005 from "../persistence/ForkMigrations/F005_DynamicWorkflows.ts";
+import {
+  DynamicWorkflowService,
+  type DynamicWorkflowFailure,
+  layer as dynamicWorkflowLayer,
+} from "./DynamicWorkflowService.ts";
+import { DynamicWorkflowProjection } from "./projection.ts";
+
+type AgentStartInput = Parameters<WorkflowAgents["Service"]["start"]>[0];
+type AgentTurn = Parameters<WorkflowAgents["Service"]["result"]>[0];
+type AgentTarget = Parameters<WorkflowAgents["Service"]["interrupt"]>[0];
+type Service = DynamicWorkflowService["Service"];
+
+const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
+
+interface AgentState {
+  readonly starts: Array<AgentStartInput>;
+  readonly interrupts: Array<string>;
+  readonly turnInputs: Map<string, AgentStartInput>;
+  readonly projections: Array<OrchestrationV2Subagent>;
+  readonly sends: Array<{ readonly threadId: ThreadId; readonly text: string }>;
+  readonly runtimeModes: Array<RuntimeMode | undefined>;
+  readonly startQueue: Queue.Queue<AgentStartInput>;
+  readonly terminalQueue: Queue.Queue<OrchestrationV2Subagent>;
+  resultMode: "immediate" | "hold";
+  /** How many schema-bearing first attempts return a result that does not validate. */
+  schemaFailures: number;
+  readonly held: Deferred.Deferred<void>;
+}
+
+const shellOf = (input: {
+  readonly threadId: string;
+  readonly projectId: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly workspaceRoot: string;
+}): OrchestrationV2ThreadShell =>
+  ({
+    id: ThreadId.make(input.threadId),
+    projectId: ProjectId.make(input.projectId),
+    title: "parent",
+    providerInstanceId: ProviderInstanceId.make("claude-default"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claude-default"),
+      model: "claude-sonnet",
+    },
+    runtimeMode: input.runtimeMode,
+    interactionMode: "default",
+    branch: "main",
+    worktreePath: input.workspaceRoot,
+    activeProviderThreadId: null,
+    deletedAt: null,
+  }) as never;
+
+interface HarnessOptions {
+  readonly runtimeMode?: RuntimeMode;
+  readonly enabled?: boolean;
+}
+
+interface Harness {
+  readonly service: Service;
+  readonly state: AgentState;
+  readonly enabled: Ref.Ref<boolean>;
+  readonly workspaceRoot: string;
+  readonly stateDir: string;
+  readonly writeScript: (name: string, contents: string) => Effect.Effect<string>;
+  readonly writeOutsideScript: (name: string, contents: string) => Effect.Effect<string>;
+  readonly linkInside: (target: string, name: string) => Effect.Effect<string>;
+}
+
+const withHarness = <A, E>(
+  options: HarnessOptions,
+  body: (harness: Harness) => Effect.Effect<A, E>,
+): Effect.Effect<A, E> =>
+  Effect.gen(function* () {
+    const workspaceRoot = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-workspace-")),
+    );
+    const stateDir = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-state-")),
+    );
+    const dbPath = NodePath.join(stateDir, "state.sqlite");
+    const enabled = yield* Ref.make(options.enabled ?? true);
+    const held = yield* Deferred.make<void>();
+    const startQueue = yield* Queue.unbounded<AgentStartInput>();
+    const terminalQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
+    const state: AgentState = {
+      starts: [],
+      interrupts: [],
+      turnInputs: new Map(),
+      projections: [],
+      sends: [],
+      runtimeModes: [],
+      startQueue,
+      terminalQueue,
+      resultMode: "immediate",
+      schemaFailures: 0,
+      held,
+    };
+    const shell = shellOf({
+      threadId: "parent-1",
+      projectId: "project-1",
+      runtimeMode: options.runtimeMode ?? "full-access",
+      workspaceRoot,
+    });
+    const agents = WorkflowAgents.of({
+      start: (input: AgentStartInput) => {
+        state.starts.push(input);
+        state.runtimeModes.push(input.launch?.runtimeMode);
+        const index = state.starts.length;
+        const threadId = `child-${index}`;
+        state.turnInputs.set(threadId, input);
+        return Queue.offer(startQueue, input).pipe(
+          Effect.as({ threadId, turnId: `turn-${index}` } as never),
+        );
+      },
+      result: (turn: AgentTurn) =>
+        Effect.gen(function* () {
+          if (state.resultMode === "hold") yield* Deferred.await(held);
+          const input = state.turnInputs.get(turn.threadId);
+          const reply = input?.prompt ?? "";
+          const wrongSchema = state.schemaFailures > 0 && input?.outputSchema !== undefined;
+          if (wrongSchema) state.schemaFailures -= 1;
+          return {
+            ending: "completed",
+            detail: "",
+            reply,
+            ...(input?.outputSchema === undefined
+              ? {}
+              : { output: wrongSchema ? { ok: "not a boolean" } : { ok: true } }),
+            usage: { turns: 1, inputTokens: 2, outputTokens: 3 },
+          } as never;
+        }),
+      interrupt: (target: AgentTarget) => {
+        state.interrupts.push(target.threadId);
+        return Effect.succeed("stopped" as const);
+      },
+      report: () => Effect.succeed({}),
+    } as never);
+    const layer = dynamicWorkflowLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(WorkflowAgents, agents),
+          Layer.succeed(
+            ServerSettings.ServerSettingsService,
+            ServerSettings.ServerSettingsService.of({
+              getSettings: Ref.get(enabled).pipe(
+                Effect.map((on) => ({ workflowsEnabled: on }) as never),
+              ),
+            } as never),
+          ),
+          Layer.succeed(
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              getThreadShell: (threadId: ThreadId) =>
+                Effect.succeed(threadId === shell.id ? shell : null),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  providerThreads: [
+                    {
+                      id: "pt-1",
+                      driver: ProviderDriverKind.make("claude"),
+                      appThreadId: shell.id,
+                    },
+                  ],
+                } as never),
+              sendToThread: (input: ThreadManagement.ThreadManagementSendInput) => {
+                state.sends.push({ threadId: input.threadId, text: input.text });
+                return Effect.succeed({
+                  dispatch: { sequence: 1, storedEvents: [] },
+                  message: {},
+                  run: {},
+                  turnItem: null,
+                  delivery: "started",
+                } as never);
+              },
+            } as never),
+          ),
+          Layer.succeed(
+            ProjectService.ProjectService,
+            ProjectService.ProjectService.of({
+              getById: () => Effect.succeedSome({ workspaceRoot } as never),
+            } as never),
+          ),
+          Layer.succeed(
+            DynamicWorkflowProjection,
+            DynamicWorkflowProjection.of({
+              write: (subagent: OrchestrationV2Subagent) =>
+                Effect.gen(function* () {
+                  state.projections.push(subagent);
+                  if (
+                    subagent.status === "completed" ||
+                    subagent.status === "failed" ||
+                    subagent.status === "interrupted" ||
+                    subagent.status === "cancelled"
+                  ) {
+                    yield* Queue.offer(terminalQueue, subagent);
+                  }
+                }),
+            }),
+          ),
+          Layer.succeed(ServerConfig.ServerConfig, { stateDir } as never),
+        ),
+      ),
+      Layer.provideMerge(Layer.orDie(NodeSqliteClient.layer({ filename: dbPath }))),
+    );
+    const harness: Harness = {
+      service: undefined as never,
+      state,
+      enabled,
+      workspaceRoot,
+      stateDir,
+      writeScript: (name, contents) =>
+        Effect.promise(async () => {
+          const path = NodePath.join(workspaceRoot, name);
+          await NodeFSP.writeFile(path, contents, "utf8");
+          return path;
+        }),
+      writeOutsideScript: (name, contents) =>
+        Effect.promise(async () => {
+          const dir = await NodeFSP.mkdtemp(NodePath.join(stateDir, "outside-"));
+          const path = NodePath.join(dir, name);
+          await NodeFSP.writeFile(path, contents, "utf8");
+          return path;
+        }),
+      linkInside: (target, name) =>
+        Effect.promise(async () => {
+          const path = NodePath.join(workspaceRoot, name);
+          await NodeFSP.symlink(target, path);
+          return path;
+        }),
+    };
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* F005.pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+      const service = yield* DynamicWorkflowService;
+      const withService = { ...harness, service };
+      return yield* body(withService);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped);
+
+const script = (prompts: ReadonlyArray<string>, options: { readonly schema?: string } = {}) => {
+  const calls = prompts
+    .map(
+      (prompt, index) =>
+        `const a${index} = await agent(${JSON.stringify(prompt)}${
+          options.schema === undefined ? "" : `, { schema: ${options.schema} }`
+        });`,
+    )
+    .join("\n");
+  return [
+    `export const meta = { name: "audit", description: "check things", phases: [{ title: "Find" }, { title: "Verify" }] };`,
+    calls,
+    `return [${prompts.map((_, index) => `a${index}`).join(", ")}];`,
+  ].join("\n");
+};
+
+const awaitTerminal = (h: Harness, runId: string): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    while (true) {
+      const record = yield* Queue.take(h.state.terminalQueue);
+      if (record.workflow?.runHandles?.runId === runId) return;
+    }
+  });
+
+const startInline = (service: Service, source: string, threadId = "parent-1") =>
+  service.start({ parentThreadId: ThreadId.make(threadId), script: source });
+
+it.live("runs agents, projects progress, and wakes the parent with a data envelope", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one", "two"]));
+      assert.strictEqual(started.status, "running");
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.agents.length, 2);
+      assert.isAtLeast(h.state.projections.length, 1);
+      assert.strictEqual(h.state.projections.at(-1)?.origin, "app_owned");
+      assert.strictEqual(h.state.projections.at(-1)?.workflow?.runHandles?.runId, started.runId);
+      assert.strictEqual(h.state.sends.length, 1);
+      assert.include(h.state.sends[0]?.text ?? "", '"type":"dynamic_workflow_result"');
+      assert.include(h.state.sends[0]?.text ?? "", '"status":"completed"');
+      assert.strictEqual(h.state.interrupts.length, 0);
+    }),
+  ),
+);
+
+it.live("stops every child thread it started", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      const stopped = yield* h.service.stop({ runId: started.runId });
+      assert.strictEqual(stopped.status, "stopped");
+      assert.deepStrictEqual(h.state.interrupts.sort(), ["child-1", "child-2"]);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "stopped");
+    }),
+  ),
+);
+
+it.live("stops a run that is stopped before its first agent starts", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      const stopped = yield* h.service.stop({ runId: started.runId });
+      assert.strictEqual(stopped.status, "stopped");
+      assert.strictEqual(h.state.starts.length, 0);
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.status, "stopped");
+    }),
+  ),
+);
+
+it.live("refuses new runs while Labs is off but lets one already running finish", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Ref.set(h.enabled, false);
+      const refused = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), script: script(["other"]) }),
+      );
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.strictEqual((refused.failure as DynamicWorkflowFailure).reason, "disabled");
+      }
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.status, "completed");
+    }),
+  ),
+);
+
+it.live("asks before a supervised run, refuses to start threads on deny, and runs on approve", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one", "two"]));
+      assert.strictEqual(started.status, "awaiting_approval");
+      assert.strictEqual(h.state.starts.length, 0);
+      assert.isDefined(started.approval);
+      assert.deepStrictEqual(
+        started.approval?.phases.map((phase) => phase.title),
+        ["Find", "Verify"],
+      );
+
+      const denied = yield* h.service.deny({ runId: started.runId });
+      assert.strictEqual(denied.status, "denied");
+      assert.strictEqual(h.state.starts.length, 0);
+
+      const second = yield* startInline(h.service, script(["three"]));
+      assert.strictEqual(second.status, "awaiting_approval");
+      yield* h.service.approve({ runId: second.runId });
+      yield* awaitTerminal(h, second.runId);
+      assert.strictEqual(h.state.starts.length, 1);
+    }),
+  ),
+);
+
+it.live(
+  "auto asks once, remembers the approved digest, and asks again when the script changes",
+  () =>
+    withHarness({ runtimeMode: "auto" }, (h) =>
+      Effect.gen(function* () {
+        const path = yield* h.writeScript("audit.js", script(["one"]));
+        const first = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          scriptPath: path,
+          name: "audit",
+        });
+        assert.strictEqual(first.status, "awaiting_approval");
+        // Auto asks only once: the approval itself is remembered.
+        yield* h.service.approve({ runId: first.runId });
+        yield* awaitTerminal(h, first.runId);
+
+        const second = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          scriptPath: path,
+          name: "audit",
+        });
+        assert.strictEqual(second.status, "running");
+        yield* awaitTerminal(h, second.runId);
+
+        const changed = yield* h.writeScript("audit.js", script(["one changed"]));
+        const third = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          scriptPath: changed,
+          name: "audit",
+        });
+        assert.strictEqual(third.status, "awaiting_approval");
+      }),
+    ),
+);
+
+it.live("caps every agent at the initiating thread's runtime mode", () =>
+  Effect.gen(function* () {
+    for (const runtimeMode of RuntimeMode.literals) {
+      yield* withHarness({ runtimeMode }, (h) =>
+        Effect.gen(function* () {
+          const started = yield* startInline(h.service, script(["one"]));
+          if (started.status === "awaiting_approval") {
+            yield* h.service.approve({ runId: started.runId });
+          }
+          yield* awaitTerminal(h, started.runId);
+          for (const mode of h.state.runtimeModes) {
+            assert.strictEqual(mode, runtimeMode, `agent mode must not exceed ${runtimeMode}`);
+          }
+        }),
+      );
+    }
+  }),
+);
+
+it.live("accepts a script inside the workspace and refuses a symlink that escapes it", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const inside = yield* h.writeScript("inside.js", script(["one"]));
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        scriptPath: inside,
+      });
+      assert.isTrue(started.scriptPath.startsWith(h.stateDir));
+      assert.notStrictEqual(started.scriptPath, inside);
+      assert.strictEqual(
+        (yield* h.service.get({ runId: started.runId })).run.scriptPath,
+        started.scriptPath,
+      );
+      yield* awaitTerminal(h, started.runId);
+
+      const outside = yield* h.writeOutsideScript("outside.js", script(["two"]));
+      const escaped = yield* h.linkInside(outside, "escape.js");
+      const failed = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), scriptPath: escaped }),
+      );
+      assert.strictEqual(failed._tag, "Failure");
+      if (failed._tag === "Failure") {
+        assert.strictEqual((failed.failure as DynamicWorkflowFailure).reason, "script-path");
+      }
+      const direct = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), scriptPath: outside }),
+      );
+      assert.strictEqual(direct._tag, "Failure");
+    }),
+  ),
+);
+
+it.live("replays the finished prefix on resume and reruns from the first changed prompt", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const first = yield* startInline(h.service, script(["one", "two", "three"]));
+      yield* awaitTerminal(h, first.runId);
+      assert.strictEqual(h.state.starts.length, 3);
+
+      h.state.starts.length = 0;
+      const resumed = yield* h.service.resume({
+        runId: first.runId,
+        script: script(["one", "two", "three changed"]),
+      });
+      yield* awaitTerminal(h, resumed.runId);
+      assert.strictEqual(h.state.starts.length, 1, "only the changed third agent reruns");
+      assert.strictEqual(h.state.starts[0]?.prompt, "three changed");
+      const detail = yield* h.service.get({ runId: resumed.runId });
+      assert.strictEqual(detail.run.resumeOfRunId, first.runId);
+    }),
+  ),
+);
+
+it.live("refuses to resume a live run and reports a missing archive", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const live = yield* startInline(h.service, script(["one"]));
+      yield* Queue.take(h.state.startQueue);
+      const refused = yield* Effect.result(h.service.resume({ runId: live.runId }));
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.strictEqual((refused.failure as DynamicWorkflowFailure).reason, "already-running");
+      }
+      yield* h.service.stop({ runId: live.runId });
+      const missing = yield* Effect.result(h.service.resume({ runId: "nope" }));
+      assert.strictEqual(missing._tag, "Failure");
+      if (missing._tag === "Failure") {
+        assert.strictEqual((missing.failure as DynamicWorkflowFailure).reason, "nothing-to-resume");
+      }
+    }),
+  ),
+);
+
+it.live("sends an oversized result as a fetch pointer instead of inline", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["y".repeat(20000)]));
+      yield* awaitTerminal(h, started.runId);
+      const text = h.state.sends.at(-1)?.text ?? "";
+      assert.include(text, '"resultOmitted":true');
+      assert.include(text, '"rpc":"dynamicWorkflow.get"');
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.include(detail.resultText ?? "", '"resultOmitted":true');
+    }),
+  ),
+);
+
+it.live("asks again when a structured result does not fit, up to the configured attempts", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.schemaFailures = 1;
+      const source = script(["structured"], {
+        schema:
+          '{ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }',
+      });
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.status, "completed");
+      assert.strictEqual(h.state.starts.length, 2, "the first result was asked for again");
+      assert.include(h.state.starts[1]?.prompt ?? "", "does not fit");
+    }),
+  ),
+);
+
+it.live("validates a structured result against the agent's schema", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const source = script(["structured"], {
+        schema:
+          '{ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }',
+      });
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.agents[0]?.status, "completed");
+    }),
+  ),
+);

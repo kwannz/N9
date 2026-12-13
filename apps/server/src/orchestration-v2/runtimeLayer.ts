@@ -64,6 +64,9 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowService.ts";
+import * as DynamicWorkflowProjection from "../dynamicWorkflows/projection.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -310,6 +313,27 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
+// Dynamic workflows reuse the same thread-start and structured-submit path as agent steps; a
+// second WorkflowAgents instance is harmless (its links are stateless) and keeps this unit's
+// single-writer surface out of WorkflowRuntime.
+const layerWorkflowAgentsProvided = WorkflowAgentThreads.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      ThreadIssueService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+    ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+  Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+);
+const layerDynamicWorkflowsProvided = DynamicWorkflowService.layer.pipe(
+  // The projection writes through the same memoized EventSink as the orchestrator, so the
+  // thread stream every client watches receives the subagent record.
+  Layer.provide(DynamicWorkflowProjection.layer.pipe(Layer.provide(layerEventSink))),
+  Layer.provide(layerWorkflowAgentsProvided),
+  // 服务读取线程壳；在生产层内部提供，避免把依赖泄漏给 CLI 与测试。
+  Layer.provide(layerThreadManagementProvided),
+);
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -454,6 +478,7 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
+  Layer.provideMerge(layerDynamicWorkflowsProvided),
   Layer.provideMerge(layerRoomRouter),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),
