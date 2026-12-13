@@ -108,6 +108,8 @@ export const DynamicWorkflowRun = Schema.Struct({
   phases: Schema.Array(DynamicWorkflowRunPhase),
   agents: Schema.Array(DynamicWorkflowRunAgent),
   totalTokens: Schema.optional(Schema.Number),
+  /** 因 provider 用量上限而暂停、等待重置的时间点（epoch ms）；等待结束后移除。 */
+  waitingForResetAt: Schema.optional(Schema.Number),
   result: Schema.optional(Schema.Json),
   error: Schema.optional(Schema.String),
   resumeOfRunId: Schema.optional(Schema.String),

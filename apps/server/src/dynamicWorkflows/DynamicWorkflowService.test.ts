@@ -53,6 +53,8 @@ interface AgentState {
   resultMode: "immediate" | "hold";
   /** How many schema-bearing first attempts return a result that does not validate. */
   schemaFailures: number;
+  /** The parent thread's user messages, read for a `+N` token budget instruction. */
+  readonly userMessages: Array<{ role: "user"; text: string; createdBy: "user" }>;
   readonly held: Deferred.Deferred<void>;
 }
 
@@ -122,6 +124,7 @@ const withHarness = <A, E>(
       terminalQueue,
       resultMode: "immediate",
       schemaFailures: 0,
+      userMessages: [],
       held,
     };
     const shell = shellOf({
@@ -181,7 +184,7 @@ const withHarness = <A, E>(
             ThreadManagement.ThreadManagementService.of({
               getThreadShell: (threadId: ThreadId) =>
                 Effect.succeed(threadId === shell.id ? shell : null),
-              getThreadRecords: () =>
+              getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
                 Effect.succeed({
                   providerThreads: [
                     {
@@ -190,6 +193,8 @@ const withHarness = <A, E>(
                       appThreadId: shell.id,
                     },
                   ],
+                  ...(fields.includes("messages") ? { messages: [...state.userMessages] } : {}),
+                  ...(fields.includes("turnItems") ? { turnItems: [] } : {}),
                 } as never),
               sendToThread: (input: ThreadManagement.ThreadManagementSendInput) => {
                 state.sends.push({ threadId: input.threadId, text: input.text });
@@ -564,6 +569,25 @@ it.live("validates a structured result against the agent's schema", () =>
       const detail = yield* h.service.get({ runId: started.runId });
       assert.strictEqual(detail.run.status, "completed");
       assert.strictEqual(detail.run.agents[0]?.status, "completed");
+    }),
+  ),
+);
+
+it.live("takes a +N token budget from the thread's last human message and stops at the cap", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      // The stand-in agents report five tokens each; ten tokens allow exactly two of the three.
+      h.state.userMessages.push({
+        role: "user",
+        text: "Audit the repo and keep it within +10 tokens.",
+        createdBy: "user",
+      });
+      const started = yield* startInline(h.service, script(["one", "two", "three"]));
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "failed");
+      assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
+      assert.strictEqual(h.state.starts.length, 2);
     }),
   ),
 );

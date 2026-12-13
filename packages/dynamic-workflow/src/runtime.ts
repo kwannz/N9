@@ -677,6 +677,8 @@ class GuestSession {
         ...(cached.nullReason === undefined ? {} : { nullReason: cached.nullReason }),
         ...(cached.usage === undefined ? {} : { usage: cached.usage }),
       });
+      // A resumed run keeps spending the tokens its replayed calls already spent (I36).
+      this.addUsage(cached.usage);
       this.emitJournal(entry);
       const value = this.context.newString(replayEnvelope(cached));
       deferred.resolve(value);

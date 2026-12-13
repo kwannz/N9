@@ -26,12 +26,17 @@ import {
   MessageId,
   type OrchestrationV2ThreadShell,
   type ProjectId,
-  type ThreadId,
+  type RunId,
+  ThreadId,
 } from "@t4tools/contracts";
 import type { JsonValue } from "@t4tools/dynamic-workflow/hooks";
 import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
 import { preflight } from "@t4tools/dynamic-workflow/preflight";
-import { startWorkflow, type DynamicWorkflowRunResult } from "@t4tools/dynamic-workflow/runtime";
+import {
+  startWorkflow,
+  type DynamicWorkflowRun as RuntimeRun,
+  type DynamicWorkflowRunResult,
+} from "@t4tools/dynamic-workflow/runtime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -49,7 +54,10 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { approvalPolicy, isLargeRun } from "./approval.ts";
-import { makeAgentPort } from "./agentPort.ts";
+import { makeAgentPort, type StartedTurn } from "./agentPort.ts";
+import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
+import { driverSupportsPromptCache, StaggerGate } from "./stagger.ts";
+import { UsageLimitGate, type UsageLimitFailure } from "./usageLimit.ts";
 import {
   DynamicWorkflowProjection,
   driverOrUnknown,
@@ -335,6 +343,18 @@ const phasesFromApproval = (
 const liveProjectors = new Map<string, WorkflowProjector>();
 /** 审批前的续跑日志：批准后用它重放已完成的代理。 */
 const pendingReplays = new Map<string, ReadonlyArray<JournalEntry>>();
+/** 正在等用量重置的运行与重置时间；投影与 get 用它显示「等待重置」。 */
+const waitingForResets = new Map<string, number>();
+
+/** 代理自己发起的工具调用；这些回合没有输出但不算停滞。 */
+const TOOL_TURN_ITEM_TYPES = new Set<string>([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "subagent",
+  "dynamic_tool",
+]);
 
 export interface DynamicWorkflowServiceShape {
   readonly start: (
@@ -392,6 +412,7 @@ export const make = Effect.gen(function* () {
     journal: ReadonlyArray<DynamicWorkflowJournalEntry>,
   ): DynamicWorkflowRun => {
     const snapshot = liveProjectors.get(row.runId)?.snapshot();
+    const waitingForResetAt = waitingForResets.get(row.runId);
     return {
       runId: row.runId,
       parentThreadId: row.parentThreadId as ThreadId,
@@ -409,6 +430,7 @@ export const make = Effect.gen(function* () {
       ...(snapshot !== undefined && snapshot.totalTokens > 0
         ? { totalTokens: snapshot.totalTokens }
         : {}),
+      ...(waitingForResetAt === undefined ? {} : { waitingForResetAt }),
       ...(row.result === undefined ? {} : { result: row.result as never }),
       ...(row.error === undefined ? {} : { error: row.error }),
       ...(row.resumeOfRunId === undefined ? {} : { resumeOfRunId: row.resumeOfRunId }),
@@ -605,6 +627,7 @@ export const make = Effect.gen(function* () {
       projector.setStatus("stopped");
       liveProjectors.delete(row.runId);
       pendingReplays.delete(row.runId);
+      waitingForResets.delete(row.runId);
       unregisterActiveRun(row.runId);
       yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
       return;
@@ -623,6 +646,82 @@ export const make = Effect.gen(function* () {
       yield* db(store.updateRun({ runId: row.runId, startedAt: isoNow() }));
     }
     projector.setStatus("running");
+    const budgetTotal = yield* threads
+      .getThreadRecords(row.parentThreadId as ThreadId, ["messages"], {
+        messageRoles: ["user"],
+        recentMessageLimit: 1,
+      })
+      .pipe(
+        Effect.map((records) => budgetTotalForMessages(records.messages ?? [])),
+        Effect.orElseSucceed(() => null),
+      );
+    const driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
+    const stagger = new StaggerGate({ enabled: driverSupportsPromptCache(driver) });
+    let usagePaused = false;
+    const runtimeRef: { current?: RuntimeRun } = {};
+    const usageLimitGate = new UsageLimitGate({
+      onWait: (resetAtMs) => {
+        waitingForResets.set(row.runId, resetAtMs);
+        projector.note(
+          `Waiting for the provider's usage limit to reset at ${DateTime.formatIso(DateTime.makeUnsafe(resetAtMs))}.`,
+        );
+        if (!usagePaused) {
+          usagePaused = true;
+          runtimeRef.current?.pause();
+        }
+      },
+      onResume: () => {
+        waitingForResets.delete(row.runId);
+        projector.note("The usage limit reset; continuing.");
+        if (usagePaused) {
+          usagePaused = false;
+          runtimeRef.current?.resume();
+        }
+      },
+    });
+    const stallProbe = (turn: StartedTurn) => {
+      let lastActivityAt: number | undefined;
+      return threads
+        .getThreadRecords(ThreadId.make(turn.threadId), ["turnItems"], {
+          turnItemRunId: turn.turnId as RunId,
+        })
+        .pipe(
+          Effect.map((records) => {
+            let activityAt = 0;
+            let waitingOnTool = false;
+            for (const item of records.turnItems) {
+              const updatedAt = DateTime.toEpochMillis(item.updatedAt);
+              if (updatedAt > activityAt) activityAt = updatedAt;
+              if (
+                TOOL_TURN_ITEM_TYPES.has(item.type) &&
+                (item.status === "pending" ||
+                  item.status === "running" ||
+                  item.status === "waiting")
+              ) {
+                waitingOnTool = true;
+              }
+            }
+            const activity = lastActivityAt === undefined || activityAt > lastActivityAt;
+            lastActivityAt = Math.max(lastActivityAt ?? 0, activityAt);
+            return { activity, waitingOnTool };
+          }),
+          Effect.catchCause(() => Effect.succeed({ activity: true, waitingOnTool: false })),
+        );
+    };
+    const usageLimitDetect = Effect.fn("DynamicWorkflowService.usageLimitDetect")(function* (
+      turn: StartedTurn,
+    ) {
+      const childShell = yield* threads
+        .getThreadShell(ThreadId.make(turn.threadId))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (childShell === null || childShell.lastErrorClass !== "usage_limit") return undefined;
+      if (childShell.latestRunId === null || String(childShell.latestRunId) !== turn.turnId) {
+        return undefined;
+      }
+      return {
+        resetAt: childShell.usageLimitResetAt ?? null,
+      } satisfies UsageLimitFailure;
+    });
     const agentPort = makeAgentPort({
       agents,
       runId: row.runId,
@@ -637,6 +736,9 @@ export const make = Effect.gen(function* () {
           ? {}
           : { options: shell.modelSelection.options }),
       },
+      stagger,
+      stall: { probe: stallProbe },
+      usageLimit: { gate: usageLimitGate, detect: usageLimitDetect },
       hooks: {
         childStarted: (threadId) => {
           childThreads.add(threadId);
@@ -666,7 +768,7 @@ export const make = Effect.gen(function* () {
           agentPort,
           runId: row.runId,
           replayJournal: replay,
-          budgetTotal: null,
+          budgetTotal,
           hooks: {
             onPhase: (event) => projector.phase(event.title),
             onLog: (event) => projector.note(event.message),
@@ -698,11 +800,13 @@ export const make = Effect.gen(function* () {
       projector.setStatus("failed");
       liveProjectors.delete(row.runId);
       pendingReplays.delete(row.runId);
+      waitingForResets.delete(row.runId);
       unregisterActiveRun(row.runId);
       yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
       return;
     }
     const run = started.success;
+    runtimeRef.current = run;
     stopRuntime = () => run.stop();
     if (stopRequested) run.stop();
     yield* Effect.gen(function* () {
@@ -735,6 +839,9 @@ export const make = Effect.gen(function* () {
             : "failed";
       const errorText =
         result.error === undefined ? undefined : `${result.error.name}: ${result.error.message}`;
+      if (budgetTotal !== null && !result.journal.some((entry) => entry.usage !== undefined)) {
+        projector.note(budgetNotAppliedNote(budgetTotal));
+      }
       yield* db(
         store.updateRun({
           runId: row.runId,
@@ -794,6 +901,7 @@ export const make = Effect.gen(function* () {
           unregisterActiveRun(row.runId);
           liveProjectors.delete(row.runId);
           pendingReplays.delete(row.runId);
+          waitingForResets.delete(row.runId);
           yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
         }),
       ),

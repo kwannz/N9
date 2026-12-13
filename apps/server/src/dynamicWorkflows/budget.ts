@@ -1,0 +1,42 @@
+/**
+ * 职责：把发起线程提示词里的「+500k」式预算指令解析成一次运行的 token 上限。
+ * 边界：只做纯文本解析与提示文案；预算记账在 packages/dynamic-workflow 的运行时里。
+ * 不变量：没有指令时返回 null（budget.total 为 null）；只认人类消息；上限夹在安全范围内。
+ */
+import type { OrchestrationV2ConversationMessage } from "@t4tools/contracts";
+
+/** 单次运行允许声明的最大预算，避免一条指令把线程锁死在不可能完成的任务上。 */
+export const MAX_BUDGET_TOKENS = 10_000_000;
+
+const BUDGET_INSTRUCTION = /(?:^|[^\w.+])\+(\d+(?:\.\d+)?)\s?([kmb])?\b/gi;
+
+const MULTIPLIERS: Record<string, number> = { k: 1_000, m: 1_000_000, b: 1_000_000_000 };
+
+/** `+500k`、`+1.5m`、`+200000` 都算；取文本里最后一个指令，便于用户改写。 */
+export const parseBudgetInstruction = (text: string): number | null => {
+  let total: number | null = null;
+  for (const match of text.matchAll(BUDGET_INSTRUCTION)) {
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const multiplier = match[2] === undefined ? 1 : (MULTIPLIERS[match[2].toLowerCase()] ?? 1);
+    const tokens = Math.floor(amount * multiplier);
+    if (tokens > 0) total = Math.min(tokens, MAX_BUDGET_TOKENS);
+  }
+  return total;
+};
+
+/** 只看人类写下的用户消息；agent 投递的文本不产生预算。 */
+export const budgetTotalForMessages = (
+  messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "role" | "text" | "createdBy">>,
+): number | null => {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message === undefined || message.role !== "user" || message.createdBy !== "user") continue;
+    const total = parseBudgetInstruction(message.text);
+    if (total !== null) return total;
+  }
+  return null;
+};
+
+export const budgetNotAppliedNote = (total: number): string =>
+  `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;
