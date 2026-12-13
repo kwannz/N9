@@ -25,6 +25,12 @@ export interface RoomProjectionInput {
   readonly members: ReadonlyArray<RoomMember>;
   readonly state: RoomRouteState;
   readonly rows: ReadonlyArray<RoomTimelineRow>;
+  /** Runs already owned by this room; a cursor window may not carry their dispatch rows. */
+  readonly runIds?: ReadonlySet<string>;
+  /** Every utterance still in the 200-item ring, including ones below the window cursor. */
+  readonly ringUtteranceNumbers?: ReadonlySet<number>;
+  /** Bot delivery sources already emitted at or below the window cursor. */
+  readonly seenBotSourceIds?: ReadonlySet<string>;
 }
 
 function roomStoppedNotice(handoffCount: number): string {
@@ -34,11 +40,12 @@ function roomStoppedNotice(handoffCount: number): string {
 export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<RoomTimelineItem> {
   const memberByThread = new Map(input.members.map((member) => [member.threadId, member]));
   const items: Array<RoomTimelineItem> = [];
-  const ringUtterances = new Set(
-    input.state.humanUtterances.map((utterance) => utterance.utteranceNumber),
-  );
+  const ringUtterances = new Set(input.ringUtteranceNumbers ?? []);
+  for (const utterance of input.state.humanUtterances) {
+    ringUtterances.add(utterance.utteranceNumber);
+  }
   const renderedHumanCopies = new Set<number>();
-  const seenBotSources = new Set<string>();
+  const seenBotSources = new Set<string>(input.seenBotSourceIds ?? []);
   const seenAssistantMessages = new Set<string>();
 
   // The routing state holds the canonical copy of each human utterance, so it appears once even
@@ -58,7 +65,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     });
   }
 
-  const roomRunIds = new Set<string>();
+  const roomRunIds = new Set<string>(input.runIds ?? []);
   for (const { message } of input.rows) {
     const marker = roomMarkerOf(message.context);
     if (marker === null || marker.roomId !== input.room.id) continue;
