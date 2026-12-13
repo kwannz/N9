@@ -75,7 +75,7 @@ export function assertWorkflowDepth(depth: number): void {
 }
 
 /** 运行级调用计数：超额调用不占用配额，报错信息固定带上「第几次」。 */
-export class CallCounter {
+class CallCounter {
   readonly code: LimitErrorCode;
   readonly name: string;
   readonly limit: number;

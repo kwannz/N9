@@ -81,7 +81,7 @@ export interface MeasurementClaim {
 }
 
 /** 从任意提交字段里读一次测量；字段缺失或类型不对时返回 undefined（缺口，不是通过）。 */
-export const measurementClaimOf = (value: unknown): MeasurementClaim | undefined => {
+const measurementClaimOf = (value: unknown): MeasurementClaim | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as {
     readonly values?: unknown;
@@ -101,7 +101,7 @@ export const measurementClaimOf = (value: unknown): MeasurementClaim | undefined
 };
 
 /** 有限数值的中位数；空数组或含非有限值时没有中位数。 */
-export const medianOf = (values: ReadonlyArray<number>): number | undefined => {
+const medianOf = (values: ReadonlyArray<number>): number | undefined => {
   if (values.length === 0 || values.some((value) => !Number.isFinite(value))) return undefined;
   const sorted = values.toSorted((left, right) => left - right);
   const middle = Math.floor(sorted.length / 2);
@@ -164,7 +164,7 @@ export const measurementCheck = (baseline: unknown, remeasure: unknown): Measure
 };
 
 /** 合法测量是否落在噪声底内：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r)。 */
-export const withinNoiseFloor = (comparison: MeasurementComparison): boolean =>
+const withinNoiseFloor = (comparison: MeasurementComparison): boolean =>
   Math.abs(comparison.remeasureMedian - comparison.baselineMedian) <= comparison.noiseFloor;
 
 /** 只有合法测量落在噪声底内时才返回停到人工的说明。 */
