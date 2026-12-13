@@ -38,6 +38,17 @@ describe("T4 Harness C11 grading", () => {
     expect(graded.verdict).toBe("pass");
   });
 
+  it("accepts the non-empty report string the guide teaches", async () => {
+    const graded = await gradeT4HarnessC11Script(
+      `export const meta = { name: "report", description: "report" }
+const rows = await pipeline(["getUser", "deleteUser"], (handler) => agent("Audit " + handler))
+return "report: " + rows.join(", ")`,
+    );
+    expect(graded.observation.agentCallCount).toBe(2);
+    expect(graded.observation.resultStructureOk).toBe(true);
+    expect(graded.verdict).toBe("pass");
+  });
+
   it("fails a script that does not compile", async () => {
     const graded = await gradeT4HarnessC11Script(
       'export const meta = { name: "bad", description: "bad" }\nawait agent(',

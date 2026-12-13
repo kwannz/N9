@@ -92,7 +92,11 @@ const standInT4HarnessAgents: AgentPort = {
 };
 
 const resultStructureMatches = (value: JsonValue | undefined): boolean =>
-  Array.isArray(value) ? value.length > 0 : isRecord(value) && Object.keys(value).length > 0;
+  typeof value === "string"
+    ? value.trim().length > 0
+    : Array.isArray(value)
+      ? value.length > 0
+      : isRecord(value) && Object.keys(value).length > 0;
 
 export async function gradeT4HarnessC11Script(
   script: string,
