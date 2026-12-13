@@ -3250,6 +3250,7 @@
       }
     ]
   ],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
   "f5655e9e3559a718": "작업 중",
   "8f87dd57633cf866": "승인 필요",
   "775c4a4f12684201": "입력 필요",
@@ -10429,10 +10430,15 @@
   "5eec9a47686ed263": "중지됨",
   "db9a5b6f1dab6330": "완료",
   "65bbf3b7249632b8": "시작 안 됨",
+  "6e06b81bc07c64cf": "Filter workflow agents",
+  "cc61c0e08d01bcfe": "All",
   "cf150e6c044e17b2": [["title"], " 채팅 열기"],
+  "920e70ec128c483d": ["Continue workflow ", ["label"]],
   "008cfd4cecc13fd4": ["워크플로 ", ["label"], " 중지"],
   "361f4766debfdde5": [["label"], " 접기"],
   "4e611ce6c4dbc245": [["label"], " 펼치기"],
+  "412232fc971b7112": "agents",
+  "e037a6be8e4d8eb0": "phases",
   "8010960f69e95e07": [["title"], " 단계 접기, ", ["status"]],
   "b8d46922f95dcbbf": [["title"], " 단계 펼치기, ", ["status"]],
   "eda62b404537058a": [
@@ -10444,8 +10450,21 @@
       }
     ]
   ],
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
+  "36c8e162033d7db9": "Continue workflow",
+  "4fbb3ebfae547c27": "This workflow is large. Its agents may use a lot of tokens; it keeps running until you stop it.",
   "14172f88d51d8511": "실패",
   "2a61b633ec5035a5": "아직 에이전트 없음",
+  "a0aa9e78b9ca9e08": "No agents match this filter",
   "46a1f59b084a6fbe": "시작 중",
   "9d5919ee08628e3e": "실행 중",
   "e5a415ec6e6134ad": "대기열에 있음",
@@ -10537,8 +10556,23 @@
   "92347683e33e9f02": "이 컴퓨터로 포워딩해 여기 있는 모든 앱에서 사용",
   "3c7763243445b28d": "서버 중지",
   "ab3eb29c2afd79f9": "입력 필요",
+  "e5327d3688998f4f": ["Stop agent ", ["title"]],
+  "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "서브에이전트를 불러올 수 없습니다",
   "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
+  "82b4c4898fc413fb": "Could not continue workflow",
+  "7f9ba1635ae9dda1": "워크플로 실행",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "8a32733a2d7ba055": "Continue workflow",
   "98221e86b713e652": "확인 중…",
   "82bae19370780d87": "다시 확인",
   "16a8dea865f34121": "대상 프로젝트",
@@ -21717,7 +21751,6 @@
   "cfb5a6c51e948b3f": "이 링크에는 어느 실행에서 온 것인지 나와 있지 않습니다.",
   "c39d3d15fe08b066": "이 실행에 더 이상 포함되지 않습니다.",
   "fe37795066feca8e": "아직 워크플로 실행이 없습니다",
-  "7f9ba1635ae9dda1": "워크플로 실행",
   "7782481f5c90d8ae": "응답을 기다리는 질문",
   "929542200fbf35bf": "필터",
   "6ab17ee6d574224b": "실행 필터",

@@ -4336,6 +4336,20 @@
   "6b6c65f2ed1d5b86": "Попросите агента изучить репозиторий, выполнить команду или продолжить активный тред.",
   "f3867dc4375508d8": "Боковые чаты",
   "45c215da3febd92d": "Удалить боковой чат",
+  "99ffd3184df7d8e0": [["phases"], " phases"],
+  "6a7a9c93136c72fe": [["agents"], " agents"],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "d9d6b3177dd51af9": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
   "4cf9f622f256004d": "Рабочая папка недоступна",
   "16b4c53c12aac779": "Выбрать папку",
   "82bae19370780d87": "Проверить снова",
@@ -14210,6 +14224,7 @@
     ]
   ],
   "ad759f5617a56aad": "Его тред пока недоступен",
+  "0864ba7eba57b03e": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
   "0ee67c40e79362f8": "Рабочая папка недоступна",
   "2df76011417604dd": "Эта ветка продолжится в пустой папке. История разговора сохранится здесь.",
   "9ed416604a3e6a5f": "История разговора сохранится в ветке. Файлы останутся в текущей папке.",

@@ -1,3 +1,8 @@
+/**
+ * 职责：把子代理投影转成三端共用的运行时行，并派生 workflow 阶段、筛选与规模提醒。
+ * 边界：纯函数，不含 React 与 RPC；只消费 contracts 的投影类型。
+ * 不变量：筛选只裁剪可见成员；汇总与提醒始终按完整成员集计算。
+ */
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
@@ -12,6 +17,7 @@ import type {
 } from "@t4tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t4tools/contracts";
 import { graphemeCutIndex } from "@t4tools/shared/String";
+import { formatTokens } from "@t4tools/shared/usageFormat";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -371,6 +377,171 @@ export function deriveWorkflowGroups(
   });
 }
 
+export type WorkflowAgentStatusFilter =
+  | "all"
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "stopped";
+
+export const WORKFLOW_LARGE_RUN_AGENT_THRESHOLD = 25;
+export const WORKFLOW_LARGE_RUN_TOKEN_THRESHOLD = 1_500_000;
+export const WORKFLOW_MEMBER_PAGE_SIZE = 25;
+
+/** The filter a person picks for a runtime status, matching the buckets the UI shows. */
+export function workflowAgentFilterGroup(
+  status: RuntimeSubagentStatus,
+): Exclude<WorkflowAgentStatusFilter, "all"> {
+  switch (status) {
+    case "pending":
+      return "queued";
+    case "running":
+    case "waiting":
+    case "idle":
+      return "running";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "cancelled":
+    case "interrupted":
+      return "stopped";
+  }
+}
+
+export interface WorkflowAgentCounts {
+  readonly total: number;
+  readonly queued: number;
+  readonly running: number;
+  readonly completed: number;
+  readonly failed: number;
+  readonly stopped: number;
+  readonly settled: number;
+}
+
+export function countWorkflowAgents(
+  agents: ReadonlyArray<Pick<RuntimeSubagent, "status">>,
+): WorkflowAgentCounts {
+  const counts = {
+    total: agents.length,
+    queued: 0,
+    running: 0,
+    completed: 0,
+    failed: 0,
+    stopped: 0,
+    settled: 0,
+  };
+  for (const agent of agents) {
+    counts[workflowAgentFilterGroup(agent.status)] += 1;
+    if (isTerminalSubagentStatus(agent.status)) counts.settled += 1;
+  }
+  return counts;
+}
+
+export function workflowGroupMembers(group: SubagentWorkflowGroup): ReadonlyArray<RuntimeSubagent> {
+  return [...group.phases.flatMap((phase) => phase.members), ...group.unphasedMembers];
+}
+
+/** Members left after a status filter; phases with no match disappear, and counts follow. */
+export function filterWorkflowGroup(
+  group: SubagentWorkflowGroup,
+  filter: WorkflowAgentStatusFilter,
+): SubagentWorkflowGroup {
+  if (filter === "all") return group;
+  const keep = (members: ReadonlyArray<RuntimeSubagent>) =>
+    members.filter((member) => workflowAgentFilterGroup(member.status) === filter);
+  return {
+    workflow: group.workflow,
+    phases: group.phases
+      .map((phase) => {
+        const members = keep(phase.members);
+        return {
+          ...phase,
+          members,
+          settledCount: members.filter((member) => isTerminalSubagentStatus(member.status)).length,
+        };
+      })
+      .filter((phase) => phase.members.length > 0),
+    unphasedMembers: keep(group.unphasedMembers),
+  };
+}
+
+export function workflowMemberWindow<Member>(
+  members: ReadonlyArray<Member>,
+  limit: number = WORKFLOW_MEMBER_PAGE_SIZE,
+): { readonly visible: ReadonlyArray<Member>; readonly hiddenCount: number } {
+  const visible = members.slice(0, Math.max(0, Math.floor(limit)));
+  return { visible, hiddenCount: members.length - visible.length };
+}
+
+/** Project the finished run from the settled agents' average, never below what was spent. */
+export function estimateWorkflowTokens(input: {
+  readonly agents: ReadonlyArray<Pick<RuntimeSubagent, "status" | "usage">>;
+  readonly totalTokens?: number | null | undefined;
+}): number {
+  const total = Math.max(0, input.totalTokens ?? 0);
+  const settled = input.agents.filter((agent) => isTerminalSubagentStatus(agent.status));
+  const observed = settled.reduce((sum, agent) => sum + (agent.usage?.totalTokens ?? 0), 0);
+  if (settled.length === 0 || input.agents.length <= settled.length || observed === 0) {
+    return Math.max(total, observed);
+  }
+  const projected = Math.round((observed / settled.length) * input.agents.length);
+  return Math.max(total, observed, projected);
+}
+
+/** Advisory only: over 25 agents or an estimate over 1.5M tokens, and never under Ultracode. */
+export function workflowLargeRunNotice(input: {
+  readonly agentCount: number;
+  readonly estimatedTokens?: number | null | undefined;
+  readonly ultracodeEnabled: boolean;
+}): boolean {
+  if (input.ultracodeEnabled) return false;
+  return (
+    input.agentCount > WORKFLOW_LARGE_RUN_AGENT_THRESHOLD ||
+    (input.estimatedTokens ?? 0) > WORKFLOW_LARGE_RUN_TOKEN_THRESHOLD
+  );
+}
+
+export function isUltracodeEnabled(
+  selection: Pick<ModelSelection, "options"> | null | undefined,
+): boolean {
+  return (
+    selection?.options?.some((option) => option.id === "ultracode" && option.value === true) ??
+    false
+  );
+}
+
+export interface WorkflowRunSummary {
+  readonly id: string;
+  readonly group: SubagentWorkflowGroup;
+  readonly workflow: RuntimeSubagent;
+  readonly counts: WorkflowAgentCounts;
+  readonly totalTokens: number | null;
+  readonly phasesDone: number;
+  readonly phaseCount: number;
+}
+
+export function summarizeWorkflowGroup(group: SubagentWorkflowGroup): WorkflowRunSummary {
+  return {
+    id: group.workflow.id,
+    group,
+    workflow: group.workflow,
+    counts: countWorkflowAgents(workflowGroupMembers(group)),
+    totalTokens: group.workflow.usage?.totalTokens ?? null,
+    phasesDone: group.phases.filter((phase) => phase.state === "done").length,
+    phaseCount: group.phases.length,
+  };
+}
+
+/** Every workflow run on a thread, oldest first, for the in-thread run list. */
+export function deriveWorkflowRunSummaries(
+  agents: ReadonlyArray<RuntimeSubagent>,
+  resolve: M = mFallback,
+): ReadonlyArray<WorkflowRunSummary> {
+  return deriveWorkflowGroups(agents, resolve).map(summarizeWorkflowGroup);
+}
+
 // Workflow scripts open with their `meta` export, after any leading comments.
 // Each comment has one way to match, so a prompt of `////` divider lines cannot backtrack.
 const WORKFLOW_SCRIPT_START =
@@ -512,10 +683,15 @@ export function workflowOpeningHeadline(
             .filter((key) => counts.has(key))
             .map((key) => resolve(WORKFLOW_AGENT_COUNTS[key]({ count: counts.get(key)! }))),
         ].join(" · ");
+  const totalTokens = opening.group?.workflow.usage?.totalTokens;
+  const headlineParts = agents === null ? [] : [agents];
+  if (totalTokens !== undefined) {
+    headlineParts.push(resolve(msg`${{ tokens: formatTokens(totalTokens) }} tokens`));
+  }
   return {
     title,
     description:
       opening.description !== null && opening.description !== title ? opening.description : null,
-    agents,
+    agents: headlineParts.length === 0 ? null : headlineParts.join(" · "),
   };
 }

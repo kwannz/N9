@@ -1,3 +1,8 @@
+/**
+ * 职责：右侧子代理面板：本线程的运行列表、workflow 阶段与代理行，以及停止/继续入口。
+ * 边界：只消费线程投影与 orchestration 命令；服务端仍是运行状态与权限的权威。
+ * 不变量：控制只在 permissionAtom 为真时出现；筛选只裁剪可见行，不改变运行本身。
+ */
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import {
@@ -14,10 +19,23 @@ import {
   summarizeSubagentStatuses,
 } from "@t4tools/client-runtime/state/subagent-display";
 import {
+  countWorkflowAgents,
+  deriveWorkflowRunSummaries,
+  estimateWorkflowTokens,
+  filterWorkflowGroup,
+  isActiveSubagentStatus,
   isTerminalSubagentStatus,
+  isUltracodeEnabled,
+  projectedSubagentsToRuntime,
   promptTitle,
+  summarizeWorkflowGroup,
+  workflowGroupMembers,
+  workflowLargeRunNotice,
   workflowMemberModelSelection,
+  workflowMemberWindow,
+  WORKFLOW_MEMBER_PAGE_SIZE,
   type RuntimeSubagent,
+  type WorkflowAgentStatusFilter,
 } from "@t4tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
@@ -45,6 +63,8 @@ import {
   SquareIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
+
+import { formatTokens } from "@t4tools/shared/usageFormat";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -83,8 +103,13 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
-import { phaseElapsed } from "./ThreadLineageWorkflowRow";
+import { phaseElapsed, WorkflowAgentFilterBar } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import {
+  ThreadWorkflowRuns,
+  useWorkflowRunResume,
+  type ThreadWorkflowRunEntry,
+} from "./ThreadWorkflowRuns";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import {
   resolvePanelSubagentStopTarget,
@@ -103,7 +128,7 @@ interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
   readonly currentThread: Pick<
     OrchestrationV2ThreadShell,
-    "projectId" | "worktreePath" | "branch"
+    "projectId" | "worktreePath" | "branch" | "modelSelection"
   > | null;
   readonly currentProject: ReturnType<typeof useProjects>[number] | undefined;
   readonly projects: ReadonlyArray<ReturnType<typeof useProjects>[number]>;
@@ -441,6 +466,8 @@ function SubagentRowItem(props: {
     workflowGroup !== null && row.subtreeActive,
   );
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const [agentFilter, setAgentFilter] = useState<WorkflowAgentStatusFilter>("all");
+  const [memberPages, setMemberPages] = useState<ReadonlyMap<number, number>>(() => new Map());
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -495,18 +522,43 @@ function SubagentRowItem(props: {
   );
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
-  const stopTarget = resolvePanelSubagentStopTarget({
-    subagent: rawSubagent ?? subagent,
-    childThreadId,
-    childThread: childShell,
-    active,
-    canOperate: ctx.canOperate,
-    canOperateWorkflow: ctx.canOperateWorkflow,
-  });
+  const stopTarget =
+    resolvePanelSubagentStopTarget({
+      subagent: rawSubagent ?? subagent,
+      childThreadId,
+      childThread: childShell,
+      active,
+      canOperate: ctx.canOperate,
+      canOperateWorkflow: ctx.canOperateWorkflow,
+    }) ??
+    (rawSubagent?.origin === "app_owned" &&
+    rawSubagent.workflow !== undefined &&
+    status === "running" &&
+    ctx.canOperateWorkflow
+      ? {
+          kind: "workflow" as const,
+          input: { threadId: rawSubagent.threadId, subagentId: rawSubagent.id },
+        }
+      : null);
   const stopKey =
     stopTarget?.kind === "workflow"
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
+  const workflowMembers = workflowGroup === null ? [] : workflowGroupMembers(workflowGroup);
+  const workflowSummary = workflowGroup === null ? null : summarizeWorkflowGroup(workflowGroup);
+  const workflowCounts = countWorkflowAgents(workflowMembers);
+  const filteredWorkflow =
+    workflowGroup === null ? null : filterWorkflowGroup(workflowGroup, agentFilter);
+  const showLargeRunNotice =
+    workflowGroup !== null &&
+    workflowLargeRunNotice({
+      agentCount: workflowCounts.total,
+      estimatedTokens: estimateWorkflowTokens({
+        agents: workflowMembers,
+        totalTokens: workflowGroup.workflow.usage?.totalTokens,
+      }),
+      ultracodeEnabled: isUltracodeEnabled(ctx.currentThread?.modelSelection),
+    });
   const openTrigger = (id: ThreadId | null) =>
     id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
   const openDot = (id: ThreadId | null) =>
@@ -514,94 +566,162 @@ function SubagentRowItem(props: {
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
     ) : null;
 
-  const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>) => (
-    <ul className="m-0 list-none p-0">
-      {members.map((member) => {
-        const memberThreadId = member.childThreadId as ThreadId | null;
-        const memberFailed = member.status === "failed";
-        const detail = subagentCardDetail(
-          isTerminalSubagentStatus(member.status)
-            ? (member.error ?? member.result ?? member.progress)
-            : member.progress,
-        );
-        const descendants =
-          memberThreadId !== null ? (ctx.workflowMemberDescendants.get(memberThreadId) ?? []) : [];
-        return (
-          <Fragment key={member.id}>
-            <li className="list-none">
-              <SubagentRowLayout
-                depth={depth + 1}
-                rail
-                avatar={
-                  providerInstanceId ? (
-                    <EnvironmentSubagentAvatar
-                      environmentId={ctx.threadRef.environmentId}
-                      providerInstanceId={providerInstanceId}
-                      driver={driver}
-                      status={member.status}
-                    />
-                  ) : null
-                }
-                title={member.title}
-                titleBadge={openDot(memberThreadId)}
-                trailing={
-                  <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
-                    {member.startedAt ? (
-                      <AgentElapsed agent={member} compact />
-                    ) : (
-                      threadRelationshipStatusLabel(member.status, m)
-                    )}
-                  </span>
-                }
-                meta={
-                  detail ? (
-                    <span
-                      className={cn(
-                        "min-w-0 flex-1 truncate",
-                        memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
-                      )}
-                    >
-                      {detail}
-                    </span>
-                  ) : null
-                }
-                triggerProps={openTrigger(memberThreadId)}
-                tooltip={
-                  providerInstanceId ? (
-                    <ThreadHoverCardPopup side="left">
-                      <SubagentTooltipContent
-                        title={member.title}
-                        model={member.model}
-                        providerInstanceId={providerInstanceId}
-                        origin="provider_native"
-                        modelSelection={workflowMemberModelSelection(member, providerInstanceId)}
-                        provider={provider}
-                        providers={ctx.providers}
-                        driver={driver}
-                        elapsed={<AgentElapsed agent={member} />}
-                        status={member.status}
-                        result={member.result ?? member.error}
-                        progress={member.progress}
-                      />
-                    </ThreadHoverCardPopup>
-                  ) : null
-                }
-              />
-            </li>
-            {descendants.map((descendant) => (
-              <SubagentRowItem
-                key={descendant.key}
-                row={descendant}
-                depthOverride={depth + 1 + descendant.depth}
-              />
-            ))}
-          </Fragment>
-        );
-      })}
-    </ul>
-  );
+  const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>, windowKey: number) => {
+    const limit = memberPages.get(windowKey) ?? WORKFLOW_MEMBER_PAGE_SIZE;
+    const { visible, hiddenCount } = workflowMemberWindow(members, limit);
+    return (
+      <>
+        <ul className="m-0 list-none p-0">
+          {visible.map((member) => {
+            const memberThreadId = member.childThreadId as ThreadId | null;
+            const memberFailed = member.status === "failed";
+            const memberActive = isActiveSubagentStatus(member.status);
+            const memberStopKey = `member:${member.id}`;
+            const detail = subagentCardDetail(
+              isTerminalSubagentStatus(member.status)
+                ? (member.error ?? member.result ?? member.progress)
+                : member.progress,
+            );
+            const descendants =
+              memberThreadId !== null
+                ? (ctx.workflowMemberDescendants.get(memberThreadId) ?? [])
+                : [];
+            return (
+              <Fragment key={member.id}>
+                <li className="list-none">
+                  <SubagentRowLayout
+                    depth={depth + 1}
+                    rail
+                    avatar={
+                      providerInstanceId ? (
+                        <EnvironmentSubagentAvatar
+                          environmentId={ctx.threadRef.environmentId}
+                          providerInstanceId={providerInstanceId}
+                          driver={driver}
+                          status={member.status}
+                        />
+                      ) : null
+                    }
+                    title={member.title}
+                    titleBadge={openDot(memberThreadId)}
+                    trailing={
+                      <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
+                        {member.usage?.totalTokens !== undefined ? (
+                          <span className="tabular-nums">
+                            {formatTokens(member.usage.totalTokens)}
+                          </span>
+                        ) : null}
+                        {member.startedAt ? (
+                          <>
+                            {member.usage?.totalTokens !== undefined ? (
+                              <span aria-hidden>·</span>
+                            ) : null}
+                            <AgentElapsed agent={member} compact />
+                          </>
+                        ) : (
+                          threadRelationshipStatusLabel(member.status, m)
+                        )}
+                      </span>
+                    }
+                    meta={
+                      detail ? (
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
+                          )}
+                        >
+                          {detail}
+                        </span>
+                      ) : null
+                    }
+                    triggerProps={openTrigger(memberThreadId)}
+                    tooltip={
+                      providerInstanceId ? (
+                        <ThreadHoverCardPopup side="left">
+                          <SubagentTooltipContent
+                            title={member.title}
+                            model={member.model}
+                            providerInstanceId={providerInstanceId}
+                            origin="provider_native"
+                            modelSelection={workflowMemberModelSelection(
+                              member,
+                              providerInstanceId,
+                            )}
+                            provider={provider}
+                            providers={ctx.providers}
+                            driver={driver}
+                            elapsed={<AgentElapsed agent={member} />}
+                            status={member.status}
+                            result={member.result ?? member.error}
+                            progress={member.progress}
+                          />
+                        </ThreadHoverCardPopup>
+                      ) : null
+                    }
+                    actions={
+                      ctx.canOperate && memberThreadId !== null && memberActive ? (
+                        <RowActionButton
+                          label={gt`Stop agent ${{ title: member.title }}`}
+                          tooltip={<T>Stop agent</T>}
+                          disabled={ctx.stoppingId !== null}
+                          onClick={() =>
+                            ctx.stopTarget(memberStopKey, {
+                              kind: "thread",
+                              input: { threadId: memberThreadId },
+                            })
+                          }
+                        >
+                          {ctx.stoppingId === memberStopKey ? (
+                            <Spinner size="xs" />
+                          ) : (
+                            <SquareIcon
+                              aria-hidden
+                              className="size-3 fill-current text-destructive"
+                            />
+                          )}
+                        </RowActionButton>
+                      ) : null
+                    }
+                  />
+                </li>
+                {descendants.map((descendant) => (
+                  <SubagentRowItem
+                    key={descendant.key}
+                    row={descendant}
+                    depthOverride={depth + 1 + descendant.depth}
+                  />
+                ))}
+              </Fragment>
+            );
+          })}
+        </ul>
+        {hiddenCount > 0 ? (
+          <div className="pl-7">
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              onClick={() =>
+                setMemberPages((current) =>
+                  new Map(current).set(windowKey, limit + WORKFLOW_MEMBER_PAGE_SIZE),
+                )
+              }
+            >
+              {gt`${plural(
+                { count: hiddenCount },
+                {
+                  one: part`Show ${{ count: hiddenCount }} more agent`,
+                  other: part`Show ${{ count: hiddenCount }} more agents`,
+                },
+              )}`}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+  };
 
-  const phases = workflowGroup?.phases.filter((phase) => phase.members.length > 0) ?? [];
+  const phases = filteredWorkflow?.phases.filter((phase) => phase.members.length > 0) ?? [];
 
   return (
     <li className="list-none">
@@ -648,8 +768,23 @@ function SubagentRowItem(props: {
           />
         }
         meta={
-          modelLabel || branchLabel || preview ? (
+          modelLabel || branchLabel || preview || workflowSummary !== null ? (
             <>
+              {workflowSummary !== null && workflowSummary.phaseCount > 0 ? (
+                <span className="shrink-0 tabular-nums">
+                  {workflowSummary.phasesDone}/{workflowSummary.phaseCount} {gt`phases`}
+                </span>
+              ) : null}
+              {workflowSummary !== null ? (
+                <span className="shrink-0 tabular-nums">
+                  {workflowSummary.counts.settled}/{workflowSummary.counts.total} {gt`agents`}
+                </span>
+              ) : null}
+              {workflowSummary?.totalTokens != null ? (
+                <span className="shrink-0 tabular-nums">
+                  {gt`${{ tokens: formatTokens(workflowSummary.totalTokens) }} tokens`}
+                </span>
+              ) : null}
               {modelLabel ? <span className="shrink-0">{modelLabel}</span> : null}
               {branchLabel ? (
                 <span className="inline-flex min-w-0 max-w-28 shrink-0 items-center gap-0.5 font-mono">
@@ -766,6 +901,23 @@ function SubagentRowItem(props: {
 
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
+          {showLargeRunNotice ? (
+            <p
+              role="note"
+              className="mx-1 my-1 rounded-md border border-warning/32 bg-warning-surface px-2 py-1 text-2xs text-warning-foreground"
+            >
+              <T>
+                This workflow is large. Its agents may use a lot of tokens; it keeps running until
+                you stop it.
+              </T>
+            </p>
+          ) : null}
+          <WorkflowAgentFilterBar filter={agentFilter} onChange={setAgentFilter} />
+          {phases.length === 0 && filteredWorkflow?.unphasedMembers.length === 0 ? (
+            <p className="px-2 py-1 text-2xs text-muted-foreground">
+              <T>No agents match this filter</T>
+            </p>
+          ) : null}
           {phases.map((phase) => {
             const isOpen = phaseOpen.get(phase.index) ?? phase.state === "running";
             return (
@@ -792,12 +944,12 @@ function SubagentRowItem(props: {
                     <AgentElapsed agent={phaseElapsed(phase)} compact />
                   </span>
                 </button>
-                {isOpen ? renderWorkflowMembers(phase.members) : null}
+                {isOpen ? renderWorkflowMembers(phase.members, phase.index) : null}
               </div>
             );
           })}
-          {workflowGroup.unphasedMembers.length > 0
-            ? renderWorkflowMembers(workflowGroup.unphasedMembers)
+          {filteredWorkflow !== null && filteredWorkflow.unphasedMembers.length > 0
+            ? renderWorkflowMembers(filteredWorkflow.unphasedMembers, -1)
             : null}
         </div>
       ) : null}
@@ -848,6 +1000,23 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     resolve: m,
   });
+  const workflowRunEntries: ReadonlyArray<ThreadWorkflowRunEntry> = deriveWorkflowRunSummaries(
+    projectedSubagentsToRuntime(projection?.subagents ?? []),
+    m,
+  ).flatMap((summary) => {
+    const raw = projection?.subagents.find((subagent) => subagent.id === summary.id);
+    if (raw === undefined) return [];
+    return [
+      {
+        summary,
+        origin: raw.origin,
+        runId: summary.workflow.runHandles?.runId ?? null,
+        threadId: raw.threadId,
+        subagentId: raw.id,
+      },
+    ];
+  });
+  const { resumingId, resume } = useWorkflowRunResume(environmentId);
 
   const projects = allProjects.filter((project) => project.environmentId === environmentId);
   const openInMain = (targetThreadId: ThreadId) => {
@@ -950,6 +1119,19 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
+              <ThreadWorkflowRuns
+                entries={workflowRunEntries}
+                canOperateWorkflow={canOperateWorkflow}
+                stoppingId={stoppingId}
+                resumingId={resumingId}
+                onStop={(entry) =>
+                  void stopTarget(entry.subagentId, {
+                    kind: "workflow",
+                    input: { threadId: entry.threadId, subagentId: entry.subagentId },
+                  })
+                }
+                onContinue={resume}
+              />
               <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
                 {overview.rows.map((row) => (
                   <SubagentRowItem key={row.key} row={row} />

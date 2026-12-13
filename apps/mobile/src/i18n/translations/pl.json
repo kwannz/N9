@@ -4366,6 +4366,20 @@
   "6b6c65f2ed1d5b86": "Poproś agenta o zbadanie repo, uruchomienie polecenia lub kontynuowanie aktywnego wątku.",
   "f3867dc4375508d8": "Czaty boczne",
   "45c215da3febd92d": "Usuń czat boczny",
+  "99ffd3184df7d8e0": [["phases"], " phases"],
+  "6a7a9c93136c72fe": [["agents"], " agents"],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "d9d6b3177dd51af9": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
   "4cf9f622f256004d": "Brak folderu roboczego",
   "16b4c53c12aac779": "Wybierz folder",
   "82bae19370780d87": "Sprawdź ponownie",
@@ -14435,6 +14449,7 @@
     ]
   ],
   "ad759f5617a56aad": "Jego wątek nie jest jeszcze dostępny",
+  "0864ba7eba57b03e": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",

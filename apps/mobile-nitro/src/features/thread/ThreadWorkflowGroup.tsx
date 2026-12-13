@@ -1,15 +1,28 @@
+/**
+ * 职责：Nitro 端 workflow 卡片：阶段轨道、代理计数、用量、旁白与停止入口。
+ * 边界：只读线程投影；停止走 useSubagentStop，只读连接下不渲染。
+ * 不变量：每个阶段一次只渲染一页代理；规模提醒在 Ultracode 开启时不出现。
+ */
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import type {
-  RuntimeSubagent,
-  SubagentWorkflowGroup,
+import {
+  estimateWorkflowTokens,
+  isUltracodeEnabled,
+  summarizeWorkflowGroup,
+  workflowGroupMembers,
+  workflowLargeRunNotice,
+  workflowMemberWindow,
+  WORKFLOW_MEMBER_PAGE_SIZE,
+  type RuntimeSubagent,
+  type SubagentWorkflowGroup,
 } from "@t4tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t4tools/client-runtime/state/thread-subagents";
 import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t4tools/contracts";
+import { formatTokens } from "@t4tools/shared/usageFormat";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
@@ -65,11 +78,41 @@ export function ThreadWorkflowGroup(props: {
   // Members run on the workflow's provider instance.
   const provider = useSubagentProvider(props.environmentId, props.subagent);
   const [selected, setSelected] = useState<string | null>(null);
+  const [memberLimit, setMemberLimit] = useState(WORKFLOW_MEMBER_PAGE_SIZE);
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
+  const memberWindow =
+    open === undefined
+      ? { visible: [], hiddenCount: 0 }
+      : workflowMemberWindow(open.members, memberLimit);
   const label = group.workflow.workflowName ?? group.workflow.title;
   const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
-  const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
+  const threadShell = useAtomValue(
+    environmentThreadShells.threadShellAtom(
+      scopeThreadRef(props.environmentId, props.subagent.threadId),
+    ),
+  );
+  const summary = summarizeWorkflowGroup(group);
+  const stopTarget =
+    props.subagent.origin === "app_owned" && group.workflow.status === "running"
+      ? {
+          kind: "workflow" as const,
+          input: { threadId: props.subagent.threadId, subagentId: props.subagent.id },
+        }
+      : undefined;
+  const stop = useSubagentStop({
+    environmentId: props.environmentId,
+    subagent: props.subagent,
+    stopTarget,
+  });
+  const showLargeRunNotice = workflowLargeRunNotice({
+    agentCount: summary.counts.total,
+    estimatedTokens: estimateWorkflowTokens({
+      agents: workflowGroupMembers(group),
+      totalTokens: group.workflow.usage?.totalTokens,
+    }),
+    ultracodeEnabled: isUltracodeEnabled(threadShell?.modelSelection),
+  });
 
   return (
     <TreeCard>
@@ -83,6 +126,26 @@ export function ThreadWorkflowGroup(props: {
               {statusLabel}
             </MetaText>
             <MetaElapsed timing={group.workflow} />
+            {summary.phaseCount === 0 ? null : (
+              <>
+                <MetaSeparator />
+                <MetaText color={theme.muted}>
+                  {m(msg`${{ phases: `${summary.phasesDone}/${summary.phaseCount}` }} phases`)}
+                </MetaText>
+              </>
+            )}
+            <MetaSeparator />
+            <MetaText color={theme.muted}>
+              {m(msg`${{ agents: `${summary.counts.settled}/${summary.counts.total}` }} agents`)}
+            </MetaText>
+            {summary.totalTokens === null ? null : (
+              <>
+                <MetaSeparator />
+                <MetaText color={theme.muted}>
+                  {m(msg`${{ tokens: formatTokens(summary.totalTokens) }} tokens`)}
+                </MetaText>
+              </>
+            )}
           </>
         }
         onPress={
@@ -91,6 +154,31 @@ export function ThreadWorkflowGroup(props: {
         disclosure={open ? "chevron.up" : "chevron.down"}
         stop={stop}
       />
+
+      {group.workflow.progress === null ? null : (
+        <Text
+          fontSize={13}
+          color={theme.muted}
+          numberOfLines={2}
+          iosRenderer="label"
+          layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
+        >
+          {group.workflow.progress}
+        </Text>
+      )}
+      {showLargeRunNotice ? (
+        <Text
+          fontSize={13}
+          color={theme.warning}
+          layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
+        >
+          {m(
+            msg(
+              "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
+            ),
+          )}
+        </Text>
+      ) : null}
 
       {rail.length > 0 ? (
         <ScrollView layout={{ flex: undefined, flexDirection: "row", height: 42 }}>
@@ -166,30 +254,55 @@ export function ThreadWorkflowGroup(props: {
           </Text>
         </View>
       ) : (
-        open.members.map((member) => {
-          const memberThreadId =
-            member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
-          const descendants =
-            memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
-          const hasDescendants = descendants !== undefined && descendants.length > 0;
-          return (
-            <View key={member.id}>
-              <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-              <WorkflowMemberRow
-                environmentId={props.environmentId}
-                member={member}
-                provider={provider}
-                stem={
-                  hasDescendants
-                    ? { active: descendants.some((descendant) => descendant.subtreeActive) }
-                    : null
-                }
-                onOpen={props.onOpen}
-              />
-              {hasDescendants ? props.renderDescendants?.(descendants) : null}
-            </View>
-          );
-        })
+        <>
+          {memberWindow.visible.map((member) => {
+            const memberThreadId =
+              member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
+            const descendants =
+              memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
+            const hasDescendants = descendants !== undefined && descendants.length > 0;
+            return (
+              <View key={member.id}>
+                <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+                <WorkflowMemberRow
+                  environmentId={props.environmentId}
+                  member={member}
+                  provider={provider}
+                  stem={
+                    hasDescendants
+                      ? { active: descendants.some((descendant) => descendant.subtreeActive) }
+                      : null
+                  }
+                  onOpen={props.onOpen}
+                />
+                {hasDescendants ? props.renderDescendants?.(descendants) : null}
+              </View>
+            );
+          })}
+          {memberWindow.hiddenCount > 0 ? (
+            <Pressable
+              onPress={() => setMemberLimit((limit) => limit + WORKFLOW_MEMBER_PAGE_SIZE)}
+              layout={{
+                paddingLeft: TREE_TEXT_INSET,
+                paddingRight: 16,
+                paddingTop: 12,
+                paddingBottom: 12,
+              }}
+            >
+              <Text fontSize={13} color={theme.muted} iosRenderer="label">
+                {m(
+                  msg`${plural(
+                    { count: memberWindow.hiddenCount },
+                    {
+                      one: part`Show ${{ count: memberWindow.hiddenCount }} more agent`,
+                      other: part`Show ${{ count: memberWindow.hiddenCount }} more agents`,
+                    },
+                  )}`,
+                )}
+              </Text>
+            </Pressable>
+          ) : null}
+        </>
       )}
     </TreeCard>
   );
@@ -240,6 +353,12 @@ function WorkflowMemberRow(props: {
             {presentation.statusLabel}
           </MetaText>
           <MetaElapsed timing={member} />
+          {member.usage?.totalTokens === undefined ? null : (
+            <>
+              <MetaSeparator />
+              <MetaText color={theme.muted}>{formatTokens(member.usage.totalTokens)}</MetaText>
+            </>
+          )}
           {providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />

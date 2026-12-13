@@ -1,3 +1,8 @@
+/**
+ * 职责：线程详情里的关系与 workflow 行：停止、继续、打开子线程与阶段进度。
+ * 边界：只读线程图与投影；运行控制通过 orchestration 命令，只读或 guest 连接下隐藏。
+ * 不变量：app_owned 与 provider_native 的运行走同一套呈现，但只有 app_owned 能按存档继续。
+ */
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t4tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -9,6 +14,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
 import {
   deriveWorkflowGroups,
+  isUltracodeEnabled,
   projectedSubagentsToRuntime,
 } from "@t4tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t4tools/client-runtime/state/subagent-display";
@@ -92,6 +98,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { canContinueWorkflowRun, useWorkflowRunResume } from "./ThreadWorkflowRuns";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -562,6 +569,7 @@ export function ThreadRelationshipsPanel(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const { resumingId, resume } = useWorkflowRunResume(props.environmentId);
   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
   const threadScopeKey = scopedThreadKey(ref);
   const previousExpanded = expandedPreviousKey === threadScopeKey;
@@ -932,10 +940,23 @@ export function ThreadRelationshipsPanel(props: {
     const canStopWorkflow =
       canOperateWorkflow &&
       workflowGroup?.workflow.status === "running" &&
-      agent?.origin === "provider_native" &&
-      projectedAgent !== undefined &&
-      declaresNativeWorkflowStop(projectedAgent);
-    const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop)
+      (agent?.origin === "app_owned" ||
+        (agent?.origin === "provider_native" &&
+          projectedAgent !== undefined &&
+          declaresNativeWorkflowStop(projectedAgent)));
+    const workflowRunId = workflowGroup?.workflow.runHandles?.runId ?? null;
+    const canContinueWorkflow =
+      canOperateWorkflow &&
+      workflowGroup !== undefined &&
+      workflowRunId !== null &&
+      canContinueWorkflowRun({
+        origin: agent?.origin ?? "provider_native",
+        runId: workflowRunId,
+        summary: { workflow: workflowGroup.workflow },
+      });
+    const trailingVisibilityClass = (
+      workflowGroup ? canStopWorkflow || canContinueWorkflow : canStop
+    )
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
     const project = projects.find((project) => project.id === childThread?.projectId);
@@ -1036,8 +1057,13 @@ export function ThreadRelationshipsPanel(props: {
             openSideThreadRow(memberThreadId as ThreadId, intent)
           }
           onStop={canStopWorkflow ? () => void stopWorkflow(agent.id) : undefined}
+          onContinue={
+            canContinueWorkflow && workflowRunId !== null ? () => resume(workflowRunId) : undefined
+          }
           stopping={stoppingId === agent.id}
+          continuing={workflowRunId !== null && resumingId === workflowRunId}
           stopDisabled={stoppingId !== null}
+          ultracodeEnabled={isUltracodeEnabled(currentThread?.modelSelection)}
           header={relationshipLink}
         />
       );

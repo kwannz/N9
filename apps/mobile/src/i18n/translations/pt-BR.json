@@ -4212,6 +4212,20 @@
   "6b6c65f2ed1d5b86": "Peça ao agente para inspecionar o repositório, executar um comando ou continuar a thread ativa.",
   "f3867dc4375508d8": "Chats paralelos",
   "45c215da3febd92d": "Excluir chat paralelo",
+  "99ffd3184df7d8e0": [["phases"], " phases"],
+  "6a7a9c93136c72fe": [["agents"], " agents"],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "d9d6b3177dd51af9": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "16b4c53c12aac779": "Escolher pasta",
   "82bae19370780d87": "Verificar novamente",
@@ -13358,6 +13372,7 @@
     ]
   ],
   "ad759f5617a56aad": "A thread dele ainda não está disponível",
+  "0864ba7eba57b03e": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
