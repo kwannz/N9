@@ -2,12 +2,13 @@
 // 边界：纯函数，不查库、不派发；输入是已解码的消息行和 RoomService 读出的路由状态。
 // 不变量：同一条消息只出现一次；人类发言按 utteranceNumber 只保留一份；暂停与提议永远排在已有消息之后。
 import * as DateTime from "effect/DateTime";
-import type {
-  Room,
-  RoomMember,
-  RoomMessageAuthor,
-  RoomTimelineItem,
-  OrchestrationV2ConversationMessage,
+import {
+  BotId,
+  type Room,
+  type RoomMember,
+  type RoomMessageAuthor,
+  type RoomTimelineItem,
+  type OrchestrationV2ConversationMessage,
 } from "@t4tools/contracts";
 import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@t4tools/contracts";
 
@@ -94,26 +95,18 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
 
     const marker = roomMarkerOf(message.context);
     if (marker === null || marker.roomId !== input.room.id) continue;
-    if (marker.kind === "human") {
-      // The canonical copy already stands in from the routing state; copies in other member
-      // threads share the utterance number, so they are dropped here.
-      if (marker.utteranceNumber !== undefined && seenHumanUtterances.has(marker.utteranceNumber)) {
-        continue;
-      }
-      items.push({
-        type: "message",
-        order: eventSequence,
-        eventSequence,
-        messageId: message.id,
-        threadId: message.threadId,
-        role: "user",
-        author: marker.author,
-        text: roomEnvelopePayload(message.text).replace(/^\[Room [^\]]+\] [^:]+: /u, ""),
-        createdAt: DateTime.formatIso(message.createdAt),
-        utteranceNumber: marker.utteranceNumber,
-      });
-      continue;
-    }
+    // 人类发言的权威副本在路由状态里；成员线程里的带标记副本一律不渲染，避免伪造标记冒充人类。
+    if (marker.kind === "human") continue;
+    // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
+    const target = memberByThread.get(message.threadId);
+    const author =
+      marker.author.kind === "bot"
+        ? input.members.find(
+            (candidate) => candidate.kind === "bot" && candidate.name === marker.author.name,
+          )
+        : undefined;
+    if (target === undefined || target.kind !== "bot" || author === undefined) continue;
+    if (author.memberId === target.memberId) continue;
     const sourceKey = marker.sourceMessageId ?? message.id;
     if (seenBotSources.has(sourceKey)) continue;
     seenBotSources.add(sourceKey);
@@ -124,7 +117,11 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       messageId: message.id,
       threadId: message.threadId,
       role: "user",
-      author: marker.author,
+      author: {
+        kind: "bot",
+        botId: author.botId ?? BotId.make(author.memberId),
+        name: author.name,
+      },
       text: roomEnvelopePayload(message.text),
       createdAt: DateTime.formatIso(message.createdAt),
     });
