@@ -46,7 +46,7 @@ import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
   workflowPermissionReminder,
 } from "../dynamicWorkflows/permissionReminder.ts";
-import { isClaudeDrivenThread } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import { dynamicWorkflowThreadAdmission } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import {
   messageWorkflowPermission,
   ultracodeOptionSelected,
@@ -489,6 +489,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const serverConfig = yield* ServerConfig.ServerConfig;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3292,16 +3293,14 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // P77：把发起许可作为每轮 appContext 交给模型。Claude 驱动的线程走原生 workflow（D14），
-      // 不注入这条文本；来源过滤保证只有人亲手输入的消息能置位。
+      // P77：把发起许可作为每轮 appContext 交给模型。来源过滤先决定这条消息能不能置位；
+      // 能置位时再走与 /mcp 工具可见性相同的准入，Claude 线程也一样（D14 覆写），
+      // 未过准入的 T4 Harness 线程收不到这条许可提醒。
       const workflowSettings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );
-      const workflowInstanceConfig =
-        workflowSettings?.providerInstances[run.modelSelection.instanceId];
-      const workflowPermission =
-        workflowSettings === undefined ||
-        isClaudeDrivenThread(session.driver, workflowInstanceConfig?.config)
+      const workflowPermissionGrant =
+        workflowSettings === undefined
           ? undefined
           : messageWorkflowPermission({
               message,
@@ -3310,6 +3309,24 @@ export const layer: Layer.Layer<
               keywordEnabled: workflowSettings.dynamicWorkflowKeywordEnabled,
               ultracode: ultracodeOptionSelected(run.modelSelection),
             });
+      const workflowInstanceConfig =
+        workflowSettings?.providerInstances[run.modelSelection.instanceId];
+      const workflowAdmission =
+        workflowPermissionGrant === undefined || workflowSettings === undefined
+          ? undefined
+          : yield* dynamicWorkflowThreadAdmission({
+              workflowsEnabled: workflowSettings.workflowsEnabled,
+              driver: workflowInstanceConfig?.driver,
+              config: workflowInstanceConfig?.config,
+              model: run.modelSelection.model,
+              instanceId: run.modelSelection.instanceId,
+              providerStatusCacheDir: serverConfig.providerStatusCacheDir,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+      const workflowPermission =
+        workflowAdmission?.admitted === true ? workflowPermissionGrant : undefined;
       const workflowAppContext =
         workflowSettings === undefined || workflowPermission === undefined
           ? undefined

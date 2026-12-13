@@ -615,6 +615,117 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
   }),
 );
 
+/**
+ * P77: Ultracode is the person's standing consent, held by the calling thread. An agent may repeat
+ * it on a new thread (even on another instance) but can never grant it from nothing, in either
+ * spelling of the option.
+ */
+it.effect("P77: a launch can only repeat Ultracode the calling thread already holds", () =>
+  Effect.gen(function* () {
+    const targetInstance = ProviderInstanceId.make("claudeAgent");
+    const callerInstance = ProviderInstanceId.make("claudeAgent-caller");
+    const provider = (instanceId: ProviderInstanceId): ServerProvider => ({
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      version: null,
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00Z",
+      models: ["claude-opus-5-5", "claude-sonnet-5-5"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Effort",
+              type: "select" as const,
+              options: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })),
+            },
+            { id: "ultracode", label: "Ultracode", type: "boolean" as const },
+          ],
+        },
+      })),
+      slashCommands: [],
+      skills: [],
+    });
+    const launch = (input: {
+      readonly held: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+      readonly picked: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+    }) =>
+      Effect.gen(function* () {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          providers: [provider(targetInstance), provider(callerInstance)],
+          callerThread: {
+            id: ThreadId.make("thread:caller"),
+            projectId: ProjectId.make("project:client-target"),
+            modelSelection: {
+              instanceId: callerInstance,
+              model: "claude-opus-5-5",
+              options: input.held,
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            providerInstanceId: callerInstance,
+            activeRunId: "run:caller",
+            archivedAt: null,
+            deletedAt: null,
+          } as unknown as OrchestrationV2ThreadShell,
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const result = yield* toolkit
+          .handle("t4_thread_launch", {
+            projectId,
+            title: "Fix",
+            message: "Fix the bug",
+            modelSelection: {
+              instanceId: targetInstance,
+              model: "claude-opus-5-5",
+              options: input.picked,
+            },
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((collected) => collected.at(-1)?.result),
+            Effect.provide(dependencies),
+          );
+        return { result, launched };
+      });
+
+    const spellings = [
+      [{ id: "ultracode", value: true }],
+      [{ id: "effort", value: "ultracode" }],
+    ] as const;
+    for (const picked of spellings) {
+      const forged = yield* launch({ held: [{ id: "effort", value: "high" }], picked });
+      expect(forged.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
+      expect(forged.launched).toHaveLength(0);
+      // The parent's consent may be stored in either spelling; the new thread still gets it.
+      for (const held of spellings) {
+        const inherited = yield* launch({ held, picked });
+        expect(inherited.launched).toHaveLength(1);
+        expect(inherited.launched[0]?.modelSelection.options).toContainEqual({
+          id: "ultracode",
+          value: true,
+        });
+      }
+    }
+  }),
+);
+
 it.effect("a launch retried with the same clientRequestId replays the first one", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

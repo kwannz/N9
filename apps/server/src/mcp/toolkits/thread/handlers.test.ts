@@ -1,8 +1,20 @@
 import { expect, it } from "@effect/vitest";
-import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t4tools/contracts";
+import {
+  MessageId,
+  type OrchestrationV2ThreadProjection,
+  type ProviderOptionSelection,
+  RunId,
+} from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as fc from "fast-check";
 
-import { preserveHumanConsent, refuseHumanConsentPick } from "../../delegatedTaskModes.ts";
+import {
+  preserveHumanConsent,
+  refuseHumanConsentPick,
+  ultracodeConsentSelection,
+  withUltracodeConsentAlias,
+} from "../../delegatedTaskModes.ts";
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
@@ -54,6 +66,105 @@ it("keeps a held consent option when a configure call omits it", () => {
   expect(preserveHumanConsent([{ id: "effort", value: "low" }], undefined)).toEqual([
     { id: "effort", value: "low" },
   ]);
+});
+
+const IDS = ["ultracode", "effort", "thinking", "fastMode"] as const;
+const VALUES = ["ultracode", "xhigh", "high", true, false] as const;
+const selections = (): fc.Arbitrary<ReadonlyArray<ProviderOptionSelection>> =>
+  fc.uniqueArray(
+    fc.record({
+      id: fc.constantFrom(...IDS),
+      value: fc.constantFrom(...VALUES),
+    }),
+    { maxLength: 4, selector: (selection) => selection.id },
+  );
+
+/** 归一化后真正携带许可的选择：`ultracode: true`（旧档位别名算同一条许可）。 */
+const consentValues = (options: ReadonlyArray<ProviderOptionSelection>): ReadonlyArray<unknown> =>
+  (withUltracodeConsentAlias(options) ?? [])
+    .filter((selection) => selection.id === "ultracode")
+    .map((selection) => selection.value);
+
+// P53：守卫的全称规约——代理当且仅当能逐项重复线程已持有的许可时才通过；旧档位别名与新开关
+// 在比较前必须归一成同一条许可，否则换拼写就能自己置位。
+it.effect("P53: the consent guard passes exactly when every picked consent is held", () =>
+  Effect.gen(function* () {
+    const cases = fc.sample(fc.record({ picked: selections(), held: selections() }), {
+      numRuns: 200,
+      seed: 0x8c41_2fa6,
+    });
+    for (const { picked, held } of cases) {
+      const pickedConsent = consentValues(picked);
+      const heldConsent = consentValues(held);
+      const allowed = pickedConsent.every((value) => heldConsent.includes(value));
+      const outcome = yield* Effect.exit(refuseHumanConsentPick({ picked, held }));
+      expect(Exit.isSuccess(outcome), JSON.stringify({ picked, held })).toBe(allowed);
+    }
+  }),
+);
+
+it.effect("P53: the old effort alias is one consent, not a way around the guard", () =>
+  Effect.gen(function* () {
+    const alias: ReadonlyArray<ProviderOptionSelection> = [{ id: "effort", value: "ultracode" }];
+    const toggle: ReadonlyArray<ProviderOptionSelection> = [{ id: "ultracode", value: true }];
+    const forged = yield* Effect.exit(refuseHumanConsentPick({ picked: alias, held: [] }));
+    expect(Exit.isFailure(forged)).toBe(true);
+    for (const held of [alias, toggle]) {
+      const repeated = yield* Effect.exit(refuseHumanConsentPick({ picked: alias, held }));
+      expect(Exit.isSuccess(repeated)).toBe(true);
+    }
+    // 显式布尔开关优先：别名与 false 同时出现时仍然是在关掉许可。
+    const turnedOff = yield* Effect.exit(
+      refuseHumanConsentPick({
+        picked: [...alias, { id: "ultracode", value: false }],
+        held: toggle,
+      }),
+    );
+    expect(Exit.isFailure(turnedOff)).toBe(true);
+  }),
+);
+
+it("P53: normalization is idempotent and leaves other selections alone", () => {
+  fc.assert(
+    fc.property(selections(), (options) => {
+      const normalized = withUltracodeConsentAlias(options) ?? [];
+      expect(withUltracodeConsentAlias(normalized)).toEqual(normalized);
+      for (const selection of options) {
+        if (selection.id !== "effort") {
+          expect(normalized).toContainEqual(selection);
+        }
+      }
+      // 旧档位别名必须被认成许可；显式 false 不算。
+      const carriesConsent = normalized.some(
+        (selection) => selection.id === "ultracode" && selection.value === true,
+      );
+      expect(ultracodeConsentSelection(options) !== undefined).toBe(carriesConsent);
+    }),
+    { numRuns: 150, seed: 0x1f7e_56b0 },
+  );
+});
+
+it("P53: an agent's configure call cannot drop or invent the person's consent", () => {
+  fc.assert(
+    fc.property(selections(), selections(), (picked, held) => {
+      const preserved = preserveHumanConsent(picked, held);
+      const consent = ultracodeConsentSelection(held);
+      const named = (withUltracodeConsentAlias(picked) ?? []).some(
+        (selection) => selection.id === consent?.id,
+      );
+      if (consent === undefined || named) {
+        // 没提 consent 也没有可保留的许可时原样返回；显式命名时是代理的（被拒）改动路径。
+        expect(preserved).toBe(picked);
+        return;
+      }
+      expect(preserved).toContainEqual({ id: "ultracode", value: true });
+      // 除了补上的许可，代理给的其它选项一个不丢。
+      for (const selection of picked) {
+        expect(preserved).toContainEqual(selection);
+      }
+    }),
+    { numRuns: 150, seed: 0x63b9_0d41 },
+  );
 });
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {

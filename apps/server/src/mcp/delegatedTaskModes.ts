@@ -133,14 +133,50 @@ export function refuseAgentModePick(input: {
  */
 const HUMAN_CONSENT_OPTION_IDS: ReadonlySet<string> = new Set(["ultracode"]);
 
+/** Ultracode's old spelling: an effort level that ran at xhigh and meant the same standing consent. */
+export const LEGACY_ULTRACODE_EFFORT = "ultracode";
+
+/**
+ * 归一化旧档位别名：`effort: "ultracode"` 与布尔 `ultracode` 是同一条人的常设许可。
+ * 守卫必须先归一化再比较，否则代理换一条拼写就能绕过；旧线程的许可也要能跨实例继承。
+ * 与 shared 的 `withLegacyUltracodeEffort` 不同，这里不需要描述符：守卫不信任目标模型。
+ */
+export function withUltracodeConsentAlias(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const legacy = options?.some(
+    (selection) => selection.id === "effort" && selection.value === LEGACY_ULTRACODE_EFFORT,
+  );
+  if (options === undefined || legacy !== true) return options;
+  const explicit = options.some((selection) => selection.id === "ultracode");
+  return [
+    ...options.map((selection) =>
+      selection.id === "effort" && selection.value === LEGACY_ULTRACODE_EFFORT
+        ? { id: "effort", value: "xhigh" }
+        : selection,
+    ),
+    ...(explicit ? [] : [{ id: "ultracode", value: true }]),
+  ];
+}
+
+/** 线程持有的 Ultracode 常设许可（旧档位别名也算）；没有时返回 undefined。 */
+export const ultracodeConsentSelection = (
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ProviderOptionSelection | undefined =>
+  withUltracodeConsentAlias(options)?.find(
+    (selection) => selection.id === "ultracode" && selection.value === true,
+  );
+
 export function refuseHumanConsentPick(input: {
   readonly picked: ReadonlyArray<ProviderOptionSelection> | undefined;
   readonly held: ReadonlyArray<ProviderOptionSelection> | undefined;
 }): Effect.Effect<void, OrchestratorMcpFailure> {
-  const pick = input.picked?.find(
+  const picked = withUltracodeConsentAlias(input.picked);
+  const held = withUltracodeConsentAlias(input.held);
+  const pick = picked?.find(
     (selection) =>
       HUMAN_CONSENT_OPTION_IDS.has(selection.id) &&
-      !input.held?.some((held) => held.id === selection.id && held.value === selection.value),
+      !held?.some((option) => option.id === selection.id && option.value === selection.value),
   );
   return pick === undefined
     ? Effect.void
@@ -154,17 +190,16 @@ export function refuseHumanConsentPick(input: {
 
 /**
  * 人的常设许可不会因为一次未提及它的配置而被清掉：省略等于删除，同样需要人的客户端来做。
- * 已持有的 consent 选项在 picked 未提及时原样保留。
+ * picked 没提到 consent 时补上线程持有的那个（旧档位别名写成新的布尔开关）。
  */
 export const preserveHumanConsent = (
   picked: ReadonlyArray<ProviderOptionSelection> | undefined,
   held: ReadonlyArray<ProviderOptionSelection> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined => {
-  const consent = held?.filter((selection) => HUMAN_CONSENT_OPTION_IDS.has(selection.id)) ?? [];
-  if (consent.length === 0) return picked;
-  const pickedIds = new Set((picked ?? []).map((selection) => selection.id));
-  const missing = consent.filter((selection) => !pickedIds.has(selection.id));
-  return missing.length === 0 ? picked : [...(picked ?? []), ...missing];
+  const consent = ultracodeConsentSelection(held);
+  if (consent === undefined) return picked;
+  const named = withUltracodeConsentAlias(picked)?.some((selection) => selection.id === consent.id);
+  return named === true ? picked : [...(picked ?? []), consent];
 };
 
 /** `options` without the agent's own mode, for work that starts where only full access may pick one. */

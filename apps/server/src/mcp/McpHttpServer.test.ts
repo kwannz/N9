@@ -1,7 +1,8 @@
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -55,6 +56,7 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { dynamicWorkflowInstanceConfigDigest } from "./toolkits/dynamicWorkflow/admission.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -2094,3 +2096,104 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+// P76：一分钟的可见性缓存必须把开关与实例配置算进键里，否则关 Labs 或改配置后还会
+// 命中旧结论。全称规约：键相等当且仅当线程、版本、选择、开关与配置摘要都相等。
+describe("dynamic workflow visibility cache key", () => {
+  const config = fc.dictionary(fc.stringMatching(/^[a-z][a-z0-9_]{0,9}$/u), fc.jsonValue(), {
+    maxKeys: 4,
+  });
+  const keyInput = fc.record({
+    threadId: fc.uuid(),
+    revision: fc.nat({ max: 1_000 }),
+    instanceId: fc.stringMatching(/^[a-z][a-z0-9_-]{0,9}$/u),
+    model: fc.stringMatching(/^[a-z][a-z0-9._-]{0,11}$/u),
+    workflowsEnabled: fc.boolean(),
+    instanceConfig: config,
+  });
+
+  it("is stable for equal inputs and separates every field", () => {
+    fc.assert(
+      fc.property(keyInput, keyInput, (left, right) => {
+        const keyOf = (value: typeof left) =>
+          McpHttpServer.dynamicWorkflowVisibilityCacheKey({
+            threadId: ThreadId.make(value.threadId),
+            revision: value.revision,
+            selection: { instanceId: value.instanceId, model: value.model },
+            workflowsEnabled: value.workflowsEnabled,
+            instanceConfig: value.instanceConfig,
+          });
+        const same =
+          left.threadId === right.threadId &&
+          left.revision === right.revision &&
+          left.instanceId === right.instanceId &&
+          left.model === right.model &&
+          left.workflowsEnabled === right.workflowsEnabled &&
+          dynamicWorkflowInstanceConfigDigest(left.instanceConfig) ===
+            dynamicWorkflowInstanceConfigDigest(right.instanceConfig);
+        expect(keyOf(left) === keyOf(right)).toBe(same);
+        expect(keyOf(left)).toBe(keyOf(left));
+      }),
+      { numRuns: 150, seed: 0x40de_12b7 },
+    );
+  });
+
+  it("changes when Labs is turned off or on", () => {
+    fc.assert(
+      fc.property(keyInput, (value) => {
+        const keyOf = (workflowsEnabled: boolean) =>
+          McpHttpServer.dynamicWorkflowVisibilityCacheKey({
+            threadId: ThreadId.make(value.threadId),
+            revision: value.revision,
+            selection: { instanceId: value.instanceId, model: value.model },
+            workflowsEnabled,
+            instanceConfig: value.instanceConfig,
+          });
+        expect(keyOf(true)).not.toBe(keyOf(false));
+      }),
+      { numRuns: 60, seed: 0x7c2f_90a1 },
+    );
+  });
+
+  it("changes when an instance config value changes", () => {
+    fc.assert(
+      fc.property(
+        keyInput,
+        fc.string({ minLength: 1 }),
+        fc.string({ minLength: 1 }),
+        (value, before, after) => {
+          fc.pre(before !== after);
+          const keyOf = (configValue: unknown) =>
+            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
+              threadId: ThreadId.make(value.threadId),
+              revision: value.revision,
+              selection: { instanceId: value.instanceId, model: value.model },
+              workflowsEnabled: value.workflowsEnabled,
+              instanceConfig: configValue,
+            });
+          const base = { ...value.instanceConfig, harness: { model: "deepseek-flash" } };
+          expect(keyOf({ ...base, apiKey: before })).not.toBe(keyOf({ ...base, apiKey: after }));
+          // A selection change (switching model) must also re-decide at once.
+          expect(
+            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
+              threadId: ThreadId.make(value.threadId),
+              revision: value.revision,
+              selection: { instanceId: value.instanceId, model: value.model },
+              workflowsEnabled: value.workflowsEnabled,
+              instanceConfig: base,
+            }),
+          ).not.toBe(
+            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
+              threadId: ThreadId.make(value.threadId),
+              revision: value.revision,
+              selection: { instanceId: value.instanceId, model: `${value.model}-other` },
+              workflowsEnabled: value.workflowsEnabled,
+              instanceConfig: base,
+            }),
+          );
+        },
+      ),
+      { numRuns: 60, seed: 0x2d81_5cea },
+    );
+  });
+});

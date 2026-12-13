@@ -146,10 +146,13 @@ import * as Metrics from "../observability/Metrics.ts";
 import {
   interactionModeRank,
   refuseAgentModePick,
+  refuseHumanConsentPick,
   resolveInteractionMode,
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  ultracodeConsentSelection,
+  withUltracodeConsentAlias,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -624,40 +627,40 @@ const PROCESS_PLAYBOOK_WORKFLOWS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A thread is in process mode when it is a step of a built-in process run, or when it is the
- * run's subject and that process run is still open. The primary path runs the playbook on the
- * person's own thread without stamping `workflowRun`, so the subject lookup is what makes the
- * worker contract and role mapping apply there. An ended run's stamp does not count.
+ * A built-in process run, still open, on this thread or on the run's own stamped step. An ended
+ * run's stamp does not count, and with Labs → Workflows off no leftover stamp or run counts (P32).
  */
-const threadInProcessMode = Effect.fn("OrchestratorMcpService.threadInProcessMode")(
-  function* (thread: {
+const threadInProcessMode = Effect.fn("OrchestratorMcpService.threadInProcessMode")(function* (
+  thread: {
     readonly id: ThreadId;
     readonly workflowRun?: { readonly workflow: string; readonly runId: string } | undefined;
-  }) {
-    const workflows = yield* Effect.serviceOption(Workflows.Workflows);
-    if (
-      thread.workflowRun !== undefined &&
-      PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow)
-    ) {
-      if (Option.isNone(workflows)) return true;
-      const stillRunning = yield* workflows.value.get(thread.workflowRun.runId).pipe(
-        Effect.map((view) => view.run.endedAt === null),
-        // An unreadable run (pruned, or living in a linked environment) keeps the stamp's say.
-        Effect.orElseSucceed(() => true),
-      );
-      if (stillRunning) return true;
-    }
-    if (Option.isNone(workflows)) return false;
-    const about = yield* workflows.value
-      .about({ subject: thread.id })
-      .pipe(Effect.orElseSucceed(() => undefined));
-    return (
-      about?.runs.some(
-        (run) => run.endedAt === null && PROCESS_PLAYBOOK_WORKFLOWS.has(run.workflow),
-      ) ?? false
-    );
   },
-);
+  workflowsEnabled: boolean,
+) {
+  if (!workflowsEnabled) return false;
+  const workflows = yield* Effect.serviceOption(Workflows.Workflows);
+  if (
+    thread.workflowRun !== undefined &&
+    PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow)
+  ) {
+    if (Option.isNone(workflows)) return true;
+    const stillRunning = yield* workflows.value.get(thread.workflowRun.runId).pipe(
+      Effect.map((view) => view.run.endedAt === null),
+      // An unreadable run (pruned, or living in a linked environment) keeps the stamp's say.
+      Effect.orElseSucceed(() => true),
+    );
+    if (stillRunning) return true;
+  }
+  if (Option.isNone(workflows)) return false;
+  const about = yield* workflows.value
+    .about({ subject: thread.id })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  return (
+    about?.runs.some(
+      (run) => run.endedAt === null && PROCESS_PLAYBOOK_WORKFLOWS.has(run.workflow),
+    ) ?? false
+  );
+});
 
 /** `model` or `model effort`; effort is one of pstack's reasoning levels. */
 const splitRoleModelValue = (value: string): { model: string; effort: string | undefined } => {
@@ -1688,6 +1691,17 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
+  /** P32：Labs → Workflows 关掉后，历史 process-* 线程不再算流程模式。 */
+  const threadProcessMode = (thread: {
+    readonly id: ThreadId;
+    readonly workflowRun?: { readonly workflow: string; readonly runId: string } | undefined;
+  }) =>
+    serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.workflowsEnabled),
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((enabled) => threadInProcessMode(thread, enabled)),
+    );
+
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
       Effect.mapError((error) =>
@@ -2188,6 +2202,12 @@ const make = Effect.gen(function* () {
             ? input.parent.thread.modelSelection.options
             : undefined,
       });
+      // 人的 Ultracode 常设许可是线程级的；先归一化旧档位别名，再要求子任务只重复父线程
+      // 已持有的值（含别名写法），不能靠换实例绕过守卫自己置位（P53/P77）。
+      yield* refuseHumanConsentPick({
+        picked: withUltracodeConsentAlias(requestedOptions),
+        held: withUltracodeConsentAlias(input.parent.thread.modelSelection.options),
+      });
     }
 
     const inheritsOptions =
@@ -2216,9 +2236,8 @@ const make = Effect.gen(function* () {
       options = [...selections.values()];
     }
     // Ultracode 是线程级常设许可，不随被委派模型的 slug/实例改变：换模型的子任务也继承开关。
-    const inheritedUltracode = inheritedSelection.options?.find(
-      (selection) => selection.id === "ultracode" && selection.value === true,
-    );
+    // 旧线程把它存在 `effort: "ultracode"` 里，归一化后才能跨实例继承（P53）。
+    const inheritedUltracode = ultracodeConsentSelection(inheritedSelection.options);
     if (inheritedUltracode !== undefined) {
       const merged = new Map((options ?? []).map((selection) => [selection.id, selection]));
       merged.set(inheritedUltracode.id, inheritedUltracode);
@@ -3518,7 +3537,7 @@ const make = Effect.gen(function* () {
         // travel in the task text. The role table maps to a model this environment advertises;
         // its project-enablement check belongs to the linked environment, so skip it here.
         const remoteCaller = yield* loadThreadCaller(callerScope, "delegate_task");
-        const remoteProcessMode = yield* threadInProcessMode(remoteCaller.parent.thread);
+        const remoteProcessMode = yield* threadProcessMode(remoteCaller.parent.thread);
         const remoteRoleResolution = remoteProcessMode
           ? yield* roleModelTarget({
               parent: remoteCaller.parent,
@@ -3592,7 +3611,7 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       // Process mode reaches local children only: a linked environment builds its own child prompt.
-      const processMode = yield* threadInProcessMode(parent.thread);
+      const processMode = yield* threadProcessMode(parent.thread);
       const roleResolution = processMode
         ? yield* roleModelTarget({
             parent,

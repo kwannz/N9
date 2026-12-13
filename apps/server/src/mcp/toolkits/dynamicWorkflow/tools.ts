@@ -1,5 +1,5 @@
 // 职责：声明模型侧唯一的动态 workflow 工具 t4_dynamic_workflow（发起运行，并按需返回作者指南）。
-// 边界：只在开启 Labs、准入通过的非 Claude 线程里可见；脚本生命周期由 DynamicWorkflowService 负责。
+// 边界：只在开启 Labs 且准入通过的线程里可见（Claude 线程也算，D14 覆写）；脚本生命周期由服务负责。
 // 不变量：同一工具既取指南又发起运行；guide 调用不产生运行，发起与续跑都必须带线程身份。
 
 import {

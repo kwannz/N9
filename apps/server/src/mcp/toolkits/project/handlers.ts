@@ -51,6 +51,7 @@ import {
   refuseAgentModePick,
   refuseHumanConsentPick,
   resolveRuntimeMode,
+  withUltracodeConsentAlias,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -462,13 +463,11 @@ const launchesThread = McpToolAccess.startsThreads(
                 ? caller.modelSelection.options
                 : undefined,
           });
-          // Ultracode 是人的常设许可；代理不能通过 launch 给自己或新线程置位。
+          // Ultracode 是人的常设许可，且是线程级的：代理只能重复调用者线程已持有的值
+          // （含旧的 `effort: "ultracode"` 别名），不能靠换实例绕过（P53/P77）。
           yield* refuseHumanConsentPick({
-            picked: requestedSelection.options,
-            held:
-              caller?.modelSelection.instanceId === instanceId
-                ? caller.modelSelection.options
-                : undefined,
+            picked: withUltracodeConsentAlias(requestedSelection.options),
+            held: caller?.modelSelection.options,
           });
           if (provider === undefined) return requestedSelection;
           const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
@@ -784,7 +783,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           held: undefined,
         });
         yield* refuseHumanConsentPick({
-          picked: input.modelSelection.options,
+          picked: withUltracodeConsentAlias(input.modelSelection.options),
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
