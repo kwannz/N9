@@ -41,6 +41,15 @@ const messageOf = (error: unknown): string => {
   return String(error);
 };
 
+class DynamicWorkflowUsageError extends Schema.TaggedError<DynamicWorkflowUsageError>()(
+  "DynamicWorkflowUsageError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 const report = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.tapError((error) => Console.error(messageOf(error))));
 
@@ -167,6 +176,11 @@ const startCommand = Command.make("start", {
   script: scriptFlag,
   thread: Argument.String("thread").pipe(
     Argument.withDescription("The thread that starts the run and gets its result."),
+    Argument.optional,
+  ),
+  threadFlag: Flag.String("thread").pipe(
+    Flag.withDescription("The starting thread's id; alternative to the positional argument."),
+    Flag.optional,
   ),
   name: Flag.String("name").pipe(
     Flag.withDescription("The workflow's name for the approval card; defaults to meta.name."),
@@ -183,6 +197,14 @@ const startCommand = Command.make("start", {
   Command.withHandler((flags) =>
     report(
       Effect.gen(function* () {
+        const thread = Option.isSome(flags.threadFlag)
+          ? flags.threadFlag.value
+          : Option.getOrUndefined(flags.thread);
+        if (thread === undefined) {
+          return yield* new DynamicWorkflowUsageError({
+            reason: "Pass the starting thread's id as an argument or with --thread.",
+          });
+        }
         const args =
           Option.isSome(flags.args) && flags.args.value.trim().length > 0
             ? yield* decodeArgs(flags.args.value)
@@ -190,7 +212,7 @@ const startCommand = Command.make("start", {
         yield* withServerAuth(flags, (client) =>
           Effect.gen(function* () {
             const started = yield* client[WS_METHODS.dynamicWorkflowStart]({
-              parentThreadId: flags.thread as never,
+              parentThreadId: thread as never,
               scriptPath: flags.script,
               ...(Option.isSome(flags.name) ? { name: flags.name.value } : {}),
               ...(args === undefined ? {} : { args }),
