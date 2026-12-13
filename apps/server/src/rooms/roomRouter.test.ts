@@ -6,8 +6,9 @@ import {
   BotId,
   MessageId,
   RoomMemberId,
+  RuntimeMode,
+  isRuntimeModeAbove,
   type RoomPendingDelivery,
-  type RuntimeMode,
 } from "@t4tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Arbitrary from "effect/Arbitrary";
@@ -463,6 +464,107 @@ describe("room routing review fixes", () => {
       assert.isNull(routed.refusal);
       assert.lengthOf(routed.state.humanUtterances, 1);
     }),
+  );
+});
+
+const MODE_RANK: Record<RuntimeMode, number> = {
+  "approval-required": 0,
+  "auto-accept-edits": 1,
+  auto: 2,
+  "full-access": 3,
+};
+
+const lowerMode = (left: RuntimeMode, right: RuntimeMode): RuntimeMode =>
+  MODE_RANK[left] <= MODE_RANK[right] ? left : right;
+
+const AnswerShape = Schema.Struct({
+  askerMode: RuntimeMode,
+  answerMode: RuntimeMode,
+  currentAuthorMode: RuntimeMode,
+});
+const AnswerShapes = Arbitrary.schema(AnswerShape);
+
+describe("room routing answer authority (I7)", () => {
+  const asker = bot("asker", "auto");
+  const answerer = bot("answerer", "auto");
+
+  const answered = (answerMode: RuntimeMode) => {
+    const asked = applyBotDelivery(emptyRoomRouteState("room:answer", 10), {
+      tool: "ask",
+      sourceKey: "ask:answer",
+      sourceMessageId: MessageId.make("message:ask:answer"),
+      target: answerer,
+      author: { kind: "bot", botId: asker.botId!, name: asker.name },
+      authorMemberId: asker.memberId,
+      // 全权作者：提问本身不是提议，回答才进入待投队列。
+      authorRuntimeMode: "full-access",
+      text: "question",
+      envelopeText: "question",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      epoch: 0,
+    });
+    assert.isNull(asked.refusal);
+    return applyAnswer(asked.state, {
+      askId: asked.state.pending[0]!.deliveryId,
+      targetMemberId: answerer.memberId,
+      asker,
+      author: { kind: "bot", botId: answerer.botId!, name: answerer.name },
+      authorRuntimeMode: answerMode,
+      answerText: "answer",
+      envelopeText: "answer",
+      createdAt: "2026-01-01T00:01:00.000Z",
+    });
+  };
+
+  it.effect("an answer names its author, so a downgraded answerer needs a human click", () =>
+    Effect.sync(() => {
+      const routed = answered("auto");
+      assert.isNull(routed.refusal);
+      const answer = routed.state.pending.find((entry) => entry.kind === "answer");
+      assert.isDefined(answer);
+      // 回答者是回答的产出者；回答投递给当初的提问者。
+      assert.strictEqual(answer?.senderMemberId, answerer.memberId);
+      assert.strictEqual(answer?.targetMemberId, asker.memberId);
+      assert.strictEqual(answer?.runtimeModeCeiling, "auto");
+      // 排队期间回答者被降为 approval-required：目标（提问者）的 auto 高过作者现权。
+      assert.isTrue(requiresProposal(answer!, asker.runtimeMode, "approval-required"));
+      assert.isTrue(requiresProposal(answer!, asker.runtimeMode, "auto-accept-edits"));
+      assert.isFalse(requiresProposal(answer!, asker.runtimeMode, "auto"));
+      const demoted = demoteToProposal(routed.state, answer!.deliveryId);
+      assert.strictEqual(
+        demoted.pending.find((entry) => entry.deliveryId === answer!.deliveryId)?.status,
+        "proposal",
+      );
+    }),
+  );
+
+  it.effect(
+    "property: the queued answer is demoted exactly by the answerer's live ceiling (I7)",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* Arbitrary.checkEffect(
+          AnswerShapes,
+          (shape) => {
+            const routed = answered(shape.answerMode);
+            if (routed.refusal !== null) return false;
+            const answer = routed.state.pending.find((entry) => entry.kind === "answer");
+            if (answer === undefined || answer.senderMemberId !== answerer.memberId) return false;
+            if (answer.runtimeModeCeiling !== shape.answerMode) return false;
+            // 派发时用作者此刻的模式复核：降级后的有效上限是两者中较低者，而不是排队时冻结的值。
+            const liveCeiling = lowerMode(shape.answerMode, shape.currentAuthorMode);
+            return (
+              requiresProposal(answer, shape.askerMode, shape.currentAuthorMode) ===
+              isRuntimeModeAbove(shape.askerMode, liveCeiling)
+            );
+          },
+          { runs: 80, seed: "answer-authority" },
+        );
+        assert.strictEqual(
+          result._tag,
+          "Passed",
+          result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
+        );
+      }),
   );
 });
 

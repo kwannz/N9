@@ -353,6 +353,8 @@ export function applyAnswer(
     kind: "answer",
     text: input.envelopeText,
     author: input.author,
+    // 回答者是这条投递的作者：排队期间它被降级时，派发复核必须能查到作者现权（I7）。
+    senderMemberId: input.targetMemberId,
     runtimeModeCeiling: input.authorRuntimeMode,
     status: proposal ? "proposal" : "pending",
     epoch: state.epoch,

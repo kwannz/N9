@@ -1,6 +1,7 @@
 // 职责：确定性地汇编房间滚动摘要（目标与现状、已定结论、未决问题、各成员在做什么，加预算内原文节选），并读写 room_summaries。
 // 边界：默认不调用模型；纯渲染只读已落库的消息、移交单字段、提问状态、工作账本与置顶，存储层只碰 room_summaries 表。
-// 不变量：同一批输入两次生成逐字节相同；水位覆盖当前时间线的最新消息（正常追加只增不减，时间线收缩时受控回退）；所有指针都指向房间时间线；摘要不超过预算；生成失败可退回旧摘要而不阻塞投递。
+// 不变量：同一批输入两次生成逐字节相同；水位覆盖当前时间线的最新消息，且覆盖集的首条、末条与 id 指纹仍在时线里，
+// 滑动窗口平移或成员离开即强制重建；所有指针都带源线程并指向房间时间线；摘要不超预算；生成失败可退回旧摘要。
 import {
   ThreadId,
   TurnItemId,
@@ -47,6 +48,8 @@ export interface RoomSummaryMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;
+  /** 源线程：指针带上它才能被 t4_thread_read 解析（I41）。 */
+  readonly threadId?: ThreadId;
   /** Present on a delivered tell; conclusions and open questions read these fields directly. */
   readonly handoff?: RoomTellHandoff;
 }
@@ -95,6 +98,10 @@ export interface BuiltRoomSummary {
   readonly watermark: RoomSummaryWatermark;
   /** UTF-8 bytes of every covered message; the trigger compares the next batch against it. */
   readonly coveredMessageBytes: number;
+  /** 覆盖窗口的首条消息 id；它消失就说明窗口已平移，必须重建（I40）。 */
+  readonly coveredFirstMessageId: string | null;
+  /** 覆盖窗口全量 id 的有序指纹；同条数但集合不同时据此重建（I40/I41）。 */
+  readonly coveredMessageIdsHash: string;
   /** Message ids the summary text names; each one is in the room timeline. */
   readonly pointers: ReadonlyArray<string>;
   /** 生成时仍开放的提问 id；提问关闭后即使没有新消息也要重建。 */
@@ -117,6 +124,17 @@ export const summaryMessageBytes = (text: string): number => utf8Bytes(text);
 
 const roomSummaryMessageBytes = (messages: ReadonlyArray<RoomSummaryMessage>): number =>
   messages.reduce((sum, message) => sum + utf8Bytes(message.text), 0);
+
+/** 有序 id 集合的 64 位 FNV-1a；同一指纹等价于同一覆盖窗口，无需落库整份 id 列表。 */
+function messageIdsFingerprint(messages: ReadonlyArray<RoomSummaryMessage>): string {
+  const ids = messages.map((message) => message.messageId).join("\u0000");
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < ids.length; index += 1) {
+    hash ^= BigInt(ids.charCodeAt(index));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, "0");
+}
 
 /** Pure trigger: only new messages or new bytes since the stored watermark count; time is not an input. */
 export function roomSummaryTrigger(input: {
@@ -227,10 +245,22 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     lastMessageId: input.messages.at(-1)?.messageId ?? null,
   };
   const coveredMessageBytes = roomSummaryMessageBytes(input.messages);
+  const coveredFirstMessageId = input.messages[0]?.messageId ?? null;
+  const coveredMessageIdsHash = messageIdsFingerprint(input.messages);
   const visible = input.messages.filter((message) => !containsSecretFilePath(message.text));
   const nameOf = (memberId: string): string =>
     input.members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const messageIds = new Set(visible.map((message) => message.messageId));
+  const threadOf = new Map<string, string>();
+  for (const message of visible) {
+    if (message.threadId !== undefined) threadOf.set(message.messageId, message.threadId);
+  }
+  // 指针必须能直接交给 t4_thread_read：只给消息 id 不够，调用方还需要源线程。后缀放在行首
+  // 指针 id 与 `at <id>` 之外，客户端既有的标签解析规则才能继续解析出同一个指针。
+  const threadSuffix = (messageId: string): string => {
+    const threadId = threadOf.get(messageId);
+    return threadId === undefined ? "" : ` (thread ${escapeContextText(threadId)})`;
+  };
   const units: Array<SummaryUnit> = [];
 
   // 目标与现状：房间设置、最近的人类指示、置顶记事。
@@ -245,7 +275,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "goal",
       priority: 0,
       text: [
-        `- latest human instruction ${latestHuman.messageId} by ${escapeContextText(latestHuman.author.name)}:`,
+        `- latest human instruction ${latestHuman.messageId} by ${escapeContextText(latestHuman.author.name)}${threadSuffix(latestHuman.messageId)}:`,
         roomDataEnvelope({
           kind: "goal",
           author: latestHuman.author.name,
@@ -284,7 +314,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "conclusions",
       priority: 1,
       text: [
-        `- conclusion ${message.messageId} by ${escapeContextText(message.author.name)}:`,
+        `- conclusion ${message.messageId} by ${escapeContextText(message.author.name)}${threadSuffix(message.messageId)}:`,
         roomDataEnvelope({
           kind: "conclusion",
           author: message.author.name,
@@ -308,7 +338,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
           section: "questions",
           priority: 2,
           text: [
-            `- open question ${message.messageId} by ${escapeContextText(message.author.name)}:`,
+            `- open question ${message.messageId} by ${escapeContextText(message.author.name)}${threadSuffix(message.messageId)}:`,
             roomDataEnvelope({
               kind: "question",
               author: message.author.name,
@@ -329,7 +359,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
         section: "questions",
         priority: 2,
         text: [
-          `- unanswered question to ${escapeContextText(nameOf(ask.targetMemberId))} by ${escapeContextText(asker)}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
+          `- unanswered question to ${escapeContextText(nameOf(ask.targetMemberId))} by ${escapeContextText(asker)}${threadSuffix(ask.askId)}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
           roomDataEnvelope({ kind: "question", author: asker, text: ask.question }),
         ].join("\n"),
         ...(messageIds.has(ask.askId) ? { pointer: ask.askId } : {}),
@@ -364,7 +394,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "members",
       priority: 3,
       text: [
-        `- ${escapeContextText(owner)} ${label}${messageIds.has(item.workId) ? ` at ${item.workId}` : ""}:`,
+        `- ${escapeContextText(owner)} ${label}${threadSuffix(item.workId)}${messageIds.has(item.workId) ? ` at ${item.workId}` : ""}:`,
         roomDataEnvelope({
           kind: "work",
           // The summary text is the counterpart's words except for a question the owner awaits.
@@ -410,7 +440,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
         section: "excerpt",
         priority: 4,
         text: [
-          `- excerpt ${source.messageId} (${escapeContextText(source.author.name)}, ${source.createdAt}):`,
+          `- excerpt ${source.messageId} (${escapeContextText(source.author.name)}, ${source.createdAt})${threadSuffix(source.messageId)}:`,
           roomDataEnvelope({ kind: "excerpt", author: source.author.name, text: source.text }),
         ].join("\n"),
         pointer: source.messageId,
@@ -423,7 +453,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       units.push({
         section: "excerpt",
         priority: 4,
-        text: `- omitted message pointers: ${omitted.join(", ")}; fetch with t4_thread_read.`,
+        text: `- omitted message pointers: ${omitted.map((itemId) => `${itemId}${threadSuffix(itemId)}`).join(", ")}; fetch with t4_thread_read.`,
         pointers: omitted,
       });
     }
@@ -444,6 +474,8 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     bytes: utf8Bytes(fitted.text),
     watermark,
     coveredMessageBytes,
+    coveredFirstMessageId,
+    coveredMessageIdsHash,
     pointers,
     openAskIds: input.openAsks.map((ask) => ask.askId).sort(),
     openTellIds: input.openTells.map((tell) => tell.tellId).sort(),
@@ -471,18 +503,24 @@ const encodePointersJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Arra
 const pointersOfJson = (raw: string): ReadonlyArray<string> =>
   Option.getOrElse(decodePointersJson(raw), () => []);
 
-/** The stored state key lists every open item plus every pin; bare values are legacy ask ids. */
+/** The stored state key lists open items, pins and the covered window; bare values are legacy ask ids. */
 const stateKeysOfJson = (raw: string) => {
   const askIds: Array<string> = [];
   const openTellIds: Array<string> = [];
   const pinIds: Array<string> = [];
+  let coveredFirstMessageId: string | null = null;
+  let coveredMessageIdsHash = "";
   for (const token of pointersOfJson(raw)) {
-    if (token.startsWith("tell:")) openTellIds.push(token.slice("tell:".length));
+    if (token.startsWith("window-first:")) {
+      coveredFirstMessageId = token.slice("window-first:".length) || null;
+    } else if (token.startsWith("window-ids:")) {
+      coveredMessageIdsHash = token.slice("window-ids:".length);
+    } else if (token.startsWith("tell:")) openTellIds.push(token.slice("tell:".length));
     else if (token.startsWith("pin:")) pinIds.push(token.slice("pin:".length));
     else if (token.startsWith("ask:")) askIds.push(token.slice("ask:".length));
     else askIds.push(token);
   }
-  return { openAskIds: askIds, openTellIds, pinIds };
+  return { openAskIds: askIds, openTellIds, pinIds, coveredFirstMessageId, coveredMessageIdsHash };
 };
 
 export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
@@ -530,6 +568,10 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
     ...summary.openAskIds.map((askId) => `ask:${askId}`),
     ...summary.openTellIds.map((tellId) => `tell:${tellId}`),
     ...summary.pinIds.map((pinId) => `pin:${pinId}`),
+    ...(summary.coveredFirstMessageId === null
+      ? []
+      : [`window-first:${summary.coveredFirstMessageId}`]),
+    `window-ids:${summary.coveredMessageIdsHash}`,
   ]).pipe(Effect.orDie);
   const force = input.force === true ? 1 : 0;
   yield* sql`
@@ -587,13 +629,31 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
       !sameIds(previous.openTellIds, openTellIds) ||
       !sameIds(previous.pinIds, pinIds));
   // The timeline is a sliding window (200-utterance ring) and shrinks when a member leaves.
-  // A stored watermark whose last message or count no longer fits describes a vanished timeline.
+  // A stored summary covers the whole timeline that existed when it was built, so the current
+  // first N ids must still be that same window. Any removal or backfill inside it changes the
+  // prefix fingerprint even when appends keep the total above the count/byte trigger.
   const messageIds = new Set(input.messages.map((message) => message.messageId));
-  const stillCovered =
+  const coveredCount = previous?.watermark.messageCount ?? 0;
+  const prefixMatches =
     previous !== null &&
-    previous.watermark.messageCount <= input.messages.length &&
-    (previous.watermark.lastMessageId === null || messageIds.has(previous.watermark.lastMessageId));
-  const staleWindow = previous !== null && !stillCovered;
+    coveredCount <= input.messages.length &&
+    (previous.coveredMessageIdsHash === ""
+      ? // 旧库行没有指纹：旧窗口的最后一条必须仍停在第 N 位，否则窗口内已有消息离开。
+        input.messages.findIndex(
+          (message) => message.messageId === previous.watermark.lastMessageId,
+        ) +
+          1 ===
+        coveredCount
+      : messageIdsFingerprint(input.messages.slice(0, coveredCount)) ===
+        previous.coveredMessageIdsHash);
+  const staleWindow =
+    previous !== null &&
+    (!prefixMatches ||
+      (previous.watermark.lastMessageId !== null &&
+        !messageIds.has(previous.watermark.lastMessageId)) ||
+      (previous.coveredFirstMessageId !== null &&
+        !messageIds.has(previous.coveredFirstMessageId)) ||
+      previous.pointers.some((pointer) => !messageIds.has(pointer)));
   if (!trigger.needed && !stateChanged && !staleWindow) return previous;
   const built = buildRoomSummary(input);
   yield* saveRoomSummary({
