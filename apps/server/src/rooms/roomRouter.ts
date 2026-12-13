@@ -8,6 +8,7 @@ import type {
   RoomMemberId,
   RoomMessageAuthor,
   RoomOpenAsk,
+  RoomOpenTell,
   RoomPendingDelivery,
   RoomReplyPolicy,
   RoomStopReason,
@@ -38,6 +39,8 @@ export interface RoomRouteState {
   readonly watermarks: Readonly<Record<string, number>>;
   readonly pending: ReadonlyArray<RoomPendingDelivery>;
   readonly openAsks: ReadonlyArray<RoomOpenAsk>;
+  /** Handoffs a target received but has not answered or passed on; the work ledger derives from it. */
+  readonly openTells: ReadonlyArray<RoomOpenTell>;
   readonly humanUtterances: ReadonlyArray<RoomHumanUtterance>;
   /** Recent delivery ids, so a retried trigger cannot deliver a second copy. */
   readonly delivered: ReadonlyArray<string>;
@@ -77,6 +80,7 @@ export const emptyRoomRouteState = (roomId: string, handoffLimit: number): RoomR
   watermarks: {},
   pending: [],
   openAsks: [],
+  openTells: [],
   humanUtterances: [],
   delivered: [],
   commandReceipts: {},
@@ -155,6 +159,14 @@ export function resolveMemberByName(
 const boundedPush = <A>(items: ReadonlyArray<A>, item: A, limit: number): ReadonlyArray<A> =>
   [...items, item].slice(-limit);
 
+/** A member's response or new handoff closes its oldest open handoff, once (I38). */
+export function closeOldestOpenTell(state: RoomRouteState, memberId: RoomMemberId): RoomRouteState {
+  const open = state.openTells.find((tell) => tell.targetMemberId === memberId);
+  return open === undefined
+    ? state
+    : { ...state, openTells: state.openTells.filter((tell) => tell.tellId !== open.tellId) };
+}
+
 function withoutPending(
   state: RoomRouteState,
   deliveryId: MessageId,
@@ -208,6 +220,7 @@ export function applyBotDelivery(
     kind: input.tool,
     text: input.envelopeText,
     author: input.author,
+    senderMemberId: input.authorMemberId,
     runtimeModeCeiling: input.authorRuntimeMode,
     status: proposal ? "proposal" : "pending",
     epoch: state.epoch,
@@ -230,12 +243,32 @@ export function applyBotDelivery(
           ROOM_UTTERANCE_HISTORY,
         )
       : state.openAsks;
+  // 再移交也是一次回应：先关掉作者自己最老的一项收到移交，再登记新的（I38）。
+  const afterResponse =
+    input.tool === "tell" ? closeOldestOpenTell(state, input.authorMemberId) : state;
+  const openTells: ReadonlyArray<RoomOpenTell> =
+    input.tool === "tell" && !proposal
+      ? boundedPush(
+          afterResponse.openTells,
+          {
+            tellId: deliveryId,
+            senderMemberId: input.authorMemberId,
+            targetMemberId: input.target.memberId,
+            epoch: state.epoch,
+            sourceMessageId: input.sourceMessageId,
+            summary: input.text,
+            createdAt: input.createdAt,
+          },
+          ROOM_UTTERANCE_HISTORY,
+        )
+      : afterResponse.openTells;
   return {
     state: {
       ...state,
       lastSequence: entry.sequence,
       pending: [...state.pending, entry],
       openAsks,
+      openTells,
     },
     refusal: null,
   };
@@ -263,10 +296,14 @@ export function applyAnswer(
       candidate.askId === input.askId && candidate.targetMemberId === input.targetMemberId,
   );
   if (ask === undefined) return { state, refusal: "stale" };
-  const withoutAsk = {
-    ...state,
-    openAsks: state.openAsks.filter((candidate) => candidate.askId !== input.askId),
-  };
+  // 回答既关闭提问，也关闭回答者自己最老的一项收到移交；两者各只关闭一次（I38）。
+  const withoutAsk = closeOldestOpenTell(
+    {
+      ...state,
+      openAsks: state.openAsks.filter((candidate) => candidate.askId !== input.askId),
+    },
+    input.targetMemberId,
+  );
   if (state.paused) return { state: withoutAsk, refusal: "paused" };
   if (ask.epoch !== state.epoch) return { state: withoutAsk, refusal: "stale" };
   if (state.handoffCount >= state.handoffLimit) {
@@ -396,6 +433,7 @@ export const stopRoom = (state: RoomRouteState): RoomRouteState => ({
   stopReason: "user",
   epoch: state.epoch + 1,
   openAsks: [],
+  openTells: [],
 });
 
 /** A human reply continues the room: stale bot deliveries are dropped, human copies are kept. */
@@ -409,6 +447,7 @@ export const resumeRoom = (state: RoomRouteState): RoomRouteState => {
     stopReason: null,
     handoffCount: 0,
     openAsks: [],
+    openTells: [],
     pending: state.pending
       .filter((entry) => entry.kind === "human" || entry.epoch >= epoch)
       .map((entry) => (entry.kind === "human" ? { ...entry, epoch } : entry)),
@@ -421,6 +460,7 @@ export const pauseAtHandoffLimit = (state: RoomRouteState): RoomRouteState => ({
   stopReason: "handoff_limit",
   epoch: state.epoch + 1,
   openAsks: [],
+  openTells: [],
 });
 
 /** The next delivery this member may receive, oldest first; proposals never drain on their own. */
@@ -468,19 +508,62 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
   );
   if (entry === undefined) return { state, refusal: "unknown_target" };
   if (entry.epoch !== state.epoch) return { state, refusal: "stale" };
+  // A proposal was not a live ask or handoff; accepting it makes the ledger item real (I38).
+  const openAsks: ReadonlyArray<RoomOpenAsk> =
+    entry.kind === "ask" &&
+    entry.senderMemberId !== undefined &&
+    !state.openAsks.some((ask) => ask.askId === entry.deliveryId)
+      ? boundedPush(
+          state.openAsks,
+          {
+            askId: entry.deliveryId,
+            askerMemberId: entry.senderMemberId,
+            targetMemberId: entry.targetMemberId,
+            epoch: state.epoch,
+            sourceMessageId: entry.sourceMessageId,
+            question: entry.text,
+            createdAt: entry.createdAt,
+          },
+          ROOM_UTTERANCE_HISTORY,
+        )
+      : state.openAsks;
+  const openTells: ReadonlyArray<RoomOpenTell> =
+    entry.kind === "tell" &&
+    entry.senderMemberId !== undefined &&
+    !state.openTells.some((tell) => tell.tellId === entry.deliveryId)
+      ? boundedPush(
+          state.openTells,
+          {
+            tellId: entry.deliveryId,
+            senderMemberId: entry.senderMemberId,
+            targetMemberId: entry.targetMemberId,
+            epoch: state.epoch,
+            sourceMessageId: entry.sourceMessageId,
+            summary: entry.text,
+            createdAt: entry.createdAt,
+          },
+          ROOM_UTTERANCE_HISTORY,
+        )
+      : state.openTells;
   return {
     state: {
       ...state,
       pending: state.pending.map((candidate) =>
         candidate.deliveryId === deliveryId ? { ...candidate, status: "pending" } : candidate,
       ),
+      openAsks,
+      openTells,
     },
     refusal: null,
   };
 }
 
 export function removePending(state: RoomRouteState, deliveryId: MessageId): RoomRouteState {
-  return { ...state, pending: withoutPending(state, deliveryId) };
+  return {
+    ...state,
+    pending: withoutPending(state, deliveryId),
+    openTells: state.openTells.filter((tell) => tell.tellId !== deliveryId),
+  };
 }
 
 /** The notice a stopped room shows; the count is the cap that was reached. */

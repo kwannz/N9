@@ -2,6 +2,7 @@
 // 边界：只转出本目录的纯逻辑；不引入 Pi、网络、文件系统或应用层类型。
 // 不变量：公共面只包含类型、阈值、消息操作、裁剪、摘要审计、超限分类与管线执行函数。
 
+export * from "./envelopes.ts";
 export * from "./estimate.ts";
 export * from "./messages.ts";
 export * from "./overflow.ts";

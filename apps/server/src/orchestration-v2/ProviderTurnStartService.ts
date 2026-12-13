@@ -22,6 +22,7 @@ import {
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  roomContextBlockOf,
   RunId,
   RunAttemptId,
   NodeId,
@@ -83,6 +84,7 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
+import { roomContextChannel, roomContextDelivery } from "../rooms/roomContextBlock.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
@@ -1541,6 +1543,38 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      // The block was rendered once at dispatch and stored on the delivery message, so both
+      // channels hand the model the exact same bytes. Drivers that consume appContext get it as a
+      // keyed note; the rest get it as the delivery prefix.
+      const roomBlock = roomContextBlockOf(message.context);
+      const roomChannel = roomBlock === null ? null : roomContextChannel(session.driver);
+      const roomAppContext =
+        roomBlock !== null && roomChannel === "appContext"
+          ? (() => {
+              const updatedAt = DateTime.formatIso(message.createdAt);
+              const roomKey = (roomId: string) => roomId.replace(/[^\w.-]/gu, "_");
+              return [
+                {
+                  key: roomContextDelivery("appContext", {
+                    text: roomBlock.text,
+                    roomId: roomBlock.roomId,
+                  }).key,
+                  text: roomBlock.text,
+                  updatedAt,
+                },
+                // T4 Harness freezes identity into its static prefix, where compaction cannot reach it.
+                ...(session.driver === "t4" && roomBlock.identityText !== ""
+                  ? [
+                      {
+                        key: `room_identity_${roomKey(roomBlock.roomId)}`,
+                        text: roomBlock.identityText,
+                        updatedAt,
+                      },
+                    ]
+                  : []),
+              ];
+            })()
+          : undefined;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -3023,7 +3057,9 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const roomInlineContext =
+            roomBlock !== null && roomChannel === "inline" ? roomBlock.text : "";
+          const context = [roomInlineContext, delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3310,6 +3346,7 @@ export const layer: Layer.Layer<
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        ...(roomAppContext === undefined ? {} : { roomAppContext }),
       });
     });
 

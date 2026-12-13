@@ -5,7 +5,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { BotId, MessageId, ProviderInstanceId, RoomMemberId } from "@t4tools/contracts";
 import { McpProviderSessions } from "@t4tools/provider-core/server/McpProviderSessions";
 import {
   T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -42,6 +42,7 @@ import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
 import { RoomService } from "../rooms/RoomService.ts";
+import { renderRoomContextBlock } from "../rooms/roomContextBlock.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -248,6 +249,52 @@ const mcpToolListJsonText = (mcp: McpServerInstance): string =>
       })),
   );
 
+// A fixed room state keeps the registered text deterministic; live blocks vary with stored state,
+// but every section label, envelope shape and pointer line comes from this renderer.
+const roomContextBlockText = (): string =>
+  renderRoomContextBlock({
+    identity: {
+      roomId: "room:sample",
+      roomName: "sample",
+      replyPolicy: "mentions",
+      handoffLimit: 12,
+      epoch: 1,
+      paused: false,
+      botId: "bot:sample",
+      botName: "sample",
+      persona: "Review changes and cite the failing test.",
+      runtimeModeLimit: "auto-accept-edits",
+      members: [
+        { memberId: "human:host", name: "You", kind: "human" },
+        { memberId: "bot:sample", name: "sample", kind: "bot" },
+      ],
+    },
+    ledger: {
+      items: [
+        {
+          kind: "owe_answer",
+          memberId: RoomMemberId.make("bot:sample"),
+          counterpartMemberId: RoomMemberId.make("human:host"),
+          workId: MessageId.make("room:work-1"),
+          summary: "review the patch",
+          createdAt: "2026-12-13T00:00:00.000Z",
+        },
+      ],
+    },
+    notes: [
+      {
+        noteId: "note:1",
+        botId: BotId.make("bot:sample"),
+        text: "always cite the failing test",
+        source: "person",
+        createdAt: "2026-12-13T00:00:00.000Z",
+      },
+    ],
+    conclusions: [],
+    pointers: [],
+    roomMessageIds: new Set(["room:work-1"]),
+  }).text;
+
 const orchestrationInstructionsText = (): string =>
   [
     ...t4CodeOrchestrationSections(true, { themeRouting: false }),
@@ -314,6 +361,7 @@ export interface ModelVisibleTexts {
   readonly "pi-injected-extension-instructions": string;
   readonly "process-routing-prompt": string;
   readonly "process-verifier-brief": string;
+  readonly "room-context-block": string;
   readonly "skill-t4-workflows": string;
   readonly "t4-harness-tool-contract": string;
   readonly "workflow-builtin-briefs": string;
@@ -351,6 +399,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "pi-injected-extension-instructions": piInstructions,
     "process-routing-prompt": ROUTE_SYSTEM,
     "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
+    "room-context-block": roomContextBlockText(),
     "skill-t4-workflows": workflowSkill,
     "t4-harness-tool-contract": toolContractModelVisibleText(),
     "workflow-builtin-briefs": [

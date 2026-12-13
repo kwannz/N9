@@ -4,13 +4,17 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ThreadId,
+  roomContextBlockOf,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type RoomError,
   type RuntimeMode,
 } from "@t4tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create a real temporary SQLite file on the Node filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -28,12 +32,27 @@ const redThread = ThreadId.make("thread:red");
 const blueThread = ThreadId.make("thread:blue");
 const model = { instanceId: "claudeAgent", model: "claude-opus-5-5" } as unknown as ModelSelection;
 
+interface DispatchedMessage {
+  readonly threadId: string;
+  readonly text: string;
+  readonly freshContext: boolean;
+  readonly context?: unknown;
+}
+
+interface ThreadUsage {
+  readonly usedTokens: number;
+  readonly maxTokens?: number;
+  readonly autoCompactThreshold?: number;
+}
+
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
-  readonly dispatched: Ref.Ref<ReadonlyArray<{ readonly threadId: string; readonly text: string }>>;
+  readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
   readonly busy: Ref.Ref<ReadonlySet<string>>;
   readonly waiting: Ref.Ref<ReadonlySet<string>>;
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
+  readonly usage: Ref.Ref<Readonly<Record<string, ThreadUsage>>>;
+  readonly compactions: Ref.Ref<Readonly<Record<string, ReadonlyArray<string>>>>;
 }
 
 const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: ThreadId) => {
@@ -52,15 +71,17 @@ const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: Thread
   } as never;
 };
 
-const withHarness = <A, E, R>(
+const withHarness = <A, E>(
   file: string,
-  use: (harness: Harness) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | Error, R> =>
+  use: (harness: Harness) => Effect.Effect<A, E, SqlClient.SqlClient>,
+): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
-    const dispatched = yield* Ref.make<ReadonlyArray<{ threadId: string; text: string }>>([]);
+    const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
     const busy = yield* Ref.make<ReadonlySet<string>>(new Set());
     const waiting = yield* Ref.make<ReadonlySet<string>>(new Set());
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
+    const usage = yield* Ref.make<Readonly<Record<string, ThreadUsage>>>({});
+    const compactions = yield* Ref.make<Readonly<Record<string, ReadonlyArray<string>>>>({});
     const fake: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {
       getThreadShell: (threadId: ThreadId) =>
         Effect.gen(function* () {
@@ -69,7 +90,13 @@ const withHarness = <A, E, R>(
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
-          const [running, waitingThreads] = yield* Effect.all([Ref.get(busy), Ref.get(waiting)]);
+          const [running, waitingThreads, usages, compactionTimes] = yield* Effect.all([
+            Ref.get(busy),
+            Ref.get(waiting),
+            Ref.get(usage),
+            Ref.get(compactions),
+          ]);
+          const threadUsage = usages[threadId];
           return {
             thread: {
               id: threadId,
@@ -81,6 +108,15 @@ const withHarness = <A, E, R>(
             },
             runs: running.has(threadId) ? [{ status: "running" }] : [],
             runtimeRequests: waitingThreads.has(threadId) ? [{ status: "pending" }] : [],
+            providerThreads:
+              threadUsage === undefined
+                ? []
+                : [{ id: `pt:${threadId}`, lastRunOrdinal: 1, contextUsage: threadUsage }],
+            turnItems: (compactionTimes[threadId] ?? []).map((completedAt) => ({
+              type: "compaction",
+              status: "completed",
+              completedAt: DateTime.makeUnsafe(completedAt),
+            })),
           } as never;
         }),
       dispatch: (command) =>
@@ -88,7 +124,12 @@ const withHarness = <A, E, R>(
           if (command.type === "message.dispatch") {
             yield* Ref.update(dispatched, (current) => [
               ...current,
-              { threadId: command.threadId, text: command.text },
+              {
+                threadId: command.threadId,
+                text: command.text,
+                freshContext: command.freshContext === true,
+                ...(command.context === undefined ? {} : { context: command.context }),
+              },
             ]);
           }
           return { sequence: 1, storedEvents: [] } as never;
@@ -116,7 +157,7 @@ const withHarness = <A, E, R>(
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const rooms = yield* RoomService.RoomService;
-      return yield* use({ rooms, dispatched, busy, waiting, modes });
+      return yield* use({ rooms, dispatched, busy, waiting, modes, usage, compactions });
     }).pipe(Effect.provide(Layer.merge(database, layer)));
   });
 
@@ -395,6 +436,182 @@ describe("RoomService", () => {
         }),
       );
       assert.strictEqual(errorCode(failure), "conflict");
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilds the work ledger identically from routing state after a restart", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const first = yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "review the patch",
+            threadId: redThread,
+          });
+          yield* harness.rooms.tell({
+            room: "daily",
+            target: "blue",
+            message: "the parser is ready",
+            threadId: redThread,
+          });
+          return { roomId, ledger: yield* harness.rooms.workLedger(roomId) };
+        }),
+      );
+      assert.strictEqual(first.ledger.items.filter((item) => item.kind === "owe_answer").length, 1);
+      assert.strictEqual(
+        first.ledger.items.filter((item) => item.kind === "received_handoff").length,
+        1,
+      );
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const rebuilt = yield* harness.rooms.workLedger(first.roomId);
+          assert.deepStrictEqual(rebuilt, first.ledger);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("carries persona and server-managed notes in the delivered context block", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          yield* harness.rooms.addBotNote({
+            botId: red.id,
+            text: "always cite the failing test",
+            source: "person",
+          });
+          yield* harness.rooms.postHumanMessage({
+            roomId,
+            text: "@red continue the review",
+          });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          const context = dispatches[0]?.context as OrchestrationMessageContext | undefined;
+          const block = roomContextBlockOf(context);
+          assert.isNotNull(block);
+          assert.include(block!.text, "reviewer");
+          assert.include(block!.text, "always cite the failing test");
+          // The block is generated at dispatch, so a second, identical run reproduces it.
+          const again = roomContextBlockOf(context);
+          assert.deepStrictEqual(again, block);
+          assert.isAtMost(block!.incrementalBytes, 4_096);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rotates on reported context usage before the provider compacts", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10, "mentions");
+          yield* Ref.set(harness.usage, {
+            [redThread]: { usedTokens: 900, maxTokens: 1_000, autoCompactThreshold: 950 },
+          });
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("falls back to the wake counter when the provider reports no usage", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO room_member_sessions (
+              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '2026-12-13T00:00:00.000Z')
+          `;
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+          const [row] = yield* sql<{ readonly wakes: number; readonly rotations: number }>`
+            SELECT wakes_since_rotation AS wakes, rotation_count AS rotations
+            FROM room_member_sessions WHERE room_id = ${roomId} AND member_id = ${`bot:${red.id}`}
+          `;
+          assert.strictEqual(row?.wakes, 0);
+          assert.strictEqual(row?.rotations, 1);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rotates after a provider compaction observed since the last rotation", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10, "mentions");
+          yield* Ref.set(harness.compactions, {
+            [redThread]: ["2026-12-13T00:00:02.000Z"],
+          });
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rotates one member without touching another member's queued delivery", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, blue } = yield* seed(harness.rooms, 10, "mentions");
+          yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
+          yield* Ref.set(harness.usage, {
+            [redThread]: { usedTokens: 900, maxTokens: 1_000 },
+          });
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red @blue go on" });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(dispatches, 1);
+          assert.strictEqual(dispatches[0]?.threadId, redThread);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 1);
+          assert.strictEqual(room.state.pending[0]?.targetMemberId, `bot:${blue.id}`);
+          assert.strictEqual(room.state.pending[0]?.kind, "human");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("keeps a delivery queued while its member is mid-turn instead of rotating", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10, "mentions");
+          yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+          yield* Ref.set(harness.usage, {
+            [redThread]: { usedTokens: 900, maxTokens: 1_000 },
+          });
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 1);
+        }),
+      );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );

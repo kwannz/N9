@@ -75,6 +75,7 @@ it.effect("exports every registered model-visible source deterministically", () 
       "pi-injected-extension-instructions",
       "process-routing-prompt",
       "process-verifier-brief",
+      "room-context-block",
       "skill-t4-workflows",
       "t4-harness-tool-contract",
       "turn-end-gate-continuation",

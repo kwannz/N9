@@ -15,6 +15,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [process-routing](process-routing/)         | Whether a model routes a task to the right process value, including direct for trivial work.         |
 | [harness-conformance](harness-conformance/) | Pass rates for the admission probes C1/C2/C5 on one model per vendor family.                         |
 | [harness-prompt](harness-prompt/)           | Whether path-gated rules stay dormant until a matching read, and whether reminders are followed.     |
+| [room-context](room-context/)               | Whether a bot keeps its persona and resumes stored unfinished work after a clear, without inventing work. |
 | [adversarial-review](adversarial-review/)   | Whether a reviewer finds known defects and stays quiet on clean controls.                            |
 
 ## Run an eval

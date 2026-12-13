@@ -100,6 +100,8 @@ export const RoomPendingDelivery = Schema.Struct({
   kind: RoomDeliveryKind,
   text: Schema.String,
   author: RoomMessageAuthor,
+  /** The member that routed this delivery; tells accepted from a proposal open their ledger item. */
+  senderMemberId: Schema.optional(RoomMemberId),
   /** Null for a human author, who carries the room's full authority. */
   runtimeModeCeiling: Schema.NullOr(RuntimeMode),
   status: RoomDeliveryStatus,
@@ -118,6 +120,65 @@ export const RoomOpenAsk = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type RoomOpenAsk = typeof RoomOpenAsk.Type;
+
+/**
+ * A handoff the target has received but not yet answered or passed on. Closing it keeps the work
+ * ledger equal to the unanswered asks plus the unresponded handoffs (I38).
+ */
+export const RoomOpenTell = Schema.Struct({
+  tellId: TrimmedNonEmptyString,
+  senderMemberId: RoomMemberId,
+  targetMemberId: RoomMemberId,
+  epoch: NonNegativeInt,
+  sourceMessageId: MessageId,
+  summary: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type RoomOpenTell = typeof RoomOpenTell.Type;
+
+/** One derived unfinished item; the ledger is a pure view of the router state, never stored. */
+export const RoomWorkItem = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("owe_answer"),
+    memberId: RoomMemberId,
+    counterpartMemberId: RoomMemberId,
+    workId: TrimmedNonEmptyString,
+    summary: Schema.String,
+    createdAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("await_answer"),
+    memberId: RoomMemberId,
+    counterpartMemberId: RoomMemberId,
+    workId: TrimmedNonEmptyString,
+    summary: Schema.String,
+    createdAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("received_handoff"),
+    memberId: RoomMemberId,
+    counterpartMemberId: RoomMemberId,
+    workId: TrimmedNonEmptyString,
+    summary: Schema.String,
+    createdAt: IsoDateTime,
+  }),
+]);
+export type RoomWorkItem = typeof RoomWorkItem.Type;
+
+export const RoomWorkLedger = Schema.Struct({
+  items: Schema.Array(RoomWorkItem),
+});
+export type RoomWorkLedger = typeof RoomWorkLedger.Type;
+
+/** A server-managed bot note; persona and notes never come from a bot folder. */
+export const RoomBotNote = Schema.Struct({
+  noteId: TrimmedNonEmptyString,
+  botId: BotId,
+  text: TrimmedNonEmptyString,
+  source: Schema.Literals(["person", "bot"]),
+  createdAt: IsoDateTime,
+});
+export type RoomBotNote = typeof RoomBotNote.Type;
 
 /** The canonical record of a human utterance; copies in member threads carry the same number. */
 export const RoomHumanUtterance = Schema.Struct({
@@ -295,6 +356,59 @@ export function roomEnvelopePayload(text: string): string {
 /** The exact line the timeline shows when the handoff cap pauses a room. */
 export const roomHandoffPausedNotice = (handoffCount: number) =>
   `已移交 ${handoffCount} 次，回复以继续`;
+
+export const ROOM_CONTEXT_BLOCK_KIND = "t4-room-context";
+export const ROOM_CONTEXT_BLOCK_ID = "room-context-block";
+
+/**
+ * The deterministic room context block carried with every room delivery. It is generated once at
+ * dispatch time from stored state, so the appContext channel and the inline-prefix channel hand the
+ * model byte-identical text.
+ */
+export const RoomContextBlockPayload = Schema.Struct({
+  roomId: RoomId,
+  text: Schema.String,
+  /** Byte length of the fixed identity-and-room part, never above its budget. */
+  fixedBytes: NonNegativeInt,
+  /** Byte length of the unfinished-work, note and pointer part, never above its budget. */
+  incrementalBytes: NonNegativeInt,
+  /** The identity section alone, frozen into T4 Harness's static prefix. */
+  identityText: Schema.String,
+  /** FNV-1a hash of `text`; adapters resend an appContext entry only when this changes. */
+  blockHash: TrimmedNonEmptyString,
+});
+export type RoomContextBlockPayload = typeof RoomContextBlockPayload.Type;
+
+export function roomContextBlockRecord(payload: RoomContextBlockPayload, label: string) {
+  return {
+    version: 1 as const,
+    contextId: ROOM_CONTEXT_BLOCK_ID,
+    label: label.slice(0, 200),
+    kind: ROOM_CONTEXT_BLOCK_KIND,
+    payload,
+  };
+}
+
+export const RoomContextBlockDecode = Schema.decodeUnknownOption(RoomContextBlockPayload);
+
+export function roomContextBlockOf(
+  context: OrchestrationMessageContext | undefined,
+): RoomContextBlockPayload | null {
+  if (context === undefined) return null;
+  for (const record of context.records) {
+    if (
+      typeof record === "object" &&
+      record !== null &&
+      "kind" in record &&
+      record.kind === ROOM_CONTEXT_BLOCK_KIND &&
+      "payload" in record
+    ) {
+      const decoded = RoomContextBlockDecode(record.payload);
+      if (Option.isSome(decoded)) return decoded.value;
+    }
+  }
+  return null;
+}
 
 export const RoomCreateBotInput = Schema.Struct({
   name: TrimmedNonEmptyString,

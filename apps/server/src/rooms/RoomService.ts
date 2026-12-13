@@ -30,11 +30,15 @@ import {
 import {
   OrchestrationV2ConversationMessage,
   RoomOpenAsk,
+  RoomOpenTell,
   RoomPendingDelivery as RoomPendingDeliverySchema,
   RoomHumanUtterance,
   RoomErrorCode,
+  RoomBotNote,
+  roomContextBlockRecord,
   roomEnvelopeText,
   roomMarkerRecord,
+  type RoomWorkLedger,
 } from "@t4tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -55,6 +59,7 @@ import {
   applyAnswer,
   applyBotDelivery,
   applyHumanUtterance,
+  closeOldestOpenTell,
   commitDelivery,
   emptyRoomRouteState,
   humanRecipients,
@@ -67,6 +72,16 @@ import {
   type RoomRouteState,
 } from "./roomRouter.ts";
 import { projectRoomTimeline, tailRoomTimeline, type RoomTimelineRow } from "./roomProjection.ts";
+import { deriveWorkLedger } from "./workLedger.ts";
+import { appendBotNote, deleteBotNote, readBotNotes } from "./botNotes.ts";
+import {
+  readMemberSessionCounters,
+  recordDelivery,
+  recordRotation,
+  rotationDecision,
+  saveMemberSessionCounters,
+} from "./sessionRotation.ts";
+import { renderRoomContextBlock, utf8Bytes, type RoomContextPointer } from "./roomContextBlock.ts";
 
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
 
@@ -121,6 +136,7 @@ interface RouteStateRow {
   readonly watermarks_json: string;
   readonly pending_json: string;
   readonly open_asks_json: string;
+  readonly open_tells_json: string;
   readonly human_utterances_json: string;
   readonly delivered_json: string;
   readonly command_receipts_json: string;
@@ -140,6 +156,9 @@ const pendingArray = Schema.decodeUnknownOption(
 ) as UnknownDecoder<ReadonlyArray<RoomPendingDelivery>>;
 const openAskArray = Schema.decodeUnknownOption(Schema.Array(RoomOpenAsk)) as UnknownDecoder<
   ReadonlyArray<import("@t4tools/contracts").RoomOpenAsk>
+>;
+const openTellArray = Schema.decodeUnknownOption(Schema.Array(RoomOpenTell)) as UnknownDecoder<
+  ReadonlyArray<import("@t4tools/contracts").RoomOpenTell>
 >;
 const utteranceArray = Schema.decodeUnknownOption(
   Schema.Array(RoomHumanUtterance),
@@ -234,6 +253,18 @@ export interface RoomServiceShape {
     input: RoomTellInput & { readonly threadId: ThreadId },
   ) => Effect.Effect<RoomToolResult, RoomError>;
   readonly isMemberThread: (threadId: ThreadId) => Effect.Effect<boolean, RoomError>;
+  /** The derived unfinished work for every member; never stored separately from routing state. */
+  readonly workLedger: (roomId: RoomId) => Effect.Effect<RoomWorkLedger, RoomError>;
+  readonly listBotNotes: (botId: BotId) => Effect.Effect<ReadonlyArray<RoomBotNote>, RoomError>;
+  readonly addBotNote: (input: {
+    readonly botId: BotId;
+    readonly text: string;
+    readonly source: "person" | "bot";
+  }) => Effect.Effect<RoomBotNote, RoomError>;
+  readonly removeBotNote: (input: {
+    readonly botId: BotId;
+    readonly noteId: string;
+  }) => Effect.Effect<boolean, RoomError>;
   readonly observeMemberMessage: (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) => Effect.Effect<void, RoomError>;
@@ -261,6 +292,9 @@ const make = Effect.gen(function* () {
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(`room:${roomId}`, effect);
   const lockBots = <A, E, R>(effect: Effect.Effect<A, E, R>) => locks.withLock("bots", effect);
+  // Repositories in this folder declare SqlClient so they stay testable; the service supplies it.
+  const provideSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    effect.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
   const readBotRow = (botId: string) =>
     sql<BotRow>`SELECT * FROM bots WHERE bot_id = ${botId}`.pipe(
@@ -340,6 +374,7 @@ const make = Effect.gen(function* () {
     watermarks: decodeRecord(numberRecord, row.watermarks_json),
     pending: decodeArray(pendingArray, row.pending_json),
     openAsks: decodeArray(openAskArray, row.open_asks_json),
+    openTells: decodeArray(openTellArray, row.open_tells_json),
     humanUtterances: decodeArray(utteranceArray, row.human_utterances_json),
     delivered: decodeArray(stringArray, row.delivered_json),
     commandReceipts: decodeRecord(numberRecord, row.command_receipts_json),
@@ -349,14 +384,14 @@ const make = Effect.gen(function* () {
     sql`
       INSERT INTO room_route_state (
         room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
-        paused, stop_reason, watermarks_json, pending_json, open_asks_json, human_utterances_json,
-        delivered_json, command_receipts_json, updated_at
+        paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
+        human_utterances_json, delivered_json, command_receipts_json, updated_at
       ) VALUES (
         ${state.roomId}, ${state.epoch}, ${state.lastSequence}, ${state.humanUtteranceCount},
         ${state.handoffCount}, ${state.handoffLimit}, ${state.paused ? 1 : 0},
         ${state.stopReason}, ${json(state.watermarks)}, ${json(state.pending)},
-        ${json(state.openAsks)}, ${json(state.humanUtterances)}, ${json(state.delivered)},
-        ${json(state.commandReceipts)}, ${updatedAt}
+        ${json(state.openAsks)}, ${json(state.openTells)}, ${json(state.humanUtterances)},
+        ${json(state.delivered)}, ${json(state.commandReceipts)}, ${updatedAt}
       )
     `.pipe(Effect.mapError(toRoomError("create room routing state")));
 
@@ -371,14 +406,14 @@ const make = Effect.gen(function* () {
           sql`
           INSERT INTO room_route_state (
             room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
-            paused, stop_reason, watermarks_json, pending_json, open_asks_json,
+            paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
             human_utterances_json, delivered_json, command_receipts_json, updated_at
           ) VALUES (
             ${state.roomId}, ${state.epoch}, ${state.lastSequence}, ${state.humanUtteranceCount},
             ${state.handoffCount}, ${state.handoffLimit}, ${state.paused ? 1 : 0},
             ${state.stopReason}, ${json(state.watermarks)}, ${json(state.pending)},
-            ${json(state.openAsks)}, ${json(state.humanUtterances)}, ${json(state.delivered)},
-            ${json(state.commandReceipts)}, ${updatedAt}
+            ${json(state.openAsks)}, ${json(state.openTells)}, ${json(state.humanUtterances)},
+            ${json(state.delivered)}, ${json(state.commandReceipts)}, ${updatedAt}
           )
           ON CONFLICT(room_id) DO UPDATE SET
             epoch = excluded.epoch,
@@ -391,6 +426,7 @@ const make = Effect.gen(function* () {
             watermarks_json = excluded.watermarks_json,
             pending_json = excluded.pending_json,
             open_asks_json = excluded.open_asks_json,
+            open_tells_json = excluded.open_tells_json,
             human_utterances_json = excluded.human_utterances_json,
             delivered_json = excluded.delivered_json,
             command_receipts_json = excluded.command_receipts_json,
@@ -485,7 +521,84 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const contextFor = (loaded: LoadedRoom, entry: RoomPendingDelivery) => {
+  /**
+   * Generates the deterministic context block for one delivery from stored state. Pointers name
+   * delivery ids, which are the message ids of the room's member threads (I41).
+   */
+  const buildRoomContextBlock = Effect.fn("RoomService.buildRoomContextBlock")(function* (
+    loaded: LoadedRoom,
+    member: RoomMember,
+    entry: RoomPendingDelivery,
+  ) {
+    const botResult =
+      member.botId === null ? null : yield* loadBot(member.botId).pipe(Effect.option);
+    const bot = botResult !== null && Option.isSome(botResult) ? botResult.value : null;
+    const notes =
+      member.botId === null
+        ? []
+        : yield* provideSql(readBotNotes({ botId: member.botId })).pipe(
+            Effect.mapError(toRoomError("read bot notes")),
+          );
+    const ledger = deriveWorkLedger(loaded.state);
+    const nameOf = (memberId: string) =>
+      loaded.members.find((candidate) => candidate.memberId === memberId)?.name ?? memberId;
+    // Only delivered deliveries have a message in a member thread; pending ones must not be
+    // offered as pointers (I41).
+    const delivered = new Set(loaded.state.delivered);
+    const deliveredAsks = loaded.state.openAsks.filter((ask) => delivered.has(ask.askId));
+    const deliveredTells = loaded.state.openTells.filter((tell) => delivered.has(tell.tellId));
+    const pointers: ReadonlyArray<RoomContextPointer> = [
+      ...deliveredAsks.map((ask) => ({
+        messageId: ask.askId,
+        author: nameOf(ask.askerMemberId),
+        kind: "ask",
+        text: ask.question,
+      })),
+      ...deliveredTells.map((tell) => ({
+        messageId: tell.tellId,
+        author: nameOf(tell.senderMemberId),
+        kind: "tell",
+        text: tell.summary,
+      })),
+    ];
+    const roomMessageIds = new Set<string>([
+      entry.deliveryId,
+      entry.sourceMessageId,
+      ...loaded.state.humanUtterances.map((utterance) => utterance.messageId),
+      ...deliveredAsks.map((ask) => ask.askId),
+      ...deliveredTells.map((tell) => tell.tellId),
+    ]);
+    return renderRoomContextBlock({
+      identity: {
+        roomId: loaded.room.id,
+        roomName: loaded.room.name,
+        replyPolicy: loaded.room.replyPolicy,
+        handoffLimit: loaded.room.handoffLimit,
+        epoch: loaded.state.epoch,
+        paused: loaded.state.paused,
+        botId: bot === null ? member.memberId : bot.id,
+        botName: member.name,
+        persona: bot === null ? "" : bot.persona,
+        runtimeModeLimit: bot === null ? "full-access" : bot.runtimeModeLimit,
+        members: loaded.members.map((candidate) => ({
+          memberId: candidate.memberId,
+          name: candidate.name,
+          kind: candidate.kind,
+        })),
+      },
+      ledger,
+      notes,
+      conclusions: [],
+      pointers,
+      roomMessageIds,
+    });
+  });
+
+  const contextFor = (
+    loaded: LoadedRoom,
+    entry: RoomPendingDelivery,
+    block: ReturnType<typeof renderRoomContextBlock>,
+  ) => {
     const utteranceNumber =
       entry.kind === "human" && entry.sourceKey.startsWith("human:")
         ? Number(entry.sourceKey.slice("human:".length))
@@ -506,9 +619,61 @@ const make = Effect.gen(function* () {
           },
           loaded.room.name,
         ),
+        roomContextBlockRecord(
+          {
+            roomId: loaded.room.id,
+            text: block.text,
+            fixedBytes: block.fixedBytes,
+            incrementalBytes: block.incrementalBytes,
+            identityText: block.identityText,
+            blockHash: block.blockHash,
+          },
+          loaded.room.name,
+        ),
       ],
     };
   };
+
+  /** Usage plus completed compactions since the last rotation; unreadable state never blocks delivery. */
+  const rotationSignals = Effect.fn("RoomService.rotationSignals")(function* (
+    threadId: ThreadId,
+    lastRotationAt: string | null,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(threadId, ["providerThreads", "turnItems"], {
+        turnItemTypes: ["compaction"],
+        turnItemStatuses: ["completed"],
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(records)) return { usage: null, observedCompaction: false };
+    const rotatedAt = lastRotationAt === null ? null : Date.parse(lastRotationAt);
+    const providerThreads = records.value.providerThreads ?? [];
+    const newest = providerThreads
+      .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))
+      .find((candidate) => (candidate.contextUsage ?? null) !== null);
+    // Usage measured before the last rotation describes the replaced session; counting it again
+    // would rotate twice in a row. The new provider thread's snapshot is what decides next time.
+    const thread =
+      newest !== undefined &&
+      (rotatedAt === null || DateTime.toEpochMillis(newest.updatedAt) > rotatedAt)
+        ? newest
+        : undefined;
+    const usage =
+      thread?.contextUsage === undefined || thread.contextUsage === null
+        ? null
+        : {
+            usedTokens: thread.contextUsage.usedTokens,
+            maxTokens: thread.contextUsage.maxTokens ?? null,
+            autoCompactThreshold: thread.contextUsage.autoCompactThreshold ?? null,
+          };
+    const observedCompaction = (records.value.turnItems ?? []).some(
+      (item) =>
+        item.type === "compaction" &&
+        item.completedAt !== null &&
+        (rotatedAt === null || DateTime.toEpochMillis(item.completedAt) > rotatedAt),
+    );
+    return { usage, observedCompaction };
+  });
 
   const dispatchEntry = Effect.fn("RoomService.dispatchEntry")(function* (
     loaded: LoadedRoom,
@@ -522,6 +687,22 @@ const make = Effect.gen(function* () {
             (candidate) => candidate.kind === "bot" && candidate.botId === author.botId,
           )
         : undefined;
+    const block = yield* buildRoomContextBlock(loaded, member, entry);
+    const countersEffect = readMemberSessionCounters({
+      roomId: loaded.room.id,
+      memberId: member.memberId,
+    });
+    const counters = yield* provideSql(countersEffect).pipe(
+      Effect.mapError(toRoomError("read member session counters")),
+    );
+    const signals = yield* rotationSignals(member.threadId, counters.lastRotationAt);
+    // Draining only starts a delivery for a ready member, so a rotation always lands on a turn boundary.
+    const decision = rotationDecision({
+      turnActive: false,
+      usage: signals.usage,
+      observedCompaction: signals.observedCompaction,
+      counters,
+    });
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -530,13 +711,26 @@ const make = Effect.gen(function* () {
         messageId: MessageId.make(entry.deliveryId),
         text: entry.text,
         attachments: [],
-        context: contextFor(loaded, entry) as unknown as OrchestrationMessageContext,
+        context: contextFor(loaded, entry, block) as unknown as OrchestrationMessageContext,
         dispatchMode: { type: "start_immediately" },
+        ...(decision.rotate ? { freshContext: true } : {}),
         createdBy: entry.author.kind === "human" ? "user" : "agent",
         creationSource: "server",
         ...(authorMember === undefined ? {} : { senderThreadId: authorMember.threadId }),
       })
       .pipe(Effect.mapError(toRoomError("deliver a room message")));
+    const nextCounters = decision.rotate
+      ? recordRotation(counters, entry.createdAt)
+      : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
+    // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
+    yield* provideSql(
+      saveMemberSessionCounters({
+        roomId: loaded.room.id,
+        memberId: member.memberId,
+        counters: nextCounters,
+        updatedAt: entry.createdAt,
+      }),
+    ).pipe(Effect.ignore);
   });
 
   /**
@@ -902,6 +1096,10 @@ const make = Effect.gen(function* () {
           openAsks: loaded.state.openAsks.filter(
             (ask) => ask.askerMemberId !== input.memberId && ask.targetMemberId !== input.memberId,
           ),
+          openTells: loaded.state.openTells.filter(
+            (tell) =>
+              tell.senderMemberId !== input.memberId && tell.targetMemberId !== input.memberId,
+          ),
         };
         yield* saveRouteState(nextState, now);
         return yield* getRoom(input.roomId);
@@ -1072,6 +1270,36 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows.length > 0),
     );
 
+  const workLedger = (roomId: RoomId) =>
+    loadRoom(roomId).pipe(Effect.map((loaded) => deriveWorkLedger(loaded.state)));
+
+  const listBotNotes = (botId: BotId) =>
+    provideSql(readBotNotes({ botId })).pipe(Effect.mapError(toRoomError("read bot notes")));
+
+  const addBotNote = Effect.fn("RoomService.addBotNote")(function* (input: {
+    readonly botId: BotId;
+    readonly text: string;
+    readonly source: "person" | "bot";
+  }) {
+    const createdAt = yield* nowIso;
+    const appended = yield* provideSql(
+      appendBotNote({
+        noteId: `note:${yield* random.uuidV4()}`,
+        botId: input.botId,
+        text: input.text,
+        source: input.source,
+        createdAt,
+      }),
+    ).pipe(Effect.mapError(toRoomError("write a bot note")));
+    if (appended.note.text === "") {
+      return yield* fail("invalid_request", "A bot note needs some text.");
+    }
+    return appended.note;
+  });
+
+  const removeBotNote = (input: { readonly botId: BotId; readonly noteId: string }) =>
+    provideSql(deleteBotNote(input)).pipe(Effect.mapError(toRoomError("delete a bot note")));
+
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
@@ -1099,7 +1327,16 @@ const make = Effect.gen(function* () {
           (candidate) =>
             candidate.targetMemberId === memberId && candidate.epoch === loaded.state.epoch,
         );
-        if (ask === undefined) return;
+        if (ask === undefined) {
+          // A reply with no open ask still answers the member's oldest received handoff (I38).
+          const answeredTell = loaded.state.openTells.some(
+            (tell) => tell.targetMemberId === memberId && tell.epoch === loaded.state.epoch,
+          );
+          if (answeredTell) {
+            yield* saveRouteState(closeOldestOpenTell(loaded.state, memberId), yield* nowIso);
+          }
+          return;
+        }
         const target = loaded.routeMembers.find((member) => member.memberId === memberId);
         const asker = loaded.routeMembers.find((member) => member.memberId === ask.askerMemberId);
         if (target === undefined || asker === undefined) return;
@@ -1229,6 +1466,10 @@ const make = Effect.gen(function* () {
     ask,
     tell,
     isMemberThread,
+    workLedger,
+    listBotNotes,
+    addBotNote,
+    removeBotNote,
     observeMemberMessage,
     start,
   });
