@@ -74,6 +74,7 @@ const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload =>
   ],
   approvedScripts: [{ id: "test", command: "pnpm test" }],
   integration: { cwd: "/work/integration", branch: "t4/integration" },
+  destination: { cwd: "/work/destination", branch: "main" },
   ...overrides,
 });
 

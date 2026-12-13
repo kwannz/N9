@@ -996,10 +996,17 @@ const integrateAndLand = Effect.fnUntraced(function* <R>(
     return yield* stop("No verified task produced a commit to integrate.");
   }
 
-  const destination = payload.destination ?? {
-    cwd: payload.integration.cwd,
-    branch: payload.integration.branch,
-  };
+  // Land only into an explicit destination. Never default to the integration branch: when
+  // that is the caller's own branch, defaulting would merge before the single land approval.
+  if (payload.destination === undefined) {
+    return integrated;
+  }
+  if (payload.destination.branch === payload.integration.branch) {
+    return yield* stop(
+      "The integration branch must differ from the destination branch; recursive-dev never lands before its approval.",
+    );
+  }
+  const destination = payload.destination;
   const approval = yield* executor.confirm({
     name: "confirm/land",
     dialog: "land",
