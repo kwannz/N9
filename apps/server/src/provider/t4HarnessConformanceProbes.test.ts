@@ -49,6 +49,15 @@ return "report: " + rows.join(", ")`,
     expect(graded.verdict).toBe("pass");
   });
 
+  it("gives the script the handlers the C11 task names", async () => {
+    const graded = await gradeT4HarnessC11Script(
+      `export const meta = { name: "audit", description: "audit handlers" }
+return await pipeline(args.handlers, (handler) => agent("Audit " + handler))`,
+    );
+    expect(graded.observation.agentCallCount).toBe(3);
+    expect(graded.verdict).toBe("pass");
+  });
+
   it("fails a script that does not compile", async () => {
     const graded = await gradeT4HarnessC11Script(
       'export const meta = { name: "bad", description: "bad" }\nawait agent(',

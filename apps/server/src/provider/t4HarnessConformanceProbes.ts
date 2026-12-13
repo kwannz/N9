@@ -111,7 +111,8 @@ export async function gradeT4HarnessC11Script(
     preflight(script, { filename: "script.js" });
     const result = await runWorkflow({
       script,
-      args: {},
+      // 与 C11 任务和作者评测一致：脚本可以像指南示例那样从 args 读取处理器清单。
+      args: { handlers: ["getUser", "deleteUser", "listOrders"] },
       agentPort: standInT4HarnessAgents,
       filename: "script.js",
       deadlineMs,
