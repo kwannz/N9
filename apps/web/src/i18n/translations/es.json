@@ -3614,6 +3614,7 @@
       }
     ]
   ],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
   "f5655e9e3559a718": "Trabajando",
   "8f87dd57633cf866": "Necesita aprobación",
   "775c4a4f12684201": "Necesita tu respuesta",
@@ -11056,10 +11057,15 @@
   "5eec9a47686ed263": "detenida",
   "db9a5b6f1dab6330": "terminada",
   "65bbf3b7249632b8": "sin empezar",
+  "6e06b81bc07c64cf": "Filter workflow agents",
+  "cc61c0e08d01bcfe": "All",
   "cf150e6c044e17b2": ["Abrir el chat de ", ["title"]],
+  "920e70ec128c483d": ["Continue workflow ", ["label"]],
   "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
   "361f4766debfdde5": ["Contraer ", ["label"]],
   "4e611ce6c4dbc245": ["Expandir ", ["label"]],
+  "412232fc971b7112": "agents",
+  "e037a6be8e4d8eb0": "phases",
   "8010960f69e95e07": ["Contraer la fase ", ["title"], ", ", ["status"]],
   "b8d46922f95dcbbf": ["Expandir la fase ", ["title"], ", ", ["status"]],
   "eda62b404537058a": [
@@ -11072,8 +11078,21 @@
       }
     ]
   ],
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
+  "36c8e162033d7db9": "Continue workflow",
+  "4fbb3ebfae547c27": "This workflow is large. Its agents may use a lot of tokens; it keeps running until you stop it.",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
+  "a0aa9e78b9ca9e08": "No agents match this filter",
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
@@ -11165,8 +11184,23 @@
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
   "ab3eb29c2afd79f9": "Necesita respuesta",
+  "e5327d3688998f4f": ["Stop agent ", ["title"]],
+  "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "No se pudieron cargar los subagentes",
   "56a3cb02e961194c": "Aún no hay subagentes",
+  "82b4c4898fc413fb": "Could not continue workflow",
+  "7f9ba1635ae9dda1": "Ejecuciones de flujos de trabajo",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "8a32733a2d7ba055": "Continue workflow",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
   "16a8dea865f34121": "Proyecto de destino",
@@ -22837,7 +22871,6 @@
   "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
   "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
   "fe37795066feca8e": "Aún no hay ejecuciones de flujos de trabajo",
-  "7f9ba1635ae9dda1": "Ejecuciones de flujos de trabajo",
   "7782481f5c90d8ae": "Preguntas que esperan tu respuesta",
   "929542200fbf35bf": "Filtrar",
   "6ab17ee6d574224b": "Filtrar ejecuciones",

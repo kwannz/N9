@@ -1,3 +1,8 @@
+/**
+ * 职责：workflow 发起消息上的开场块：脚本、阶段、代理与用量。
+ * 边界：只渲染父线程投影里的 workflow 组；点击代理交给调用方打开子线程。
+ * 不变量：没有投影组时仍展示脚本；用量只在投影报告了 token 时出现。
+ */
 import { T, useGT, useMessages } from "gt-react";
 import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -15,6 +20,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t4tools/contracts";
+import { formatTokens } from "@t4tools/shared/usageFormat";
 import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -88,6 +94,11 @@ export function WorkflowOpeningBlock(props: {
           </span>
         ) : null}
       </header>
+      {opening.group?.workflow.progress ? (
+        <p className="truncate px-1 text-2xs text-muted-foreground">
+          {opening.group.workflow.progress}
+        </p>
+      ) : null}
       {phases.map((phase) => (
         <section key={phase.index} aria-label={gt`${{ title: phase.title }} phase`}>
           <h4 className="flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground">
@@ -175,6 +186,11 @@ function WorkflowMemberRow(props: {
               </span>
             ) : null}
           </span>
+          {member.usage?.totalTokens !== undefined ? (
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {formatTokens(member.usage.totalTokens)}
+            </span>
+          ) : null}
           {member.startedAt ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               <AgentElapsed agent={member} />

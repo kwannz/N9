@@ -3962,6 +3962,20 @@
   "6b6c65f2ed1d5b86": "让智能体检查仓库、运行命令，或继续当前会话。",
   "f3867dc4375508d8": "侧聊",
   "45c215da3febd92d": "删除侧聊",
+  "99ffd3184df7d8e0": [["phases"], " phases"],
+  "6a7a9c93136c72fe": [["agents"], " agents"],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "d9d6b3177dd51af9": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
   "4cf9f622f256004d": "找不到工作区文件夹",
   "16b4c53c12aac779": "选择文件夹",
   "82bae19370780d87": "再次检查",
@@ -12307,6 +12321,7 @@
     ]
   ],
   "ad759f5617a56aad": "其会话尚不可用",
+  "0864ba7eba57b03e": "This workflow is large. Its agents may use a lot of tokens; it keeps running until it is stopped.",
   "0ee67c40e79362f8": "找不到工作区文件夹",
   "2df76011417604dd": "此对话将在空文件夹中继续，对话记录会保留在这里。",
   "9ed416604a3e6a5f": "对话记录会随对话保留，文件仍留在原文件夹中。",

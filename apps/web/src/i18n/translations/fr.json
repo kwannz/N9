@@ -3643,6 +3643,7 @@
       }
     ]
   ],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
   "f5655e9e3559a718": "En cours",
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
@@ -11133,10 +11134,15 @@
   "5eec9a47686ed263": "arrêtée",
   "db9a5b6f1dab6330": "terminée",
   "65bbf3b7249632b8": "pas commencée",
+  "6e06b81bc07c64cf": "Filter workflow agents",
+  "cc61c0e08d01bcfe": "All",
   "cf150e6c044e17b2": ["Ouvrir la discussion ", ["title"]],
+  "920e70ec128c483d": ["Continue workflow ", ["label"]],
   "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
   "361f4766debfdde5": ["Réduire ", ["label"]],
   "4e611ce6c4dbc245": ["Développer ", ["label"]],
+  "412232fc971b7112": "agents",
+  "e037a6be8e4d8eb0": "phases",
   "8010960f69e95e07": ["Réduire la phase ", ["title"], ", ", ["status"]],
   "b8d46922f95dcbbf": ["Développer la phase ", ["title"], ", ", ["status"]],
   "eda62b404537058a": [
@@ -11149,8 +11155,21 @@
       }
     ]
   ],
+  "45fce0bfaec1d56c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more agent"],
+        "other": ["Show ", ["count"], " more agents"]
+      }
+    ]
+  ],
+  "36c8e162033d7db9": "Continue workflow",
+  "4fbb3ebfae547c27": "This workflow is large. Its agents may use a lot of tokens; it keeps running until you stop it.",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
+  "a0aa9e78b9ca9e08": "No agents match this filter",
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
@@ -11246,8 +11265,23 @@
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
   "ab3eb29c2afd79f9": "Réponse requise",
+  "e5327d3688998f4f": ["Stop agent ", ["title"]],
+  "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "Impossible de charger les sous-agents",
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
+  "82b4c4898fc413fb": "Could not continue workflow",
+  "7f9ba1635ae9dda1": "Exécutions de workflow",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "8a32733a2d7ba055": "Continue workflow",
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
   "16a8dea865f34121": "Projet de destination",
@@ -22940,7 +22974,6 @@
   "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
   "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
-  "7f9ba1635ae9dda1": "Exécutions de workflow",
   "7782481f5c90d8ae": "Questions en attente de votre réponse",
   "929542200fbf35bf": "Filtrer",
   "6ab17ee6d574224b": "Filtrer les exécutions",
