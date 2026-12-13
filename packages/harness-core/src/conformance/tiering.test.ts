@@ -19,16 +19,6 @@ import {
   type ConformanceReport,
 } from "./tiering.ts";
 
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 0x100000000;
-  };
-}
-
 const result = (probe: ProbeId, verdict: ProbeVerdict): ProbeResult => ({
   probe,
   verdict,
@@ -161,23 +151,33 @@ describe("profile and admission", () => {
   });
 
   it("I24: profiles built from arbitrary reports expose only mechanism switches", () => {
-    const random = seededRandom(0x24_2099);
-    for (let sample = 0; sample < 300; sample += 1) {
-      const verdicts = new Map<ProbeId, ProbeVerdict>();
-      for (const probe of PROBE_IDS) verdicts.set(probe, random() < 0.5 ? "pass" : "fail");
-      const results = resultsFrom(verdicts);
-      const generated: ConformanceReport = {
-        model: "arbitrary-model",
-        tier: tierFromResults(results),
-        results,
-        durationMs: 0,
-        tokens: 0,
-        checkedAt: "2026-12-13T00:00:00.000Z",
-      };
-      const profile = profileFromReport(generated);
-      expect(Object.keys(profile).sort()).toEqual(["checkedAt", "mechanisms", "model", "tier"]);
-      expect(Object.keys(profile.mechanisms).sort()).toEqual([...MODEL_MECHANISM_KEYS].sort());
-    }
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), {
+          minLength: PROBE_IDS.length,
+          maxLength: PROBE_IDS.length,
+        }),
+        (passes) => {
+          const verdicts = new Map<ProbeId, ProbeVerdict>();
+          PROBE_IDS.forEach((probe, index) => {
+            verdicts.set(probe, passes[index] ? "pass" : "fail");
+          });
+          const results = resultsFrom(verdicts);
+          const generated: ConformanceReport = {
+            model: "arbitrary-model",
+            tier: tierFromResults(results),
+            results,
+            durationMs: 0,
+            tokens: 0,
+            checkedAt: "2026-12-13T00:00:00.000Z",
+          };
+          const profile = profileFromReport(generated);
+          expect(Object.keys(profile).sort()).toEqual(["checkedAt", "mechanisms", "model", "tier"]);
+          expect(Object.keys(profile.mechanisms).sort()).toEqual([...MODEL_MECHANISM_KEYS].sort());
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 
   it("admits unprofiled, A and B models and rejects C", () => {

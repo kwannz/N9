@@ -1,5 +1,5 @@
 // 职责：I34 属性测试：保存位置解析在任意 `.claude` 布局与符号链接下都不写穿；名称不能逃出目录。
-// 边界：fast-check 不在依赖树里，沿用固定种子 LCG 生成名称；布局用有限域枚举覆盖全部组合。
+// 边界：名称由 fast-check 从安全/不安全字符集生成，布局用有限域枚举覆盖全部组合。
 // 不变量：项目级保存落在工作目录到仓库根之间最近的已存在位置；`.claude`、`.claude/workflows`
 //           或目标文件是符号链接时拒绝；个人级只拒绝目标文件的符号链接；同名时项目级优先。
 // oxlint-disable effecttsgo/node-builtin-import -- 测试创建临时目录与符号链接
@@ -7,6 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 测试拼接临时路径
 import * as NodePath from "node:path";
 
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -16,7 +17,6 @@ import {
   prepareProjectWorkflowDirectory,
   resolveProjectWorkflowLocation,
   saveWorkflowScript,
-  SavedWorkflowError,
   type SavedWorkflowLocation,
 } from "./savedWorkflows.ts";
 
@@ -174,43 +174,61 @@ it("allows a linked personal directory but refuses a linked personal target file
   });
 });
 
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 0x1_0000_0000;
-  };
-}
+/** 安全字符：Unicode 字母、数字、下划线与连字符；`.` 合法但只限内部（前导点即隐藏名）。 */
+const SAFE_CHARS = "abcXYZ019_-.中文名称";
+const SAFE_FRAGMENT = fc.string({ unit: fc.constantFrom(...SAFE_CHARS), maxLength: 6 });
+/** 正则 `\s` 覆盖的空白：ASCII 空白与常见 Unicode 空白。 */
+const WHITESPACE_CHARS = [
+  " ",
+  "\t",
+  "\n",
+  "\r",
+  "\v",
+  "\f",
+  "\u00a0",
+  "\u1680",
+  "\u2003",
+  "\u3000",
+] as const;
+const SEPARATOR_OR_WHITESPACE = fc.constantFrom("/", "\\", "\0", ...WHITESPACE_CHARS);
+const DOT_DOT = fc.constantFrom("..", "./", "../");
+/** 在安全片段里嵌入一个分隔符、空白或 `..`：任何位置出现都必须被拒绝。 */
+const EMBEDDED_UNSAFE_NAME = fc
+  .tuple(SAFE_FRAGMENT, fc.oneof(SEPARATOR_OR_WHITESPACE, DOT_DOT), SAFE_FRAGMENT)
+  .map(([prefix, token, suffix]) => `${prefix}${token}${suffix}`);
+/** 以点开头即隐藏名（`.`、`..`、`.foo`），同样不能作为命令名。 */
+const HIDDEN_NAME = fc
+  .tuple(fc.constantFrom(".", "..", "..."), SAFE_FRAGMENT)
+  .map(([dots, rest]) => `${dots}${rest}`);
+const INVALID_NAME = fc.oneof(EMBEDDED_UNSAFE_NAME, HIDDEN_NAME);
 
-const INVALID_TOKENS = ["/", "\\", "..", " ", "\0", "./", "../"] as const;
-const SAFE_FRAGMENTS = ["triage", "issues", "A_1", "a.b", "名称", "x", "v2"] as const;
-
-it("rejects every generated name carrying a separator, '..' or whitespace, and never reads outside the directory", async () => {
+it("rejects every generated name carrying a separator, '..', whitespace or a hidden prefix, and never reads outside the directory", async () => {
   await withTemp(async (root) => {
     const directory = NodePath.join(root, "workflows");
     await NodeFSP.mkdir(directory, { recursive: true });
     const secret = NodePath.join(root, "secret.js");
     await NodeFSP.writeFile(secret, SCRIPT, "utf8");
 
-    for (let seed = 1; seed <= 80; seed += 1) {
-      const random = seededRandom(seed);
-      const fragment = SAFE_FRAGMENTS[Math.floor(random() * SAFE_FRAGMENTS.length)] ?? "x";
-      const token = INVALID_TOKENS[Math.floor(random() * INVALID_TOKENS.length)] ?? "/";
-      const prefix = random() < 0.5 ? "" : fragment;
-      const suffix = random() < 0.5 ? "" : fragment;
-      const name = `${prefix}${token}${suffix}`;
-      await expect(
-        saveWorkflowScript({ name, source: SCRIPT, scope: "personal", directory }),
-        `seed ${seed} name ${JSON.stringify(name)}`,
-      ).rejects.toBeInstanceOf(SavedWorkflowError);
-      await expect(
-        loadSavedWorkflow({
-          name,
-          locations: [{ directory, scope: "personal" }],
-        }),
-        `seed ${seed} load ${JSON.stringify(name)}`,
-      ).rejects.toMatchObject({ reason: "invalid-name" });
-    }
+    await fc.assert(
+      fc.asyncProperty(INVALID_NAME, async (name) => {
+        await expect(
+          saveWorkflowScript({ name, source: SCRIPT, scope: "personal", directory }),
+          `save ${JSON.stringify(name)}`,
+        ).rejects.toMatchObject({ reason: "invalid-name" });
+        await expect(
+          loadSavedWorkflow({
+            name,
+            locations: [{ directory, scope: "personal" }],
+          }),
+          `load ${JSON.stringify(name)}`,
+        ).rejects.toMatchObject({ reason: "invalid-name" });
+      }),
+      { numRuns: 150 },
+    );
+
+    // 校验在拼接路径前拒绝：目录里没有落下任何文件，外部 secret 也未被读写。
+    expect(await NodeFSP.readdir(directory)).toEqual([]);
+    expect(await NodeFSP.readFile(secret, "utf8")).toBe(SCRIPT);
 
     for (const name of ["triage-issues", "名称", "a.b", "A_1"] as const) {
       const saved = await saveWorkflowScript({
@@ -220,6 +238,9 @@ it("rejects every generated name carrying a separator, '..' or whitespace, and n
         directory,
       });
       expect(await NodeFSP.readFile(saved.path, "utf8")).toBe(SCRIPT);
+      await expect(
+        loadSavedWorkflow({ name, locations: [{ directory, scope: "personal" }] }),
+      ).resolves.toMatchObject({ source: SCRIPT });
     }
   });
 });

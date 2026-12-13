@@ -1,9 +1,10 @@
 // 职责：守住流程推进的纯逻辑：I12（不全 VERIFIED 不前进）、I13（纠正有界且终止于人工）、
 // I24（画像不改阶段与门禁）、I14（换模型不改状态与证据）与暂停语义。
-// 边界：不启动 workflow 引擎、不调用模型；随机序列由固定种子生成，失败可复现。
+// 边界：不启动 workflow 引擎、不调用模型；随机序列由 fast-check 生成，失败可复现。
 // 核心不变量：advance 对任意裁决序列都只做规则允许的那一步。
 
 import * as Schema from "effect/Schema";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { handoffSummary, switchModelWithHandoff } from "./handoff.ts";
@@ -37,21 +38,7 @@ const phase = (
   onExhausted,
 });
 
-/** 固定种子的线性同余发生器：同一 seed 永远给同一串随机值。 */
-const rng = (seed: number) => {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
-    return state / 2 ** 32;
-  };
-};
-
-const verdictAt = (value: number) =>
-  value < 0.34
-    ? ("VERIFIED" as const)
-    : value < 0.67
-      ? ("NOT VERIFIED" as const)
-      : ("INCONCLUSIVE" as const);
+const VERDICTS = ["VERIFIED", "NOT VERIFIED", "INCONCLUSIVE"] as const;
 
 describe("advance (I12)", () => {
   it("advances only when every gate is VERIFIED", () => {
@@ -119,35 +106,40 @@ describe("corrections and escalation (I13)", () => {
     expect(answerHuman(state, false).status).toBe("complete");
   });
 
-  it("is bounded and terminating over random failure sequences", () => {
-    const random = rng(0x5eed);
-    for (let sample = 0; sample < 300; sample += 1) {
-      const count = 1 + Math.floor(random() * 3);
-      const phases = Array.from({ length: count }, (_, index) =>
-        phase(`p${index}`, 1 + Math.floor(random() * 2)),
-      );
-      let state = initialState("random", phases);
-      for (let step = 0; step < 40; step += 1) {
-        const gates = state.gateCounts[state.current] ?? 0;
-        const verdicts = Array.from({ length: gates }, () => verdictAt(random()));
-        const before = state;
-        const result = advance(state, verdicts);
-        state = result.state;
-        expect(state.corrections).toBeLessThanOrEqual(2);
-        // 同一阶段内阶梯只上升；进入下一阶段时允许重置。
-        if (state.current === before.current && state.status === "running") {
-          expect(RUNG_ORDER.indexOf(state.rung)).toBeGreaterThanOrEqual(
-            RUNG_ORDER.indexOf(before.rung),
-          );
-        }
-        if (state.status === "awaiting-human") {
-          expect(advance(state, verdicts)).toEqual({ outcome: "unchanged", state });
-          break;
-        }
-        if (state.status === "complete") break;
-      }
-      expect(["awaiting-human", "complete"]).toContain(state.status);
-    }
+  it("is bounded and terminating over arbitrary failure sequences", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 1, max: 2 }), { minLength: 1, maxLength: 3 }),
+        fc.array(fc.constantFrom(...VERDICTS), { minLength: 80, maxLength: 80 }),
+        (gateCounts, verdicts) => {
+          const phases = gateCounts.map((gates, index) => phase(`p${index}`, gates));
+          let state = initialState("random", phases);
+          let cursor = 0;
+          for (let step = 0; step < 40; step += 1) {
+            const gates = state.gateCounts[state.current] ?? 0;
+            const stepVerdicts = verdicts.slice(cursor, cursor + gates);
+            cursor += gates;
+            const before = state;
+            const result = advance(state, stepVerdicts);
+            state = result.state;
+            expect(state.corrections).toBeLessThanOrEqual(2);
+            // 同一阶段内阶梯只上升；进入下一阶段时允许重置。
+            if (state.current === before.current && state.status === "running") {
+              expect(RUNG_ORDER.indexOf(state.rung)).toBeGreaterThanOrEqual(
+                RUNG_ORDER.indexOf(before.rung),
+              );
+            }
+            if (state.status === "awaiting-human") {
+              expect(advance(state, stepVerdicts)).toEqual({ outcome: "unchanged", state });
+              break;
+            }
+            if (state.status === "complete") break;
+          }
+          expect(["awaiting-human", "complete"]).toContain(state.status);
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 });
 
