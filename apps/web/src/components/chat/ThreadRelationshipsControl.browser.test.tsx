@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   threadTitles: {} as Record<string, string>,
   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
   archivedThreads: [] as unknown[],
+  canOperate: false,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -60,7 +61,7 @@ vi.mock(import("../../state/orchestration"), async (original) => {
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
-  useAtomValue: (() => false) as never,
+  useAtomValue: (() => state.canOperate) as never,
 }));
 
 vi.mock(import("../../state/entities"), () => ({
@@ -117,6 +118,7 @@ const threadId = ThreadId.make("fork");
 
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  state.canOperate = false;
   state.commandSucceeds = false;
   state.relatedShells = [];
   state.remoteShells.clear();
@@ -279,4 +281,54 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
   );
   expect(panel().surfaces).toHaveLength(1);
+});
+
+it("lists an app-owned workflow run with its pause and stop controls", async () => {
+  setup();
+  state.canOperate = true;
+  const projection = makeThreadProjectionFixture();
+  const coordinatorId = NodeId.make("workflow-run");
+  state.projection = {
+    ...projection,
+    subagents: [
+      {
+        id: coordinatorId,
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "system",
+        driver: "codex",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Dynamic workflow review",
+        title: "review",
+        model: null,
+        status: "running",
+        workflow: {
+          name: "review",
+          runHandles: { runId: "run-123", scriptPath: "/tmp/review.ts" },
+          phases: [{ index: 0, title: "Plan" }],
+          agents: [{ index: 0, label: "planner", state: "running" }],
+        },
+        result: null,
+        startedAt: projection.thread.createdAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("review", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Pause workflow review" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Stop workflow review" })).toBeVisible();
 });

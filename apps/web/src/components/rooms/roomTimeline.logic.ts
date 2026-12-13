@@ -1,6 +1,7 @@
 // 职责：房间界面的纯逻辑：合流时间线的去重与稳定排序，以及输入框 @ 候选的定位、过滤与补全。
 // 边界：只处理契约里的房间成员与时间线条目；不发请求、不读时钟、不依赖 React。
-// 不变量：同一消息、同一人类发言与同一提议至多出现一次；被移除成员的提议不显示；候选只含现存 bot。
+// 不变量：同一消息、同一人类发言与同一提议至多出现一次；被移除成员发出或接收的提议、以及
+//         与当前 epoch 不符的过期提议都不显示；候选只含现存 bot。
 import type { RoomMember, RoomTimelineItem } from "@t4tools/contracts";
 
 /** 一次渲染的条目上限：房间很长时只画最新的一段，避免长列表拖慢首屏。 */
@@ -9,6 +10,8 @@ const ROOM_TIMELINE_RENDER_LIMIT = 300;
 export interface RoomTimelineSnapshot {
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
+  /** The room's current epoch; a proposal from an older epoch can no longer be accepted. */
+  readonly epoch?: number | undefined;
 }
 
 const typeRank = (item: RoomTimelineItem): number =>
@@ -16,6 +19,13 @@ const typeRank = (item: RoomTimelineItem): number =>
 
 const itemSequence = (item: RoomTimelineItem): number =>
   item.type === "message" ? item.eventSequence : item.order;
+
+// Two human utterances posted back to back can share an event sequence (nothing dispatched in
+// between). Their utterance numbers are the only authoritative order; a bot message has none.
+const itemUtterance = (item: RoomTimelineItem): number =>
+  item.type === "message" && item.utteranceNumber !== undefined
+    ? item.utteranceNumber
+    : Number.MAX_SAFE_INTEGER;
 
 const itemIdentity = (item: RoomTimelineItem): string =>
   item.type === "message"
@@ -28,6 +38,7 @@ const compareTimelineItems = (left: RoomTimelineItem, right: RoomTimelineItem): 
   left.order - right.order ||
   typeRank(left) - typeRank(right) ||
   itemSequence(left) - itemSequence(right) ||
+  itemUtterance(left) - itemUtterance(right) ||
   itemIdentity(left).localeCompare(itemIdentity(right));
 
 /**
@@ -62,8 +73,18 @@ export function mergeRoomTimeline(
       unique.push(item);
       continue;
     }
-    // A member removed while its proposal was waiting must not be approvable from the room.
+    // A member removed while its proposal was waiting must not be approvable from the room, on
+    // either side: the target would be woken, and the removed sender's ask could never resolve.
     if (!memberIds.has(item.delivery.targetMemberId)) continue;
+    const senderMemberId = item.delivery.senderMemberId;
+    if (senderMemberId !== undefined) {
+      if (!memberIds.has(senderMemberId)) continue;
+    } else if (item.delivery.author.kind === "bot") {
+      const authorBotId = item.delivery.author.botId;
+      if (!snapshot.members.some((member) => member.botId === authorBotId)) continue;
+    }
+    // Stop and resume bump the epoch; the server refuses every older proposal as stale.
+    if (snapshot.epoch !== undefined && item.delivery.epoch !== snapshot.epoch) continue;
     if (seenProposals.has(item.delivery.deliveryId)) continue;
     seenProposals.add(item.delivery.deliveryId);
     unique.push(item);

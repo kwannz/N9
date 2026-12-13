@@ -1,6 +1,6 @@
 // 职责：一个房间的完整视图：成员名册、合流时间线、待审批提议、上下文面板（摘要/置顶/未完成事项/bot 记事）与停止/恢复；并跳转到成员线程。
 // 边界：只消费 rooms 的 get/timeline/context 读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
-// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员不再出现在名册与候选；提议可接受或忽略；摘要出处跳转只滚动到已加载的消息。
+// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员不再出现在名册与候选；仅当前 epoch 的提议可接受或忽略；摘要出处跳转只滚动到已加载的消息。
 import type {
   EnvironmentId,
   MessageId,
@@ -98,7 +98,11 @@ export function RoomView(props: {
   const room = timeline?.room ?? summary?.room ?? null;
   const members = timeline?.members ?? summary?.members ?? [];
   const state = timeline?.state ?? summary?.state ?? null;
-  const items = mergeRoomTimeline({ members, items: timeline?.items ?? [] });
+  const items = mergeRoomTimeline({
+    members,
+    items: timeline?.items ?? [],
+    ...(state === null ? {} : { epoch: state.epoch }),
+  });
   const proposalCount = items.filter(
     (item) => item.type === "proposal" && dismissed.has(item.delivery.deliveryId),
   ).length;
@@ -273,7 +277,9 @@ export function RoomView(props: {
                   ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
                   highlighted={item.type === "message" && item.messageId === highlightedMessageId}
                   memberName={memberName}
-                  canAccept={canOperate}
+                  canAccept={
+                    canOperate && (item.type !== "proposal" || item.delivery.epoch === state.epoch)
+                  }
                   onOpenThread={openThread}
                   onAccept={(deliveryId) =>
                     void run(() =>

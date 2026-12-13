@@ -16,6 +16,7 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -627,6 +628,12 @@ const LazyComposerAddProviderDialog = lazy(() =>
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
+/** One process per thread: a run still running (not ended) blocks the composer from a second. */
+export const hasActiveProcessRun = (
+  runs: ReadonlyArray<{ readonly workflow: string; readonly endedAt: string | null }> | undefined,
+): boolean =>
+  runs?.some((run) => run.workflow.startsWith("process-") && run.endedAt === null) === true;
+
 // Component-local cursor clamp cache: avoids re-tokenizing unchanged prompts on caret moves
 // and reuses already-bounded selections emitted by the Tiptap editor on edits.
 function createPromptCursorClamper() {
@@ -800,6 +807,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
   const workflowsEnabled = useWorkflowEnvironmentIds().includes(environmentId);
   const ultracodeKeywordEnabled = useDynamicWorkflowKeywordEnabled(environmentId);
+  // A thread runs at most one process. The header's indicator reads the same atom, so this adds
+  // no request where it is shown; the composer needs the value before it starts a second run.
+  const workflowRunsAbout = useEnvironmentQuery(
+    workflowsEnabled && activeThreadId !== null
+      ? serverEnvironment.workflowRunsAbout({
+          environmentId,
+          input: { subject: activeThreadId },
+        })
+      : null,
+  );
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -2855,6 +2872,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       setComposerSubmissionError(
         gt`Add a task after ${{ command: processCommand.command }}, for example: ${{ example: `${processCommand.command} the failing checkout test` }}.`,
+      );
+      return false;
+    }
+    // Starting a second process would queue another playbook's phases against the live run on
+    // the same thread, with a different output schema and no shared correction state.
+    if (
+      processCommand !== undefined &&
+      submissionIntent !== "background" &&
+      activePendingProgress === null &&
+      hasActiveProcessRun(workflowRunsAbout.data?.runs)
+    ) {
+      event?.preventDefault();
+      setComposerSubmissionError(
+        gt`A process is already running in this thread. Stop it before starting another.`,
       );
       return false;
     }

@@ -13,6 +13,8 @@ import {
 
 interface DocRun extends UltracodeTextRun {
   readonly from: number;
+  /** A synthetic newline standing for a block or hard-break boundary; `from` is unused. */
+  readonly separator?: true;
 }
 
 export interface ComposerUltracodeKeywordConfig {
@@ -23,6 +25,11 @@ export interface ComposerUltracodeKeywordConfig {
 /** 把文档切成文本段并记录每段的起点；代码标记与代码块整体标记为 code。 */
 function collectDocRuns(doc: ProseMirrorNode): DocRun[] {
   const runs: DocRun[] = [];
+  // Block boundaries are message line breaks: the server sees them as "\n", so a keyword that
+  // starts a paragraph must be tested against a newline rather than the previous block's text.
+  const pushSeparator = () => {
+    runs.push({ text: "\n", code: false, from: 0, separator: true });
+  };
   const visit = (node: ProseMirrorNode, from: number, inCode: boolean) => {
     if (node.isText) {
       const markedCode = node.marks.some(
@@ -31,24 +38,58 @@ function collectDocRuns(doc: ProseMirrorNode): DocRun[] {
       runs.push({ text: node.text ?? "", code: inCode || markedCode, from });
       return;
     }
+    if (node.type.name === "hardBreak") {
+      pushSeparator();
+      return;
+    }
     const code = inCode || node.type.spec.code === true;
-    node.forEach((child, offset) => visit(child, from + 1 + offset, code));
+    let first = true;
+    node.forEach((child, offset) => {
+      if (!first && child.isBlock) pushSeparator();
+      first = false;
+      visit(child, from + 1 + offset, code);
+    });
   };
   // The document's children start at offset 0; every other node's content starts one past it.
-  doc.forEach((child, offset) => visit(child, offset, false));
+  let first = true;
+  doc.forEach((child, offset) => {
+    if (!first) pushSeparator();
+    first = false;
+    visit(child, offset, false);
+  });
   return runs;
 }
 
 /** 合并文本里的偏移映射回文档位置；关键词可能跨过样式边界被切成多个节点。 */
 function docPositionAt(runs: ReadonlyArray<DocRun>, offset: number): number {
+  const fallback = () => {
+    for (let index = runs.length - 1; index >= 0; index -= 1) {
+      const run = runs[index]!;
+      if (run.separator !== true) return run.from + run.text.length;
+    }
+    return 0;
+  };
   let consumed = 0;
-  for (const run of runs) {
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index]!;
     const length = run.text.length;
+    if (run.separator === true) {
+      // An offset on a boundary belongs to the text that follows it, never to the block tokens
+      // around it; mapping it inside the previous block would make a delete join paragraphs.
+      if (offset <= consumed + length) {
+        for (let next = index + 1; next < runs.length; next += 1) {
+          const candidate = runs[next]!;
+          if (candidate.separator !== true) return candidate.from;
+        }
+        return fallback();
+      }
+      consumed += length;
+      continue;
+    }
     if (offset <= consumed + length) return run.from + (offset - consumed);
     consumed += length;
   }
-  const last = runs[runs.length - 1];
-  return last === undefined ? 0 : last.from + last.text.length;
+  return fallback();
 }
 
 function buildDecorations(doc: ProseMirrorNode, title: string): DecorationSet {

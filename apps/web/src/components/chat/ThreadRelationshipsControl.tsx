@@ -14,6 +14,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
 import {
   deriveWorkflowGroups,
+  deriveWorkflowRunSummaries,
   isUltracodeEnabled,
   projectedSubagentsToRuntime,
 } from "@t4tools/client-runtime/state/subagentRuntime";
@@ -98,7 +99,12 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
-import { canContinueWorkflowRun, useWorkflowRunResume } from "./ThreadWorkflowRuns";
+import {
+  canContinueWorkflowRun,
+  ThreadWorkflowRuns,
+  useWorkflowRunResume,
+  type ThreadWorkflowRunEntry,
+} from "./ThreadWorkflowRuns";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -616,6 +622,24 @@ export function ThreadRelationshipsPanel(props: {
   const workflowGroupsById = new Map(
     deriveWorkflowGroups(runtimeSubagents, m).map((group) => [group.workflow.id, group]),
   );
+  // An app-owned coordinator has childThreadId null, so it never appears among the lineage rows.
+  // List those runs here: otherwise the panel hides the only place its pause/stop controls live.
+  const appOwnedWorkflowRuns: ReadonlyArray<ThreadWorkflowRunEntry> = deriveWorkflowRunSummaries(
+    runtimeSubagents,
+    m,
+  ).flatMap((summary) => {
+    const raw = projected.find((subagent) => subagent.id === summary.id);
+    if (raw === undefined || raw.origin !== "app_owned" || raw.childThreadId !== null) return [];
+    return [
+      {
+        summary,
+        origin: raw.origin,
+        runId: summary.workflow.runHandles?.runId ?? null,
+        threadId: raw.threadId,
+        subagentId: raw.id,
+      },
+    ];
+  });
   const shells: ReadonlyArray<OrchestrationV2ThreadShell> = [
     ...relationshipShells,
     ...(archivedShells ?? []),
@@ -1279,6 +1303,17 @@ export function ThreadRelationshipsPanel(props: {
                 anyInstanceBadge={hasInstanceBadge(providerEntries)}
               />
             </ThreadLineageRowList>
+          )}
+          {appOwnedWorkflowRuns.length === 0 ? null : (
+            <ThreadWorkflowRuns
+              environmentId={props.environmentId}
+              entries={appOwnedWorkflowRuns}
+              canOperateWorkflow={canOperateWorkflow}
+              stoppingId={stoppingId}
+              resumingId={resumingId}
+              onStop={(entry) => void stopWorkflow(entry.subagentId)}
+              onContinue={resume}
+            />
           )}
           {groups.map((group) => (
             <ThreadLineageGroup

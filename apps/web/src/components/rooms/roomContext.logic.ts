@@ -35,13 +35,20 @@ const SUMMARY_OPEN = /^<room_summary covered="(\d+)"(?: last="([^"]*)")?>$/u;
 const OMITTED = /^<omitted>(\d+) summary items omitted<\/omitted>$/u;
 const ENVELOPE =
   /^<room-data-[a-f0-9]{16,64}\b([^>]*)>\n([\s\S]*)\n<\/room-data-[a-f0-9]{16,64}>$/u;
+const ENVELOPE_OPEN = /^<room-data-([a-f0-9]{16,64})\b[^>]*>$/u;
 const ENVELOPE_AUTHOR = /\bauthor="([^"]*)"/u;
 const UNIT_START = "- ";
+/** Server-generated work labels: the counterpart (or ask target) must still be a member. */
+const WORK_COUNTERPART =
+  / (?:owes an answer to|waits for|received a handoff from) (.+?)(?:'s answer)?(?: at \S+)?$/u;
+const QUESTION_TARGET = /^unanswered question to (.+?) by /u;
 
 const POINTER_PATTERNS: ReadonlyArray<RegExp> = [
   /^(?:conclusion|open question|excerpt) (\S+) /u,
   /^latest human instruction (\S+) by /u,
   /^unanswered question to .+ by .+ at (\S+)$/u,
+  // Work-ledger rows carry the source message after " at ", e.g. "red owes an answer to blue at room:5".
+  /^.+ at (\S+)$/u,
 ];
 
 function unescapeAttribute(value: string): string {
@@ -104,6 +111,9 @@ export function parseRoomSummary(text: string): ParsedRoomSummary {
   let omitted = 0;
   let section: SummarySection | null = null;
   let current: string[] | null = null;
+  // While inside a data envelope every line is message text, even one shaped like a section
+  // header or a "- " bullet: the server escapes envelope tags but not Markdown structure.
+  let envelopeClose: string | null = null;
 
   const flush = () => {
     if (current === null || section === null) return;
@@ -111,7 +121,14 @@ export function parseRoomSummary(text: string): ParsedRoomSummary {
     current = null;
   };
 
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (envelopeClose !== null) {
+      if (current !== null) current.push(line);
+      if (line === envelopeClose) envelopeClose = null;
+      continue;
+    }
     const header = SUMMARY_OPEN.exec(line);
     if (header !== null) {
       covered = Number(header[1]);
@@ -140,7 +157,18 @@ export function parseRoomSummary(text: string): ParsedRoomSummary {
       current = [line];
       continue;
     }
-    if (current !== null) current.push(line);
+    if (current === null) continue;
+    // Only a complete envelope counts as one: an unmatched forgery stays ordinary body text.
+    const envelopeOpen = ENVELOPE_OPEN.exec(line);
+    if (envelopeOpen !== null) {
+      const close = `</room-data-${envelopeOpen[1]}>`;
+      if (lines.indexOf(close, index + 1) !== -1) {
+        current.push(line);
+        envelopeClose = close;
+        continue;
+      }
+    }
+    current.push(line);
   }
   flush();
   return { covered, lastMessageId, units, omitted };
@@ -177,6 +205,56 @@ export function resolveSummaryTarget(input: {
   return member === undefined
     ? null
     : { kind: "thread", messageId: input.pointer, threadId: member.threadId };
+}
+
+/**
+ * Drops summary units that name work the live room no longer has: a unit authored by a member who
+ * left, or one whose work pointer is absent from the current ledger. The stored summary is rebuilt
+ * lazily, so the panel filters it against the live view instead of showing stale unfinished work.
+ */
+export function filterSummaryUnits(input: {
+  readonly parsed: ParsedRoomSummary;
+  readonly members: ReadonlyArray<Pick<RoomMember, "memberId" | "name">>;
+  readonly ledger: RoomWorkLedger;
+}): ParsedRoomSummary {
+  const memberNames = new Set(input.members.map((member) => member.name));
+  const liveWorkIds = new Set(input.ledger.items.map((item) => item.workId));
+  const keep = (section: SummarySection, unit: SummaryUnit): boolean => {
+    if (section !== "questions" && section !== "members") return true;
+    if (unit.author !== null && !memberNames.has(unit.author)) return false;
+    if (section === "members") {
+      // A handoff to a current member from someone who left names a member who cannot answer.
+      const counterpart = WORK_COUNTERPART.exec(unit.label)?.[1]?.trim();
+      if (counterpart !== undefined && !memberNames.has(counterpart)) return false;
+    } else {
+      const target = QUESTION_TARGET.exec(unit.label)?.[1]?.trim();
+      if (target !== undefined && !memberNames.has(target)) return false;
+    }
+    if (unit.pointer !== null && !liveWorkIds.has(unit.pointer)) return false;
+    return true;
+  };
+  const units = { ...input.parsed.units };
+  for (const section of Object.keys(units) as SummarySection[]) {
+    units[section] = units[section].filter((unit) => keep(section, unit));
+  }
+  return { ...input.parsed, units };
+}
+
+/** The jump a summary unit can perform, or null when the source is no longer reachable. */
+export function summaryUnitTarget(
+  unit: Pick<SummaryUnit, "author" | "pointer">,
+  input: {
+    readonly members: ReadonlyArray<Pick<RoomMember, "memberId" | "name" | "threadId">>;
+    readonly items: ReadonlyArray<RoomTimelineItem>;
+  },
+): SummaryTarget | null {
+  if (unit.pointer === null) return null;
+  return resolveSummaryTarget({
+    pointer: unit.pointer,
+    author: unit.author,
+    members: input.members,
+    items: input.items,
+  });
 }
 
 export interface WorkLedgerGroup {

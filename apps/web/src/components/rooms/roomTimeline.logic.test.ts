@@ -11,6 +11,7 @@ import {
   type RoomPendingDelivery,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -31,7 +32,7 @@ const member = (input: {
   roomId,
   memberId: RoomMemberId.make(input.memberId),
   kind: input.kind,
-  botId: null,
+  botId: input.kind === "bot" ? BotId.make(input.memberId) : null,
   threadId: ThreadId.make(input.threadId),
   name: input.name,
   joinedAt: "2026-01-01T00:00:00.000Z",
@@ -69,6 +70,8 @@ const pending = (input: {
   readonly deliveryId: string;
   readonly target: RoomMemberId;
   readonly text: string;
+  readonly sender?: RoomMemberId;
+  readonly epoch?: number;
 }): RoomPendingDelivery => ({
   deliveryId: MessageId.make(input.deliveryId),
   sequence: 3,
@@ -78,9 +81,10 @@ const pending = (input: {
   kind: "ask",
   text: input.text,
   author: { kind: "bot", botId: BotId.make("bot:red"), name: "red" },
+  ...(input.sender === undefined ? {} : { senderMemberId: input.sender }),
   runtimeModeCeiling: "auto",
   status: "proposal",
-  epoch: 0,
+  epoch: input.epoch ?? 0,
   createdAt: "2026-01-01T00:00:00.000Z",
 });
 
@@ -88,6 +92,8 @@ const proposal = (input: {
   readonly deliveryId: string;
   readonly target: RoomMemberId;
   readonly order: number;
+  readonly sender?: RoomMemberId;
+  readonly epoch?: number;
 }): RoomTimelineItem => ({
   type: "proposal",
   order: input.order,
@@ -165,7 +171,12 @@ describe("mergeRoomTimeline", () => {
       members: [host, blue],
       items: [
         proposal({ deliveryId: "delivery:gone", target: red.memberId, order: 2 }),
-        proposal({ deliveryId: "delivery:here", target: blue.memberId, order: 3 }),
+        proposal({
+          deliveryId: "delivery:here",
+          target: blue.memberId,
+          sender: blue.memberId,
+          order: 3,
+        }),
       ],
     });
     expect(merged).toHaveLength(1);
@@ -173,6 +184,111 @@ describe("mergeRoomTimeline", () => {
       type: "proposal",
       delivery: { deliveryId: "delivery:here" },
     });
+  });
+
+  it("drops a proposal whose sender left the room", () => {
+    const merged = mergeRoomTimeline({
+      members: [host, blue],
+      items: [
+        proposal({
+          deliveryId: "delivery:outgoing-gone",
+          target: blue.memberId,
+          sender: red.memberId,
+          order: 2,
+        }),
+        proposal({
+          deliveryId: "delivery:both-here",
+          target: blue.memberId,
+          sender: blue.memberId,
+          order: 3,
+        }),
+        // Older rows can lack senderMemberId; the bot author still names the removed sender.
+        proposal({ deliveryId: "delivery:author-gone", target: blue.memberId, order: 4 }),
+      ],
+    });
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      type: "proposal",
+      delivery: { deliveryId: "delivery:both-here" },
+    });
+  });
+
+  it("drops a proposal from an older epoch that the server would refuse as stale", () => {
+    const merged = mergeRoomTimeline({
+      members: [host, red],
+      epoch: 2,
+      items: [
+        proposal({ deliveryId: "delivery:stale", target: red.memberId, order: 2, epoch: 1 }),
+        proposal({ deliveryId: "delivery:current", target: red.memberId, order: 3, epoch: 2 }),
+      ],
+    });
+    expect(
+      merged.map((item) => (item.type === "proposal" ? item.delivery.deliveryId : null)),
+    ).toEqual(["delivery:current"]);
+  });
+
+  it("orders back-to-back human utterances by utterance number rather than message id", () => {
+    const merged = mergeRoomTimeline({
+      members: [host],
+      items: [
+        message({
+          id: "room:0000",
+          order: 100,
+          eventSequence: 100,
+          text: "second",
+          utteranceNumber: 2,
+        }),
+        message({
+          id: "room:ffff",
+          order: 100,
+          eventSequence: 100,
+          text: "first",
+          utteranceNumber: 1,
+        }),
+      ],
+    });
+    expect(merged.map((item) => (item.type === "message" ? item.text : null))).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+
+  it("keeps human utterances in utterance order whatever ids the server generated", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 1_000_000 }),
+        fc.uuid(),
+        fc.uuid(),
+        (utteranceNumber, firstId, secondId) => {
+          // Give the earlier utterance the lexically larger id, the case the old tiebreak lost.
+          const earlierId = firstId > secondId ? firstId : secondId;
+          const laterId = firstId > secondId ? secondId : firstId;
+          const merged = mergeRoomTimeline({
+            members: [host],
+            items: [
+              message({
+                id: `room:${laterId}`,
+                order: 100,
+                eventSequence: 100,
+                text: "later",
+                utteranceNumber: utteranceNumber + 1,
+              }),
+              message({
+                id: `room:${earlierId}`,
+                order: 100,
+                eventSequence: 100,
+                text: "earlier",
+                utteranceNumber,
+              }),
+            ],
+          });
+          expect(merged.map((item) => (item.type === "message" ? item.text : null))).toEqual([
+            "earlier",
+            "later",
+          ]);
+        },
+      ),
+    );
   });
 
   it("keeps only the newest items when the room is long", () => {

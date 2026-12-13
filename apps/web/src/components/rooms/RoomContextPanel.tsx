@@ -1,6 +1,6 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、bot 记事编辑器与会话轮换提示。
 // 边界：只读 rooms.context / rooms.botNotes 两个读模型与置顶、记事命令；摘要解析结果只来自服务端预算内的文本。
-// 不变量：只读客户端看到与可写客户端相同的上下文，但不出现任何可用的写操作；被移除成员不会出现在分组或轮换提示里。
+// 不变量：只读客户端看到与可写客户端相同的上下文，但不出现任何可用的写操作；被移除成员不会出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转。
 import type { EnvironmentId, RoomId, RoomMember, RoomTimelineItem } from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect } from "react";
@@ -9,8 +9,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { RelativeTime } from "../RelativeTime";
 import { BotNotesEditor } from "./BotNotesEditor";
 import {
+  filterSummaryUnits,
   parseRoomSummary,
-  resolveSummaryTarget,
+  summaryUnitTarget,
   type ParsedRoomSummary,
   type SummarySection,
   type SummaryUnit,
@@ -60,6 +61,25 @@ export function RoomContextPanel(props: {
   const overview = contextQuery.data;
   // The stored summary is capped at roomSummaryBytes, so parsing it stays bounded by construction.
   const parsed = parseRoomSummary(overview?.summary?.text ?? "");
+  // The stored row is rebuilt lazily; drop work units the live ledger says are gone. Until the
+  // context read lands there is no live view to compare against, so keep the stored text intact.
+  const visible =
+    overview === null
+      ? parsed
+      : filterSummaryUnits({ parsed, members: props.members, ledger: overview.ledger });
+  const jumpableUnitIds = new Set<string>();
+  for (const section of SECTION_ORDER) {
+    for (const unit of visible.units[section]) {
+      if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+        jumpableUnitIds.add(unit.id);
+      }
+    }
+  }
+  for (const unit of visible.units.excerpt) {
+    if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+      jumpableUnitIds.add(unit.id);
+    }
+  }
   const botMembers = props.members.filter(
     (member) => member.kind === "bot" && member.botId !== null,
   );
@@ -71,13 +91,7 @@ export function RoomContextPanel(props: {
         rotation.memberId);
 
   const jump = (unit: SummaryUnit) => {
-    if (unit.pointer === null) return;
-    const target = resolveSummaryTarget({
-      pointer: unit.pointer,
-      author: unit.author,
-      members: props.members,
-      items: props.items,
-    });
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
     if (target === null) return;
     if (target.kind === "timeline") props.onJumpToTimeline(target.messageId);
     else props.onOpenThread(target.threadId);
@@ -108,9 +122,10 @@ export function RoomContextPanel(props: {
         </p>
       )}
       <SummaryPanel
-        parsed={parsed}
+        parsed={visible}
         hasSummary={overview !== null && overview.summary !== null}
         jump={jump}
+        jumpableUnitIds={jumpableUnitIds}
       />
       <RoomPinsEditor
         environmentId={props.environmentId}
@@ -146,6 +161,7 @@ function SummaryPanel(props: {
   readonly parsed: ParsedRoomSummary;
   readonly hasSummary: boolean;
   readonly jump: (unit: SummaryUnit) => void;
+  readonly jumpableUnitIds: ReadonlySet<string>;
 }) {
   const m = useMessages();
   const { parsed } = props;
@@ -178,6 +194,7 @@ function SummaryPanel(props: {
               section={section}
               units={parsed.units[section]}
               jump={props.jump}
+              jumpableUnitIds={props.jumpableUnitIds}
             />
           ))}
           {parsed.units.excerpt.length === 0 ? null : (
@@ -187,7 +204,12 @@ function SummaryPanel(props: {
               </summary>
               <ul className="mt-1 flex flex-col gap-1">
                 {parsed.units.excerpt.map((unit) => (
-                  <SummaryUnitRow key={unit.id} unit={unit} jump={props.jump} />
+                  <SummaryUnitRow
+                    key={unit.id}
+                    unit={unit}
+                    jump={props.jump}
+                    jumpableUnitIds={props.jumpableUnitIds}
+                  />
                 ))}
               </ul>
             </details>
@@ -207,6 +229,7 @@ function SummarySectionView(props: {
   readonly section: SummarySection;
   readonly units: ReadonlyArray<SummaryUnit>;
   readonly jump: (unit: SummaryUnit) => void;
+  readonly jumpableUnitIds: ReadonlySet<string>;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -220,7 +243,12 @@ function SummarySectionView(props: {
       ) : (
         <ul className="flex flex-col gap-1">
           {props.units.map((unit) => (
-            <SummaryUnitRow key={unit.id} unit={unit} jump={props.jump} />
+            <SummaryUnitRow
+              key={unit.id}
+              unit={unit}
+              jump={props.jump}
+              jumpableUnitIds={props.jumpableUnitIds}
+            />
           ))}
         </ul>
       )}
@@ -246,6 +274,7 @@ function SectionTitle(props: { readonly section: SummarySection }) {
 function SummaryUnitRow(props: {
   readonly unit: SummaryUnit;
   readonly jump: (unit: SummaryUnit) => void;
+  readonly jumpableUnitIds: ReadonlySet<string>;
 }) {
   const m = useMessages();
   return (
@@ -255,7 +284,7 @@ function SummaryUnitRow(props: {
         <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
           {props.unit.body}
         </p>
-        {props.unit.pointer === null ? null : (
+        {props.unit.pointer === null || !props.jumpableUnitIds.has(props.unit.id) ? null : (
           <button
             type="button"
             className="mt-1 cursor-pointer rounded-sm text-xs text-primary hover:underline"
