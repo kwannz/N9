@@ -388,6 +388,7 @@ export function SourceControlWritingSettingsSection() {
                   !mixedReviewGuideModel &&
                   reviewGuideInstanceEntry ? (
                     <TraitsPicker
+                      hideUltracode={settings.workflowsEnabled === false}
                       provider={reviewGuideInstanceEntry.driverKind}
                       models={reviewGuideInstanceEntry.models}
                       model={reviewGuideSelection.model}
@@ -592,6 +593,7 @@ export function SourceControlWritingSettingsSection() {
                 !mixedWriterModel &&
                 writerInstanceEntry ? (
                   <TraitsPicker
+                    hideUltracode={settings.workflowsEnabled === false}
                     provider={writerInstanceEntry.driverKind}
                     models={writerInstanceEntry.models}
                     model={activeSelection.model}

@@ -205,8 +205,9 @@ export function getTraitsSectionVisibility(input: {
   allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
   resolve?: MessageResolver;
+  hideUltracode?: boolean | undefined;
 }) {
-  const selected = getSelectedTraits(
+  const unfiltered = getSelectedTraits(
     input.provider,
     input.models,
     input.model,
@@ -216,6 +217,19 @@ export function getTraitsSectionVisibility(input: {
     input.includePlanAgent,
     input.resolve,
   );
+  const selected =
+    input.hideUltracode === true
+      ? {
+          ...unfiltered,
+          descriptors: unfiltered.descriptors.filter((descriptor) => descriptor.id !== "ultracode"),
+          selectDescriptors: unfiltered.selectDescriptors.filter(
+            (descriptor) => descriptor.id !== "ultracode",
+          ),
+          booleanDescriptors: unfiltered.booleanDescriptors.filter(
+            (descriptor) => descriptor.id !== "ultracode",
+          ),
+        }
+      : unfiltered;
 
   const showEffort = selected.primarySelectDescriptor !== null;
   const showThinking = selected.thinkingDescriptor !== null;
@@ -304,6 +318,8 @@ export interface TraitsMenuContentProps {
   allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
   triggerClassName?: string;
+  /** Labs → Workflows 关闭时不显示 Ultracode 开关（已存的值保留）。 */
+  hideUltracode?: boolean | undefined;
 }
 
 export type TraitsSelectionInput = TraitsMenuContentProps & TraitsPersistence;
@@ -321,6 +337,7 @@ export function useTraitsSelection({
   allowPromptInjectedEffort = true,
   includePlanAgent,
   triggerClassName: _triggerClassName,
+  hideUltracode = false,
   ...persistence
 }: TraitsSelectionInput) {
   const modelSelection =
@@ -352,6 +369,7 @@ export function useTraitsSelection({
     allowPromptInjectedEffort,
     includePlanAgent,
     resolve,
+    hideUltracode,
   });
   return {
     ...selected,

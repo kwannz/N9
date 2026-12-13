@@ -2093,6 +2093,7 @@ function ScheduledTaskEditorForm({
               />
               {!draft.threadId && activeSelection && activeEntry ? (
                 <TraitsPicker
+                  hideUltracode={settings.workflowsEnabled === false}
                   provider={activeEntry.driverKind}
                   models={activeEntry.models}
                   model={activeModel}

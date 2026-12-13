@@ -197,6 +197,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             />
             {!mixedModel && !presentation.providerNote && !effortDisabledReason && activeEntry ? (
               <TraitsPicker
+                hideUltracode={settings.workflowsEnabled === false}
                 provider={activeEntry.driverKind}
                 models={activeEntry.models}
                 model={selection.model}
@@ -321,6 +322,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             />
             {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
               <TraitsPicker
+                hideUltracode={settings.workflowsEnabled === false}
                 provider={fallbackEntry.driverKind}
                 models={fallbackEntry.models}
                 model={fallbackSelection.model}

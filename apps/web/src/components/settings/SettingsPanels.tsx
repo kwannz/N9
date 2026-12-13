@@ -2365,6 +2365,7 @@ export function ThreadsSettingsPanel() {
                 />
                 {textGenInstanceEntry ? (
                   <TraitsPicker
+                    hideUltracode={settings.workflowsEnabled === false}
                     provider={textGenProvider}
                     models={textGenInstanceEntry?.models ?? []}
                     model={textGenModel}

@@ -623,6 +623,7 @@ function CleanupModelRow() {
                   }
                 />
                 <TraitsPicker
+                  hideUltracode={settings.workflowsEnabled === false}
                   provider={instanceEntry.driverKind}
                   models={instanceEntry.models}
                   model={selection.model}
