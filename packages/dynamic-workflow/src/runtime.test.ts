@@ -1,8 +1,12 @@
-// 职责：覆盖运行时的注入面、并行/流水线语义、确定性、上限、生命周期与重放不变量。
+// 职责：覆盖运行时的注入面、并行/流水线语义、确定性、上限、生命周期、重放与看门狗不变量。
 // 边界：替身代理在宿主侧实现，不访问网络或真实 provider。
-// 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净。
+// 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净；
+//          微任务风暴与嵌套 session 都不能绕过看门狗与调用上限。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 import { runWorkflow, startWorkflow, type DynamicWorkflowRunResult } from "./runtime.ts";
+import { MAX_JOB_STEPS_PER_BATCH, MAX_WORKFLOW_CALLS_PER_RUN } from "./limits.ts";
+import type { JournalEntry } from "./journal.ts";
 import type { AgentOutcome, AgentRequest, DynamicWorkflowHooks } from "./hooks.ts";
 
 const META = `export const meta = { name: "test-workflow", description: "test workflow" }\n`;
@@ -1027,4 +1031,599 @@ throw new Error("boom")`,
   expect(result.status).toBe("failed");
   expect(result.error?.line).toBe(4);
   expect(result.error?.message).toBe("boom");
+});
+
+/** 宏任务探针：AbortSignal 的超时回调只可能在定时器阶段（宏任务）落地。 */
+function macrotaskProbe(): { readonly fired: () => boolean } {
+  let fired = false;
+  const signal = AbortSignal.timeout(1);
+  signal.addEventListener(
+    "abort",
+    () => {
+      fired = true;
+    },
+    { once: true },
+  );
+  return { fired: () => fired };
+}
+
+it("interrupts a microtask storm that never reaches a macrotask", async () => {
+  const result = await runWorkflow({
+    script: script(`async function spin() { for (;;) { await Promise.resolve() } }
+void spin()
+return "unreachable"`),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: 50,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
+it("lets the host event loop run while the guest floods microtasks", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: 40_000, max: 120_000 }), async (steps) => {
+      const probe = macrotaskProbe();
+      const result = await runWorkflow({
+        script: script(
+          `for (let index = 0; index < ${steps}; index += 1) await Promise.resolve()\nreturn args.id`,
+        ),
+        args: { id: steps },
+        agentPort: textPort().port,
+      });
+      // 结果一落地就同步采样：之后的 await 会让探针自己跑起来，掩盖真相。
+      const firedBeforeResult = probe.fired();
+      expect(result.status).toBe("completed");
+      expect(result.value).toBe(steps);
+      if (steps > MAX_JOB_STEPS_PER_BATCH) expect(firedBeforeResult).toBe(true);
+    }),
+    { numRuns: 4 },
+  );
+});
+
+it("does not give a nested workflow() a fresh watchdog window", async () => {
+  const limitMs = 60;
+  const spinScript = (iterations: number): string =>
+    script(
+      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index\nreturn sum`,
+    );
+  const completes = async (iterations: number, budgetMs: number): Promise<boolean> => {
+    const result = await runWorkflow({
+      script: spinScript(iterations),
+      agentPort: textPort().port,
+      idleExecutionLimitMs: budgetMs,
+    });
+    return result.status === "completed";
+  };
+  // 用看门狗自己标定这台机器的吞吐：倍增探到“刚好在窗口内跑不完”的量级，不读墙钟。
+  let capacity = 20_000;
+  for (let step = 0; step < 7; step += 1) {
+    if (!(await completes(capacity * 2, limitMs))) break;
+    capacity *= 2;
+  }
+  const iterations = Math.max(1_000, capacity);
+  const result = await runWorkflow({
+    script: script(
+      `let sum = 0
+for (let index = 0; index < ${iterations}; index += 1) sum += index
+await workflow("inner", {})
+return "unreachable"`,
+    ),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: limitMs,
+    loadWorkflow: {
+      async load() {
+        return { script: spinScript(iterations) };
+      },
+    },
+  });
+  // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
+it("caps workflow() calls per run", async () => {
+  const result = await runWorkflow({
+    script: script(
+      `for (let index = 0; index < ${MAX_WORKFLOW_CALLS_PER_RUN + 8}; index += 1) { await workflow("inner", { index }) }\nreturn "unreachable"`,
+    ),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load() {
+        return { script: `${META}return 1` };
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(new RegExp(`#${MAX_WORKFLOW_CALLS_PER_RUN + 1}`));
+  expect(result.journal.filter((entry) => entry.kind === "workflow").length).toBe(
+    MAX_WORKFLOW_CALLS_PER_RUN,
+  );
+});
+
+it("reads each property exactly once, so a growing getter cannot swap in a deep value", async () => {
+  const grownOnSecondRead = `let reads = 0
+const value = {}
+Object.defineProperty(value, "deep", {
+  enumerable: true,
+  configurable: true,
+  get() {
+    reads += 1
+    if (reads === 1) return 1
+    let nested = []
+    for (let index = 0; index < 5000; index += 1) nested = [nested]
+    return nested
+  }
+})
+return value`;
+  const result = await runWorkflow({
+    script: script(grownOnSecondRead),
+    agentPort: textPort().port,
+  });
+  // 单遍序列化只读一次：拿到的是第一次的值，深层值永远不会进入宿主 C 递归。
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({ deep: 1 });
+
+  // toJSON 不再被调用：函数属性本身就是不可序列化的，报错也不能是 WASM abort。
+  const toJsonDeep = `return {
+  toJSON() {
+    let nested = []
+    for (let index = 0; index < 5000; index += 1) nested = [nested]
+    return nested
+  }
+}`;
+  const toJson = await runWorkflow({ script: script(toJsonDeep), agentPort: textPort().port });
+  expect(toJson.status).toBe("failed");
+  expect(toJson.error?.message).toMatch(/nested too deeply|not JSON-serializable/);
+  expect(toJson.error?.message).not.toMatch(/Aborted|Assertion failed/);
+
+  const after = await runWorkflow({
+    script: script(`return "still-alive"`),
+    agentPort: textPort().port,
+  });
+  expect(after.status).toBe("completed");
+  expect(after.value).toBe("still-alive");
+});
+
+it("fails a cyclic return value cleanly instead of stringifying it", async () => {
+  const result = await runWorkflow({
+    script: script(`const value = { name: "cyclic" }\nvalue.self = value\nreturn value`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/not JSON-serializable/);
+  expect(result.error?.message).not.toMatch(/Aborted|Assertion failed/);
+});
+
+it("keeps the usage of a failed call on the journal and in the budget", async () => {
+  const result = await runWorkflow({
+    script: script(`let rejected = null
+try { await agent("shaped", { schema: { type: "object", required: ["value"], properties: { value: { type: "string" } } } }) } catch (error) { rejected = error.message }
+let failed = null
+try { await agent("broken") } catch (error) { failed = error.message }
+return { rejected, failed, spent: budget.spent() }`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "broken") {
+          return { status: "error", message: "port exploded", usage: { totalTokens: 7 } };
+        }
+        return { status: "ok", value: 42, usage: { totalTokens: 5 } };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({
+    rejected: expect.stringContaining("schema validation"),
+    failed: expect.stringContaining("port exploded"),
+    spent: 12,
+  });
+  const usages = result.journal
+    .filter((entry) => entry.kind === "agent")
+    .map((entry) => entry.usage?.totalTokens);
+  expect(usages).toEqual([5, 7]);
+});
+
+it("accounts every reported usage, whatever mix of ok, null and failure arrives", async () => {
+  const outcomeKinds = fc.constantFrom("ok", "null", "error");
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.tuple(outcomeKinds, fc.nat({ max: 9 })), { minLength: 1, maxLength: 5 }),
+      async (steps) => {
+        const result = await runWorkflow({
+          script: script(`const out = []
+for (let index = 0; index < ${steps.length}; index += 1) {
+  try { out.push(await agent("a" + index)) } catch (error) { out.push("ERR") }
+}
+return { out, spent: budget.spent() }`),
+          budgetTotal: 10_000,
+          agentPort: {
+            async agent(request) {
+              const index = Number(request.prompt.slice(1));
+              const [status, tokens] = steps[index] ?? ["ok", 0];
+              const usage = { totalTokens: tokens };
+              if (status === "ok") return { status: "ok", value: request.prompt, usage };
+              if (status === "null") return { status: "null", usage };
+              return { status: "error", message: "boom", usage };
+            },
+          },
+        });
+        expect(result.status).toBe("completed");
+        const expected = steps.reduce((total, [, tokens]) => total + tokens, 0);
+        const journalUsage = result.journal
+          .filter((entry) => entry.kind === "agent")
+          .reduce((total, entry) => total + (entry.usage?.totalTokens ?? 0), 0);
+        expect(journalUsage).toBe(expected);
+        expect((result.value as { spent: number }).spent).toBe(expected);
+      },
+    ),
+    { numRuns: 6 },
+  );
+});
+
+it("replays a completed agent when the pool issued it after a later top-level call", async () => {
+  // 旧运行里批次的第二个成员先落地（group 0），顶层调用 x 落到 group 1；
+  // 续跑的池宽为 1，x 会在成员 b 之前被认领：批次未关之前必须允许跨组跳过。
+  const journal: JournalEntry[] = [
+    {
+      seq: 0,
+      group: 0,
+      kind: "parallel",
+      signature: JSON.stringify({ count: 2 }),
+      status: "completed",
+    },
+    {
+      seq: 1,
+      group: 0,
+      kind: "agent",
+      signature: "",
+      prompt: "a",
+      status: "completed",
+      result: "A",
+    },
+    {
+      seq: 2,
+      group: 0,
+      kind: "agent",
+      signature: "",
+      prompt: "b",
+      status: "completed",
+      result: "B",
+    },
+    {
+      seq: 3,
+      group: 1,
+      kind: "agent",
+      signature: "",
+      prompt: "x",
+      status: "completed",
+      result: "X",
+    },
+  ];
+  const { agentSignature } = await import("./journal.ts");
+  const signed = journal.map((entry) =>
+    entry.kind === "agent"
+      ? { ...entry, signature: agentSignature(entry.prompt ?? "", {}) }
+      : entry,
+  );
+  const calls: string[] = [];
+  const result = await runWorkflow({
+    script: script(`const batch = parallel([() => agent("a"), () => agent("b")])
+const x = await agent("x")
+await batch
+return { x }`),
+    replayJournal: signed,
+    maxConcurrency: 1,
+    agentPort: {
+      async agent(request) {
+        calls.push(request.prompt);
+        return { status: "ok", value: "rerun" };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(calls).toEqual([]);
+  expect(result.value).toEqual({ x: "X" });
+});
+
+/** 宿主侧延迟：用 AbortSignal 的定时器，避免在测试里直接碰全局 timers。 */
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    AbortSignal.timeout(ms).addEventListener("abort", () => resolve(), { once: true });
+  });
+
+it("does not leak a late resolvePromise handle when the watchdog trips on a full job batch", async () => {
+  // 背景微任务让第一批就跑满 512 步，顶层 Promise 恰好在同一批里结算；随后看门狗立刻中断，
+  // 迟到的结算句柄必须在 context dispose 前就地释放，否则 JS_FreeRuntime 会断言。
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const result = await runWorkflow({
+      script:
+        script(`async function background() { for (let step = 0; step < 2000; step += 1) await null }
+void background()
+await null
+let sum = 0
+for (let step = 0; step < 400000; step += 1) sum += step
+return { ok: sum }`),
+      agentPort: textPort().port,
+      idleExecutionLimitMs: 1,
+    });
+    expect(result.status, `attempt ${attempt}`).toBe("failed");
+    // 中断后的潜行返回值不算 completed，错误也不能是 WASM abort。
+    expect(result.value, `attempt ${attempt}`).toBeUndefined();
+    expect(result.error?.message, `attempt ${attempt}`).toMatch(/interrupt/);
+    expect(result.error?.message, `attempt ${attempt}`).not.toMatch(/Aborted|Assertion failed/);
+  }
+  const after = await runWorkflow({
+    script: script(`return "still-alive"`),
+    agentPort: textPort().port,
+  });
+  expect(after.status).toBe("completed");
+  expect(after.value).toBe("still-alive");
+});
+
+it("never leaks a settle handle or reports completed, for any full-batch interrupt shape", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 512, max: 2_048 }),
+      fc.integer({ min: 100_000, max: 400_000 }),
+      async (backgroundSteps, spinSteps) => {
+        const result = await runWorkflow({
+          script:
+            script(`async function background() { for (let step = 0; step < ${backgroundSteps}; step += 1) await null }
+void background()
+await null
+let sum = 0
+for (let step = 0; step < ${spinSteps}; step += 1) sum += step
+return { ok: sum }`),
+          agentPort: textPort().port,
+          idleExecutionLimitMs: 1,
+        });
+        expect(result.status).toBe("failed");
+        expect(result.error?.message).toMatch(/interrupt/);
+        expect(result.error?.message).not.toMatch(/Aborted|Assertion failed/);
+      },
+    ),
+    { numRuns: 4 },
+  );
+  const after = await runWorkflow({
+    script: script(`return "still-alive"`),
+    agentPort: textPort().port,
+  });
+  expect(after.status).toBe("completed");
+});
+
+it("replays pure sub-workflows without counting them as unreported agent calls", async () => {
+  const loadWorkflow = {
+    async load() {
+      return {
+        script: script(
+          `let sum = 0\nfor (let step = 0; step < args.n; step += 1) sum += step\nreturn sum`,
+        ),
+      };
+    },
+  };
+  const source = script(`const first = await agent("a1")
+const pure0 = await workflow("pure", { n: 10 })
+const pure1 = await workflow("pure", { n: 11 })
+const pure2 = await workflow("pure", { n: 12 })
+const tail = await agent("tail")
+return { first, pure0, pure1, pure2, tail }`);
+  const port = {
+    async agent(request: AgentRequest): Promise<AgentOutcome> {
+      if (request.prompt === "a1") return { status: "ok", value: "A", usage: { totalTokens: 10 } };
+      return { status: "error", message: "tail exploded" };
+    },
+  };
+  const first = await runWorkflow({
+    script: source,
+    agentPort: port,
+    loadWorkflow,
+    budgetTotal: 100,
+  });
+  expect(first.status).toBe("failed");
+  expect(first.error?.message).toMatch(/tail exploded/);
+
+  const replay = await runWorkflow({
+    script: source,
+    agentPort: port,
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+    budgetTotal: 100,
+    replayJournal: first.journal,
+  });
+  // 3 个 0 代理子运行不能被记成 3 次未上报用量，否则预算会假性失效。
+  expect(replay.status).toBe("failed");
+  expect(replay.error?.message).toMatch(/tail exploded/);
+  expect(replay.error?.message).not.toMatch(/cannot be enforced/);
+});
+
+it("replays a nested run's mixed usage reports one by one", async () => {
+  const loadWorkflow = {
+    async load() {
+      return {
+        script: script(`const reported = await agent("inner-reported")
+const silent = []
+for (let index = 0; index < 3; index += 1) silent.push(await agent("inner-silent-" + index))
+return { reported, silent }`),
+      };
+    },
+  };
+  const source = script(`const nested = await workflow("mixed", {})
+let blocked = null
+try { await agent("tail") } catch (error) { blocked = error.message }
+return { nested, blocked }`);
+  const port = {
+    async agent(request: AgentRequest): Promise<AgentOutcome> {
+      if (request.prompt === "inner-reported") {
+        return { status: "ok", value: "reported", usage: { totalTokens: 5 } };
+      }
+      return { status: "ok", value: request.prompt };
+    },
+  };
+  const first = await runWorkflow({
+    script: source,
+    agentPort: port,
+    loadWorkflow,
+    budgetTotal: 100,
+  });
+  expect(first.status).toBe("completed");
+  // 首轮：子运行里 1 次上报 + 3 次不上报，账本被判定不可执行，tail 因此被拒。
+  expect(first.value).toEqual({
+    nested: {
+      reported: "reported",
+      silent: ["inner-silent-0", "inner-silent-1", "inner-silent-2"],
+    },
+    blocked: expect.stringContaining("cannot be enforced"),
+  });
+
+  const replay = await runWorkflow({
+    script: source,
+    agentPort: port,
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+    budgetTotal: 100,
+    replayJournal: first.journal,
+  });
+  // 逐条回放子代理的上报语义：重放必须和首轮得出同一个预算结论。
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+});
+
+it("replays a multi-step concurrent chain in its original completion order", async () => {
+  const delays: Record<string, number> = { A1: 25, A2: 1, B1: 3, B2: 3, B3: 3, C: 1 };
+  const source = script(`const results = await Promise.all([
+  (async () => { const a1 = await agent("A1"); const a2 = await agent("A2"); return [a1, a2] })(),
+  (async () => { const b1 = await agent("B1"); const b2 = await agent("B2"); const b3 = await agent("B3"); return [b1, b2, b3] })()
+])
+let stopped = null
+try { await agent("C") } catch (error) { stopped = "failed" }
+return { results, stopped }`);
+  const first = await runWorkflow({
+    script: source,
+    maxConcurrency: 8,
+    agentPort: {
+      async agent(request: AgentRequest): Promise<AgentOutcome> {
+        await sleep(delays[request.prompt] ?? 1);
+        if (request.prompt === "C") return { status: "error", message: "C exploded" };
+        return { status: "ok", value: `v:${request.prompt}` };
+      },
+    },
+  });
+  expect(first.status).toBe("completed");
+  // 首轮完成序与发起序不同：A1 最后落地，A2 因此排到 B 链之后。
+  expect(first.journal.map((entry) => `${entry.prompt}:${entry.doneSeq}`)).toEqual([
+    "A1:3",
+    "B1:0",
+    "B2:1",
+    "B3:2",
+    "A2:4",
+    "C:5",
+  ]);
+
+  const calls: string[] = [];
+  const replay = await runWorkflow({
+    script: source,
+    maxConcurrency: 8,
+    replayJournal: first.journal,
+    agentPort: {
+      async agent(request: AgentRequest): Promise<AgentOutcome> {
+        if (request.prompt === "C") return { status: "error", message: "C exploded" };
+        calls.push(request.prompt);
+        return { status: "error", message: "a completed call must not rerun" };
+      },
+    },
+  });
+  expect(calls).toEqual([]);
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+});
+
+it("replays any two randomly delayed multi-step chains without rerunning a completed call", async () => {
+  // 两条链的速度刻意不对称：慢链第一步最后落地时，快链已经推进了好几步。
+  const slowChain = fc.array(fc.integer({ min: 6, max: 12 }), { minLength: 1, maxLength: 3 });
+  const fastChain = fc.array(fc.integer({ min: 1, max: 3 }), { minLength: 1, maxLength: 3 });
+  const chain = (prefix: string, lengths: readonly number[]): string =>
+    `(async () => { const out = [];\n${lengths
+      .map((_, index) => `out.push(await agent("${prefix}${index}"))`)
+      .join("\n")}\nreturn out })()`;
+  await fc.assert(
+    fc.asyncProperty(slowChain, fastChain, async (left, right) => {
+      const delays = new Map<string, number>();
+      left.forEach((ms, index) => delays.set(`L${index}`, ms));
+      right.forEach((ms, index) => delays.set(`R${index}`, ms));
+      const source = script(
+        `const results = await Promise.all([${chain("L", left)}, ${chain("R", right)}])\nreturn results`,
+      );
+      const first = await runWorkflow({
+        script: source,
+        maxConcurrency: 8,
+        agentPort: {
+          async agent(request: AgentRequest): Promise<AgentOutcome> {
+            await sleep(delays.get(request.prompt) ?? 1);
+            return { status: "ok", value: `v:${request.prompt}` };
+          },
+        },
+      });
+      expect(first.status).toBe("completed");
+      const calls: string[] = [];
+      const replay = await runWorkflow({
+        script: source,
+        maxConcurrency: 8,
+        replayJournal: first.journal,
+        agentPort: {
+          async agent(request: AgentRequest): Promise<AgentOutcome> {
+            calls.push(request.prompt);
+            return { status: "ok", value: "rerun" };
+          },
+        },
+      });
+      expect(calls).toEqual([]);
+      expect(replay.status).toBe("completed");
+      expect(replay.value).toEqual(first.value);
+    }),
+    { numRuns: 6 },
+  );
+});
+
+it("replays a journal without a recorded completion order without rerunning completed calls", async () => {
+  // 旧日志（或经数据库往返后丢了 doneSeq 的日志）没有完成序：只要同组还有在飞的调用，
+  // 组内顺序依旧不可比，重放不能因此重跑已完成的代理。
+  const delays: Record<string, number> = { A1: 20, A2: 1, B1: 2, B2: 2, B3: 2 };
+  const source = script(`const results = await Promise.all([
+  (async () => { const a1 = await agent("A1"); const a2 = await agent("A2"); return [a1, a2] })(),
+  (async () => { const b1 = await agent("B1"); const b2 = await agent("B2"); const b3 = await agent("B3"); return [b1, b2, b3] })()
+])
+return results`);
+  const first = await runWorkflow({
+    script: source,
+    maxConcurrency: 8,
+    agentPort: {
+      async agent(request: AgentRequest): Promise<AgentOutcome> {
+        await sleep(delays[request.prompt] ?? 1);
+        return { status: "ok", value: `v:${request.prompt}` };
+      },
+    },
+  });
+  expect(first.status).toBe("completed");
+  const legacyJournal = first.journal.map(({ doneSeq: _doneSeq, ...rest }) => rest);
+  const calls: string[] = [];
+  const replay = await runWorkflow({
+    script: source,
+    maxConcurrency: 8,
+    replayJournal: legacyJournal,
+    agentPort: {
+      async agent(request: AgentRequest): Promise<AgentOutcome> {
+        calls.push(request.prompt);
+        return { status: "ok", value: "rerun" };
+      },
+    },
+  });
+  expect(calls).toEqual([]);
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
 });
