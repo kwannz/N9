@@ -2215,6 +2215,15 @@ const make = Effect.gen(function* () {
       }
       options = [...selections.values()];
     }
+    // Ultracode 是线程级常设许可，不随被委派模型的 slug/实例改变：换模型的子任务也继承开关。
+    const inheritedUltracode = inheritedSelection.options?.find(
+      (selection) => selection.id === "ultracode" && selection.value === true,
+    );
+    if (inheritedUltracode !== undefined) {
+      const merged = new Map((options ?? []).map((selection) => [selection.id, selection]));
+      merged.set(inheritedUltracode.id, inheritedUltracode);
+      options = [...merged.values()];
+    }
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,

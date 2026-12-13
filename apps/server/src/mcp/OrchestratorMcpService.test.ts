@@ -4006,6 +4006,20 @@ describe("OrchestratorMcpService provider resolution", () => {
               options: [{ id: "ultracode", value: true }],
             },
           },
+          {
+            name: "Ultracode boolean reaches a delegated child on a different model",
+            parent: {
+              ...inherited,
+              model: "ultracode-model",
+              options: [{ id: "ultracode", value: true }],
+            },
+            target: { model: "other-model" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "other-model",
+              options: [{ id: "ultracode", value: true }],
+            },
+          },
         ] as const;
         for (const testCase of cases) {
           const commands: Array<unknown> = [];
