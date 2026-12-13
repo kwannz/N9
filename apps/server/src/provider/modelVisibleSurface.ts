@@ -18,6 +18,13 @@ import {
   t4OrchestrationSystemPrompt,
 } from "@t4tools/provider-core/server/orchestrationInstructions";
 import {
+  buildBranchNamePrompt,
+  buildCommitMessagePrompt,
+  buildPrContentPrompt,
+  buildReviewGuidePrompt,
+  buildThreadTitlePrompt,
+} from "@t4tools/provider-core/server/textGenerationPrompts";
+import {
   buildRuntimeInstructions,
   buildWorkspaceInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -61,7 +68,7 @@ import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
 import { workflowPermissionReminder } from "../dynamicWorkflows/permissionReminder.ts";
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
-import { renderRoomContextBlock } from "../rooms/roomContextBlock.ts";
+import { renderRoomContextBlock, type RoomContextBlockInput } from "../rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../rooms/roomSummary.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -220,6 +227,19 @@ const extractQuotedTextContaining = (source: string, marker: string): string => 
   while (end < source.length && (source[end] !== "'" || source[end - 1] === "\\")) end += 1;
   if (markerIndex < 0 || start < 0 || end >= source.length) {
     throw new Error(`Could not find the quoted model-visible text ${marker}.`);
+  }
+  return source.slice(start + 1, end);
+};
+
+/** Pulls the double-quoted literal that contains `marker`; the playbook runner keeps these private. */
+const extractDoubleQuotedTextContaining = (source: string, marker: string): string => {
+  const markerIndex = source.indexOf(marker);
+  let start = markerIndex;
+  while (start >= 0 && source[start] !== '"') start -= 1;
+  let end = markerIndex;
+  while (end < source.length && (source[end] !== '"' || source[end - 1] === "\\")) end += 1;
+  if (markerIndex < 0 || start < 0 || end >= source.length) {
+    throw new Error(`Could not find the double-quoted model-visible text ${marker}.`);
   }
   return source.slice(start + 1, end);
 };
@@ -446,62 +466,107 @@ const roomSummarySample = buildRoomSummary({
 
 // A fixed room state keeps the registered text deterministic; live blocks vary with stored state,
 // but every section label, envelope shape and pointer line comes from this renderer.
-const roomContextBlockText = (): string =>
-  renderRoomContextBlock({
-    identity: {
+const roomContextSampleInput = (budget?: {
+  readonly fixedBytes: number;
+  readonly incrementalBytes: number;
+}): RoomContextBlockInput => ({
+  identity: {
+    roomId: RoomId.make("room:sample"),
+    roomName: "sample",
+    replyPolicy: "mentions",
+    handoffLimit: 12,
+    epoch: 1,
+    paused: false,
+    botId: "bot:sample",
+    botName: "sample",
+    persona: "Review changes and cite the failing test.",
+    runtimeModeLimit: "auto-accept-edits",
+    members: [
+      { memberId: "human:host", name: "You", kind: "human" },
+      { memberId: "bot:sample", name: "sample", kind: "bot" },
+    ],
+  },
+  ledger: {
+    items: [
+      {
+        kind: "owe_answer",
+        memberId: RoomMemberId.make("bot:sample"),
+        counterpartMemberId: RoomMemberId.make("human:host"),
+        workId: MessageId.make("room:work-1"),
+        summary: "review the patch",
+        createdAt: "2026-12-13T00:00:00.000Z",
+      },
+      {
+        kind: "await_answer",
+        memberId: RoomMemberId.make("human:host"),
+        counterpartMemberId: RoomMemberId.make("bot:sample"),
+        workId: MessageId.make("room:work-2"),
+        summary: "is main affected?",
+        createdAt: "2026-12-13T00:00:01.000Z",
+      },
+      {
+        kind: "received_handoff",
+        memberId: RoomMemberId.make("bot:sample"),
+        counterpartMemberId: RoomMemberId.make("human:host"),
+        workId: MessageId.make("room:work-3"),
+        summary: "found the failing parser test",
+        createdAt: "2026-12-13T00:00:02.000Z",
+      },
+    ],
+  },
+  notes: [
+    {
+      noteId: "note:1",
+      botId: BotId.make("bot:sample"),
+      text: "always cite the failing test",
+      source: "person",
+      createdAt: "2026-12-13T00:00:00.000Z",
+    },
+  ],
+  // RoomService hardcodes no conclusions today; pointers cover the reachable incremental labels.
+  conclusions: [],
+  pointers: [
+    {
+      messageId: "room:msg-1",
+      author: "You",
+      kind: "ask",
+      text: "is main affected?",
+    },
+    {
+      messageId: "room:msg-2",
+      author: "sample",
+      kind: "handoff",
+      text: "The parser test fails on the tokenizer snapshot.",
+    },
+  ],
+  pins: [
+    {
+      pinId: "pin:1",
       roomId: RoomId.make("room:sample"),
-      roomName: "sample",
-      replyPolicy: "mentions",
-      handoffLimit: 12,
-      epoch: 1,
-      paused: false,
-      botId: "bot:sample",
-      botName: "sample",
-      persona: "Review changes and cite the failing test.",
-      runtimeModeLimit: "auto-accept-edits",
-      members: [
-        { memberId: "human:host", name: "You", kind: "human" },
-        { memberId: "bot:sample", name: "sample", kind: "bot" },
-      ],
+      text: "keep the parser tests green",
+      author: { kind: "human", name: "You" },
+      createdAt: "2026-12-13T00:00:00.000Z",
     },
-    ledger: {
-      items: [
-        {
-          kind: "owe_answer",
-          memberId: RoomMemberId.make("bot:sample"),
-          counterpartMemberId: RoomMemberId.make("human:host"),
-          workId: MessageId.make("room:work-1"),
-          summary: "review the patch",
-          createdAt: "2026-12-13T00:00:00.000Z",
-        },
-      ],
-    },
-    notes: [
-      {
-        noteId: "note:1",
-        botId: BotId.make("bot:sample"),
-        text: "always cite the failing test",
-        source: "person",
-        createdAt: "2026-12-13T00:00:00.000Z",
-      },
-    ],
-    conclusions: [],
-    pointers: [],
-    pins: [
-      {
-        pinId: "pin:1",
-        roomId: RoomId.make("room:sample"),
-        text: "keep the parser tests green",
-        author: { kind: "human", name: "You" },
-        createdAt: "2026-12-13T00:00:00.000Z",
-      },
-    ],
-    summary: {
-      text: roomSummarySample,
-      watermark: { messageCount: 2, lastMessageId: "room:msg-2" },
-    },
-    roomMessageIds: new Set(["room:work-1"]),
-  }).text;
+  ],
+  summary: {
+    text: roomSummarySample,
+    watermark: { messageCount: 2, lastMessageId: "room:msg-2" },
+  },
+  roomMessageIds: new Set([
+    "room:work-1",
+    "room:work-2",
+    "room:work-3",
+    "room:msg-1",
+    "room:msg-2",
+  ]),
+  ...(budget === undefined ? {} : { budget }),
+});
+
+const roomContextBlockText = (): string => renderRoomContextBlock(roomContextSampleInput()).text;
+
+// A budget this small drops whole units, which is the only way the omission marker reaches a model.
+const roomContextOmittedText = (): string =>
+  renderRoomContextBlock(roomContextSampleInput({ fixedBytes: 4_096, incrementalBytes: 400 })).text;
 
 const orchestrationInstructionsText = (): string =>
   [
@@ -622,6 +687,101 @@ const harnessContextEnvelopeText = (): string =>
     ]),
   ].join("\n---\n");
 
+/**
+ * Text-generation prompts run on commit, PR, branch, title and review-guide requests. Fixed sample
+ * inputs pin every static sentence and every conditional rule variant.
+ */
+const textGenerationPromptsText = (): string =>
+  [
+    buildCommitMessagePrompt({
+      branch: "main",
+      stagedSummary: "src/parser.ts | 4 ++--",
+      stagedPatch: "diff --git a/src/parser.ts b/src/parser.ts",
+      includeBranch: true,
+    }).prompt,
+    buildPrContentPrompt({
+      baseBranch: "main",
+      headBranch: "fix/parser",
+      commitSummary: "fix: keep parser tokens",
+      diffSummary: "src/parser.ts | 4 ++--",
+      diffPatch: "diff --git a/src/parser.ts b/src/parser.ts",
+    }).prompt,
+    buildPrContentPrompt({
+      baseBranch: "main",
+      headBranch: "fix/parser",
+      commitSummary: "fix: keep parser tokens",
+      diffSummary: "src/parser.ts | 4 ++--",
+      diffPatch: "diff --git a/src/parser.ts b/src/parser.ts",
+      changeRequestTemplate: "## Summary\n\n## Testing",
+    }).prompt,
+    buildPrContentPrompt({
+      baseBranch: "main",
+      headBranch: "fix/parser",
+      commitSummary: "fix: keep parser tokens",
+      diffSummary: "src/parser.ts | 4 ++--",
+      diffPatch: "diff --git a/src/parser.ts b/src/parser.ts",
+      policy: {
+        kind: "custom",
+        inferRepositoryConventions: false,
+        changeRequestInstructions: "Use short sentences.",
+      },
+    }).prompt,
+    buildPrContentPrompt({
+      baseBranch: "main",
+      headBranch: "fix/parser",
+      commitSummary: "fix: keep parser tokens",
+      diffSummary: "src/parser.ts | 4 ++--",
+      diffPatch: "diff --git a/src/parser.ts b/src/parser.ts",
+      threadContext: "The parser test failed on the tokenizer snapshot.",
+      producedBy: [{ model: "claude-opus-5-5", harness: "Claude Code" }],
+    }).prompt,
+    buildReviewGuidePrompt({
+      number: 12,
+      title: "Keep parser tokens",
+      description: "Fixes the tokenizer regression.",
+      baseBranch: "main",
+      baseCommit: "0123456789abcdef0123456789abcdef01234567",
+      settledReview: "The parser fix was reviewed.",
+    }).prompt,
+    buildReviewGuidePrompt({
+      number: 13,
+      title: "Wire the parser fix",
+      description: "Uses the new tokenizer contract.",
+      baseBranch: "main",
+      baseCommit: "0123456789abcdef0123456789abcdef01234567",
+      settledReview: "(nothing)",
+      instructions: "Keep it short.",
+      stack: [
+        { number: 12, title: "Keep parser tokens", headSha: "0123456", state: "open" },
+        { number: 13, title: "Wire the parser fix", headSha: "789abc0", state: "open" },
+      ],
+    }).prompt,
+    buildBranchNamePrompt({ message: "Fix the parser regression" }).prompt,
+    buildBranchNamePrompt({
+      message: "Fix the parser regression",
+      naming: { mode: "semantic", prefix: "", instructions: "" },
+    }).prompt,
+    buildBranchNamePrompt({
+      message: "Fix the parser regression",
+      naming: { mode: "custom", prefix: "", instructions: "Use the ticket number." },
+    }).prompt,
+    buildThreadTitlePrompt({
+      message: "Fix the parser regression",
+      projectTitle: "parser",
+    }).prompt,
+    buildThreadTitlePrompt({
+      message: "Fix the parser regression and add tests",
+      previousTitle: "Parser failure",
+      projectTitle: "parser",
+      instructions: "Name the subsystem.",
+      linkedContext: "PR #42: Fix parser regression",
+    }).prompt,
+    buildThreadTitlePrompt({
+      message: "Fix the parser regression after the fork",
+      forkSource: { title: "Parser failure", history: "The parser test fails." },
+    }).prompt,
+  ].join("\n---\n");
+
 export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "claude-system-append-with-browser-and-device-tools": string;
@@ -650,6 +810,7 @@ export interface ModelVisibleTexts {
   readonly "t4-harness-role-model-declarations": string;
   readonly "t4-harness-tool-contract": string;
   readonly "t4-harness-worker-contract": string;
+  readonly "text-generation-prompts": string;
   readonly "workflow-builtin-briefs": string;
   readonly "turn-end-gate-continuation": string;
   readonly "turn-end-gate-exhausted-notice": string;
@@ -667,6 +828,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     deepResearchSource,
     cursorSource,
     openCodeSource,
+    verificationRunnerSource,
   ] = yield* Effect.all([
     fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
     fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
@@ -676,6 +838,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     ),
     fs.readFileString(path.join(repoRoot, "packages/provider-cursor/src/server/adapter.ts")),
     fs.readFileString(path.join(repoRoot, "packages/provider-opencode/src/server/v2/adapter.ts")),
+    fs.readFileString(path.join(repoRoot, "apps/server/src/workflows/builtin/playbooks/runner.ts")),
   ]);
   const compactionPrompt = extractCompactionSummaryPrompt(compactionPromptSource);
   // The generated bundle is what Pi actually loads; reading the source file missed every
@@ -729,12 +892,15 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "process-routing-prompt": ROUTE_SYSTEM,
-    "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
+    "process-verifier-brief": [
+      VERIFICATION_BRIEF_PREFIX,
+      extractDoubleQuotedTextContaining(verificationRunnerSource, "Return JSON with `evidence`"),
+    ].join("\n"),
     "provider-background-wait-instructions": [
       extractQuotedTextContaining(cursorSource, "To wait for a background shell you started"),
       extractQuotedTextContaining(openCodeSource, "To wait for a background shell you started"),
     ].join("\n---\n"),
-    "room-context-block": roomContextBlockText(),
+    "room-context-block": [roomContextBlockText(), roomContextOmittedText()].join("\n---\n"),
     "skill-t4-workflows": workflowSkill,
     "t4-harness-denied-by-policy": deniedByPolicyMessage("bash"),
     "t4-harness-identity-prefix": T4_HARNESS_IDENTITY,
@@ -742,6 +908,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "t4-harness-role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
     "t4-harness-tool-contract": toolContractModelVisibleText(),
     "t4-harness-worker-contract": WORKER_CONTRACT.text,
+    "text-generation-prompts": textGenerationPromptsText(),
     "workflow-builtin-briefs": [
       CONTINUE_THREAD_BRIEF,
       PROCESS_MODEL_VISIBLE_TEXT,
@@ -791,7 +958,12 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
         files: ["src/filter.ts"],
       }),
     ].join("\n---\n"),
-    "turn-end-gate-continuation": gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
+    "turn-end-gate-continuation": [
+      gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),
+      gateContinuationMessage({ ...GATE_TEXT_SNAPSHOT_SAMPLE, exitCode: null, timedOut: true }),
+      gateContinuationMessage({ ...GATE_TEXT_SNAPSHOT_SAMPLE, exitCode: null, timedOut: false }),
+      gateContinuationMessage({ ...GATE_TEXT_SNAPSHOT_SAMPLE, output: "  \n" }),
+    ].join("\n---\n"),
     "turn-end-gate-exhausted-notice": gateExhaustedNotice(GATE_TEXT_SNAPSHOT_SAMPLE.scriptName),
   } satisfies ModelVisibleTexts;
 });

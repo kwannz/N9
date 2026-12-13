@@ -39,7 +39,10 @@ function messageText(message: PiMessageLike): string {
 }
 
 const isReminderTarget = (message: PiMessageLike): boolean => {
-  if (message.role === "user" || message.role === "tool") return true;
+  // Pi's AgentMessage calls tool results "toolResult"; Anthropic shapes use "user" + tool_result.
+  if (message.role === "user" || message.role === "tool" || message.role === "toolResult") {
+    return true;
+  }
   const content = message.content;
   return Array.isArray(content) && content.some(isToolResultPart);
 };

@@ -1,6 +1,6 @@
-// 职责：T4 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，去重后追加到系统提示。
+// 职责：T4 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，追加到系统提示。
 // 边界：只在 Pi 进程内运行；文件读取由调用方注入，缺失或损坏时静默跳过，不影响回合。
-// 不变量：内容不变不重发；换新会话与压缩完成后全量重发；房间身份条目单独返回，供静态前缀冻结。
+// 不变量：每轮都全量追加条目（Pi 每轮重建系统提示，不保留上一轮内容）；房间身份条目单独返回，供静态前缀冻结。
 
 import { fnv1a64 } from "@t4tools/harness-core/context";
 
@@ -71,39 +71,17 @@ export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry
   return blocks.join("\n\n");
 }
 
-export interface SelectedAppContext {
-  readonly fresh: ReadonlyArray<T4AppContextEntry>;
-  readonly seenAfter: ReadonlyMap<string, string>;
-}
-
-/** A key is resent only when its digest changed; a new session starts with an empty map. */
-export function selectUnseenAppContext(
-  entries: ReadonlyArray<T4AppContextEntry>,
-  seen: ReadonlyMap<string, string>,
-): SelectedAppContext {
-  const seenAfter = new Map(seen);
-  const fresh: Array<T4AppContextEntry> = [];
-  for (const entry of entries) {
-    const digest = fnv1a64(entry.text);
-    if (seenAfter.get(entry.key) === digest) continue;
-    seenAfter.set(entry.key, digest);
-    fresh.push(entry);
-  }
-  return { fresh, seenAfter };
-}
-
 export interface T4AppContextBindingOptions {
   /** Reads the current turn's appContext file; returns undefined when none was written. */
   readonly read: () => string | undefined;
 }
 
 /**
- * Remembers what the model has already seen. `reset` is called on a new native session and after
- * a compaction, which is exactly when the provider no longer holds the note.
+ * Pi replaces the system prompt on every run, so the note has to ride along each turn. Cross-turn
+ * digest dedupe would drop an unchanged note the provider no longer holds.
  */
 export class T4AppContextBinding {
   private readonly read: () => string | undefined;
-  private seen = new Map<string, string>();
   private identity: string | null = null;
   private identityRead = false;
 
@@ -116,20 +94,17 @@ export class T4AppContextBinding {
     return this.identity;
   }
 
-  reset(): void {
-    this.seen = new Map();
-  }
+  /** Lifecycle hook kept for the extension; every turn resends the full block, so nothing to clear. */
+  reset(): void {}
 
-  /** The text to append to the system prompt this turn, or "" when nothing is new. */
+  /** The text to append to the system prompt this turn, or "" when the thread has no entries. */
   takeAppend(): string {
     const parsed = parseAppContextFile(this.read());
     if (!this.identityRead) {
       this.identityRead = true;
       this.identity = parsed.identity;
     }
-    const selected = selectUnseenAppContext(parsed.entries, this.seen);
-    this.seen = new Map(selected.seenAfter);
-    return renderAppContextEntries(selected.fresh);
+    return renderAppContextEntries(parsed.entries);
   }
 
   private loadIdentity(): void {

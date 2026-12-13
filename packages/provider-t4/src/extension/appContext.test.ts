@@ -1,14 +1,14 @@
-// 职责：T4 Harness appContext 消费与静态身份前缀的测试：去重、换会话重发、压缩后信封不被改写。
+// 职责：T4 Harness appContext 消费与静态身份前缀的测试：每轮重发、身份冻结、压缩后信封不被改写。
 // 边界：不启动 Pi，文件内容由内存字符串提供。
-// 不变量：内容不变不重发；reset 后全量重发；身份冻结在前缀里且压缩前后哈希不变。
+// 不变量：文本不变也每轮重发；身份冻结在前缀里且压缩前后哈希不变。
 import { describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
 
 import { serializeMessagesForSummary } from "@t4tools/harness-core/compaction";
 import {
   createT4AppContextBinding,
   parseAppContextFile,
   renderAppContextEntries,
-  selectUnseenAppContext,
 } from "./appContext.ts";
 import { createT4ContextBinding } from "./context.ts";
 
@@ -43,29 +43,40 @@ describe("T4 Harness appContext", () => {
     expect(parseAppContextFile(undefined)).toEqual({ identity: null, entries: [] });
   });
 
-  it("resends only changed entries until a reset", () => {
-    const entries = [{ key: "room_context_room_daily", text: roomBlock }];
-    const first = selectUnseenAppContext(entries, new Map());
-    expect(first.fresh.map((entry) => entry.key)).toEqual(["room_context_room_daily"]);
-    const second = selectUnseenAppContext(entries, first.seenAfter);
-    expect(second.fresh).toEqual([]);
-    const changed = selectUnseenAppContext(
-      [{ ...entries[0]!, text: `${roomBlock}\nnew` }],
-      first.seenAfter,
-    );
-    expect(changed.fresh).toHaveLength(1);
+  it("resends the same entries on every turn because Pi rebuilds the system prompt", () => {
+    const raw = file([{ key: "room_context_room_daily", text: roomBlock }]);
+    const binding = createT4AppContextBinding({ read: () => raw });
+    const first = binding.takeAppend();
+    expect(first).toContain("room_context_room_daily");
+    // The bug: the second turn dropped the unchanged block even though Pi had discarded the first
+    // turn's system prompt.
+    expect(binding.takeAppend()).toBe(first);
+    expect(binding.takeAppend()).toBe(first);
   });
 
-  it("freezes identity on first read and resets notes on a new session", () => {
+  it("resends any entry on every turn regardless of its text", () => {
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 1, maxLength: 200 }).filter((text) => text.trim() !== ""),
+        (text) => {
+          const binding = createT4AppContextBinding({
+            read: () => file([{ key: "room_context_room_daily", text }]),
+          });
+          const first = binding.takeAppend();
+          expect(first).not.toBe("");
+          expect(binding.takeAppend()).toBe(first);
+        },
+      ),
+    );
+  });
+
+  it("freezes identity on first read", () => {
     let raw = file([
       { key: "room_context_room_daily", text: roomBlock },
       { key: "room_identity_room_daily", text: identity },
     ]);
     const binding = createT4AppContextBinding({ read: () => raw });
     expect(binding.identityText).toBe(identity);
-    expect(binding.takeAppend()).toContain("room_context_room_daily");
-    expect(binding.takeAppend()).toBe("");
-    binding.reset();
     expect(binding.takeAppend()).toContain("room_context_room_daily");
     // A later identity write does not replace the already-frozen one.
     raw = file([{ key: "room_identity_room_daily", text: "<room_identity>other</room_identity>" }]);

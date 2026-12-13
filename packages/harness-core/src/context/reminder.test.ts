@@ -3,6 +3,7 @@
 // 不变量：历史消息不变；同一提醒不重复；正文里的闭合标签被转义。
 
 import { describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
 
 import {
   appendSystemReminder,
@@ -51,6 +52,56 @@ describe("system reminders", () => {
     ];
     const next = appendSystemReminder(messages, reminder);
     expect(next?.[1]?.content).toBe(`result\n\n${reminder}`);
+  });
+
+  it("appends to Pi's toolResult message instead of an earlier user message", () => {
+    const messages: ReadonlyArray<PiMessageLike> = [
+      { role: "user", content: [{ type: "text", text: "read src/app.ts" }] },
+      { role: "assistant", content: [{ type: "toolCall", toolName: "read" }] },
+      {
+        role: "toolResult",
+        toolCallId: "1",
+        toolName: "read",
+        content: [{ type: "text", text: "file body" }],
+        isError: false,
+      },
+    ];
+    expect(latestReminderTargetIndex(messages)).toBe(2);
+    const next = appendSystemReminder(messages, reminder);
+    expect(next?.[0]).toEqual(messages[0]);
+    expect(next?.[1]).toEqual(messages[1]);
+    expect(next?.[2]?.content).toEqual([
+      { type: "text", text: "file body" },
+      { type: "text", text: `\n\n${reminder}` },
+    ]);
+  });
+
+  it("always targets a trailing Pi toolResult, whatever came before it", () => {
+    const earlier = fc.oneof(
+      fc.record({ role: fc.constant("assistant"), content: fc.string() }),
+      fc.record({ role: fc.constant("system"), content: fc.string() }),
+      fc.record({ role: fc.constant("user"), content: fc.string() }),
+    );
+    fc.assert(
+      fc.property(fc.array(earlier, { maxLength: 20 }), (history) => {
+        const messages: ReadonlyArray<PiMessageLike> = [
+          ...history,
+          {
+            role: "toolResult",
+            toolCallId: "1",
+            toolName: "read",
+            content: [{ type: "text", text: "file body" }],
+            isError: false,
+          },
+        ];
+        expect(latestReminderTargetIndex(messages)).toBe(history.length);
+        const next = appendSystemReminder(messages, reminder);
+        expect(next?.[history.length]?.content).toEqual([
+          { type: "text", text: "file body" },
+          { type: "text", text: `\n\n${reminder}` },
+        ]);
+      }),
+    );
   });
 
   it("returns undefined when the latest target already carries the reminder", () => {
