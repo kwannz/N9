@@ -429,5 +429,11 @@ export function layerWithRegistry<Error>(
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
       return orchestrator;
     }),
-  ).pipe(Layer.provideMerge(layerReplayRuntime), Layer.provide(layerStartupRecovery));
+  ).pipe(
+    Layer.provideMerge(layerReplayRuntime),
+    // The daemon inherits this layer's context, so host services must be provided here too:
+    // a driver that writes per-turn files (T4 Harness appContext) needs FileSystem inside a turn.
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(layerStartupRecovery),
+  );
 }

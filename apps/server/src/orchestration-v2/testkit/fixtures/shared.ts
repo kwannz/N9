@@ -364,6 +364,12 @@ export const PI_MODEL_SELECTION = {
   model: "openrouter/deepseek/deepseek-v4-flash",
 } satisfies ModelSelection;
 
+/** The T4 Harness instance as its driver advertises it: every model carries the harness prefix. */
+export const T4_HARNESS_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("t4"),
+  model: "t4-harness/deepseek-v4-flash",
+} satisfies ModelSelection;
+
 export const ACP_REGISTRY_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("acpRegistry"),
   model: "default",
