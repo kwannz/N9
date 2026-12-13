@@ -21,7 +21,14 @@ interface PiContextEvent {
 
 interface T4HarnessContextPi {
   on(event: "before_agent_start", handler: (event: { systemPrompt?: string }) => unknown): void;
-  on(event: "tool_result", handler: (event: { filePath?: string }) => Promise<void> | void): void;
+  on(
+    event: "tool_result",
+    handler: (event: {
+      readonly filePath?: string;
+      readonly toolName?: string;
+      readonly input?: unknown;
+    }) => Promise<void> | void,
+  ): void;
   on(event: "context", handler: (event: PiContextEvent) => unknown): void;
   on(event: "session_start", handler: () => void): void;
   on(event: "session_compact", handler: () => void): void;
@@ -38,7 +45,23 @@ export function appContextFilePath(
 ): string | undefined {
   if (directory === undefined || directory.trim() === "") return undefined;
   if (threadId === undefined || threadId.trim() === "") return undefined;
-  return NodePath.join(directory, `${threadId.replace(/[^\w.-]/gu, "_")}.json`);
+  // 可逆转义而不是把不安全字符统一替换成 "_"：否则 thread/a 与 thread_a 会共用一个文件。
+  return NodePath.join(directory, `${encodeURIComponent(threadId)}.json`);
+}
+
+/** Pi 的 tool_result 不带 filePath；文件工具把目标放在 input 的 path/file_path/filePath 里。 */
+export function toolResultFilePath(event: {
+  readonly filePath?: string;
+  readonly input?: unknown;
+}): string | undefined {
+  if (typeof event.filePath === "string" && event.filePath.trim() !== "") return event.filePath;
+  if (typeof event.input !== "object" || event.input === null) return undefined;
+  const input = event.input as Record<string, unknown>;
+  for (const key of ["path", "file_path", "filePath"]) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
 }
 
 function readAppContextFile(path: string | undefined): string | undefined {
@@ -102,9 +125,10 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
     return { systemPrompt: parts.join("\n\n") };
   });
   pi.on("tool_result", async (event) => {
-    if (typeof event.filePath !== "string") return;
+    const filePath = toolResultFilePath(event);
+    if (filePath === undefined) return;
     const current = await ensureBinding();
-    await current.noteRead(event.filePath);
+    await current.noteRead(filePath);
   });
   pi.on("context", (event) => binding?.onContext(event as never));
   pi.on("session_start", () => appContext.reset());
