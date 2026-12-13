@@ -53,6 +53,7 @@ import {
   ThreadId,
 } from "@t4tools/contracts";
 import { mcpAppFromToolItem } from "@t4tools/shared/toolOutput";
+import { roomContextChannel, roomContextDelivery } from "../../rooms/roomContextBlock.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -18991,6 +18992,162 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+  });
+
+  describe("ClaudeAdapterV2 room context blocks", () => {
+    // P63-3: the room block arrives as one keyed appContext note, so a room turn and a thread turn
+    // feed the model the same bytes, and an unchanged block is not resent every turn.
+    it.effect("carries the room context block as an external note once per changed block", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+          freshQueueOnReopen: true,
+        });
+        const roomSetAt = "2026-11-23T14:02:17.000Z";
+        const block = (suffix: string) =>
+          [
+            "<room_context>",
+            '<room id="room-1" name="Audit" epoch="0" paused="false"/>',
+            `<recent_conclusion messageId="message-${suffix}">Ship ${suffix}</recent_conclusion>`,
+            "</room_context>",
+          ].join("\n");
+        const roomEntry = (text: string) => ({
+          key: roomContextDelivery("appContext", { text, roomId: "room-1" }).key,
+          text,
+          updatedAt: roomSetAt,
+        });
+        const offeredText = () => {
+          const content = harness.offeredMessages.at(-1)?.message.content;
+          return typeof content === "string"
+            ? content
+            : (content ?? []).map((item) => (item.type === "text" ? item.text : "")).join("\n");
+        };
+        const runTurn = Effect.fnUntraced(function* (ordinal: number, text: string) {
+          yield* harness.runtime.startTurn({
+            ...makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`room-context-${ordinal}`),
+              providerTurnOrdinal: ordinal,
+              text: "Continue the audit.",
+              attachments: [],
+            }),
+            appContext: [roomEntry(text)],
+          });
+          return offeredText();
+        });
+        const finishTurn = Effect.fnUntraced(function* (ordinal: number) {
+          yield* harness.offerAndWait(
+            makeResultFrame({ uuid: `room-context-result-${ordinal}`, result: "Audited." }),
+          );
+          yield* Queue.take(harness.terminalReceipts);
+        });
+
+        // The Claude driver is an appContext channel driver, so the block rides as a keyed note.
+        assert.equal(roomContextChannel(ClaudeAdapterV2.CLAUDE_PROVIDER), "appContext");
+        const first = yield* runTurn(1, block("one"));
+        assert.include(
+          first,
+          `<external_room_context_room-1 updated_at="${roomSetAt}">${block("one")}`,
+        );
+        yield* finishTurn(1);
+        // Already in Claude's history: sending it again would only grow the context.
+        assert.notInclude(yield* runTurn(2, block("one")), "room_context");
+        yield* finishTurn(2);
+        // A changed block (the conclusion moved) is a new keyed note, so it rides the next turn.
+        const changed = yield* runTurn(3, block("two"));
+        assert.include(
+          changed,
+          `<external_room_context_room-1 updated_at="${roomSetAt}">${block("two")}`,
+        );
+        yield* finishTurn(3);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
+  describe("ClaudeAdapterV2 subagent stop capability", () => {
+    // P02-L01: every emitted subagent task copies the declared bit instead of hardcoding it, so a
+    // provider that cannot stop native workflows cannot advertise it on the wire either.
+    it.effect("stamps the declared provider capability on every subagent task", () =>
+      Effect.gen(function* () {
+        const declared =
+          ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.subagents.canStopProviderNativeWorkflows;
+        assert.isTrue(declared);
+        const harness = yield* makeWakeHarness;
+        const toolUseId = "toolu-stop-capability";
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-stop-capability"),
+            text: "Spawn a subagent.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: {
+              id: "msg_stop_capability",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: toolUseId,
+                  name: "Agent",
+                  input: {
+                    description: "Audit the queue",
+                    subagent_type: "general-purpose",
+                    prompt: "Audit the queue.",
+                  },
+                },
+              ],
+            },
+            uuid: "00000000-0000-4000-8000-000000000301",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "task-stop-capability",
+            tool_use_id: toolUseId,
+            description: "Audit the queue",
+            task_type: "local_agent",
+            uuid: "00000000-0000-4000-8000-000000000302",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000303", result: "Spawned." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+
+        const tasks = harness.events.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent] : [],
+        );
+        assert.isAtLeast(tasks.length, 1);
+        for (const task of tasks) assert.equal(task.canStopProviderNativeWorkflows, declared);
+        // The source of truth stays single: only the capability table may write the literal.
+        const source = NodeFS.readFileSync(
+          new URL("./ClaudeAdapterV2.ts", import.meta.url),
+          "utf8",
+        );
+        assert.equal(
+          source.split("canStopProviderNativeWorkflows: true").length - 1,
+          1,
+          "only the capability table may hardcode the stop bit",
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
 });

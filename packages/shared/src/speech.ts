@@ -165,7 +165,8 @@ const vocabularyKey = (value: string) => value.trim().normalize("NFC").toLocaleL
 
 /**
  * Project spellings win over personal ones. Hint terms, such as the project name or the
- * correction cue, only steer recognition, so they travel apart from the dictionary.
+ * correction cue, only steer recognition, so they travel apart from the dictionary; the
+ * recognizers take single words, so one hint contributes its first word at most.
  */
 export function resolveSpeechVocabulary(input: {
   readonly personal: SpeechCustomWords;
@@ -190,7 +191,9 @@ export function resolveSpeechVocabulary(input: {
   );
   // A hint that is already a dictionary entry keeps that entry and its aliases in place.
   const speechHints = (input.hints ?? []).flatMap((hint) => {
-    const term = hint.replace(/\s+/g, " ").trim();
+    // A phrase hint steers nothing: the recognition word lists are single terms, so take the
+    // first word of a name like "T4 Code" instead of a phrase they cannot use.
+    const term = hint.replace(/\s+/g, " ").trim().split(" ", 1)[0] ?? "";
     if (term.length === 0 || term.length > 50 || known.has(vocabularyKey(term))) return [];
     known.add(vocabularyKey(term));
     return [term];

@@ -1,0 +1,565 @@
+// 职责：守护房间零轮询签名与 afterSequence 增量合并这两条三端共用原语的纯函数口径。
+// 边界：只构造契约结构体，不发 RPC、不读时钟、不依赖 React。
+// 不变量：签名只随成员线程的活跃状态与消息数变化；合并按身份去重、保持有序且幂等。
+
+import * as fc from "fast-check";
+import { describe, expect, it } from "vite-plus/test";
+
+import type {
+  OrchestrationV2ShellSnapshot,
+  RoomMember,
+  RoomTimelineItem,
+} from "@t4tools/contracts";
+
+import {
+  mergeRoomTimelineIncrement,
+  roomMemberThreadState,
+  roomTimelineAfterSequence,
+  roomTimelineSignature,
+  shouldRefreshRoomTimeline,
+} from "./rooms.ts";
+
+type ThreadShell = OrchestrationV2ShellSnapshot["threads"][number];
+type ThreadOverrides = {
+  readonly status?: ThreadShell["status"];
+  readonly activeRunId?: string | null;
+  readonly itemCount?: number;
+  readonly visibleItemCount?: number;
+  readonly pendingRuntimeRequest?: boolean;
+  readonly hasActionableProposedPlan?: boolean;
+};
+
+const thread = (id: string, overrides: ThreadOverrides = {}): ThreadShell =>
+  ({
+    id,
+    status: overrides.status ?? "idle",
+    activeRunId: overrides.activeRunId ?? null,
+    itemCount: overrides.itemCount ?? 0,
+    visibleItemCount: overrides.visibleItemCount ?? 0,
+    pendingRuntimeRequest: overrides.pendingRuntimeRequest === true ? { id: "request-1" } : null,
+    hasActionableProposedPlan: overrides.hasActionableProposedPlan === true,
+  }) as unknown as ThreadShell;
+
+const snapshot = (
+  threads: ReadonlyArray<ThreadShell>,
+  archivedThreads: ReadonlyArray<ThreadShell> = [],
+): Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads"> => ({
+  threads,
+  archivedThreads,
+});
+
+const member = (index: number): RoomMember =>
+  ({
+    roomId: "room-1",
+    memberId: `member-${index}`,
+    kind: "bot",
+    botId: `bot-${index}`,
+    threadId: `thread-${index}`,
+    name: `member ${index}`,
+    joinedAt: "2026-01-01T00:00:00.000Z",
+  }) as unknown as RoomMember;
+
+describe("room member thread state", () => {
+  it("reads activity and counts from the live thread, then the archived one", () => {
+    const live = snapshot([thread("thread-0", { status: "running", itemCount: 4 })]);
+    expect(roomMemberThreadState(live, member(0))).toMatchObject({
+      active: true,
+      status: "running",
+      itemCount: 4,
+    });
+    const archivedOnly = snapshot([], [thread("thread-0", { itemCount: 9 })]);
+    expect(roomMemberThreadState(archivedOnly, member(0))?.itemCount).toBe(9);
+    expect(roomMemberThreadState(archivedOnly, member(1))).toBeNull();
+    expect(roomMemberThreadState(null, member(0))).toBeNull();
+  });
+
+  it("treats an attached run as active even while the shell status reads idle", () => {
+    const busy = snapshot([thread("thread-0", { activeRunId: "run-1", status: "completed" })]);
+    expect(roomMemberThreadState(busy, member(0))?.active).toBe(true);
+    const attention = snapshot([thread("thread-0", { hasActionableProposedPlan: true })]);
+    expect(roomMemberThreadState(attention, member(0))?.needsAttention).toBe(true);
+  });
+});
+
+const members = fc
+  .integer({ min: 1, max: 4 })
+  .map((count) => Array.from({ length: count }, (_, index) => member(index)));
+
+interface ThreadState {
+  readonly status: ThreadShell["status"];
+  readonly needsAttention: boolean;
+  readonly itemCount: number;
+  readonly visibleItemCount: number;
+  readonly activeRunId: string | null;
+}
+
+const threadStates: fc.Arbitrary<ThreadState> = fc
+  .tuple(
+    fc.constantFrom<ThreadShell["status"]>(
+      "idle",
+      "queued",
+      "starting",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+    ),
+    fc.boolean(),
+    fc.nat({ max: 40 }),
+    fc.nat({ max: 40 }),
+    fc.boolean(),
+  )
+  .map(([status, attention, itemCount, visibleItemCount, activeRun]) => ({
+    status,
+    needsAttention: attention,
+    itemCount,
+    visibleItemCount,
+    activeRunId: activeRun ? "run-1" : null,
+  }));
+
+const snapshotOf = (roomMembers: ReadonlyArray<RoomMember>, states: ReadonlyArray<ThreadState>) =>
+  snapshot(
+    roomMembers.map((entry, index) => {
+      const state = states[index] ?? states[0]!;
+      return thread(entry.threadId, {
+        status: state.status,
+        activeRunId: state.activeRunId,
+        itemCount: state.itemCount,
+        visibleItemCount: state.visibleItemCount,
+        hasActionableProposedPlan: state.needsAttention,
+      });
+    }),
+  );
+
+describe("room timeline signature", () => {
+  it("∀ member order: the signature ignores the order members arrive in", () => {
+    fc.assert(
+      fc.property(
+        members,
+        fc.array(threadStates, { minLength: 4, maxLength: 4 }),
+        (order, states) => {
+          const first = snapshotOf(order, states);
+          expect(roomTimelineSignature(first, [...order].reverse())).toBe(
+            roomTimelineSignature(first, order),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ tracked field: changing one member's activity or count changes the signature", () => {
+    fc.assert(
+      fc.property(
+        members,
+        fc.array(threadStates, { minLength: 4, maxLength: 4 }),
+        (order, states) => {
+          const before = roomTimelineSignature(snapshotOf(order, states), order);
+          const changed = [...states];
+          changed[0] = {
+            ...changed[0]!,
+            itemCount: changed[0]!.itemCount + 1,
+          };
+          expect(roomTimelineSignature(snapshotOf(order, changed), order)).not.toBe(before);
+          const renamed = [...states];
+          renamed[0] = {
+            ...renamed[0]!,
+            status: renamed[0]!.status === "running" ? "idle" : "running",
+          };
+          expect(roomTimelineSignature(snapshotOf(order, renamed), order)).not.toBe(before);
+          const attention = [...states];
+          attention[0] = { ...attention[0]!, needsAttention: !attention[0]!.needsAttention };
+          expect(roomTimelineSignature(snapshotOf(order, attention), order)).not.toBe(before);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ member: a thread archived or live reads the same, so archiving cannot fake a change", () => {
+    fc.assert(
+      fc.property(
+        members,
+        fc.array(threadStates, { minLength: 4, maxLength: 4 }),
+        (order, states) => {
+          const live = snapshotOf(order, states);
+          const archived = snapshot([], live.threads);
+          expect(roomTimelineSignature(archived, order)).toBe(roomTimelineSignature(live, order));
+          // 缺席的成员线程在签名里标记出来，而不是静默当作 0 条消息。
+          expect(roomTimelineSignature(snapshot([]), order)).toContain(":missing");
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it("∀ snapshot: an unchanged snapshot never asks for a refresh", () => {
+    fc.assert(
+      fc.property(
+        members,
+        fc.array(threadStates, { minLength: 4, maxLength: 4 }),
+        (order, states) => {
+          const first = roomTimelineSignature(snapshotOf(order, states), order);
+          expect(shouldRefreshRoomTimeline(null, first)).toBe(true);
+          expect(shouldRefreshRoomTimeline(first, first)).toBe(false);
+          expect(shouldRefreshRoomTimeline(first, `${first}!`)).toBe(true);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});
+
+type MessageItem = Extract<RoomTimelineItem, { type: "message" }>;
+type TransientItem = Exclude<RoomTimelineItem, { type: "message" }>;
+
+const messageItem = (
+  eventSequence: number,
+  id: string,
+  options: { readonly order?: number; readonly text?: string } = {},
+): MessageItem =>
+  ({
+    type: "message",
+    order: options.order ?? eventSequence,
+    eventSequence,
+    messageId: id,
+    threadId: "thread-0",
+    role: "assistant",
+    author: { kind: "human", name: "host" },
+    text: options.text ?? `message ${id}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  }) as unknown as MessageItem;
+
+// 服务端给瞬态条目的合成 order：maxMessageOrder + 1 …；这里刻意用很大的值，证明它不被当游标。
+const noticeItem = (order: number, kind: "stopped" | "handoff_limit"): TransientItem =>
+  ({
+    type: "notice",
+    order,
+    kind,
+    handoffCount: 0,
+    text: kind,
+  }) as unknown as TransientItem;
+
+const proposalItem = (order: number, id: string): TransientItem =>
+  ({
+    type: "proposal",
+    order,
+    delivery: {
+      deliveryId: id,
+      sequence: order,
+      sourceKey: "source",
+      sourceMessageId: `message-${id}`,
+      targetMemberId: "member-0",
+      kind: "tell",
+      text: `proposal ${id}`,
+      author: { kind: "human", name: "host" },
+      runtimeModeCeiling: null,
+      status: "proposal",
+      epoch: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  }) as unknown as TransientItem;
+
+const identityOf = (item: RoomTimelineItem): string =>
+  item.type === "message"
+    ? item.messageId
+    : item.type === "proposal"
+      ? item.delivery.deliveryId
+      : `notice:${item.kind}`;
+
+const isTransient = (item: RoomTimelineItem): boolean => item.type !== "message";
+
+const anyMessage: fc.Arbitrary<MessageItem> = fc
+  .tuple(fc.nat({ max: 12 }), fc.integer({ min: 0, max: 6 }))
+  .map(([sequence, id]) => messageItem(sequence, `message-${id}`));
+
+/** 任意旧时间线：持久化消息可能夹着上一轮的瞬态残留。 */
+const anyExistingItem: fc.Arbitrary<RoomTimelineItem> = fc.oneof(
+  anyMessage as fc.Arbitrary<RoomTimelineItem>,
+  fc
+    .tuple(fc.nat({ max: 40 }), fc.constantFrom("stopped" as const, "handoff_limit" as const))
+    .map(([order, kind]) => noticeItem(order, kind)),
+  fc
+    .tuple(fc.nat({ max: 40 }), fc.integer({ min: 0, max: 6 }))
+    .map(([order, id]) => proposalItem(order, `delivery-${id}`)),
+);
+
+/** 当前时刻的活跃尾部：至多一条暂停通知 + 若干待确认提议，顺序由服务端决定。 */
+const activeTail: fc.Arbitrary<ReadonlyArray<TransientItem>> = fc
+  .tuple(
+    fc.option(fc.constantFrom("stopped" as const, "handoff_limit" as const), { nil: undefined }),
+    fc.uniqueArray(fc.integer({ min: 0, max: 3 }), { maxLength: 2 }),
+    fc.nat({ max: 40 }),
+  )
+  .map(([kind, proposalIds, baseOrder]) => [
+    ...(kind === undefined ? [] : [noticeItem(baseOrder + 1, kind)]),
+    ...proposalIds.map((id, index) => proposalItem(baseOrder + 2 + index, `delivery-${id}`)),
+  ]);
+
+const incrementWindow = fc.record({
+  messages: fc.array(anyMessage, { maxLength: 8 }),
+  tail: activeTail,
+});
+
+describe("room timeline cursor", () => {
+  it("∀ window: the cursor is the newest message sequence, never a synthetic tail order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 10 }),
+        fc.array(activeTail, { maxLength: 1 }),
+        (items, tails) => {
+          // 尾部合成 order 一律高于所有消息，读 order 会得到错误游标。
+          const window = [...items, ...(tails[0] ?? [])];
+          const sequences = items.flatMap((item) =>
+            item.type === "message" ? [item.eventSequence] : [],
+          );
+          // 旧残留与本轮尾部的合成 order 都进不了游标：只有消息的 eventSequence 算数。
+          expect(roomTimelineAfterSequence(window)).toBe(
+            sequences.length === 0 ? undefined : Math.max(...sequences),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ merge: the merged window's cursor only tracks its messages", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(
+            existing,
+            [...increment.messages, ...increment.tail],
+            1_000,
+          );
+          const messages = merged.filter((item) => item.type === "message");
+          expect(roomTimelineAfterSequence(merged)).toBe(
+            messages.length === 0
+              ? undefined
+              : Math.max(...messages.map((item) => item.eventSequence)),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("reads only messages even when a message's order disagrees with its sequence", () => {
+    expect(
+      roomTimelineAfterSequence([
+        messageItem(3, "message-1", { order: 9 }),
+        messageItem(7, "message-2", { order: 2 }),
+        noticeItem(100, "stopped"),
+      ]),
+    ).toBe(7);
+    expect(roomTimelineAfterSequence([noticeItem(5, "stopped")])).toBeUndefined();
+    expect(roomTimelineAfterSequence([])).toBeUndefined();
+  });
+});
+
+describe("room timeline increment merge", () => {
+  const window = (increment: {
+    messages: ReadonlyArray<MessageItem>;
+    tail: ReadonlyArray<TransientItem>;
+  }) => [...increment.messages, ...increment.tail];
+
+  it("∀ window: messages stay unique, sorted by the server order, and the increment wins", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(existing, window(increment), 1_000);
+          const messages = merged.filter((item) => item.type === "message");
+          expect(new Set(messages.map((item) => item.messageId)).size).toBe(messages.length);
+          for (let index = 1; index < messages.length; index += 1) {
+            const previous = messages[index - 1]!;
+            const current = messages[index]!;
+            expect(
+              previous.order < current.order ||
+                (previous.order === current.order && previous.messageId <= current.messageId),
+            ).toBe(true);
+          }
+          // 同一 messageId 的新副本覆盖旧文本，而不是锁死第一份；重复 id 以最后一次为准。
+          const byId = new Map(messages.map((item) => [item.messageId, item]));
+          const expected = new Map(increment.messages.map((item) => [item.messageId, item]));
+          for (const [messageId, item] of expected) {
+            expect(byId.get(messageId)).toEqual(item);
+          }
+          // 旧消息仍在（上限允许时），丢失的只有旧瞬态残留。
+          for (const item of existing) {
+            if (item.type === "message") expect(byId.has(item.messageId)).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: the active tail ends the window, after every message and with larger orders", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(existing, window(increment), 1_000);
+          const lastMessage = merged.findLastIndex((item) => item.type === "message");
+          const tail = merged.filter(isTransient);
+          expect(merged.slice(lastMessage + 1)).toEqual(tail);
+          const maxMessageOrder = merged
+            .flatMap((item) => (item.type === "message" ? [item.order] : []))
+            .reduce((max, order) => Math.max(max, order), 0);
+          const expected = increment.tail.filter(
+            (item, index) =>
+              increment.tail.findIndex((other) => identityOf(other) === identityOf(item)) === index,
+          );
+          expect(tail.map(identityOf)).toEqual(expected.map(identityOf));
+          tail.forEach((item, index) => {
+            expect(item.order).toBe(maxMessageOrder + index + 1);
+            expect(item.order).toBeGreaterThan(maxMessageOrder);
+          });
+          // 相对顺序与内容都来自 increment，而不是上一轮残留的 order。
+          expect(tail).toEqual(
+            expected.map((item, index) => ({ ...item, order: maxMessageOrder + index + 1 })),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: replaying the same increment is idempotent, edited messages included", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const items = window(increment);
+          const once = mergeRoomTimelineIncrement(existing, items, 100);
+          expect(mergeRoomTimelineIncrement(once, items, 100)).toEqual(once);
+          // 同一 messageId 的更新重放后仍是新文本。
+          const finalCopies = new Map(increment.messages.map((item) => [item.messageId, item]));
+          for (const item of once) {
+            if (item.type !== "message") continue;
+            const latest = finalCopies.get(item.messageId);
+            if (latest !== undefined) expect(item.text).toBe(latest.text);
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: a resumed room loses its notice and an accepted proposal disappears", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyMessage, { maxLength: 6 }),
+        fc.array(anyMessage, { maxLength: 4 }),
+        (held, fresh) => {
+          const paused = mergeRoomTimelineIncrement(
+            held,
+            [...fresh, noticeItem(99, "stopped"), proposalItem(100, "delivery-1")],
+            1_000,
+          );
+          expect(paused.filter(isTransient).map(identityOf)).toEqual([
+            "notice:stopped",
+            "delivery-1",
+          ]);
+          // 下一次响应：已 Resume 且提议已处理，活跃尾部为空 ⇒ 两个瞬态条目都消失。
+          const resumed = mergeRoomTimelineIncrement(paused, fresh, 1_000);
+          expect(resumed.filter(isTransient)).toEqual([]);
+          // 只有消息留下来，且重复合并不再复活它们。
+          expect(mergeRoomTimelineIncrement(resumed, [], 1_000)).toEqual(resumed);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: an empty increment keeps messages and drops the old transient tail", () => {
+    fc.assert(
+      fc.property(fc.array(anyExistingItem, { maxLength: 10 }), (existing) => {
+        const merged = mergeRoomTimelineIncrement(existing, [], 1_000);
+        expect(merged.every((item) => item.type === "message")).toBe(true);
+        expect(new Set(merged.map(identityOf))).toEqual(
+          new Set(existing.filter((item) => item.type === "message").map(identityOf)),
+        );
+        expect(mergeRoomTimelineIncrement(merged, [], 1_000)).toEqual(merged);
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ limit: trimming only drops older messages and never the active tail", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyMessage, { maxLength: 10 }),
+        fc.array(anyMessage, { maxLength: 6 }),
+        activeTail,
+        fc.nat({ max: 12 }),
+        (held, fresh, tail, limit) => {
+          const merged = mergeRoomTimelineIncrement(held, [...fresh, ...tail], limit);
+          const messages = merged.filter((item) => item.type === "message");
+          const keptTail = merged.filter(isTransient);
+          // 活跃尾部无论 limit 多小都完整保留，并且仍排在消息之后。
+          expect(keptTail.map(identityOf)).toEqual(
+            tail
+              .filter(
+                (item, index) =>
+                  tail.findIndex((other) => identityOf(other) === identityOf(item)) === index,
+              )
+              .map(identityOf),
+          );
+          const history = new Map(
+            held.filter((item) => item.type === "message").map((item) => [item.messageId, item]),
+          );
+          for (const item of fresh) history.set(item.messageId, item);
+          const ordered = [...history.values()].sort(
+            (left, right) =>
+              left.order - right.order ||
+              left.eventSequence - right.eventSequence ||
+              left.messageId.localeCompare(right.messageId),
+          );
+          if (limit >= keptTail.length) {
+            expect(messages).toEqual(
+              ordered.slice(Math.max(0, ordered.length - (limit - keptTail.length))),
+            );
+            expect(messages.length).toBe(Math.min(ordered.length, limit - keptTail.length));
+          } else {
+            // limit 小于尾部本身：只保留尾部，仍不截丢。
+            expect(messages).toEqual([]);
+          }
+          if (messages.length > 0) {
+            expect(messages.at(-1)!.order).toBeLessThan(
+              keptTail[0]?.order ?? Number.POSITIVE_INFINITY,
+            );
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("places a tail on an empty room at the server's first synthetic order", () => {
+    const tailOnly = mergeRoomTimelineIncrement(
+      [],
+      [noticeItem(7, "stopped"), proposalItem(9, "delivery-1")],
+    );
+    expect(tailOnly.map((item) => [identityOf(item), item.order])).toEqual([
+      ["notice:stopped", 1],
+      ["delivery-1", 2],
+    ]);
+  });
+
+  it("keeps the newest messages when the limit has no room for older ones", () => {
+    const merged = mergeRoomTimelineIncrement(
+      [messageItem(1, "message-1"), messageItem(2, "message-2")],
+      [messageItem(3, "message-3"), noticeItem(5, "stopped")],
+      2,
+    );
+    // limit 2 与活跃尾部 1 条：只留最新 1 条消息 + 尾部。
+    expect(merged.map(identityOf)).toEqual(["message-3", "notice:stopped"]);
+  });
+});

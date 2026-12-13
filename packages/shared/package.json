@@ -360,6 +360,10 @@
       "types": "./src/ultracodeKeyword.ts",
       "import": "./src/ultracodeKeyword.ts"
     },
+    "./coyoteUndo": {
+      "types": "./src/coyoteUndo.ts",
+      "import": "./src/coyoteUndo.ts"
+    },
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"

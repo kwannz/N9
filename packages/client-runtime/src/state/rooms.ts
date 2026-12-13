@@ -1,7 +1,14 @@
-// 职责：客户端房间状态：Bot 与房间列表、单个房间路由摘要和时间线的读模型，以及创建/发言/停止/接受提议的命令。
+// 职责：客户端房间读模型与命令，以及三端共用的零轮询签名、afterSequence 增量时间线合并。
 // 边界：只通过 WebSocket RPC 契约访问环境；不复制服务端路由逻辑，也不在本地推进移交计数或纪元。
 // 不变量：每个房间的读模型按 roomId 分键；任何写成功后都刷新该房间的摘要与时间线，避免显示过期的待投或暂停状态。
-import { WS_METHODS, type EnvironmentId, type RoomId } from "@t4tools/contracts";
+import {
+  WS_METHODS,
+  type EnvironmentId,
+  type OrchestrationV2ShellSnapshot,
+  type RoomId,
+  type RoomMember,
+  type RoomTimelineItem,
+} from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
@@ -135,4 +142,173 @@ export function createRoomEnvironmentAtoms<R, E>(
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
   };
+}
+
+/** One member's thread as the shell snapshot shows it; the room row only needs these fields. */
+export interface RoomMemberThreadState {
+  readonly memberId: string;
+  readonly threadId: string;
+  readonly status: OrchestrationV2ShellSnapshot["threads"][number]["status"];
+  /** A queued, starting, running or waiting turn: the member thread is doing work right now. */
+  readonly active: boolean;
+  readonly activeRunId: string | null;
+  readonly itemCount: number;
+  readonly visibleItemCount: number;
+  /** A runtime request or an actionable plan: the room row's affordances can change. */
+  readonly needsAttention: boolean;
+}
+
+const LIVE_ROOM_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+type RoomSnapshot = Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads">;
+type RoomMemberRef = Pick<RoomMember, "memberId" | "threadId">;
+
+const memberThreadState = (
+  thread: OrchestrationV2ShellSnapshot["threads"][number],
+  member: RoomMemberRef,
+): RoomMemberThreadState => {
+  return {
+    memberId: member.memberId,
+    threadId: member.threadId,
+    status: thread.status,
+    active: LIVE_ROOM_THREAD_STATUSES.has(thread.status) || thread.activeRunId !== null,
+    activeRunId: thread.activeRunId,
+    itemCount: thread.itemCount,
+    visibleItemCount: thread.visibleItemCount,
+    needsAttention: thread.pendingRuntimeRequest !== null || thread.hasActionableProposedPlan,
+  };
+};
+
+/** The member's thread, live or archived; archived rows still hold the last message count. */
+export function roomMemberThreadState(
+  snapshot: RoomSnapshot | null | undefined,
+  member: RoomMemberRef,
+): RoomMemberThreadState | null {
+  if (snapshot === null || snapshot === undefined) return null;
+  const thread =
+    snapshot.threads.find((candidate) => candidate.id === member.threadId) ??
+    snapshot.archivedThreads.find((candidate) => candidate.id === member.threadId);
+  return thread === undefined ? null : memberThreadState(thread, member);
+}
+
+/**
+ * The room's refresh signature: every member thread's activity and message counts, sorted by
+ * member id so member order cannot change it. Equal work state, equal signature — a poll that
+ * reads the same snapshot can then skip the timeline and summary fetches.
+ */
+export function roomTimelineSignature(
+  snapshot: RoomSnapshot | null | undefined,
+  members: ReadonlyArray<RoomMemberRef>,
+): string {
+  // One map for every member: a room may have many members and the snapshot many threads, and
+  // this runs on each poll.
+  const threads = new Map<string, OrchestrationV2ShellSnapshot["threads"][number]>();
+  for (const thread of snapshot?.archivedThreads ?? []) threads.set(thread.id, thread);
+  for (const thread of snapshot?.threads ?? []) threads.set(thread.id, thread);
+  return members
+    .map((member) => {
+      const thread = threads.get(member.threadId);
+      const state = thread === undefined ? null : memberThreadState(thread, member);
+      if (state === null) return `${member.memberId}:${member.threadId}:missing`;
+      return [
+        state.memberId,
+        state.threadId,
+        state.active ? "live" : "idle",
+        state.status,
+        state.activeRunId ?? "",
+        state.itemCount,
+        state.visibleItemCount,
+        state.needsAttention ? "attention" : "",
+      ].join(":");
+    })
+    .sort()
+    .join("|");
+}
+
+/** Refresh on the first read and whenever the signature moved; an unchanged poll is a no-op. */
+export function shouldRefreshRoomTimeline(previous: string | null, next: string): boolean {
+  return previous === null || previous !== next;
+}
+
+const timelineItemIdentity = (item: RoomTimelineItem): string =>
+  item.type === "message"
+    ? item.messageId
+    : item.type === "proposal"
+      ? item.delivery.deliveryId
+      : `notice:${item.kind}`;
+
+type RoomTimelineMessage = Extract<RoomTimelineItem, { type: "message" }>;
+type RoomTimelineTransient = Exclude<RoomTimelineItem, { type: "message" }>;
+
+/**
+ * The `afterSequence` cursor: the newest persisted message's `eventSequence`, or undefined when the
+ * window holds only transient items. The server gives a paused notice and each waiting proposal a
+ * synthetic `order` past the newest message (`maxMessageOrder + 1 …`), so reading `order` here would
+ * skip messages that land between the real cursor and those made-up numbers.
+ */
+export function roomTimelineAfterSequence(
+  items: ReadonlyArray<RoomTimelineItem>,
+): number | undefined {
+  let latest: number | undefined;
+  for (const item of items) {
+    if (item.type !== "message") continue;
+    if (latest === undefined || item.eventSequence > latest) latest = item.eventSequence;
+  }
+  return latest;
+}
+
+/** Server order for messages: `order`, then the sequence, then the id the projection ties by. */
+const compareMessages = (left: RoomTimelineMessage, right: RoomTimelineMessage): number =>
+  left.order - right.order ||
+  left.eventSequence - right.eventSequence ||
+  left.messageId.localeCompare(right.messageId);
+
+/** Re-ordering the active tail never invents fields: each item keeps everything but its order. */
+const placeTransient = (item: RoomTimelineTransient, order: number): RoomTimelineItem =>
+  item.type === "notice"
+    ? { type: "notice", order, kind: item.kind, handoffCount: item.handoffCount, text: item.text }
+    : { type: "proposal", order, delivery: item.delivery };
+
+/**
+ * Messages are the durable history: upserted by `messageId` (the window wins, so an edit lands),
+ * sorted, and trimmed from the old end. The paused notice and waiting proposals are transient: the
+ * held ones are dropped and the window's re-ordered past the newest message. Replaying a window is
+ * idempotent, and the active tail is never trimmed — a limit below its size returns it alone.
+ */
+export function mergeRoomTimelineIncrement(
+  existing: ReadonlyArray<RoomTimelineItem>,
+  increment: ReadonlyArray<RoomTimelineItem>,
+  limit = 300,
+): ReadonlyArray<RoomTimelineItem> {
+  const history = new Map<string, RoomTimelineMessage>();
+  for (const item of existing) {
+    if (item.type === "message") history.set(item.messageId, item);
+  }
+  for (const item of increment) {
+    if (item.type === "message") history.set(item.messageId, item);
+  }
+  const messages = [...history.values()].sort(compareMessages);
+
+  const tail: RoomTimelineTransient[] = [];
+  const seenTransient = new Set<string>();
+  for (const item of increment) {
+    if (item.type === "message") continue;
+    const identity = timelineItemIdentity(item);
+    if (seenTransient.has(identity)) continue;
+    seenTransient.add(identity);
+    tail.push(item);
+  }
+  // Same start as the server's `maxOrder`, so a tail on an empty room begins at order 1.
+  const maxMessageOrder = messages.reduce((max, item) => Math.max(max, item.order), 0);
+  const placedTail = tail.map((item, index) => placeTransient(item, maxMessageOrder + index + 1));
+
+  const cap = Math.max(0, Math.floor(limit));
+  const keepMessages = Math.max(0, cap - placedTail.length);
+  return [...messages.slice(Math.max(0, messages.length - keepMessages)), ...placedTail];
 }

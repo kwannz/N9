@@ -1,11 +1,19 @@
+import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { isLoopbackHost } from "./preview.ts";
+
+/** The hosted web app's own origin: the one non-loopback web destination a provider may return to. */
+const HOSTED_APP_ORIGIN = new URL(DEFAULT_HOSTED_APP_URL).origin;
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
     const url = new URL(value);
     const desktop = ["t4code:", "t4code-dev:"].includes(url.protocol) && url.host === "app";
-    const web = ["http:", "https:"].includes(url.protocol) && isLoopbackHost(url.hostname);
+    // Loopback serves the local web app; the hosted app serves the same client remotely, so a
+    // sign-in that starts there must be able to return there. Other remote origins stay refused.
+    const web =
+      ["http:", "https:"].includes(url.protocol) &&
+      (isLoopbackHost(url.hostname) || url.origin === HOSTED_APP_ORIGIN);
     if (
       url.username ||
       url.password ||

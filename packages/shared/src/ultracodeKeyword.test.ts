@@ -147,3 +147,117 @@ describe("ultracode keyword ranges", () => {
     );
   });
 });
+
+describe("CommonMark block containers", () => {
+  // 每个容器把一段块级文本放进引用块或列表项：续行按 CommonMark 缩进，标记只在首行。
+  const containers: ReadonlyArray<(lines: ReadonlyArray<string>) => string> = [
+    (lines) => lines.join("\n"),
+    (lines) => lines.map((line) => `> ${line}`).join("\n"),
+    (lines) => lines.map((line) => `> > ${line}`).join("\n"),
+    (lines) => lines.map((line) => `   > ${line}`).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? `- ${line}` : `  ${line}`)).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? `* ${line}` : `  ${line}`)).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? `+ ${line}` : `  ${line}`)).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? `1. ${line}` : `   ${line}`)).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? `1) ${line}` : `   ${line}`)).join("\n"),
+    (lines) => lines.map((line) => `> - ${line}`).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? "> 1. " : ">    ") + line).join("\n"),
+    (lines) => lines.map((line, index) => (index === 0 ? "- > " : "  > ") + line).join("\n"),
+  ];
+  // 标题行只含行内内容，装不下围栏或缩进代码块，所以只参与正文断言。
+  const headingContainer = (lines: ReadonlyArray<string>) =>
+    lines.map((line) => `## ${line}`).join("\n");
+
+  it("∀ container: a fenced block nested in it still hides the keyword", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...containers),
+        fc.constantFrom("```js", "~~~"),
+        fc.constantFrom("ultracode:", "Ultracode:", "ULTracode:"),
+        (container, fence, token) => {
+          const close = fence.startsWith("`") ? "```" : "~~~";
+          const text = container([fence, `${token} audit every route`, close]);
+          expect(ultracodeKeywordRanges(text)).toEqual([]);
+          expect(hasUltracodeKeyword(text)).toBe(false);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it("∀ container: indented code inside it hides the keyword, prose in it keeps the grant", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...containers), (container) => {
+        const line = container(["note", "", "    ultracode: audit"]).split("\n");
+        void line;
+        // 缩进代码块里的关键词永不命中，即使它被引用块或列表包住。
+        const code = container(["note", "", "    ultracode: audit"]);
+        expect(ultracodeKeywordRanges(code)).toEqual([]);
+        // 容器前缀本身不影响正文里的关键词：范围仍指向原始文本里的 token。
+        const prose = container(["ultracode: audit every route"]);
+        const ranges = ultracodeKeywordRanges(prose);
+        expect(ranges).toHaveLength(1);
+        expect(prose.slice(ranges[0]!.start, ranges[0]!.end).toLowerCase()).toBe("ultracode:");
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("∀ heading: the marker is not code, but an inline span in it still is", () => {
+    fc.assert(
+      fc.property(fc.constantFrom("ultracode:", "Ultracode:"), (token) => {
+        expect(ultracodeKeywordRanges(headingContainer([token, "", "audit"]))).toHaveLength(1);
+        // 标题里的反引号仍是内联代码。
+        expect(ultracodeKeywordRanges(`## \`${token}\` audit`)).toEqual([]);
+        // 列表里的标题也一样：标记不改变命中。
+        expect(ultracodeKeywordRanges(`- ## ${token} audit`)).toHaveLength(1);
+      }),
+      { numRuns: 20 },
+    );
+  });
+
+  it("∀ container and prose: every reported range is a real token in the original text", () => {
+    const body = fc
+      .array(
+        fc.constantFrom(
+          "ultracode:",
+          "Ultracode:",
+          "audit",
+          "`ultracode:`",
+          "```",
+          "~~~",
+          "- ",
+          "1. ",
+          "> ",
+          "## ",
+          "\n",
+          "\n\n",
+          "    ",
+        ),
+        { maxLength: 18 },
+      )
+      .map((parts) => parts.join(" "));
+    fc.assert(
+      fc.property(fc.constantFrom(...containers), body, (container, prose) => {
+        const text = container(prose.split("\n"));
+        let previousEnd = 0;
+        for (const range of ultracodeKeywordRanges(text)) {
+          expect(range.start).toBeGreaterThanOrEqual(previousEnd);
+          expect(text.slice(range.start, range.end).toLowerCase()).toBe("ultracode:");
+          previousEnd = range.end;
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("masks a fence continued across a list item, and a quote inside a list item", () => {
+    expect(ultracodeKeywordRanges("- ```\n  ultracode: audit\n  ```")).toEqual([]);
+    expect(ultracodeKeywordRanges("- > ```\n  > ultracode: audit\n  > ```")).toEqual([]);
+    expect(ultracodeKeywordRanges("1. ```js\n   ultracode: audit\n   ```")).toEqual([]);
+    // 列表结束后回到顶层，围栏不再延伸。
+    expect(ultracodeKeywordRanges("- ```\n  ultracode: a\n  ```\nultracode: real")).toEqual([
+      { start: 27, end: 37 },
+    ]);
+  });
+});

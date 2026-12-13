@@ -91,9 +91,74 @@ function closesFence(line: string, fence: MarkdownFence): boolean {
   return run !== undefined && run[0] === fence.character && run.length >= fence.length;
 }
 
+const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])/u;
+const ATX_HEADING = /^#{1,6}(?:[ \t]+|$)/u;
+
+interface MarkdownContainers {
+  /** 这一行内容的起始列：块引用标记与列表标记都已剥掉。 */
+  readonly contentStart: number;
+  /** 仍在生效的列表项内容列，续行要缩进到这里；离开列表时清空。 */
+  readonly listColumns: ReadonlyArray<number>;
+  /** ATX 标题行：只含行内内容，永远不会是围栏或缩进代码块。 */
+  readonly heading: boolean;
+}
+
 /**
- * 按 CommonMark 的代码块子集遮罩：0–3 空格缩进的围栏（闭合围栏同样最多 3 空格，未闭合延伸到文末）、
- * 4 空格或制表符缩进且不能打断段落的缩进代码块；余下正文按段落遮住可跨行的内联代码。
+ * CommonMark 块级容器前缀：块引用 `>`（可嵌套）、列表标记 `-`/`*`/`+`/`1.`/`1)`、列表续行缩进，
+ * 以及 `#` 开头的 ATX 标题。只剥离到内容起点，不重排正文，关键词偏移仍指向原始文本。
+ */
+function readContainerPrefix(line: string, inherited: ReadonlyArray<number>): MarkdownContainers {
+  const listColumns = [...inherited];
+  let column = 0;
+  if (line.trim() === "") return { contentStart: line.length, listColumns, heading: false };
+  for (;;) {
+    // 块引用标记最多缩进 3 个空格，标记后最多跟一个空格或制表符。
+    let quote = column;
+    let indent = 0;
+    while (quote < line.length && line[quote] === " " && indent < 3) {
+      quote += 1;
+      indent += 1;
+    }
+    if (line[quote] === ">") {
+      let next = quote + 1;
+      if (line[next] === " " || line[next] === "\t") next += 1;
+      column = next;
+      continue;
+    }
+    const required = listColumns[0];
+    if (required !== undefined) {
+      let cursor = column;
+      while (cursor < required && line[cursor] === " ") cursor += 1;
+      if (cursor === required) {
+        listColumns.shift();
+        column = required;
+        continue;
+      }
+      // 缩进不足：这个列表项到此结束，后面的缩进属于新块。
+      listColumns.length = 0;
+    }
+    const marker = LIST_MARKER.exec(line.slice(column));
+    const afterMarker = marker === null ? 0 : column + marker[0].length;
+    if (
+      marker !== null &&
+      (afterMarker === line.length || line[afterMarker] === " " || line[afterMarker] === "\t")
+    ) {
+      if (line[afterMarker] === " " || line[afterMarker] === "\t")
+        listColumns.push(afterMarker + 1);
+      else listColumns.push(afterMarker);
+      column = listColumns.at(-1)!;
+      continue;
+    }
+    const heading = ATX_HEADING.exec(line.slice(column));
+    if (heading !== null) column += heading[0].length;
+    return { contentStart: column, listColumns, heading: heading !== null };
+  }
+}
+
+/**
+ * 按 CommonMark 的代码块子集遮罩：先剥掉块级容器前缀（引用块、列表、列表续行、标题），再遮
+ * 0–3 空格缩进的围栏（闭合围栏同样最多 3 空格，未闭合延伸到文末）、4 空格或制表符缩进且不能
+ * 打断段落的缩进代码块；余下正文按段落遮住可跨行的内联代码。
  */
 function maskMarkdownCode(text: string): string {
   const lines = text.split("\n");
@@ -102,34 +167,44 @@ function maskMarkdownCode(text: string): string {
   let fence: MarkdownFence | undefined;
   let indented = false;
   let blockBoundary = true;
+  let listColumns: ReadonlyArray<number> = [];
   for (const [index, line] of lines.entries()) {
+    const prefix = readContainerPrefix(line, listColumns);
+    listColumns = prefix.listColumns;
+    // 容器内的围栏与缩进代码块按内容判定，原始行仍按整行遮罩。
+    const content = line.slice(prefix.contentStart);
+    if (prefix.heading) {
+      // 标题里的 `#` 与缩进都是行内内容：既不开围栏，也不是缩进代码块。
+      blockBoundary = true;
+      continue;
+    }
     if (fence !== undefined) {
       blockCode[index] = true;
-      if (closesFence(line, fence)) {
+      if (closesFence(content, fence)) {
         fence = undefined;
         blockBoundary = true;
       }
       continue;
     }
     if (indented) {
-      if (line.trim() === "" || INDENTED_CODE.test(line)) {
+      if (content.trim() === "" || INDENTED_CODE.test(content)) {
         blockCode[index] = true;
         continue;
       }
       indented = false;
     }
-    if (blockBoundary && INDENTED_CODE.test(line)) {
+    if (blockBoundary && INDENTED_CODE.test(content)) {
       indented = true;
       blockCode[index] = true;
       continue;
     }
-    const opening = openingFence(line);
+    const opening = openingFence(content);
     if (opening !== undefined) {
       fence = opening;
       blockCode[index] = true;
       continue;
     }
-    blockBoundary = line.trim() === "";
+    blockBoundary = content.trim() === "";
   }
 
   const masked = [...lines];
