@@ -14,14 +14,17 @@ import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 
 import {
+  acceptProposal,
   applyAnswer,
   applyBotDelivery,
   applyHumanUtterance,
   commitDelivery,
+  demoteToProposal,
   emptyRoomRouteState,
   humanRecipients,
   nextPendingForMember,
   parseRoomMentions,
+  requiresProposal,
   resumeRoom,
   stopRoom,
   type RoomRouteMember,
@@ -459,6 +462,207 @@ describe("room routing review fixes", () => {
       });
       assert.isNull(routed.refusal);
       assert.lengthOf(routed.state.humanUtterances, 1);
+    }),
+  );
+});
+
+describe("room routing delivery-time fixes", () => {
+  const authored = (
+    routed: ReturnType<typeof applyBotDelivery>,
+    sourceKey: string,
+    target: RoomRouteMember,
+  ) =>
+    routed.state.pending.find(
+      (entry) => entry.sourceKey === sourceKey && entry.targetMemberId === target.memberId,
+    )!;
+
+  it.effect("Resume keeps the per-utterance handoff count until a human speaks (I20)", () =>
+    Effect.sync(() => {
+      const red = bot("red", "full-access");
+      const blue = bot("blue", "full-access");
+      let state = emptyRoomRouteState("room:resume-cap", 1);
+      state = applyHumanUtterance(state, {
+        roomName: "Cap",
+        text: "go",
+        authorName: "You",
+        messageId: MessageId.make("message:human:cap"),
+        recipients: [blue],
+        eventSequence: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).state;
+      const told = applyBotDelivery(state, {
+        tool: "tell",
+        sourceKey: "tell:cap",
+        sourceMessageId: MessageId.make("message:tell:cap"),
+        target: blue,
+        author: { kind: "bot", botId: red.botId!, name: red.name },
+        authorMemberId: red.memberId,
+        authorRuntimeMode: red.runtimeMode,
+        text: "handoff",
+        envelopeText: "handoff",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        epoch: state.epoch,
+      });
+      assert.isNull(told.refusal);
+      state = commitDelivery(told.state, authored(told, "tell:tell:cap", blue));
+      assert.isTrue(state.paused);
+      assert.strictEqual(state.handoffCount, 1);
+
+      const resumed = resumeRoom(state);
+      assert.isFalse(resumed.paused);
+      assert.strictEqual(resumed.handoffCount, 1, "a bare Resume must not reset the budget");
+      const blocked = applyBotDelivery(resumed, {
+        tool: "tell",
+        sourceKey: "tell:after-resume",
+        sourceMessageId: MessageId.make("message:tell:after-resume"),
+        target: blue,
+        author: { kind: "bot", botId: red.botId!, name: red.name },
+        authorMemberId: red.memberId,
+        authorRuntimeMode: red.runtimeMode,
+        text: "more",
+        envelopeText: "more",
+        createdAt: "2026-01-01T00:00:02.000Z",
+        epoch: resumed.epoch,
+      });
+      assert.strictEqual(blocked.refusal, "limit");
+
+      // A human utterance is the only reset.
+      const spoke = applyHumanUtterance(resumed, {
+        roomName: "Cap",
+        text: "continue",
+        authorName: "You",
+        messageId: MessageId.make("message:human:cap-2"),
+        recipients: [blue],
+        eventSequence: 2,
+        createdAt: "2026-01-01T00:00:03.000Z",
+      });
+      assert.strictEqual(spoke.state.handoffCount, 0);
+    }),
+  );
+
+  it.effect("an accepted proposal drains even after a newer delivery raised the watermark", () =>
+    Effect.sync(() => {
+      const low = bot("low", "approval-required");
+      const high = bot("high", "full-access");
+      let state = emptyRoomRouteState("room:accept", 10);
+      const proposal = applyBotDelivery(state, {
+        tool: "ask",
+        sourceKey: "ask:proposal",
+        sourceMessageId: MessageId.make("message:ask:proposal"),
+        target: high,
+        author: { kind: "bot", botId: low.botId!, name: low.name },
+        authorMemberId: low.memberId,
+        authorRuntimeMode: low.runtimeMode,
+        text: "take this",
+        envelopeText: "take this",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        epoch: state.epoch,
+      });
+      assert.strictEqual(proposal.state.pending[0]?.status, "proposal");
+      state = proposal.state;
+      const spoke = applyHumanUtterance(state, {
+        roomName: "Accept",
+        text: "newer instruction",
+        authorName: "You",
+        messageId: MessageId.make("message:human:newer"),
+        recipients: [high],
+        eventSequence: 1,
+        createdAt: "2026-01-01T00:00:01.000Z",
+      });
+      const humanCopy = spoke.state.pending.find((entry) => entry.kind === "human")!;
+      state = commitDelivery(spoke.state, humanCopy);
+      assert.strictEqual(state.watermarks[high.memberId], humanCopy.sequence);
+      const proposalId = state.pending.find((entry) => entry.status === "proposal")!.deliveryId;
+      const accepted = acceptProposal(state, proposalId);
+      assert.isNull(accepted.refusal);
+      const acceptedEntry = accepted.state.pending.find(
+        (entry) => entry.deliveryId === proposalId,
+      )!;
+      assert.strictEqual(acceptedEntry.status, "pending");
+      assert.isNull(acceptedEntry.runtimeModeCeiling);
+      assert.strictEqual(
+        nextPendingForMember(accepted.state, high.memberId)?.deliveryId,
+        proposalId,
+      );
+      const committed = commitDelivery(accepted.state, acceptedEntry);
+      assert.strictEqual(committed.pending.length, 0);
+    }),
+  );
+
+  it.effect("delivery-time I7: queued deliveries follow the target's current mode", () =>
+    Effect.sync(() => {
+      const author = bot("author", "auto");
+      const target = bot("target", "auto");
+      const routed = applyBotDelivery(emptyRoomRouteState("room:ceiling", 10), {
+        tool: "ask",
+        sourceKey: "ask:ceiling",
+        sourceMessageId: MessageId.make("message:ask:ceiling"),
+        target,
+        author: { kind: "bot", botId: author.botId!, name: author.name },
+        authorMemberId: author.memberId,
+        authorRuntimeMode: author.runtimeMode,
+        text: "do it",
+        envelopeText: "do it",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        epoch: 0,
+      });
+      const entry = routed.state.pending[0]!;
+      assert.strictEqual(entry.status, "pending");
+      assert.isTrue(requiresProposal(entry, "full-access", "auto"));
+      // A later downgrade of the author also lowers the ceiling.
+      assert.isTrue(requiresProposal(entry, "auto", "approval-required"));
+      assert.isFalse(requiresProposal(entry, "auto", "auto"));
+      const demoted = demoteToProposal(routed.state, entry.deliveryId);
+      assert.strictEqual(demoted.pending[0]?.status, "proposal");
+      assert.lengthOf(demoted.openAsks, 0, "a proposal must not register unfinished work");
+      const accepted = acceptProposal(demoted, entry.deliveryId);
+      assert.isNull(accepted.refusal);
+      assert.isFalse(
+        requiresProposal(accepted.state.pending[0]!, "full-access", "auto"),
+        "a human click clears the ceiling",
+      );
+      const humanCopy = applyHumanUtterance(emptyRoomRouteState("room:ceiling", 10), {
+        roomName: "Ceiling",
+        text: "hello",
+        authorName: "You",
+        messageId: MessageId.make("message:human:ceiling"),
+        recipients: [target],
+        eventSequence: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).state.pending[0]!;
+      assert.isFalse(requiresProposal(humanCopy, "full-access", null));
+    }),
+  );
+
+  it.effect("the open-work cap pauses instead of silently evicting an unanswered ask (I38)", () =>
+    Effect.sync(() => {
+      const author = bot("author", "full-access");
+      const target = bot("target", "full-access");
+      const ask = (state: RoomRouteState, index: number) =>
+        applyBotDelivery(state, {
+          tool: "ask",
+          sourceKey: `cap-${index}`,
+          sourceMessageId: MessageId.make(`message:cap:${index}`),
+          target,
+          author: { kind: "bot", botId: author.botId!, name: author.name },
+          authorMemberId: author.memberId,
+          authorRuntimeMode: author.runtimeMode,
+          text: `question ${index}`,
+          envelopeText: `question ${index}`,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          epoch: state.epoch,
+        });
+      let state = emptyRoomRouteState("room:open-cap", 1_000_000);
+      for (let index = 0; index < 200; index += 1) {
+        const routed = ask(state, index);
+        assert.isNull(routed.refusal);
+        const entry = authored(routed, `ask:cap-${index}`, target);
+        state = commitDelivery(routed.state, entry);
+      }
+      assert.lengthOf(state.openAsks, 200);
+      const over = ask(state, 200);
+      assert.strictEqual(over.refusal, "limit");
+      assert.isTrue(over.state.paused);
     }),
   );
 });

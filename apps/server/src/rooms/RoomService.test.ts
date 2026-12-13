@@ -4,6 +4,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
+  RoomMemberId,
   RoomTellInput,
   ThreadId,
   roomContextBlockOf,
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create a real temporary SQLite file on the Node filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -141,6 +143,8 @@ const withHarness = <A, E>(
           }
           return { sequence: 1, storedEvents: [] } as never;
         }),
+      // `start` forks the live event stream; the harness has no real orchestration stream.
+      streamDomainEventsFrom: () => Stream.empty,
     };
     const threads = Layer.succeed(
       ThreadManagementService.ThreadManagementService,
@@ -867,6 +871,393 @@ describe("RoomService", () => {
           assert.lengthOf(yield* Ref.get(harness.dispatched), 12);
           const room = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(room.state.pending, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("start() keeps the state recovery persisted instead of the pre-recovery snapshot", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 2);
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "can you check?",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "delivered");
+          const sql = yield* SqlClient.SqlClient;
+          const [route] = yield* sql<{ readonly open_asks_json: string }>`
+            SELECT open_asks_json FROM room_route_state WHERE room_id = ${roomId}
+          `;
+          const askCreatedAt = (
+            JSON.parse(route?.open_asks_json ?? "[]") as ReadonlyArray<{ createdAt: string }>
+          )[0]!.createdAt;
+          const createdAt = DateTime.formatIso(
+            DateTime.add(DateTime.makeUnsafe(askCreatedAt), { seconds: 1 }),
+          );
+          const payload = {
+            id: "room:recovered-answer",
+            threadId: blueThread,
+            runId: null,
+            nodeId: null,
+            role: "assistant",
+            text: "here is the answer",
+            createdBy: "agent",
+            creationSource: "server",
+            attachments: [],
+            streaming: false,
+            createdAt,
+            updatedAt: createdAt,
+          };
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages
+              (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+            VALUES (
+              'room:recovered-answer', ${blueThread}, NULL, NULL, 'assistant', 0,
+              ${createdAt}, ${createdAt}, ${JSON.stringify(payload)}
+            )
+          `;
+          yield* Effect.scoped(harness.rooms.start());
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.strictEqual(room.state.handoffCount, 2);
+          assert.isTrue(room.state.paused);
+          assert.strictEqual(room.state.stopReason, "handoff_limit");
+          assert.lengthOf(room.state.openAsks, 0);
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.strictEqual(dispatches.at(-1)?.threadId, redThread);
+          assert.include(dispatches.at(-1)?.text ?? "", "here is the answer");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("start() ignores an answer-shaped message for a still-queued ask", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "is the cache safe?",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          const sql = yield* SqlClient.SqlClient;
+          const [route] = yield* sql<{ readonly open_asks_json: string }>`
+            SELECT open_asks_json FROM room_route_state WHERE room_id = ${roomId}
+          `;
+          const askCreatedAt = (
+            JSON.parse(route?.open_asks_json ?? "[]") as ReadonlyArray<{ createdAt: string }>
+          )[0]!.createdAt;
+          const createdAt = DateTime.formatIso(
+            DateTime.add(DateTime.makeUnsafe(askCreatedAt), { seconds: 1 }),
+          );
+          const payload = {
+            id: "room:pre-delivery-output",
+            threadId: blueThread,
+            runId: null,
+            nodeId: null,
+            role: "assistant",
+            text: "output from the run that was already running",
+            createdBy: "agent",
+            creationSource: "server",
+            attachments: [],
+            streaming: false,
+            createdAt,
+            updatedAt: createdAt,
+          };
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages
+              (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+            VALUES (
+              'room:pre-delivery-output', ${blueThread}, NULL, NULL, 'assistant', 0,
+              ${createdAt}, ${createdAt}, ${JSON.stringify(payload)}
+            )
+          `;
+          yield* Effect.scoped(harness.rooms.start());
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.openAsks, 1);
+          assert.lengthOf(room.state.pending, 1);
+          assert.strictEqual(room.state.handoffCount, 0);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("a queued ask is not answered by the target's pre-delivery output", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "is the cache safe?",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          yield* harness.rooms.observeMemberMessage({
+            type: "assistant_message",
+            threadId: blueThread,
+            text: "output from the run that was already running",
+          });
+          let room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.openAsks, 1);
+          assert.lengthOf(room.state.pending, 1);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+
+          // Once the ask is actually delivered, the target's next output is the answer.
+          yield* Ref.update(
+            harness.busy,
+            (current) => new Set([...current].filter((thread) => thread !== blueThread)),
+          );
+          yield* harness.rooms.observeMemberMessage({
+            type: "run_terminal",
+            threadId: blueThread,
+          });
+          const delivered = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(delivered, 1);
+          assert.include(delivered[0]?.text ?? "", "is the cache safe?");
+
+          yield* harness.rooms.observeMemberMessage({
+            type: "assistant_message",
+            threadId: blueThread,
+            text: "the cache is safe",
+          });
+          room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.openAsks, 0);
+          const after = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(after, 2);
+          assert.strictEqual(after[1]?.threadId, redThread);
+          assert.include(after[1]?.text ?? "", "the cache is safe");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("demotes a queued delivery to a proposal when the target's mode rises (I7)", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+            ...current,
+            [redThread]: "auto",
+            [blueThread]: "auto",
+          }));
+          yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "take this over",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+            ...current,
+            [blueThread]: "full-access",
+          }));
+          yield* Ref.update(
+            harness.busy,
+            (current) => new Set([...current].filter((thread) => thread !== blueThread)),
+          );
+          yield* harness.rooms.observeMemberMessage({
+            type: "run_terminal",
+            threadId: blueThread,
+          });
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          const proposal = room.state.pending.find((entry) => entry.status === "proposal");
+          assert.isDefined(proposal);
+          assert.lengthOf(room.state.openAsks, 0);
+
+          // The human click still delivers it.
+          yield* harness.rooms.acceptPending({
+            roomId,
+            deliveryId: proposal!.deliveryId,
+          });
+          const delivered = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(delivered, 1);
+          assert.strictEqual(delivered[0]?.threadId, blueThread);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("removes a removed member's outgoing proposal and refuses its acceptance", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, red } = yield* seed(harness.rooms, 10);
+          yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+            ...current,
+            [redThread]: "approval-required",
+            [blueThread]: "full-access",
+          }));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "take this over",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "proposal");
+          const before = yield* harness.rooms.getRoom(roomId);
+          const proposal = before.state.pending.find((entry) => entry.status === "proposal");
+          assert.isDefined(proposal);
+
+          yield* harness.rooms.removeMember({
+            roomId,
+            memberId: RoomMemberId.make(`bot:${red.id}`),
+          });
+          const after = yield* harness.rooms.getRoom(roomId);
+          assert.isUndefined(
+            after.state.pending.find((entry) => entry.deliveryId === proposal!.deliveryId),
+          );
+          const refused = yield* harness.rooms
+            .acceptPending({ roomId, deliveryId: proposal!.deliveryId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "not_found");
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilt summaries drop a removed member's work and its dead pointers", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, blue } = yield* seed(harness.rooms, 30, "mentions");
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "is the cache safe?",
+            threadId: redThread,
+          });
+          for (let index = 0; index < 12; index += 1) {
+            yield* harness.rooms.postHumanMessage({ roomId, text: `@red update ${index}` });
+          }
+          const sql = yield* SqlClient.SqlClient;
+          const [before] = yield* sql<{ readonly text: string }>`
+            SELECT text FROM room_summaries WHERE room_id = ${roomId}
+          `;
+          assert.include(before?.text ?? "", "is the cache safe?");
+
+          yield* harness.rooms.removeMember({
+            roomId,
+            memberId: RoomMemberId.make(`bot:${blue.id}`),
+          });
+          const context = yield* harness.rooms.context(roomId);
+          assert.isNotNull(context.summary);
+          assert.notInclude(context.summary!.text, "is the cache safe?");
+          assert.lengthOf(context.ledger.items, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilt summaries include added pins and drop removed ones", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          for (let index = 0; index < 12; index += 1) {
+            yield* harness.rooms.postHumanMessage({ roomId, text: `@red update ${index}` });
+          }
+          const board = yield* harness.rooms.addPin({
+            roomId,
+            text: "keep the tests green",
+          });
+          const added = yield* harness.rooms.context(roomId);
+          assert.include(added.summary?.text ?? "", "keep the tests green");
+          yield* harness.rooms.removePin({ roomId, pinId: board.pins[0]!.pinId });
+          const removed = yield* harness.rooms.context(roomId);
+          assert.notInclude(removed.summary?.text ?? "", "keep the tests green");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("refuses room tools called from the human host thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          const refused = yield* harness.rooms
+            .ask({
+              room: "daily",
+              target: "blue",
+              question: "please take this",
+              threadId: hostThread,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "invalid_request");
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 0);
+          assert.lengthOf(room.state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects the reserved bot name everyone, case-insensitively", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const refused = yield* harness.rooms
+            .createBot({
+              name: "everyone",
+              persona: "",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "invalid_request");
+          const mixed = yield* harness.rooms
+            .createBot({
+              name: "Everyone",
+              persona: "",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(mixed), "invalid_request");
+          const bot = yield* harness.rooms.createBot({
+            name: "reviewer",
+            persona: "",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const renamed = yield* harness.rooms
+            .updateBot({ botId: bot.id, name: "everyone" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(renamed), "invalid_request");
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

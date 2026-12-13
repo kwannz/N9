@@ -160,9 +160,15 @@ export function resolveMemberByName(
 const boundedPush = <A>(items: ReadonlyArray<A>, item: A, limit: number): ReadonlyArray<A> =>
   [...items, item].slice(-limit);
 
-/** A member's response or new handoff closes its oldest open handoff, once (I38). */
+/**
+ * A member's response or new handoff closes its oldest delivered open handoff, once (I38). A
+ * handoff still queued behind a busy run was never received, so the member cannot answer it.
+ */
 export function closeOldestOpenTell(state: RoomRouteState, memberId: RoomMemberId): RoomRouteState {
-  const open = state.openTells.find((tell) => tell.targetMemberId === memberId);
+  const queued = new Set<string>(state.pending.map((entry) => entry.deliveryId));
+  const open = state.openTells.find(
+    (tell) => tell.targetMemberId === memberId && !queued.has(tell.tellId),
+  );
   return open === undefined
     ? state
     : { ...state, openTells: state.openTells.filter((tell) => tell.tellId !== open.tellId) };
@@ -213,6 +219,19 @@ export function applyBotDelivery(
   // 提案也是待办事项；无界堆积会把路由状态撑爆，到上限就按移交上限暂停。
   if (state.pending.length >= ROOM_PENDING_LIMIT) {
     return { state: pauseAtHandoffLimit(state), refusal: "limit" };
+  }
+  // 未完成集合是活的账本；不能像发言历史那样静默丢弃最老项（I38）。到上限就暂停。
+  if (!proposal) {
+    const closedTells =
+      input.tool === "tell" &&
+      state.openTells.some((tell) => tell.targetMemberId === input.authorMemberId)
+        ? 1
+        : 0;
+    const openWork =
+      input.tool === "ask" ? state.openAsks.length : state.openTells.length - closedTells;
+    if (openWork >= ROOM_UTTERANCE_HISTORY) {
+      return { state: pauseAtHandoffLimit(state), refusal: "limit" };
+    }
   }
   const entry: RoomPendingDelivery = {
     deliveryId,
@@ -449,7 +468,7 @@ export const resumeRoom = (state: RoomRouteState): RoomRouteState => {
     epoch,
     paused: false,
     stopReason: null,
-    handoffCount: 0,
+    // Only a human utterance resets the per-utterance bot-turn budget (I20); a bare Resume does not.
     openAsks: [],
     openTells: [],
     pending: state.pending
@@ -488,6 +507,36 @@ export function nextPendingForMember(
   return null;
 }
 
+/**
+ * A queued delivery must wait for a human click when its target's current mode is above the
+ * author's authority (I7). The stored ceiling is the author's mode at routing time; a later
+ * downgrade of the author lowers it too, so a queued delivery never gains authority.
+ */
+export function requiresProposal(
+  entry: RoomPendingDelivery,
+  targetMode: RuntimeMode,
+  authorMode: RuntimeMode | null,
+): boolean {
+  if (entry.kind === "human" || entry.runtimeModeCeiling === null) return false;
+  const ceiling =
+    authorMode !== null && isRuntimeModeAbove(entry.runtimeModeCeiling, authorMode)
+      ? authorMode
+      : entry.runtimeModeCeiling;
+  return isRuntimeModeAbove(targetMode, ceiling);
+}
+
+/** Turns a queued delivery into a proposal and drops the work item it opened before delivery (I7). */
+export function demoteToProposal(state: RoomRouteState, deliveryId: MessageId): RoomRouteState {
+  return {
+    ...state,
+    pending: state.pending.map((entry) =>
+      entry.deliveryId === deliveryId ? { ...entry, status: "proposal" } : entry,
+    ),
+    openAsks: state.openAsks.filter((ask) => ask.askId !== deliveryId),
+    openTells: state.openTells.filter((tell) => tell.tellId !== deliveryId),
+  };
+}
+
 /** Records a successful delivery and enforces the per-utterance bot-turn cap. */
 export function commitDelivery(state: RoomRouteState, entry: RoomPendingDelivery): RoomRouteState {
   const committed: RoomRouteState = {
@@ -512,6 +561,20 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
   );
   if (entry === undefined) return { state, refusal: "unknown_target" };
   if (entry.epoch !== state.epoch) return { state, refusal: "stale" };
+  // Accepting is a new routing event: a later delivery may already have raised the target's
+  // watermark above the proposal's original sequence, which would otherwise starve it forever.
+  const acceptedSequence = state.lastSequence + 1;
+  const registersWork =
+    entry.senderMemberId !== undefined &&
+    ((entry.kind === "ask" && !state.openAsks.some((ask) => ask.askId === entry.deliveryId)) ||
+      (entry.kind === "tell" && !state.openTells.some((tell) => tell.tellId === entry.deliveryId)));
+  if (
+    registersWork &&
+    (entry.kind === "ask" ? state.openAsks.length : state.openTells.length) >=
+      ROOM_UTTERANCE_HISTORY
+  ) {
+    return { state, refusal: "limit" };
+  }
   // A proposal was not a live ask or handoff; accepting it makes the ledger item real (I38).
   const openAsks: ReadonlyArray<RoomOpenAsk> =
     entry.kind === "ask" &&
@@ -552,8 +615,18 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
   return {
     state: {
       ...state,
+      lastSequence: acceptedSequence,
       pending: state.pending.map((candidate) =>
-        candidate.deliveryId === deliveryId ? { ...candidate, status: "pending" } : candidate,
+        candidate.deliveryId === deliveryId
+          ? {
+              ...candidate,
+              status: "pending",
+              sequence: acceptedSequence,
+              // A human click carries the room's full authority; delivery-time ceiling checks
+              // must not demote it back into a proposal.
+              runtimeModeCeiling: null,
+            }
+          : candidate,
       ),
       openAsks,
       openTells,

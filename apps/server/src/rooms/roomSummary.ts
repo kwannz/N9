@@ -1,6 +1,6 @@
 // 职责：确定性地汇编房间滚动摘要（目标与现状、已定结论、未决问题、各成员在做什么，加预算内原文节选），并读写 room_summaries。
 // 边界：默认不调用模型；纯渲染只读已落库的消息、移交单字段、提问状态、工作账本与置顶，存储层只碰 room_summaries 表。
-// 不变量：同一批输入两次生成逐字节相同；水位覆盖到最后一条消息且只增不减；所有指针都指向房间时间线；摘要不超过预算；生成失败可退回旧摘要而不阻塞投递。
+// 不变量：同一批输入两次生成逐字节相同；水位覆盖当前时间线的最新消息（正常追加只增不减，时间线收缩时受控回退）；所有指针都指向房间时间线；摘要不超过预算；生成失败可退回旧摘要而不阻塞投递。
 import {
   ThreadId,
   TurnItemId,
@@ -21,7 +21,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
-import { roomDataEnvelope, utf8Bytes } from "./roomContextBlock.ts";
+import {
+  containsSecretFilePath,
+  escapeContextText,
+  roomDataEnvelope,
+  utf8Bytes,
+} from "./roomContextBlock.ts";
 
 /** 摘要文本本身也进模型上下文，预算与上下文块分开登记；原文节选最多占一半。 */
 export const ROOM_SUMMARY_MAX_BYTES = budget.roomSummaryBytes;
@@ -94,6 +99,10 @@ export interface BuiltRoomSummary {
   readonly pointers: ReadonlyArray<string>;
   /** 生成时仍开放的提问 id；提问关闭后即使没有新消息也要重建。 */
   readonly openAskIds: ReadonlyArray<string>;
+  /** 生成时仍未回应的移交 id；移交关闭后同样要重建。 */
+  readonly openTellIds: ReadonlyArray<string>;
+  /** 生成时存在的置顶 id；置顶增删后同样要重建。 */
+  readonly pinIds: ReadonlyArray<string>;
 }
 
 export interface RoomSummaryRefreshInput extends RoomSummaryInput {
@@ -132,7 +141,7 @@ export function roomSummaryTrigger(input: {
 
 // A delivered `request_secret` file is never room context: its path pattern is dropped from the
 // summary even if a member quoted it. The store itself keeps values out of transcripts, too.
-const SECRET_FILE_PATH = /secrets[\\/]files[\\/][0-9a-f]{32}/u;
+// `containsSecretFilePath` is shared with the context block, which redacts the same paths.
 
 type SummarySection = "goal" | "conclusions" | "questions" | "members" | "excerpt";
 
@@ -218,7 +227,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     lastMessageId: input.messages.at(-1)?.messageId ?? null,
   };
   const coveredMessageBytes = roomSummaryMessageBytes(input.messages);
-  const visible = input.messages.filter((message) => !SECRET_FILE_PATH.test(message.text));
+  const visible = input.messages.filter((message) => !containsSecretFilePath(message.text));
   const nameOf = (memberId: string): string =>
     input.members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const messageIds = new Set(visible.map((message) => message.messageId));
@@ -228,7 +237,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
   units.push({
     section: "goal",
     priority: 0,
-    text: `- room: ${input.room.roomName} (${input.room.roomId}); replies: ${input.room.replyPolicy}; paused: ${input.status.paused ? `yes (${input.status.stopReason ?? "stopped"})` : "no"}; epoch: ${input.status.epoch}`,
+    text: `- room: ${escapeContextText(input.room.roomName)} (${input.room.roomId}); replies: ${input.room.replyPolicy}; paused: ${input.status.paused ? `yes (${input.status.stopReason ?? "stopped"})` : "no"}; epoch: ${input.status.epoch}`,
   });
   const latestHuman = visible.findLast((message) => message.author.kind === "human");
   if (latestHuman !== undefined) {
@@ -236,7 +245,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "goal",
       priority: 0,
       text: [
-        `- latest human instruction ${latestHuman.messageId} by ${latestHuman.author.name}:`,
+        `- latest human instruction ${latestHuman.messageId} by ${escapeContextText(latestHuman.author.name)}:`,
         roomDataEnvelope({
           kind: "goal",
           author: latestHuman.author.name,
@@ -259,7 +268,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "goal",
       priority: 0,
       text: [
-        `- pinned goal by ${pin.author.name}:`,
+        `- pinned goal by ${escapeContextText(pin.author.name)}:`,
         roomDataEnvelope({ kind: "pin", author: pin.author.name, text: pin.text }),
       ].join("\n"),
     });
@@ -275,7 +284,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
       section: "conclusions",
       priority: 1,
       text: [
-        `- conclusion ${message.messageId} by ${message.author.name}:`,
+        `- conclusion ${message.messageId} by ${escapeContextText(message.author.name)}:`,
         roomDataEnvelope({
           kind: "conclusion",
           author: message.author.name,
@@ -299,7 +308,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
           section: "questions",
           priority: 2,
           text: [
-            `- open question ${message.messageId} by ${message.author.name}:`,
+            `- open question ${message.messageId} by ${escapeContextText(message.author.name)}:`,
             roomDataEnvelope({
               kind: "question",
               author: message.author.name,
@@ -320,7 +329,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
         section: "questions",
         priority: 2,
         text: [
-          `- unanswered question to ${nameOf(ask.targetMemberId)} by ${asker}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
+          `- unanswered question to ${escapeContextText(nameOf(ask.targetMemberId))} by ${escapeContextText(asker)}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
           roomDataEnvelope({ kind: "question", author: asker, text: ask.question }),
         ].join("\n"),
         ...(messageIds.has(ask.askId) ? { pointer: ask.askId } : {}),
@@ -344,18 +353,24 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
   for (const item of ledgerItems) {
     const owner = nameOf(item.memberId);
     const counterpart = nameOf(item.counterpartMemberId);
+    const counterpartName = escapeContextText(counterpart);
     const label =
       item.kind === "owe_answer"
-        ? `owes an answer to ${counterpart}`
+        ? `owes an answer to ${counterpartName}`
         : item.kind === "await_answer"
-          ? `waits for ${counterpart}'s answer`
-          : `received a handoff from ${counterpart}`;
+          ? `waits for ${counterpartName}'s answer`
+          : `received a handoff from ${counterpartName}`;
     units.push({
       section: "members",
       priority: 3,
       text: [
-        `- ${owner} ${label}${messageIds.has(item.workId) ? ` at ${item.workId}` : ""}:`,
-        roomDataEnvelope({ kind: "work", author: owner, text: item.summary }),
+        `- ${escapeContextText(owner)} ${label}${messageIds.has(item.workId) ? ` at ${item.workId}` : ""}:`,
+        roomDataEnvelope({
+          kind: "work",
+          // The summary text is the counterpart's words except for a question the owner awaits.
+          author: item.kind === "await_answer" ? owner : counterpart,
+          text: item.summary,
+        }),
       ].join("\n"),
       ...(messageIds.has(item.workId) ? { pointer: item.workId } : {}),
     });
@@ -395,7 +410,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
         section: "excerpt",
         priority: 4,
         text: [
-          `- excerpt ${source.messageId} (${source.author.name}, ${source.createdAt}):`,
+          `- excerpt ${source.messageId} (${escapeContextText(source.author.name)}, ${source.createdAt}):`,
           roomDataEnvelope({ kind: "excerpt", author: source.author.name, text: source.text }),
         ].join("\n"),
         pointer: source.messageId,
@@ -431,6 +446,8 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     coveredMessageBytes,
     pointers,
     openAskIds: input.openAsks.map((ask) => ask.askId).sort(),
+    openTellIds: input.openTells.map((tell) => tell.tellId).sort(),
+    pinIds: input.pins.map((pin) => pin.pinId).sort(),
   };
 }
 
@@ -454,6 +471,20 @@ const encodePointersJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Arra
 const pointersOfJson = (raw: string): ReadonlyArray<string> =>
   Option.getOrElse(decodePointersJson(raw), () => []);
 
+/** The stored state key lists every open item plus every pin; bare values are legacy ask ids. */
+const stateKeysOfJson = (raw: string) => {
+  const askIds: Array<string> = [];
+  const openTellIds: Array<string> = [];
+  const pinIds: Array<string> = [];
+  for (const token of pointersOfJson(raw)) {
+    if (token.startsWith("tell:")) openTellIds.push(token.slice("tell:".length));
+    else if (token.startsWith("pin:")) pinIds.push(token.slice("pin:".length));
+    else if (token.startsWith("ask:")) askIds.push(token.slice("ask:".length));
+    else askIds.push(token);
+  }
+  return { openAskIds: askIds, openTellIds, pinIds };
+};
+
 export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
   readonly roomId: string;
 }): Effect.fn.Return<StoredRoomSummary | null, SqlError.SqlError, SqlClient.SqlClient> {
@@ -465,6 +496,7 @@ export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
   `;
   const row = rows[0];
   if (row === undefined) return null;
+  const stateKeys = stateKeysOfJson(row.open_ask_ids_json);
   return {
     roomId: row.room_id,
     text: row.text,
@@ -475,21 +507,31 @@ export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
     },
     coveredMessageBytes: row.covered_message_bytes,
     pointers: pointersOfJson(row.pointers_json),
-    openAskIds: pointersOfJson(row.open_ask_ids_json),
+    ...stateKeys,
     generatedAt: row.generated_at,
   };
 });
 
-/** The upsert refuses to move the watermark backwards, so an older rebuild cannot overwrite a newer one. */
+/**
+ * The upsert refuses to move the watermark backwards, so an older rebuild cannot overwrite a
+ * newer one; a rebuild for a timeline that shrank (ring rotation, member removal) passes `force`.
+ */
 export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
   readonly summary: BuiltRoomSummary;
   readonly generatedAt: string;
+  /** A rebuilt summary may cover fewer messages than the stored one (ring rotation, removal). */
+  readonly force?: boolean;
 }): Effect.fn.Return<void, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const { summary } = input;
   // Pointers are strings by construction; encoding them to JSON cannot fail.
   const pointersJson = yield* encodePointersJson(summary.pointers).pipe(Effect.orDie);
-  const openAskIdsJson = yield* encodePointersJson(summary.openAskIds).pipe(Effect.orDie);
+  const stateKeysJson = yield* encodePointersJson([
+    ...summary.openAskIds.map((askId) => `ask:${askId}`),
+    ...summary.openTellIds.map((tellId) => `tell:${tellId}`),
+    ...summary.pinIds.map((pinId) => `pin:${pinId}`),
+  ]).pipe(Effect.orDie);
+  const force = input.force === true ? 1 : 0;
   yield* sql`
     INSERT INTO room_summaries (
       room_id, text, watermark_message_count, watermark_message_id, covered_message_bytes,
@@ -497,7 +539,7 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
     ) VALUES (
       ${summary.roomId}, ${summary.text}, ${summary.watermark.messageCount},
       ${summary.watermark.lastMessageId}, ${summary.coveredMessageBytes}, ${summary.bytes},
-      ${pointersJson}, ${openAskIdsJson}, ${input.generatedAt}
+      ${pointersJson}, ${stateKeysJson}, ${input.generatedAt}
     )
     ON CONFLICT(room_id) DO UPDATE SET
       text = excluded.text,
@@ -509,6 +551,7 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
       open_ask_ids_json = excluded.open_ask_ids_json,
       generated_at = excluded.generated_at
     WHERE excluded.watermark_message_count >= room_summaries.watermark_message_count
+       OR ${force} = 1
   `;
 });
 
@@ -533,13 +576,30 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
     messageBytes,
   });
   const openAskIds = input.openAsks.map((ask) => ask.askId).sort();
-  const asksChanged =
+  const openTellIds = input.openTells.map((tell) => tell.tellId).sort();
+  const pinIds = input.pins.map((pin) => pin.pinId).sort();
+  const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+    left.length === right.length && left.every((id, index) => id === right[index]);
+  // 提问/移交/置顶变化时可能没有新消息，同样要重建，避免旧摘要继续列出已结束的工作。
+  const stateChanged =
     previous !== null &&
-    (previous.openAskIds.length !== openAskIds.length ||
-      previous.openAskIds.some((askId, index) => askId !== openAskIds[index]));
-  // 提问被回答或被停止清除时可能没有新消息；未决问题变化同样要重建，避免旧摘要继续列出已答提问。
-  if (!trigger.needed && !asksChanged) return previous;
+    (!sameIds(previous.openAskIds, openAskIds) ||
+      !sameIds(previous.openTellIds, openTellIds) ||
+      !sameIds(previous.pinIds, pinIds));
+  // The timeline is a sliding window (200-utterance ring) and shrinks when a member leaves.
+  // A stored watermark whose last message or count no longer fits describes a vanished timeline.
+  const messageIds = new Set(input.messages.map((message) => message.messageId));
+  const stillCovered =
+    previous !== null &&
+    previous.watermark.messageCount <= input.messages.length &&
+    (previous.watermark.lastMessageId === null || messageIds.has(previous.watermark.lastMessageId));
+  const staleWindow = previous !== null && !stillCovered;
+  if (!trigger.needed && !stateChanged && !staleWindow) return previous;
   const built = buildRoomSummary(input);
-  yield* saveRoomSummary({ summary: built, generatedAt: input.generatedAt });
+  yield* saveRoomSummary({
+    summary: built,
+    generatedAt: input.generatedAt,
+    force: staleWindow,
+  });
   return { ...built, generatedAt: input.generatedAt };
 });

@@ -29,6 +29,11 @@ export interface RoomContextIdentity {
   readonly persona: string;
   readonly runtimeModeLimit: string;
   readonly members: ReadonlyArray<RoomContextMember>;
+  /**
+   * The member this block is rendered for. When set, `<unfinished_work>` lists only that member's
+   * own items; older callers that render a representative block omit it and keep the room-wide view.
+   */
+  readonly memberId?: string;
 }
 
 /** A server-generated pointer; it must name a message in this room's timeline (I41). */
@@ -111,11 +116,41 @@ function compareText(left: string, right: string): number {
 }
 
 /**
- * Escapes anything that could open or close a data envelope. The deterministic tag is derived from
- * the text, so an injected closer must be made inert instead of relying on unpredictability.
+ * Escapes the '<' of anything that could open or close a structural room tag (case-insensitively,
+ * with or without a trailing '>'). Escaping only the '<' also defuses an unclosed opener followed
+ * by a forged closer; matching whole tags would let the opener swallow the closer.
  */
 export function escapeEnvelopeBody(text: string): string {
-  return text.replace(/<(\/?)(room-(?:data|context)[^>]*>)/gu, "&lt;$1$2");
+  return text.replace(
+    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|state|summary)))/giu,
+    "&lt;",
+  );
+}
+
+/** A request_secret file path is owner-only state and never enters any member's context. */
+const SECRET_FILE_PATH = /secrets[\\/]files[\\/][0-9a-f]{32}/u;
+const SECRET_FILE_PATH_GLOBAL = /secrets[\\/]files[\\/][0-9a-f]{32}/gu;
+
+export const containsSecretFilePath = (text: string): boolean => SECRET_FILE_PATH.test(text);
+
+const redactSecretFilePaths = (text: string): string =>
+  text.replace(SECRET_FILE_PATH_GLOBAL, "[secret file redacted]");
+
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+/** Free text interpolated outside an envelope: inert as structure and kept on a single line. */
+export function escapeContextText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replace(/[\r\n]+/gu, " ");
 }
 
 /** Deterministic data envelope shared by the context block and the rolling summary. */
@@ -125,7 +160,7 @@ export function roomDataEnvelope(input: {
   readonly text: string;
 }): string {
   const tag = fnv1a64(`${input.kind}\u0000${input.author}\u0000${input.text}`).slice(0, 16);
-  return `<room-data-${tag} author="${escapeEnvelopeBody(input.author)}" kind="${input.kind}">\n${escapeEnvelopeBody(input.text)}\n</room-data-${tag}>`;
+  return `<room-data-${tag} author="${escapeAttribute(redactSecretFilePaths(input.author))}" kind="${input.kind}">\n${redactSecretFilePaths(escapeEnvelopeBody(input.text))}\n</room-data-${tag}>`;
 }
 
 const memberName = (identity: RoomContextIdentity, memberId: string): string =>
@@ -136,14 +171,18 @@ function renderLedgerItem(
   item: RoomWorkItem,
   roomMessageIds: ReadonlySet<string>,
 ): string {
-  const author = memberName(identity, item.memberId);
+  const owner = memberName(identity, item.memberId);
   const counterpart = memberName(identity, item.counterpartMemberId);
+  // The envelope names whoever wrote the summary text: the counterpart's words for a question
+  // owed or a handoff received, the reader's own words for a question the reader is waiting on.
+  const author = item.kind === "await_answer" ? owner : counterpart;
+  const name = escapeContextText(counterpart);
   const label =
     item.kind === "owe_answer"
-      ? `owe answer to ${counterpart}`
+      ? `owe answer to ${name}`
       : item.kind === "await_answer"
-        ? `waiting for ${counterpart}`
-        : `received handoff from ${counterpart}`;
+        ? `waiting for ${name}`
+        : `received handoff from ${name}`;
   return [
     `- ${label}:`,
     roomDataEnvelope({ kind: item.kind, author, text: item.summary }),
@@ -171,14 +210,14 @@ function renderConclusion(
 
 function renderPointer(pointer: RoomContextPointer): string {
   return [
-    `- pointer ${pointer.messageId} (${pointer.kind}) by ${pointer.author}:`,
+    `- pointer ${pointer.messageId} (${pointer.kind}) by ${escapeContextText(pointer.author)}:`,
     roomDataEnvelope({ kind: "pointer", author: pointer.author, text: pointer.text }),
   ].join("\n");
 }
 
 function renderPin(pin: RoomPin): string {
   return [
-    `- pin by ${pin.author.name} (${pin.author.kind}):`,
+    `- pin by ${escapeContextText(pin.author.name)} (${pin.author.kind}):`,
     roomDataEnvelope({ kind: "pin", author: pin.author.name, text: pin.text }),
   ].join("\n");
 }
@@ -194,14 +233,14 @@ function renderFixed(identity: RoomContextIdentity): string {
         member.kind === "bot" && member.runtimeModeLimit !== undefined
           ? `, mode limit ${member.runtimeModeLimit}`
           : "";
-      return `- ${member.name} (${member.memberId}, ${member.kind}${limit})`;
+      return `- ${escapeContextText(member.name)} (${member.memberId}, ${member.kind}${limit})`;
     });
   return [
     "<room_context>",
     "<room_identity>",
-    `room: ${identity.roomName} (${identity.roomId})`,
+    `room: ${escapeContextText(identity.roomName)} (${identity.roomId})`,
     `reply policy: ${identity.replyPolicy}; handoff limit: ${identity.handoffLimit}; epoch: ${identity.epoch}; paused: ${identity.paused}`,
-    `you: ${identity.botName} (${identity.botId}); mode limit: ${identity.runtimeModeLimit}`,
+    `you: ${escapeContextText(identity.botName)} (${identity.botId}); mode limit: ${identity.runtimeModeLimit}`,
     "persona:",
     roomDataEnvelope({ kind: "persona", author: identity.botName, text: identity.persona }),
     "</room_identity>",
@@ -232,8 +271,12 @@ const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, 
 
 function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<IncrementalUnit> {
   const { identity, ledger } = input;
-  const unfinished = ledger.items
-    .filter((item) => item.kind !== "await_answer")
+  // The ledger is room-wide; a rendered block must only claim the reader's own unfinished work.
+  const ownItems =
+    identity.memberId === undefined
+      ? ledger.items
+      : ledger.items.filter((item) => item.memberId === identity.memberId);
+  const unfinished = ownItems
     .toSorted(
       (left, right) =>
         compareText(left.createdAt, right.createdAt) ||

@@ -194,10 +194,45 @@ describe("work ledger", () => {
     }),
   );
 
+  it.effect("a queued handoff is not closed before it is delivered", () =>
+    Effect.sync(() => {
+      let state = emptyRoomRouteState("room:queued-tell", 10);
+      state = applyBotDelivery(state, {
+        tool: "tell",
+        sourceKey: "tell:queued",
+        sourceMessageId: MessageId.make("source:queued"),
+        target: BOTS[1]!,
+        author: { kind: "bot", botId: BOTS[0]!.botId!, name: BOTS[0]!.name },
+        authorMemberId: BOTS[0]!.memberId,
+        authorRuntimeMode: "full-access",
+        text: "first handoff",
+        envelopeText: "first handoff",
+        createdAt: createdAt(1),
+        epoch: state.epoch,
+      }).state;
+      // The target never received it (still pending), so passing on must not close it.
+      state = applyBotDelivery(state, {
+        tool: "tell",
+        sourceKey: "tell:pass-on",
+        sourceMessageId: MessageId.make("source:pass-on"),
+        target: BOTS[2]!,
+        author: { kind: "bot", botId: BOTS[1]!.botId!, name: BOTS[1]!.name },
+        authorMemberId: BOTS[1]!.memberId,
+        authorRuntimeMode: "full-access",
+        text: "passed on",
+        envelopeText: "passed on",
+        createdAt: createdAt(2),
+        epoch: state.epoch,
+      }).state;
+      assert.lengthOf(state.openTells, 2);
+      assert.isTrue(state.pending.some((entry) => entry.sourceKey === "tell:tell:queued"));
+    }),
+  );
+
   it.effect("a tell opens a received handoff that its target closes by answering", () =>
     Effect.sync(() => {
       let state = emptyRoomRouteState("room:tell", 10);
-      state = applyBotDelivery(state, {
+      const first = applyBotDelivery(state, {
         tool: "tell",
         sourceKey: "tell:1",
         sourceMessageId: MessageId.make("source:1"),
@@ -209,7 +244,12 @@ describe("work ledger", () => {
         envelopeText: "handoff",
         createdAt: createdAt(1),
         epoch: state.epoch,
-      }).state;
+      });
+      // Deliver it first: an undelivered handoff cannot be closed by the target (I38).
+      state = commitDelivery(
+        first.state,
+        first.state.pending.find((entry) => entry.sourceKey === "tell:tell:1")!,
+      );
       assert.strictEqual(deriveWorkLedger(state).items[0]?.kind, "received_handoff");
       // The target's new handoff closes its own oldest received handoff before opening another.
       state = applyBotDelivery(state, {

@@ -19,6 +19,7 @@ import {
   type RoomMember,
   type RoomMessageAuthor,
   type RoomPendingDelivery,
+  type RoomPin,
   type RoomPinBoard,
   type RoomPostMessageInput,
   type RoomPostMessageResult,
@@ -64,12 +65,13 @@ import {
   applyAnswer,
   applyBotDelivery,
   applyHumanUtterance,
-  closeOldestOpenTell,
   commitDelivery,
+  demoteToProposal,
   emptyRoomRouteState,
   humanRecipients,
   nextPendingForMember,
   parseRoomMentions,
+  requiresProposal,
   resolveMemberByName,
   resumeRoom,
   stopRoom,
@@ -101,6 +103,8 @@ import { readRoomSummary, refreshRoomSummary } from "./roomSummary.ts";
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
 
 const BOT_NAME = /^[A-Za-z0-9_-]{1,40}$/u;
+/** `@everyone` addresses the room; a bot with this name could never be addressed individually. */
+const RESERVED_BOT_NAMES = new Set(["everyone"]);
 const DEFAULT_TIMELINE_LIMIT = 200;
 const RECOVERY_LOOKBACK_MESSAGES = 20;
 
@@ -633,6 +637,58 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * Rebuilds the room's rolling summary from the current state. Delivery blocks and mutations
+   * (member removal, pin edits, stop) share this so stored text never outlives its state.
+   */
+  const refreshSummaryForRoom = Effect.fn("RoomService.refreshSummaryForRoom")(function* (
+    loaded: LoadedRoom,
+    pins: ReadonlyArray<RoomPin>,
+    ledger: RoomWorkLedger,
+  ) {
+    const timeline = yield* readRoomTimeline(loaded);
+    const summaryMessages = timeline.items.flatMap((item) => {
+      if (item.type !== "message") return [];
+      const handoff = timeline.handoffs.get(item.messageId);
+      return [
+        {
+          messageId: item.messageId,
+          author: item.author,
+          role: item.role,
+          text: item.text,
+          createdAt: item.createdAt,
+          ...(handoff === undefined ? {} : { handoff }),
+        },
+      ];
+    });
+    return yield* provideSql(
+      refreshRoomSummary({
+        room: {
+          roomId: loaded.room.id,
+          roomName: loaded.room.name,
+          replyPolicy: loaded.room.replyPolicy,
+          handoffLimit: loaded.room.handoffLimit,
+        },
+        members: loaded.members.map((candidate) => ({
+          memberId: candidate.memberId,
+          name: candidate.name,
+          kind: candidate.kind,
+        })),
+        status: {
+          epoch: loaded.state.epoch,
+          paused: loaded.state.paused,
+          stopReason: loaded.state.stopReason,
+        },
+        ledger,
+        openAsks: loaded.state.openAsks,
+        openTells: loaded.state.openTells,
+        messages: summaryMessages,
+        pins,
+        generatedAt: yield* nowIso,
+      }),
+    );
+  });
+
+  /**
    * Generates the deterministic context block for one delivery from stored state. Pointers name
    * delivery ids, which are the message ids of the room's member threads (I41).
    */
@@ -659,49 +715,9 @@ const make = Effect.gen(function* () {
     );
     // A summary failure never blocks delivery: the block then carries no summary and the next
     // delivery retries the deterministic rebuild (I40). This covers the room timeline read too.
-    const summary = yield* Effect.gen(function* () {
-      const timeline = yield* readRoomTimeline(loaded);
-      const summaryMessages = timeline.items.flatMap((item) => {
-        if (item.type !== "message") return [];
-        const handoff = timeline.handoffs.get(item.messageId);
-        return [
-          {
-            messageId: item.messageId,
-            author: item.author,
-            role: item.role,
-            text: item.text,
-            createdAt: item.createdAt,
-            ...(handoff === undefined ? {} : { handoff }),
-          },
-        ];
-      });
-      return yield* provideSql(
-        refreshRoomSummary({
-          room: {
-            roomId: loaded.room.id,
-            roomName: loaded.room.name,
-            replyPolicy: loaded.room.replyPolicy,
-            handoffLimit: loaded.room.handoffLimit,
-          },
-          members: loaded.members.map((candidate) => ({
-            memberId: candidate.memberId,
-            name: candidate.name,
-            kind: candidate.kind,
-          })),
-          status: {
-            epoch: loaded.state.epoch,
-            paused: loaded.state.paused,
-            stopReason: loaded.state.stopReason,
-          },
-          ledger,
-          openAsks: loaded.state.openAsks,
-          openTells: loaded.state.openTells,
-          messages: summaryMessages,
-          pins,
-          generatedAt: yield* nowIso,
-        }),
-      );
-    }).pipe(Effect.orElseSucceed(() => null));
+    const summary = yield* refreshSummaryForRoom(loaded, pins, ledger).pipe(
+      Effect.orElseSucceed(() => null),
+    );
     // Only delivered deliveries have a message in a member thread; pending ones must not be
     // offered as pointers (I41).
     const delivered = new Set(loaded.state.delivered);
@@ -740,6 +756,7 @@ const make = Effect.gen(function* () {
         botName: member.name,
         persona: bot === null ? "" : bot.persona,
         runtimeModeLimit: bot === null ? "full-access" : bot.runtimeModeLimit,
+        memberId: member.memberId,
         members: loaded.members.map((candidate) => ({
           memberId: candidate.memberId,
           name: candidate.name,
@@ -920,6 +937,22 @@ const make = Effect.gen(function* () {
         if (publicMember === undefined) continue;
         let entry = nextPendingForMember(state, routeMember.memberId);
         while (entry !== null) {
+          // I7 is checked against the modes now, not only at enqueue: a target that moved to a
+          // broader mode while the delivery waited must wait for a human click instead.
+          const pendingEntry = entry;
+          const senderMemberId = pendingEntry.senderMemberId;
+          const sender =
+            senderMemberId === undefined
+              ? undefined
+              : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
+          if (
+            requiresProposal(pendingEntry, routeMember.runtimeMode, sender?.runtimeMode ?? null)
+          ) {
+            state = demoteToProposal(state, pendingEntry.deliveryId);
+            progressed = true;
+            entry = nextPendingForMember(state, routeMember.memberId);
+            continue;
+          }
           if (!(yield* memberReady(routeMember))) {
             skipped.add(routeMember.memberId);
             break;
@@ -942,6 +975,16 @@ const make = Effect.gen(function* () {
       if (state.paused) break;
     }
     yield* saveRouteState(state, updatedAt);
+    // Pausing clears open asks/tells; rebuild the stored summary so it stops listing them.
+    if (state.paused && !loaded.state.paused) {
+      const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
+        Effect.mapError(toRoomError("read room pins")),
+        Effect.orElseSucceed(() => []),
+      );
+      yield* refreshSummaryForRoom({ ...loaded, state }, pins, deriveWorkLedger(state)).pipe(
+        Effect.ignore,
+      );
+    }
     return state;
   });
 
@@ -1027,6 +1070,14 @@ const make = Effect.gen(function* () {
         const author = loaded.routeMembers.find((member) => member.threadId === input.threadId);
         if (author === undefined) {
           return yield* fail("not_found", "This thread is not an active member of that room.");
+        }
+        // The host thread is the room's human voice: its deliveries carry no bot identity and the
+        // timeline drops them, so letting the tool through would wake a bot invisibly.
+        if (author.kind === "human") {
+          return yield* fail(
+            "invalid_request",
+            "The room's host thread speaks through room messages, not room tools. Post in the room instead.",
+          );
         }
         const target = memberByName(loaded.routeMembers, input.target);
         if (target === null || target.kind !== "bot") {
@@ -1156,6 +1207,12 @@ const make = Effect.gen(function* () {
             "Bot names use letters, digits, underscores or dashes, up to 40 characters.",
           );
         }
+        if (RESERVED_BOT_NAMES.has(name.toLowerCase())) {
+          return yield* fail(
+            "invalid_request",
+            `@${name} addresses the whole room, so a bot cannot use that name.`,
+          );
+        }
         const existing = yield* sql<{ readonly bot_id: string }>`
           SELECT bot_id FROM bots WHERE name_key = ${name.toLowerCase()}
         `.pipe(Effect.mapError(toRoomError("check a bot name")));
@@ -1193,6 +1250,12 @@ const make = Effect.gen(function* () {
           return yield* fail(
             "invalid_request",
             "Bot names use letters, digits, underscores or dashes, up to 40 characters.",
+          );
+        }
+        if (RESERVED_BOT_NAMES.has(name.toLowerCase())) {
+          return yield* fail(
+            "invalid_request",
+            `@${name} addresses the whole room, so a bot cannot use that name.`,
           );
         }
         if (name.toLowerCase() !== current.name.toLowerCase()) {
@@ -1336,7 +1399,12 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.mapError(toRoomError("remove a room member")));
         const nextState: RoomRouteState = {
           ...loaded.state,
-          pending: loaded.state.pending.filter((entry) => entry.targetMemberId !== input.memberId),
+          // Drop the member's outgoing proposals too: a removed member cannot keep waiting on a
+          // human click, and accepting one would wake the target on a non-member's behalf.
+          pending: loaded.state.pending.filter(
+            (entry) =>
+              entry.targetMemberId !== input.memberId && entry.senderMemberId !== input.memberId,
+          ),
           openAsks: loaded.state.openAsks.filter(
             (ask) => ask.askerMemberId !== input.memberId && ask.targetMemberId !== input.memberId,
           ),
@@ -1346,6 +1414,16 @@ const make = Effect.gen(function* () {
           ),
         };
         yield* saveRouteState(nextState, now);
+        // The member's thread left the timeline; rebuild so stored pointers and counts cannot
+        // outlive it (I40/I41).
+        const after = yield* loadRoom(input.roomId);
+        const pins = yield* provideSql(readRoomPins({ roomId: input.roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state)).pipe(
+          Effect.ignore,
+        );
         return yield* getRoom(input.roomId);
       }),
     );
@@ -1422,6 +1500,14 @@ const make = Effect.gen(function* () {
         const now = yield* nowIso;
         const next = stopRoom(loaded.state);
         yield* saveRouteState(next, now);
+        // Stop closes every open item; the stored summary must stop listing them too.
+        const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next)).pipe(
+          Effect.ignore,
+        );
         return yield* getRoom(roomId);
       }),
     );
@@ -1448,6 +1534,12 @@ const make = Effect.gen(function* () {
         );
         const accepted = acceptProposal(loaded.state, input.deliveryId);
         if (accepted.refusal !== null) {
+          if (accepted.refusal === "limit") {
+            return yield* fail(
+              "limit",
+              "This room reached its unfinished-work limit. Reply to continue.",
+            );
+          }
           return yield* fail(
             accepted.refusal === "stale" ? "stale" : "not_found",
             "That proposal is no longer waiting.",
@@ -1563,6 +1655,13 @@ const make = Effect.gen(function* () {
           author: { kind: "human", name: author?.name ?? "User" },
           createdAt: yield* nowIso,
         });
+        const pins = yield* provideSql(readRoomPins({ roomId: input.roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom(loaded, pins, deriveWorkLedger(loaded.state)).pipe(
+          Effect.ignore,
+        );
         return yield* readPinBoard(input.roomId);
       }),
     );
@@ -1572,10 +1671,17 @@ const make = Effect.gen(function* () {
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
-        yield* loadRoom(input.roomId);
+        const loaded = yield* loadRoom(input.roomId);
         yield* sql`
           DELETE FROM room_pins WHERE room_id = ${input.roomId} AND pin_id = ${input.pinId}
         `.pipe(Effect.mapError(toRoomError("remove a room pin")));
+        const pins = yield* provideSql(readRoomPins({ roomId: input.roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom(loaded, pins, deriveWorkLedger(loaded.state)).pipe(
+          Effect.ignore,
+        );
         return yield* readPinBoard(input.roomId);
       }),
     );
@@ -1694,17 +1800,41 @@ const make = Effect.gen(function* () {
           return;
         }
         if (loaded.state.paused) return;
+        // Only a delivery that actually reached the member can be answered: an ask or handoff
+        // still queued behind a busy run does not treat that run's earlier output as the answer.
+        const queued = new Set<string>(loaded.state.pending.map((entry) => entry.deliveryId));
         const ask = loaded.state.openAsks.find(
           (candidate) =>
-            candidate.targetMemberId === memberId && candidate.epoch === loaded.state.epoch,
+            candidate.targetMemberId === memberId &&
+            candidate.epoch === loaded.state.epoch &&
+            !queued.has(candidate.askId),
         );
         if (ask === undefined) {
-          // A reply with no open ask still answers the member's oldest received handoff (I38).
-          const answeredTell = loaded.state.openTells.some(
-            (tell) => tell.targetMemberId === memberId && tell.epoch === loaded.state.epoch,
+          // A reply with no open ask still answers the member's oldest delivered handoff (I38).
+          const answeredTell = loaded.state.openTells.find(
+            (tell) =>
+              tell.targetMemberId === memberId &&
+              tell.epoch === loaded.state.epoch &&
+              !queued.has(tell.tellId),
           );
-          if (answeredTell) {
-            yield* saveRouteState(closeOldestOpenTell(loaded.state, memberId), yield* nowIso);
+          if (answeredTell !== undefined) {
+            const closedState = {
+              ...loaded.state,
+              openTells: loaded.state.openTells.filter(
+                (tell) => tell.tellId !== answeredTell.tellId,
+              ),
+            };
+            const now = yield* nowIso;
+            yield* saveRouteState(closedState, now);
+            const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
+              Effect.mapError(toRoomError("read room pins")),
+              Effect.orElseSucceed(() => []),
+            );
+            yield* refreshSummaryForRoom(
+              { ...loaded, state: closedState },
+              pins,
+              deriveWorkLedger(closedState),
+            ).pipe(Effect.ignore);
           }
           return;
         }
@@ -1792,8 +1922,12 @@ const make = Effect.gen(function* () {
       const loaded = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
       if (Option.isNone(loaded)) continue;
       yield* recoverOpenAsks(loaded.value).pipe(Effect.ignore);
+      // Recovery routes answers and may pause the room; draining the pre-recovery snapshot would
+      // save it back over that state (I20). Reload after every recovery pass.
+      const recovered = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
+      if (Option.isNone(recovered)) continue;
       const now = yield* nowIso;
-      yield* drainRoom(loaded.value, now).pipe(Effect.ignore);
+      yield* drainRoom(recovered.value, now).pipe(Effect.ignore);
     }
     const afterSequence = yield* currentEventSequence;
     yield* threads.streamDomainEventsFrom(afterSequence).pipe(
@@ -1852,10 +1986,25 @@ const make = Effect.gen(function* () {
 
 const projectionMessageDecode = Schema.decodeUnknownOption(OrchestrationV2ConversationMessage);
 
+/** Stored payloads encode timestamps as ISO strings; the conversation schema wants DateTime. */
+const dateTimeOf = (value: unknown): unknown => {
+  if (typeof value !== "string") return value;
+  return Option.getOrNull(DateTime.make(value));
+};
+
 const decodeProjectionMessage = (raw: string): OrchestrationV2ConversationMessage | null => {
   const parsed = parseJson(raw);
   if (parsed === undefined) return null;
-  return Option.getOrElse(projectionMessageDecode(parsed), () => null);
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  return Option.getOrElse(
+    projectionMessageDecode({
+      ...record,
+      createdAt: dateTimeOf(record["createdAt"]),
+      updatedAt: dateTimeOf(record["updatedAt"]),
+    }),
+    () => null,
+  );
 };
 
 const isModeAbove = (mode: RuntimeMode, ceiling: RuntimeMode): boolean => {
