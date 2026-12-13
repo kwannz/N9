@@ -1,8 +1,8 @@
 /**
  * 职责：决定一次动态 workflow 运行前是否要弹出审批卡，与 3.7 行为表的「何时询问」一致。
  * 边界：纯函数，不读数据库也不启动运行；调用方负责把结果与记住的许可落表。
- * 不变量：Full access 永不询问；Auto 只问第一次（同项目、名称、脚本摘要）；Supervised 与
- *           Auto-accept edits 每次都问，即使此前选过「始终」。
+ * 不变量：Full access 永不询问；Auto 在 Ultracode 关闭时只问第一次（同项目、名称、脚本摘要），
+ *           开启时常设许可直接放行；Supervised 与 Auto-accept edits 每次都问，即使此前选过「始终」。
  */
 import type { RuntimeMode } from "@t4tools/contracts";
 
@@ -13,6 +13,8 @@ export interface ApprovalPolicyInput {
   readonly runtimeMode: RuntimeMode;
   /** 同项目、名称、脚本摘要的「始终」许可已经存在。 */
   readonly remembered: boolean;
+  /** 线程的 Ultracode 常设许可：P77-2 让 Auto 模式免掉首次确认，其余模式不变。 */
+  readonly ultracode: boolean;
 }
 
 /** `ask` 表示启动前需要一张审批卡；`allow` 表示直接运行。 */
@@ -21,7 +23,7 @@ export const approvalPolicy = (input: ApprovalPolicyInput): "ask" | "allow" => {
     case "full-access":
       return "allow";
     case "auto":
-      return input.remembered ? "allow" : "ask";
+      return input.remembered || input.ultracode ? "allow" : "ask";
     case "approval-required":
     case "auto-accept-edits":
       return "ask";

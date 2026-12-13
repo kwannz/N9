@@ -247,6 +247,8 @@ try { Date.now() } catch (error) { outcomes.now = error.message }
 try { Math.random() } catch (error) { outcomes.random = error.message }
 try { new Date() } catch (error) { outcomes.emptyDate = error.message }
 try { Date() } catch (error) { outcomes.callDate = error.message }
+try { Date.parse("2020-01-01T00:00:00Z") } catch (error) { outcomes.parseDate = error.message }
+try { new Date("2020-01-01T00:00:00Z") } catch (error) { outcomes.stringDate = error.message }
 const date = new Date(2020, 0, 1)
 outcomes.ymd = { time: date.getTime(), hours: date.getHours(), offset: date.getTimezoneOffset(), text: date.toString() }
 return outcomes`),
@@ -258,6 +260,8 @@ return outcomes`),
     random: expect.stringContaining("Math.random()"),
     emptyDate: expect.stringContaining("new Date()"),
     callDate: expect.stringContaining("Date()"),
+    parseDate: expect.stringContaining("Date.parse()"),
+    stringDate: expect.stringContaining("new Date(string)"),
     ymd: {
       time: 1577836800000,
       hours: 0,

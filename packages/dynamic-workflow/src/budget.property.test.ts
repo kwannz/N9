@@ -119,13 +119,16 @@ it("reports budget.total null when the provider reports no usage and no instruct
   expect(value.remaining).toBeNull();
   expect(value.outcomes.every((outcome) => outcome.ok)).toBe(true);
 
-  // 声明了预算却拿不到用量：连续三次后 fail closed，而不是让循环跑到 agent 调用上限。
+  // 声明了预算却拿不到用量：连续三次（P73 兜底阈值）后把 total 改成 null 并说明指令不生效，
+  // 而不是让循环跑到 agent 调用上限，也不是让脚本从此失败。
   for (let seed = 1; seed <= 8; seed += 1) {
     const count = 1 + (seed % 5);
+    const notes: string[] = [];
     const result = await runWorkflow({
       script: usageScript(count),
       budgetTotal: 3,
       agentPort: usagePort(new Array(count).fill(undefined)).port,
+      hooks: { onLog: (event) => notes.push(event.message) },
     });
     const capped = result.value as {
       outcomes: Array<{ ok: boolean; message?: string }>;
@@ -133,19 +136,38 @@ it("reports budget.total null when the provider reports no usage and no instruct
       spent: number;
       remaining: number | null;
     };
-    expect(capped.total, `seed ${seed}`).toBe(3);
+    const flipped = count >= 3;
+    expect(capped.total, `seed ${seed}`).toBe(flipped ? null : 3);
     expect(capped.spent, `seed ${seed}`).toBe(0);
-    expect(capped.remaining, `seed ${seed}`).toBe(3);
-    // 第 1–3 次调用拿到无用量结果并触发标记；第 4 次起在入口被拒。
-    const expectedFailures = Math.max(0, count - 3);
+    expect(capped.remaining, `seed ${seed}`).toBe(flipped ? null : 3);
     expect(
-      capped.outcomes.filter((outcome) => !outcome.ok),
+      capped.outcomes.every((outcome) => outcome.ok),
       `seed ${seed}`,
-    ).toHaveLength(expectedFailures);
-    for (const failure of capped.outcomes.filter((outcome) => !outcome.ok)) {
-      expect(failure.message ?? "", `seed ${seed}`).toMatch(/cannot be enforced/);
+    ).toBe(true);
+    expect(notes, `seed ${seed}`).toHaveLength(flipped ? 1 : 0);
+    if (flipped) {
+      expect(notes[0], `seed ${seed}`).toMatch(/\+3 token budget .* does not apply/);
     }
   }
+});
+
+it("keeps the three-strike fail-closed backstop when a provider reports usage only sometimes", async () => {
+  // 先上报过用量、随后连续三次没有：不能把 cap 悄悄放掉，保持 P73 的 fail-closed。
+  const result = await runWorkflow({
+    script: usageScript(5),
+    budgetTotal: 3,
+    agentPort: usagePort([1, undefined, undefined, undefined, undefined]).port,
+  });
+  const value = result.value as {
+    outcomes: Array<{ ok: boolean; message?: string }>;
+    total: number | null;
+    spent: number;
+  };
+  expect(value.total).toBe(3);
+  expect(value.spent).toBe(1);
+  const failures = value.outcomes.filter((outcome) => !outcome.ok);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]?.message ?? "").toMatch(/cannot be enforced/);
 });
 
 it("replays cached usage into the budget, so a resume cannot spend past the cap", async () => {

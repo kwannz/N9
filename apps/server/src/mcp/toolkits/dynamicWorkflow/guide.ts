@@ -73,6 +73,9 @@ Top-level await works. The file is JavaScript, not TypeScript. Do not use \`impo
   - \`schema\`: a JSON Schema whose root is an object. Contradictory schemas are rejected before
     any agent starts.
   - \`model\`, \`effort\`: per-agent overrides; unsupported values fall back with a note.
+  - \`agentType\`: \`"general-purpose"\` (the default), or the name of a \`.claude/agents/<name>.md\`
+    definition in the project. Its body prefixes the agent's instructions. An unknown name fails
+    instead of running the default agent.
   - \`isolation: "worktree"\`: run the agent in its own git worktree, cleaned up when it has no
     changes.
   - \`stallMs\`: how long a silent agent may run before it is restarted.
@@ -111,8 +114,10 @@ cost, not a default.
 - At most 1000 \`agent()\` calls per run.
 - At most 4096 items in one \`parallel\` or \`pipeline\`.
 - Default concurrency is min(16, CPU count - 2).
-- \`Date.now()\`, \`Math.random()\` and \`new Date()\` throw: a rerun must make the same calls in the
-  same order. Derive variance from item data instead.
+- \`Date.now()\`, \`Math.random()\`, \`new Date()\`, \`Date.parse()\` and \`new Date("...")\` throw: a
+  rerun must make the same calls in the same order, and string dates follow the host timezone.
+  Build dates from numeric parts (\`new Date(year, month, day)\` is UTC here) or pass a timestamp
+  through \`args\`.
 - A run that throws, is stopped, or is denied returns nothing useful; write the script so partial
   failure still produces a report.
 

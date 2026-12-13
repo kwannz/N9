@@ -58,8 +58,9 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { type AgentModel, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { approvalPolicy, largeRunReminder } from "./approval.ts";
 import {
   builtinWorkflowSource,
@@ -68,7 +69,12 @@ import {
   isBuiltinWorkflowName,
 } from "./builtin.ts";
 import { ultracodeOptionSelected } from "./permissionSource.ts";
-import { makeAgentPort, type StartedTurn } from "./agentPort.ts";
+import {
+  makeAgentPort,
+  parseAgentDefinition,
+  type AgentTypeDefinition,
+  type StartedTurn,
+} from "./agentPort.ts";
 import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
 import { scriptDigest } from "./consent.ts";
 import {
@@ -483,6 +489,7 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
   const config = yield* ServerConfig.ServerConfig;
   const agents: Agents = yield* WorkflowAgents;
   const projection = yield* DynamicWorkflowProjection;
@@ -644,6 +651,28 @@ export const make = Effect.gen(function* () {
       ? shell.worktreePath
       : projectRoot;
 
+  /** 代理类型名称是文件名，不接受路径分隔符或 `..`；只读项目/工作树里的 `.claude/agents`。 */
+  const AGENT_TYPE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+  const agentTypesFor = (roots: ReadonlyArray<string>) => ({
+    resolve: (name: string): Effect.Effect<AgentTypeDefinition | undefined> => {
+      if (!AGENT_TYPE_NAME.test(name) || name.includes("..")) return Effect.undefined;
+      return Effect.gen(function* () {
+        for (const root of roots) {
+          const path = NodePath.join(root, ".claude", "agents", `${name}.md`);
+          const source = yield* Effect.tryPromise({
+            try: () => NodeFSP.readFile(path, "utf8"),
+            catch: () => "missing" as const,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (source === undefined) continue;
+          const definition = parseAgentDefinition(name, source);
+          if (definition !== undefined) return definition;
+        }
+        return undefined;
+      });
+    },
+  });
+
   /** 项目位置在前，个人 T4 与 `~/.claude` 在后；同名时项目级优先。 */
   const savedLocationsFor = Effect.fn("DynamicWorkflowService.savedLocationsFor")(function* (
     projectRoot: string,
@@ -681,7 +710,9 @@ export const make = Effect.gen(function* () {
         scriptDigest: input.prepared.digest,
       }),
     );
-    const policy = approvalPolicy({ runtimeMode: input.shell.runtimeMode, remembered });
+    const ultracode = ultracodeOptionSelected(input.shell.modelSelection);
+    // 3.7「Ultracode 设置」：Ultracode 开启时 Auto 免首次确认；其余模式照常询问。
+    const policy = approvalPolicy({ runtimeMode: input.shell.runtimeMode, remembered, ultracode });
     const approval: DynamicWorkflowApproval = {
       name: input.prepared.name,
       description: input.prepared.description,
@@ -695,7 +726,7 @@ export const make = Effect.gen(function* () {
       canRemember: input.prepared.canRemember,
       largeRun: largeRunReminder({
         estimatedAgents: input.prepared.phases.length,
-        ultracode: ultracodeOptionSelected(input.shell.modelSelection),
+        ultracode,
       }),
     };
     const now = isoNow();
@@ -942,6 +973,8 @@ export const make = Effect.gen(function* () {
       childThreads.delete(threadId);
       persistChildThreads();
     };
+    /** 运行时把预算置为 null 时也会经 onLog 送同一句旁白；末尾不再重复。 */
+    let budgetNoteEmitted = false;
     const basePortOptions = {
       agents,
       runId: row.runId,
@@ -949,6 +982,8 @@ export const make = Effect.gen(function* () {
       projectId: shell.projectId,
       parentThreadId: row.parentThreadId,
       runtimeMode: shell.runtimeMode,
+      // `isolation: "worktree"` 从发起线程的分支起步；没有分支时端口退回 HEAD。
+      branch: shell.branch,
       model: {
         instanceId: shell.modelSelection.instanceId,
         model: shell.modelSelection.model,
@@ -956,6 +991,31 @@ export const make = Effect.gen(function* () {
           ? {}
           : { options: shell.modelSelection.options }),
       },
+      // 3.7 `opts.effort`：按目标模型声明的描述符决定是否下发；目录读不到就视为未声明。
+      modelCatalog: {
+        optionDescriptors: (model: AgentModel) =>
+          providers.getProviders.pipe(
+            Effect.map((catalog) => {
+              const provider = catalog.find(
+                (candidate) => candidate.instanceId === model.instanceId,
+              );
+              if (provider === undefined) return undefined;
+              const entries = [
+                ...provider.models,
+                ...(provider.workspaceSnapshots ?? []).flatMap((snapshot) => snapshot.models ?? []),
+              ];
+              return entries.find(
+                (entry) =>
+                  entry.slug === model.model || entry.aliases?.includes(model.model) === true,
+              )?.capabilities?.optionDescriptors;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      },
+      // 3.7「代理类型」：先找线程工作目录里的 `.claude/agents`，再退回项目根。
+      agentTypes: agentTypesFor([
+        ...new Set([workingDirectoryOf(shell, row.projectPath), row.projectPath]),
+      ]),
       stagger,
       stall: { probe: stallProbe },
       usageLimit: { gate: usageLimitGate, detect: usageLimitDetect },
@@ -1125,7 +1185,13 @@ export const make = Effect.gen(function* () {
           budgetTotal,
           hooks: {
             onPhase: (event) => projector.phase(event.title),
-            onLog: (event) => projector.note(event.message),
+            onLog: (event) => {
+              // 运行时在确认端点不上报用量后把 budget.total 改成 null 并送出这句旁白。
+              if (budgetTotal !== null && event.message === budgetNotAppliedNote(budgetTotal)) {
+                budgetNoteEmitted = true;
+              }
+              projector.note(event.message);
+            },
             onAgentStart: (event) => projector.agentStart(event),
             onAgentEnd: (event) => projector.agentEnd(event),
             onJournal: (entry) => {
@@ -1221,7 +1287,11 @@ export const make = Effect.gen(function* () {
             : "failed";
       const errorText =
         result.error === undefined ? undefined : `${result.error.name}: ${result.error.message}`;
-      if (budgetTotal !== null && !result.journal.some((entry) => entry.usage !== undefined)) {
+      if (
+        budgetTotal !== null &&
+        !budgetNoteEmitted &&
+        !result.journal.some((entry) => entry.usage !== undefined)
+      ) {
         projector.note(budgetNotAppliedNote(budgetTotal));
       }
       yield* db(

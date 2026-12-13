@@ -15,7 +15,15 @@ interface FakeTurnInput {
   readonly key: string;
   readonly title: string;
   readonly prompt: string;
-  readonly launch?: { readonly runtimeMode?: RuntimeMode };
+  readonly model?: {
+    readonly instanceId: string;
+    readonly model: string;
+    readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+  };
+  readonly launch?: {
+    readonly runtimeMode?: RuntimeMode;
+    readonly workspace?: { readonly type: string; readonly baseRef?: string };
+  };
 }
 
 const makeFakeAgents = (
@@ -246,4 +254,212 @@ it("falls back to the thread's model once when the script names an unresolvable 
     model: "claude-sonnet",
   });
   assert.match(notes[0] ?? "", /opus-tier.*thread's model/);
+});
+
+const completed = (output?: unknown) => () =>
+  Effect.succeed({
+    ending: "completed" as const,
+    detail: "",
+    reply: "done",
+    ...(output === undefined ? {} : { output: output as never }),
+  });
+
+it("passes opts.effort through only when the target model declares that level", async () => {
+  const notes: string[] = [];
+  const agents = makeFakeAgents(completed());
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      modelCatalog: {
+        optionDescriptors: () =>
+          Effect.succeed([
+            {
+              id: "effort",
+              label: "Reasoning",
+              type: "select" as const,
+              options: [
+                { id: "low", label: "Low" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ]),
+      },
+      hooks: { note: (message) => notes.push(message) },
+    }),
+  );
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { effort: "high" },
+  });
+  assert.strictEqual(outcome.status, "ok");
+  assert.deepStrictEqual(agents.starts[0]?.model?.options, [{ id: "effort", value: "high" }]);
+  assert.deepStrictEqual(notes, []);
+});
+
+it("ignores opts.effort with a narration note when the model does not declare it", async () => {
+  const notes: string[] = [];
+  const agents = makeFakeAgents(completed());
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      modelCatalog: { optionDescriptors: () => Effect.undefined },
+      hooks: { note: (message) => notes.push(message) },
+    }),
+  );
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { effort: "high" },
+  });
+  assert.strictEqual(outcome.status, "ok");
+  assert.strictEqual(agents.starts[0]?.model?.options, undefined);
+  assert.match(notes[0] ?? "", /Effort high is not offered by model claude-sonnet/);
+});
+
+it("prefixes the prompt with a project agent definition and keeps general-purpose default", async () => {
+  const resolved: string[] = [];
+  const agents = makeFakeAgents(completed());
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      agentTypes: {
+        resolve: (name) => {
+          resolved.push(name);
+          return Effect.succeed(
+            name === "reviewer" ? { name, body: "Be terse.", model: "reviewer-model" } : undefined,
+          );
+        },
+      },
+    }),
+  );
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { agentType: "reviewer" },
+  });
+  assert.strictEqual(outcome.status, "ok");
+  assert.strictEqual(agents.starts[0]?.prompt, "Be terse.\n\nwork");
+  assert.deepStrictEqual(resolved, ["reviewer"]);
+  assert.deepStrictEqual(agents.starts[0]?.model, {
+    instanceId: "claude-default",
+    model: "reviewer-model",
+  });
+
+  await port.agent({
+    ...request(new AbortController().signal),
+    options: { agentType: "general-purpose" },
+  });
+  assert.deepStrictEqual(
+    resolved,
+    ["reviewer"],
+    "general-purpose is the default and resolves nothing",
+  );
+  assert.strictEqual(agents.starts[1]?.prompt, "work");
+});
+
+it("fails clearly for an unresolved agent type instead of running the default agent", async () => {
+  const agents = makeFakeAgents(completed());
+  const port = makeAgentPort(
+    optionsOf(agents, { agentTypes: { resolve: () => Effect.undefined } }),
+  );
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { agentType: "ghost" },
+  });
+  assert.strictEqual(outcome.status, "error");
+  if (outcome.status === "error") {
+    assert.match(outcome.message, /Unknown agent type "ghost".*\.claude\/agents\/ghost\.md/);
+  }
+  assert.strictEqual(agents.starts.length, 0);
+});
+
+it("refuses an agent type whose tool restrictions this provider cannot enforce", async () => {
+  const agents = makeFakeAgents(completed());
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      agentTypes: {
+        resolve: () =>
+          Effect.succeed({ name: "locked", body: "Do it.", toolRestrictions: ["Read"] }),
+      },
+    }),
+  );
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { agentType: "locked" },
+  });
+  assert.strictEqual(outcome.status, "error");
+  if (outcome.status === "error") assert.match(outcome.message, /restricts its tools/);
+  assert.strictEqual(agents.starts.length, 0);
+});
+
+it("returns null for a terminal provider API failure so the script continues", async () => {
+  const agents = makeFakeAgents(() =>
+    Effect.succeed({
+      ending: "failed",
+      detail: "failed",
+      reply: "",
+      failureClass: "provider_error" as const,
+    }),
+  );
+  const port = makeAgentPort(optionsOf(agents));
+  const outcome = await port.agent(request(new AbortController().signal));
+  assert.strictEqual(outcome.status, "null");
+  if (outcome.status === "null") assert.match(outcome.reason ?? "", /terminal provider_error/);
+});
+
+it("keeps an unclassified failed turn as an error rather than a skip", async () => {
+  const agents = makeFakeAgents(() =>
+    Effect.succeed({
+      ending: "failed",
+      detail: "failed",
+      reply: "",
+      failureClass: "unknown" as const,
+    }),
+  );
+  const port = makeAgentPort(optionsOf(agents));
+  const outcome = await port.agent(request(new AbortController().signal));
+  assert.strictEqual(outcome.status, "error");
+});
+
+it("launches a worktree-isolated agent with the strategy and releases its child", async () => {
+  const agents = makeFakeAgents(completed());
+  const endings: string[] = [];
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      branch: "main",
+      hooks: {
+        childStarted: () => endings.push("started"),
+        childEnded: () => endings.push("ended"),
+      },
+    }),
+  );
+  const requestFor = (options: AgentRequest["options"]): AgentRequest => ({
+    ...request(new AbortController().signal),
+    options,
+  });
+  await port.agent(requestFor({ isolation: "worktree" }));
+  await port.agent(requestFor({}));
+  assert.deepStrictEqual(agents.starts[0]?.launch?.workspace, {
+    type: "worktree",
+    baseRef: "main",
+  });
+  assert.deepStrictEqual(agents.starts[1]?.launch?.workspace, { type: "root" });
+  // The run's registration is released when the turn ends; an unchanged checkout itself is
+  // removed by the existing storage-cleanup path, as for delegate_task worktrees.
+  assert.deepStrictEqual(endings, ["started", "ended", "started", "ended"]);
+});
+
+it("stops after exactly five persistently misfitting schema answers", async () => {
+  const agents = makeFakeAgents(completed({ ok: "not a boolean" }));
+  const port = makeAgentPort(optionsOf(agents));
+  const schema = {
+    type: "object",
+    properties: { ok: { type: "boolean" } },
+    required: ["ok"],
+    additionalProperties: false,
+  };
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { schema: schema as never },
+  });
+  assert.strictEqual(outcome.status, "error");
+  if (outcome.status === "error") {
+    assert.match(outcome.message, /did not fit its schema after 5 attempts/);
+  }
+  assert.strictEqual(agents.starts.length, 5);
 });

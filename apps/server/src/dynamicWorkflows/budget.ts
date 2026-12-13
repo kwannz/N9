@@ -47,5 +47,7 @@ export const budgetTotalForMessages = (
   return null;
 };
 
+// 与运行时 `packages/dynamic-workflow/src/runtime.ts` 的 budgetNotAppliedMessage 保持同一文案：
+// 运行时把 budget.total 改成 null 时会经 onLog 送出这句，服务端据此去重末尾提示。
 export const budgetNotAppliedNote = (total: number): string =>
   `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;

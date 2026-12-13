@@ -258,6 +258,21 @@ it("budget | 有差异：不上报用量时 total 为 null；上报时按 token 
     },
   );
   expect(tracked.value).toEqual({ total: 500, spent: 15 });
+
+  // 有指令但端点从不报用量：连续三次后 total 为 null，指令不再执行，脚本继续跑完。
+  const notes: string[] = [];
+  const unreported = await runParity(
+    `for (let i = 0; i < 4; i += 1) { await agent("a" + i) }
+return { total: budget.total, remaining: budget.remaining() }`,
+    {
+      budgetTotal: 500,
+      hooks: { onLog: (event) => notes.push(event.message) },
+      agentPort: echoPort().port,
+    },
+  );
+  expect(unreported.value).toEqual({ total: null, remaining: null });
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatch(/\+500 token budget .* does not apply/);
 });
 
 it("workflow(nameOrRef, args) | 内联一层，共享代理计数；第二层抛错", async () => {
@@ -287,16 +302,18 @@ it("workflow(nameOrRef, args) | 内联一层，共享代理计数；第二层抛
   expect(tooDeep.error?.message).toMatch(/nested workflow depth limit|only one level/);
 });
 
-it("确定性 | Date.now/Math.random/无参 new Date 抛错；含 import() 的脚本不启动", async () => {
+it("确定性 | Date.now/Math.random/无参 new Date/Date.parse/字符串日期抛错；含 import() 的脚本不启动", async () => {
   const result = await runParity(
     `let guarded = 0
 try { Date.now() } catch { guarded += 1 }
 try { Math.random() } catch { guarded += 1 }
 try { new Date() } catch { guarded += 1 }
+try { Date.parse("2020-01-01") } catch { guarded += 1 }
+try { new Date("2020-01-01") } catch { guarded += 1 }
 return guarded`,
     { agentPort: echoPort().port },
   );
-  expect(result.value).toBe(3);
+  expect(result.value).toBe(5);
 
   const imported = await runWorkflow({
     script: parityScript(`return await import("node:fs")`),

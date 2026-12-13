@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import F005 from "../persistence/ForkMigrations/F005_DynamicWorkflows.ts";
@@ -69,6 +70,7 @@ const shellOf = (input: {
   readonly projectId: string;
   readonly runtimeMode: RuntimeMode;
   readonly workspaceRoot: string;
+  readonly ultracode?: boolean;
 }): OrchestrationV2ThreadShell =>
   ({
     id: ThreadId.make(input.threadId),
@@ -78,6 +80,7 @@ const shellOf = (input: {
     modelSelection: {
       instanceId: ProviderInstanceId.make("claude-default"),
       model: "claude-sonnet",
+      ...(input.ultracode === true ? { options: [{ id: "ultracode", value: true }] } : {}),
     },
     runtimeMode: input.runtimeMode,
     interactionMode: "default",
@@ -93,6 +96,14 @@ interface HarnessOptions {
   readonly providerDriver?: string;
   /** Derive fake child ids from `start`'s key, so a restart proves it gets a fresh thread. */
   readonly keyThreadIds?: boolean;
+  /** 打开常设发起许可；Auto 模式据此免掉首次确认。 */
+  readonly ultracode?: boolean;
+  /** `opts.effort` 的判定读取它；缺省时目录为空，等同模型未声明档位。 */
+  readonly providers?: ReadonlyArray<unknown>;
+  /** `unreported` 让替身代理不返回用量，用于预算指令不生效的路径。 */
+  readonly usage?: "reported" | "unreported";
+  /** 让替身代理以终端性 provider 错误结束（3.7：agent() 返回 null）。 */
+  readonly failureClass?: "provider_error";
 }
 
 interface Harness {
@@ -151,6 +162,7 @@ const withHarness = <A, E>(
       projectId: "project-1",
       runtimeMode: options.runtimeMode ?? "full-access",
       workspaceRoot,
+      ...(options.ultracode === undefined ? {} : { ultracode: options.ultracode }),
     });
     const agents = WorkflowAgents.of({
       start: (input: AgentStartInput) => {
@@ -184,6 +196,14 @@ const withHarness = <A, E>(
           }
           const input = state.turnInputs.get(turn.threadId);
           const reply = input?.prompt ?? "";
+          if (options.failureClass !== undefined) {
+            return {
+              ending: "failed",
+              detail: "failed",
+              reply: "",
+              failureClass: options.failureClass,
+            } as never;
+          }
           const wrongSchema = state.schemaFailures > 0 && input?.outputSchema !== undefined;
           if (wrongSchema) state.schemaFailures -= 1;
           return {
@@ -193,7 +213,9 @@ const withHarness = <A, E>(
             ...(input?.outputSchema === undefined
               ? {}
               : { output: wrongSchema ? { ok: "not a boolean" } : { ok: true } }),
-            usage: { turns: 1, inputTokens: 2, outputTokens: 3 },
+            ...(options.usage === "unreported"
+              ? {}
+              : { usage: { turns: 1, inputTokens: 2, outputTokens: 3 } }),
           } as never;
         }),
       interrupt: (target: AgentTarget) =>
@@ -210,6 +232,11 @@ const withHarness = <A, E>(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(WorkflowAgents, agents),
+          options.providers === undefined
+            ? ProviderRegistry.layerEmpty
+            : Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed(options.providers),
+              } as never),
           Layer.succeed(
             ServerSettings.ServerSettingsService,
             ServerSettings.ServerSettingsService.of({
@@ -1164,4 +1191,167 @@ it.live(
         assert.strictEqual(h.state.runtimeModes.at(0), "approval-required");
       }),
     ),
+);
+
+it.live("3.7 opts.effort | applies a declared level and notes an undeclared one", () =>
+  withHarness(
+    {
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("claude-default"),
+          models: [
+            {
+              slug: "effort-model",
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            },
+            { slug: "plain-model", capabilities: { optionDescriptors: [] } },
+          ],
+        },
+      ],
+    },
+    (h) =>
+      Effect.gen(function* () {
+        const source = [
+          'export const meta = { name: "audit", description: "check things" };',
+          'const a = await agent("one", { model: "effort-model", effort: "high" });',
+          'const b = await agent("two", { model: "plain-model", effort: "high" });',
+          "return [a, b];",
+        ].join("\n");
+        const started = yield* startInline(h.service, source);
+        yield* awaitTerminal(h, started.runId);
+        assert.deepStrictEqual(h.state.starts[0]?.model?.options, [
+          { id: "effort", value: "high" },
+        ]);
+        assert.strictEqual(h.state.starts[1]?.model?.options, undefined);
+        assert.isTrue(
+          h.state.projections.some((projection) =>
+            (projection.workflow?.narration ?? []).some((line) =>
+              line.includes("Effort high is not offered by model plain-model"),
+            ),
+          ),
+        );
+      }),
+  ),
+);
+
+it.live("3.7 opts.agentType | prefixes a project definition and fails an unknown name", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const agentsDir = NodePath.join(h.workspaceRoot, ".claude", "agents");
+      yield* Effect.promise(() => NodeFSP.mkdir(agentsDir, { recursive: true }));
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(agentsDir, "reviewer.md"),
+          "---\nname: reviewer\nmodel: reviewer-model\n---\nBe terse.\n",
+          "utf8",
+        ),
+      );
+      const source = [
+        'export const meta = { name: "audit", description: "check things" };',
+        'const a = await agent("work", { agentType: "reviewer" });',
+        "return a;",
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      assert.strictEqual(h.state.starts[0]?.prompt, "Be terse.\n\nwork");
+      assert.strictEqual(h.state.starts[0]?.model?.model, "reviewer-model");
+
+      const ghost = yield* startInline(
+        h.service,
+        [
+          'export const meta = { name: "ghost", description: "check things" };',
+          'return await agent("work", { agentType: "ghost" });',
+        ].join("\n"),
+      );
+      yield* awaitTerminal(h, ghost.runId);
+      const detail = yield* h.service.get({ runId: ghost.runId });
+      assert.strictEqual(detail.run.status, "failed");
+      assert.match(detail.run.error ?? "", /Unknown agent type "ghost"/);
+      assert.strictEqual(h.state.starts.length, 1, "an unresolved type starts no thread");
+    }),
+  ),
+);
+
+it.live("3.7 agent() | a terminal provider API failure reaches the script as null", () =>
+  withHarness({ failureClass: "provider_error" }, (h) =>
+    Effect.gen(function* () {
+      const source = [
+        'export const meta = { name: "audit", description: "check things" };',
+        'const a = await agent("one");',
+        'return a === null ? "continued" : "unexpected";',
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.result, "continued");
+    }),
+  ),
+);
+
+it.live("3.7 opts.isolation | a worktree agent launches with the worktree strategy", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const source = [
+        'export const meta = { name: "audit", description: "check things" };',
+        'return await agent("one", { isolation: "worktree" });',
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      assert.deepStrictEqual(h.state.starts[0]?.launch?.workspace, {
+        type: "worktree",
+        baseRef: "main",
+      });
+    }),
+  ),
+);
+
+it.live("3.7 Ultracode | Auto skips the first confirmation while Supervised still asks", () =>
+  Effect.gen(function* () {
+    yield* withHarness({ runtimeMode: "auto", ultracode: true }, (h) =>
+      Effect.gen(function* () {
+        const started = yield* startInline(h.service, script(["one"]));
+        assert.strictEqual(started.status, "running");
+        yield* awaitTerminal(h, started.runId);
+      }),
+    );
+    yield* withHarness({ runtimeMode: "approval-required", ultracode: true }, (h) =>
+      Effect.gen(function* () {
+        const started = yield* startInline(h.service, script(["one"]));
+        assert.strictEqual(started.status, "awaiting_approval");
+        assert.strictEqual(h.state.starts.length, 0);
+        yield* h.service.deny({ runId: started.runId });
+      }),
+    );
+  }),
+);
+
+it.live("3.7 budget | notes that the instruction does not apply when no usage is reported", () =>
+  withHarness({ usage: "unreported" }, (h) =>
+    Effect.gen(function* () {
+      h.state.userMessages.push({
+        role: "user",
+        text: "Stay within +500k tokens.",
+        createdBy: "user",
+      });
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+      const narration = h.state.projections.at(-1)?.workflow?.narration ?? [];
+      const notes = narration.filter((line) => line.includes("+500000 token budget"));
+      assert.strictEqual(notes.length, 1);
+      assert.match(notes[0] ?? "", /does not apply/);
+    }),
+  ),
 );

@@ -165,8 +165,15 @@ function lineSuffix(line: number): string {
   return line > 0 ? ` (script line ${line})` : "";
 }
 
-/** 声明了预算却连续这么多次拿不到用量时，视为预算不可执行（fail closed）。 */
+/** 连续这么多次拿不到用量后，运行时改用「该指令不生效」的结果，不再继续尝试执行上限。 */
 const UNREPORTED_BUDGET_CALL_LIMIT = 3;
+
+/**
+ * 3.7「预算」一行的旁白：端点不上报用量时 budget.total 为 null，指令不生效。
+ * 文案与服务端 `apps/server/src/dynamicWorkflows/budget.ts` 的 `budgetNotAppliedNote` 保持一致。
+ */
+export const budgetNotAppliedMessage = (total: number): string =>
+  `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;
 
 function usageTokens(usage: AgentUsage | undefined): number {
   if (usage === undefined) return 0;
@@ -403,6 +410,10 @@ interface SharedRun {
     spent: number;
     unreported: number;
     unenforceable: boolean;
+    /** 端点是否已经上报过任何一次用量（0 token 的报告也算上报）。 */
+    everReported: boolean;
+    /** 3.7「预算」一行的提示是否已经发过，避免每次 agent() 重复旁白。 */
+    notAppliedNotified: boolean;
   };
   readonly groups: { next: number };
   readonly concurrency: number;
@@ -997,16 +1008,30 @@ class GuestSession {
     const tokens = usageTokens(usage);
     budget.spent += tokens;
     if (budget.total === null) return;
-    if (tokens > 0) {
+    // 0 token 的报告仍是「上报过」：只有完全没有 usage 才算端点不支持。
+    if (usage !== undefined) {
+      budget.everReported = true;
       budget.unreported = 0;
       return;
     }
-    // 有预算却连续拿不到用量时，预算形同虚设；fail closed，别让循环跑到 agent 调用上限。
     budget.unreported += 1;
-    if (budget.unreported >= UNREPORTED_BUDGET_CALL_LIMIT) {
-      // 不在宿主回调里抛错（会让脚本侧的 Promise 悬空）；标记后由下一次 agent() 的入口守卫生效。
-      budget.unenforceable = true;
+    if (budget.unreported < UNREPORTED_BUDGET_CALL_LIMIT) return;
+    if (!budget.everReported) {
+      // 3.7「预算」：端点从未上报用量时 budget.total 为 null，并把指令不生效说明一次。
+      // 连续 3 次是 P73 的兜底阈值：先给端点几次机会，确认不上报后才放弃执行上限。
+      const total = budget.total;
+      budget.total = null;
+      if (!budget.notAppliedNotified) {
+        budget.notAppliedNotified = true;
+        safeHook(() =>
+          this.shared.hooks.onLog?.({ message: budgetNotAppliedMessage(total), line: 0 }),
+        );
+      }
+      return;
     }
+    // 端点有时上报、有时不上报时预算仍可能失控；保持 P73 的 fail-closed 兜底，
+    // 由下一次 agent() 的入口守卫拒绝，而不是在宿主回调里抛错留下悬空 Promise。
+    budget.unenforceable = true;
   }
 
   private emitJournal(entry: JournalEntry): void {
@@ -1028,10 +1053,10 @@ function buildPreludeSource(args: JsonValue): string {
     return match === null ? 0 : Number(match[1]);
   }
   globalThis.args = JSON.parse(${argsLiteral});
-  var initialBudget = JSON.parse(host.budget());
   function currentBudget() { return JSON.parse(host.budget()); }
+  // total 是 getter：端点此后被确认不上报用量时，运行时会把它改成 null（3.7「预算」）。
   globalThis.budget = Object.freeze({
-    total: initialBudget.total,
+    get total() { return currentBudget().total; },
     spent: function () { return currentBudget().spent; },
     remaining: function () { return currentBudget().remaining; }
   });
@@ -1182,10 +1207,15 @@ function buildPreludeSource(args: JsonValue): string {
     if (dateArgs.length === 0) {
       throw new TypeError("new Date() with no arguments is not available in workflows; pass a timestamp through args");
     }
+    if (dateArgs.length === 1 && typeof dateArgs[0] === "string") {
+      throw new TypeError("new Date(string) is not available in workflows; parse it with Date.UTC in the host and pass a timestamp through args");
+    }
     if (dateArgs.length === 1) return new RealDate(dateArgs[0]);
     return new RealDate(RealDate.UTC.apply(RealDate, dateArgs));
   }
-  WorkflowDate.parse = RealDate.parse;
+  WorkflowDate.parse = function () {
+    throw new TypeError("Date.parse() is not available in workflows; pass a timestamp through args");
+  };
   WorkflowDate.UTC = RealDate.UTC;
   WorkflowDate.now = function () {
     throw new TypeError("Date.now() is not available in workflows; pass a timestamp through args");
@@ -1409,7 +1439,14 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     hostTasks: new HostTaskRegistry(),
     notifier: new BroadcastNotifier(),
     abort: new AbortController(),
-    budget: { total: options.budgetTotal ?? null, spent: 0, unreported: 0, unenforceable: false },
+    budget: {
+      total: options.budgetTotal ?? null,
+      spent: 0,
+      unreported: 0,
+      unenforceable: false,
+      everReported: false,
+      notAppliedNotified: false,
+    },
     groups: { next: 0 },
     concurrency,
   };

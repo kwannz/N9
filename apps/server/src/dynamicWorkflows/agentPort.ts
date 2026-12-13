@@ -1,10 +1,14 @@
 /**
- * 职责：把动态 workflow 运行时的 agent() 接到 T4 子线程：启动、停滞重来、用量上限等待、结构化结果。
- * 边界：只通过 WorkflowAgents 服务进出线程域；不执行脚本，也不让脚本影响审批。
- * 不变量：子线程运行模式恒等于发起线程的模式（I32）；停滞最多重来 5 次；用量上限最多等两次；
- *          结构化校验最多尝试 maxSchemaAttempts 次；停止信号到达后先中断子线程再按 null 返回。
+ * 职责：把动态 workflow 的 agent() 接到 T4 子线程：启动、停滞重来、用量上限、结构化结果。
+ * 边界：只经 WorkflowAgents 进出线程域；不执行脚本，也不让脚本影响审批。
+ * 不变量：子线程模式封顶于发起线程（I32）；停滞最多重来 5 次；结构化校验最多 maxSchemaAttempts 次；
+ *          effort 仅在模型声明该档位时下发，agentType 未解析时绝不启动子线程。
  */
 import { RuntimeMode, isRuntimeModeAbove } from "@t4tools/contracts";
+import type {
+  OrchestrationV2ProviderFailureClass,
+  ProviderOptionDescriptor,
+} from "@t4tools/contracts";
 import type {
   AgentOptions,
   AgentOutcome,
@@ -38,6 +42,17 @@ import type { UsageLimitFailure, UsageLimitGate } from "./usageLimit.ts";
 
 export const MAX_SCHEMA_ATTEMPTS = 5;
 
+/**
+ * 3.7 `agent()` 行：被跳过或遇到终端性 API 错误返回 null。`unknown` 可能是宿主故障，
+ * 保持 error；`usage_limit` 由用量上限闸门处理（等两次后仍是 error）。
+ */
+const TERMINAL_PROVIDER_FAILURES: ReadonlySet<OrchestrationV2ProviderFailureClass> = new Set([
+  "provider_error",
+  "permission_error",
+  "validation_error",
+  "transport_error",
+]);
+
 type Agents = WorkflowAgentsService["Service"];
 
 /** 一次已经启动的子线程回合；停滞探针与用量上限探测都以它为坐标。 */
@@ -58,6 +73,27 @@ export interface AgentPortUsageLimitOptions {
   readonly gate: UsageLimitGate;
   /** 只把 provider 明确归类的 usage_limit 当成上限；读不到线程状态时返回 undefined。 */
   readonly detect: (turn: StartedTurn) => Effect.Effect<UsageLimitFailure | undefined>;
+}
+
+/** 目标模型声明的选项描述符；用于判断 `opts.effort` 是否被该模型支持（3.7 对齐表）。 */
+export interface AgentModelCatalog {
+  readonly optionDescriptors: (
+    model: AgentModel,
+  ) => Effect.Effect<ReadonlyArray<ProviderOptionDescriptor> | undefined>;
+}
+
+/** `.claude/agents/<name>.md` 的定义：正文作为子线程提示词前缀，model 按 opts.model 规则解析。 */
+export interface AgentTypeDefinition {
+  readonly name: string;
+  readonly body: string;
+  readonly model?: string | undefined;
+  /** 文件里的工具限制；T4 目前没有能强制执行它的 provider，因此这类类型直接失败。 */
+  readonly toolRestrictions?: ReadonlyArray<string> | undefined;
+}
+
+/** 从项目/工作树读取代理类型；服务边界负责文件系统，端口只按名称解析。 */
+export interface AgentTypeRegistry {
+  readonly resolve: (name: string) => Effect.Effect<AgentTypeDefinition | undefined>;
 }
 
 export interface AgentPortHooks {
@@ -86,6 +122,10 @@ export interface AgentPortOptions {
   /** 发起线程的运行模式；每个子线程至多用它，不会更高（I32）。 */
   readonly runtimeMode: RuntimeMode;
   readonly model: AgentModel;
+  /** 目标模型的选项描述符；缺省视为「未声明」，`opts.effort` 会被忽略并说明。 */
+  readonly modelCatalog?: AgentModelCatalog;
+  /** 代理类型解析；缺省时只有缺省与 `general-purpose` 可用。 */
+  readonly agentTypes?: AgentTypeRegistry;
   readonly hooks?: AgentPortHooks;
   readonly maxSchemaAttempts?: number;
   /** 发起线程的分支，作为 `isolation: "worktree"` 的 baseRef；没有分支时用 HEAD。 */
@@ -137,6 +177,51 @@ export const correctionPrompt = (misfit: string): string =>
   misfit.length === 0
     ? "Your turn ended without an accepted result. Do not redo the work: call `t4_submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`t4_submit_output\` again with a corrected result.`;
+
+/**
+ * 解析 `.claude/agents/<name>.md`：去掉可选的 YAML frontmatter，正文作为提示词前缀。
+ * frontmatter 只读 `model` 与 `tools`；空正文视为不可用。
+ */
+export const parseAgentDefinition = (
+  name: string,
+  source: string,
+): AgentTypeDefinition | undefined => {
+  const normalized = source.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+  let frontmatter = "";
+  let body = normalized;
+  if (normalized.startsWith("---\n")) {
+    const close = normalized.indexOf("\n---", 4);
+    if (close !== -1) {
+      frontmatter = normalized.slice(4, close);
+      const closeLine = normalized.indexOf("\n", close + 4);
+      body = closeLine === -1 ? "" : normalized.slice(closeLine + 1);
+    }
+  }
+  const trimmed = body.trim();
+  if (trimmed.length === 0) return undefined;
+  let model: string | undefined;
+  let tools: string[] | undefined;
+  for (const line of frontmatter.split("\n")) {
+    const match = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line.trim());
+    if (match === null) continue;
+    const key = match[1]?.toLowerCase();
+    const value = (match[2] ?? "").trim().replace(/^["']|["']$/g, "");
+    if (value.length === 0) continue;
+    if (key === "model") model = value;
+    if (key === "tools") {
+      tools = value
+        .split(",")
+        .map((tool) => tool.trim())
+        .filter((tool) => tool.length > 0);
+    }
+  }
+  return {
+    name,
+    body: trimmed,
+    ...(model === undefined ? {} : { model }),
+    ...(tools === undefined || tools.length === 0 ? {} : { toolRestrictions: tools }),
+  };
+};
 
 const safeHook = (operation: () => void): void => {
   try {
@@ -236,6 +321,20 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
           ...usageFields(usage),
         };
       }
+      // 3.7：被跳过或遇到终端性 API 错误返回 null；宿主故障（停滞、用量上限等）仍是 error。
+      const failureClass = result.failureClass;
+      if (
+        failureClass !== null &&
+        failureClass !== undefined &&
+        TERMINAL_PROVIDER_FAILURES.has(failureClass)
+      ) {
+        return {
+          kind: "null" as const,
+          threadId: turn.threadId,
+          reason: `the provider reported a terminal ${failureClass} error: ${result.detail}`,
+          ...usageFields(usage),
+        };
+      }
       return {
         kind: "error" as const,
         threadId: turn.threadId,
@@ -281,6 +380,42 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       waitForAbort(request.signal).pipe(Effect.map(() => ({ kind: "aborted" as const }))),
     );
 
+  /**
+   * 3.7 `opts.effort`：目标模型声明了该档位才随模型选项下发；否则忽略并在旁白行说明。
+   * `default` 表示不覆盖（Claude 的档位表里它不是一个档位）。
+   */
+  const applyEffort = Effect.fn("agentPort.applyEffort")(function* (
+    model: AgentModel,
+    effort: string | undefined,
+  ): Effect.fn.Return<AgentModel> {
+    if (effort === undefined || effort === "default") return model;
+    const descriptors =
+      options.modelCatalog === undefined
+        ? undefined
+        : yield* options.modelCatalog
+            .optionDescriptors(model)
+            .pipe(Effect.orElseSucceed(() => undefined));
+    const descriptor = descriptors?.find((candidate) => candidate.id === "effort");
+    const supported =
+      descriptor?.type === "select" && descriptor.options.some((option) => option.id === effort);
+    if (!supported) {
+      safeHook(() =>
+        options.hooks?.note?.(
+          `Effort ${effort} is not offered by model ${model.model}; ignoring it for this agent.`,
+        ),
+      );
+      return model;
+    }
+    const selections = Array.isArray(model.options) ? model.options : [];
+    return {
+      ...model,
+      options: [
+        ...selections.filter((selection) => selection.id !== "effort"),
+        { id: "effort", value: effort },
+      ],
+    };
+  });
+
   const startTurn = Effect.fn("agentPort.startTurn")(function* (input: {
     readonly request: AgentRequest;
     readonly prompt: string;
@@ -288,11 +423,12 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     readonly correction: number;
     readonly retry: number;
     readonly threadId: string | undefined;
+    /** 已经处理好脚本 effort 与代理类型 model 的初始模型。 */
+    readonly model: AgentModel;
+    /** 脚本或代理类型点名的模型；缺省表示直接使用线程模型。 */
+    readonly requestedModelName: string | undefined;
   }): Effect.fn.Return<StartOutcome> {
-    let agentModel: AgentModel | undefined =
-      input.request.options.model === undefined
-        ? options.model
-        : { instanceId: options.model.instanceId, model: input.request.options.model };
+    let agentModel: AgentModel = input.model;
     // 脚本可以请求更宽的模式，但永远被发起线程的上限截住（I32）；非法值按未请求处理。
     const requestedMode = input.request.options.runtimeMode;
     const scriptMode =
@@ -341,13 +477,13 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         }),
       );
       if (Result.isSuccess(started)) return { kind: "started" as const, turn: started.success };
-      if (!modelFallback && input.request.options.model !== undefined) {
+      if (!modelFallback && input.requestedModelName !== undefined) {
         // 3.7 对齐表：解析不到时回退到线程模型并在旁白行说明。
         modelFallback = true;
         agentModel = options.model;
         safeHook(() =>
           options.hooks?.note?.(
-            `Model ${input.request.options.model} could not be resolved on this thread's provider; using the thread's model.`,
+            `Model ${input.requestedModelName} could not be resolved on this thread's provider; using the thread's model.`,
           ),
         );
         continue;
@@ -362,6 +498,8 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     readonly sequenceId: number;
     readonly correction: number;
     readonly continuation: string | undefined;
+    readonly model: AgentModel;
+    readonly requestedModelName: string | undefined;
   }): Effect.Effect<FinalSettlement> => {
     let restarts = 0;
     let continuation = input.continuation;
@@ -376,6 +514,8 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         correction: input.correction,
         retry: restarts,
         threadId: attemptRestarts === 0 ? continuation : undefined,
+        model: input.model,
+        requestedModelName: input.requestedModelName,
       });
       if (started.kind === "aborted") {
         return {
@@ -497,6 +637,38 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     const sequenceId = sequence;
     const schema = schemaOf(request.options);
     let prompt = request.prompt;
+    // 3.7「代理类型」：缺省与 general-purpose 用默认子线程；项目里的定义把正文放在提示词前；
+    // 其他名称或无法强制的工具限制显式失败，绝不静默按默认类型运行。
+    let agentTypeModel: string | undefined;
+    const agentType = request.options.agentType;
+    if (agentType !== undefined && agentType !== "general-purpose") {
+      const resolved =
+        options.agentTypes === undefined
+          ? undefined
+          : yield* options.agentTypes
+              .resolve(agentType)
+              .pipe(Effect.orElseSucceed(() => undefined));
+      if (resolved === undefined) {
+        return {
+          status: "error",
+          message: `Unknown agent type "${agentType}": no .claude/agents/${agentType}.md was found for this project.`,
+        };
+      }
+      if (resolved.toolRestrictions !== undefined && resolved.toolRestrictions.length > 0) {
+        return {
+          status: "error",
+          message: `Agent type "${agentType}" restricts its tools, which this provider cannot enforce.`,
+        };
+      }
+      prompt = `${resolved.body}\n\n${prompt}`;
+      agentTypeModel = resolved.model;
+    }
+    const requestedModelName = request.options.model ?? agentTypeModel;
+    const baseModel: AgentModel =
+      requestedModelName === undefined
+        ? options.model
+        : { instanceId: options.model.instanceId, model: requestedModelName };
+    const agentModel = yield* applyEffort(baseModel, request.options.effort);
     let correction = 0;
     let continuation: string | undefined;
     let lastMisfit = "";
@@ -517,6 +689,8 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         sequenceId,
         correction,
         continuation,
+        model: agentModel,
+        requestedModelName,
       });
       if (settled.kind === "aborted") return { status: "null", reason: "workflow run stopped" };
       if (settled.kind === "stall-exhausted") {

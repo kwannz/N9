@@ -361,10 +361,25 @@ const make = Effect.gen(function* () {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
           const usage = yield* usageOf(threadId, attemptIds);
+          // The shell read before the wait predates the failure, so re-read its classification.
+          const failureClass =
+            ending === "failed"
+              ? yield* threads.getThreadShell(threadId).pipe(
+                  Effect.map((current) =>
+                    current !== null &&
+                    current.latestRunId !== null &&
+                    String(current.latestRunId) === run.id
+                      ? (current.lastErrorClass ?? null)
+                      : null,
+                  ),
+                  Effect.orElseSucceed(() => null),
+                )
+              : null;
           return {
             ending,
             detail: run.status,
             reply: "",
+            ...(failureClass === null ? {} : { failureClass }),
             ...branchOf(shell.branch),
             ...(usage === undefined ? {} : { usage }),
           };

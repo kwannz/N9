@@ -4303,6 +4303,43 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     }),
   );
 
+  it.effect("marks a workflow child's first message as system-created with its run origin", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-origin");
+      yield* projects.create({
+        commandId: CommandId.make("workflow-origin:project"),
+        projectId,
+        title: "Workflow origin",
+        workspaceRoot: "/tmp/workflow-origin",
+      });
+      const turn = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.start({
+          key: "origin/run/agent/1",
+          origin: { runId: "origin-run", workflow: "dynamic:audit", step: "agent:1" },
+          title: "audit: agent",
+          prompt: "Do the thing.",
+          outputSchema: undefined,
+          model: { instanceId: modelSelection.instanceId, model: modelSelection.model },
+          project: String(projectId),
+          environment: undefined,
+          thread: undefined,
+          launch: { workspace: { type: "root" }, runtimeMode: "full-access" },
+        });
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+      const projection = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
+      const first = projection.messages[0];
+      assert.equal(first?.text, "Do the thing.");
+      assert.equal(first?.createdBy, "system");
+      assert.equal(first?.creationSource, "server");
+      assert.equal(projection.thread.workflowRun?.runId, "origin-run");
+      assert.equal(projection.thread.workflowRun?.workflow, "dynamic:audit");
+      assert.equal(projection.thread.workflowRun?.step, "agent:1");
+    }),
+  );
+
   it.effect("starts a step's turn without waiting on its issue tracker, and gives up on it", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

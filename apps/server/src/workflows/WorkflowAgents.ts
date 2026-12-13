@@ -1,8 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  ProviderInteractionMode,
-  RuntimeMode,
+import {
+  OrchestrationV2ProviderFailureClass,
+  type ModelSelection,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@t4tools/contracts";
 import { isWindowsDrivePath } from "@t4tools/shared/path";
 import * as Context from "effect/Context";
@@ -169,6 +170,11 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /**
+   * Why a `failed` turn died when the provider classified it. A terminal API failure (anything
+   * but usage_limit) is a null outcome for the script, not an error (3.7 `agent()` row).
+   */
+  failureClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
   ...AgentReport.fields,
 });
 export type AgentResult = typeof AgentResult.Type;

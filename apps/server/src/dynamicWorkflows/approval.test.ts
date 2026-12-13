@@ -10,17 +10,19 @@ const MODES = RuntimeMode.literals;
 it("asks exactly where the alignment table says, for every runtime mode", () => {
   for (const runtimeMode of MODES) {
     for (const remembered of [false, true]) {
-      const decision = approvalPolicy({ runtimeMode, remembered });
-      if (runtimeMode === "full-access") {
-        assert.strictEqual(decision, "allow", "full access never asks");
-      } else if (runtimeMode === "auto") {
-        assert.strictEqual(
-          decision,
-          remembered ? "allow" : "ask",
-          "auto asks only the first time, then relies on the remembered digest",
-        );
-      } else {
-        assert.strictEqual(decision, "ask", `${runtimeMode} asks every time`);
+      for (const ultracode of [false, true]) {
+        const decision = approvalPolicy({ runtimeMode, remembered, ultracode });
+        if (runtimeMode === "full-access") {
+          assert.strictEqual(decision, "allow", "full access never asks");
+        } else if (runtimeMode === "auto") {
+          assert.strictEqual(
+            decision,
+            remembered || ultracode ? "allow" : "ask",
+            "auto asks only the first time unless Ultracode's standing licence or a remembered digest applies",
+          );
+        } else {
+          assert.strictEqual(decision, "ask", `${runtimeMode} asks every time`);
+        }
       }
     }
   }
@@ -41,7 +43,7 @@ it("remembers only within one exact (project, name, digest) triple", () => {
                   rememberedProject === project &&
                   rememberedName === name &&
                   rememberedDigest === digest;
-                const decision = approvalPolicy({ runtimeMode, remembered });
+                const decision = approvalPolicy({ runtimeMode, remembered, ultracode: false });
                 if (runtimeMode === "auto" && rememberedProject === project) {
                   // Only the exact triple suppresses the question.
                   assert.strictEqual(
@@ -75,7 +77,10 @@ it("warns about large runs without blocking them", () => {
   assert.isTrue(isLargeRun({ estimatedAgents: 26 }));
   assert.isTrue(isLargeRun({ estimatedTokens: 1_500_001 }));
   // The reminder is advisory: policy never reads it.
-  assert.strictEqual(approvalPolicy({ runtimeMode: "full-access", remembered: false }), "allow");
+  assert.strictEqual(
+    approvalPolicy({ runtimeMode: "full-access", remembered: false, ultracode: false }),
+    "allow",
+  );
 });
 
 it("suppresses the large-run reminder only while Ultracode is on", () => {
@@ -90,11 +95,21 @@ it("suppresses the large-run reminder only while Ultracode is on", () => {
     assert.strictEqual(largeRunReminder({ ...run, ultracode: false }), large);
     assert.isFalse(largeRunReminder({ ...run, ultracode: true }));
   }
-  // Suppressing the reminder never changes the approval decision.
+  // Suppressing the reminder never changes the approval decision; the Ultracode licence is
+  // separate and only relaxes Auto.
   for (const runtimeMode of MODES) {
     assert.strictEqual(
-      approvalPolicy({ runtimeMode, remembered: false }),
+      approvalPolicy({ runtimeMode, remembered: false, ultracode: false }),
       runtimeMode === "full-access" ? "allow" : "ask",
     );
+  }
+});
+
+it("Ultracode skips only Auto's first confirmation, never a supervised card", () => {
+  for (const runtimeMode of MODES) {
+    const without = approvalPolicy({ runtimeMode, remembered: false, ultracode: false });
+    const withUltracode = approvalPolicy({ runtimeMode, remembered: false, ultracode: true });
+    if (runtimeMode === "auto") assert.strictEqual(withUltracode, "allow");
+    else assert.strictEqual(withUltracode, without, `${runtimeMode} is unchanged by Ultracode`);
   }
 });

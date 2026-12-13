@@ -23,7 +23,7 @@ The command returns a run id and either `running` or `awaiting_approval`.
 A model starts a dynamic workflow only when you allow it for the task:
 
 - Type a standalone `ultracode:` in your message, outside backticks or a code block. The web composer highlights it; click the highlight (on mobile, dismiss the notice) to remove it and cancel the request.
-- Or turn on **Ultracode** in the model controls. It is a standing permission: while it is on, the agent plans a workflow for substantive tasks without asking again. It does not skip the approval card, and it hides the large-run reminder.
+- Or turn on **Ultracode** in the model controls. It is a standing permission: while it is on, the agent plans a workflow for substantive tasks without asking again. It hides the large-run reminder. In **Auto** mode it also skips the first confirmation; **Supervised** and **Auto-accept edits** still show the approval card every time.
 
 **Settings → Labs → Dynamic workflow keyword** turns the keyword off. **Settings → Labs → Dynamic workflow scale suggestion** tells the model how large to plan: small (fewer than 5 agents), medium (about 10), large (about 50), or unrestricted (no suggestion). These are suggestions, not caps.
 
