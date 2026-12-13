@@ -11,6 +11,7 @@ import {
   FingerprintTable,
   canonicalPath,
   contentHash,
+  formattingLineage,
   normalizeToolPath,
   snapshotFile,
   type FileSnapshotIo,
@@ -100,6 +101,23 @@ describe("content fingerprint", () => {
       const bytes = Buffer.from(text, "utf8");
       expect(contentHash(text)).toBe(contentHash(new Uint8Array(bytes)));
     }
+  });
+});
+
+describe("formattingLineage", () => {
+  it("keeps one lineage across whitespace, quote, comma and semicolon formatting", () => {
+    expect(formattingLineage('const value = "one";\n')).toBe(
+      formattingLineage("const value = 'one'\n"),
+    );
+    expect(formattingLineage("[\n  a,\n  b,\n]\n")).toBe(formattingLineage("[a b]"));
+  });
+
+  it("changes lineage when the tokens change", () => {
+    expect(formattingLineage("const value = 2;\n")).not.toBe(
+      formattingLineage("const value = 1;\n"),
+    );
+    // 引号只统一风格不删除：字符串字面量变成标识符是语义变化，不能当成格式化。
+    expect(formattingLineage('foo("a")')).not.toBe(formattingLineage("foo(a)"));
   });
 });
 

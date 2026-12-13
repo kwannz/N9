@@ -22,11 +22,24 @@ export interface FileSnapshot {
   readonly path: string;
   readonly hash: string;
   readonly bytes: number;
+  readonly content: Uint8Array;
 }
 
 /** 内容哈希即唯一判据；字符串与字节序列按 UTF-8 得到同一结果。 */
 export function contentHash(content: string | Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(content).digest("hex");
+}
+
+/**
+ * 格式化谱系签名：忽略空白、逗号、分号与引号风格差异后仍相同，说明磁盘变化是自身的
+ * 格式化命令造成的，而不是别人改写。只在哈希漂移后用于区分二者，引号只归一不删除。
+ */
+export function formattingLineage(content: string | Uint8Array): string {
+  const text =
+    typeof content === "string"
+      ? content
+      : Buffer.from(content.buffer, content.byteOffset, content.byteLength).toString("utf8");
+  return contentHash(text.replace(/'/gu, '"').replace(/[\s,;]+/gu, ""));
 }
 
 const isMissing = (error: unknown): boolean =>
@@ -135,7 +148,7 @@ export const nodeFileIo: FileSnapshotIo = {
 
 export async function snapshotFile(path: string, io: FileSnapshotIo): Promise<FileSnapshot> {
   const content = await io.readFile(path);
-  return { path, hash: contentHash(content), bytes: content.byteLength };
+  return { path, hash: contentHash(content), bytes: content.byteLength, content };
 }
 
 /** 文件缺失时返回 undefined；其它读取错误照常抛出，避免把权限问题当成“未读”。 */
@@ -151,21 +164,31 @@ export async function snapshotFileIfPresent(
   }
 }
 
+interface FingerprintEntry {
+  readonly hash: string;
+  /** 仅自身写入记录：格式化后的内容仍与它同谱系时，可以刷新快照而不要求重读。 */
+  readonly lineage?: string;
+}
+
 /**
  * 会话级快照表。键是规范路径，值是最近一次读取或自身写入的内容哈希；
  * 两个会话即使读到同一文件也互不授权。
  */
 export class FingerprintTable {
-  private readonly sessions = new Map<string, Map<string, string>>();
+  private readonly sessions = new Map<string, Map<string, FingerprintEntry>>();
 
-  record(sessionId: string, canonicalFilePath: string, hash: string): void {
-    const session = this.sessions.get(sessionId) ?? new Map<string, string>();
-    session.set(canonicalFilePath, hash);
+  record(sessionId: string, canonicalFilePath: string, hash: string, lineage?: string): void {
+    const session = this.sessions.get(sessionId) ?? new Map<string, FingerprintEntry>();
+    session.set(canonicalFilePath, lineage === undefined ? { hash } : { hash, lineage });
     this.sessions.set(sessionId, session);
   }
 
   latest(sessionId: string, canonicalFilePath: string): string | undefined {
-    return this.sessions.get(sessionId)?.get(canonicalFilePath);
+    return this.sessions.get(sessionId)?.get(canonicalFilePath)?.hash;
+  }
+
+  latestLineage(sessionId: string, canonicalFilePath: string): string | undefined {
+    return this.sessions.get(sessionId)?.get(canonicalFilePath)?.lineage;
   }
 
   forgetPath(sessionId: string, canonicalFilePath: string): void {

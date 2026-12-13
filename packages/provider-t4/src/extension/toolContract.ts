@@ -1,6 +1,7 @@
 // 职责：T4 Harness 的工具契约绑定：把 Pi 的 message_end/tool_call/tool_result 接到 harness-core 的纯规则。
 // 边界：只处理 Pi 内置文件工具；不重注册内置工具，也不改变 Pi 自己的权限钩子顺序。
-// 不变量：写批次在 message_end 后、工具执行前取得；被拒的调用立即释放批次；溢出只落状态目录。
+// 不变量：写批次在 message_end 后、工具执行前取得；被拒的调用立即释放批次；
+// 写工具的“校验 + 执行 + 重新快照”由按规范路径的跨 Pi 进程锁串行；溢出只落状态目录。
 
 import {
   WriteBatchScheduler,
@@ -8,11 +9,19 @@ import {
 } from "../../../harness-core/src/tools/execution.ts";
 import { nodeFileIo } from "../../../harness-core/src/tools/fingerprint.ts";
 import {
+  acquirePathLock,
+  type PathLockHandle,
+  type PathLockOptions,
+} from "../../../harness-core/src/tools/pathLock.ts";
+import {
   preflightToolBatch,
   type PlannedToolCall,
   type PreflightDecision,
 } from "../../../harness-core/src/tools/preflight.ts";
-import { FileWriteGate } from "../../../harness-core/src/tools/readBeforeEdit.ts";
+import {
+  FileWriteGate,
+  T4_TOOL_CONTRACT_REJECTION_REASON,
+} from "../../../harness-core/src/tools/readBeforeEdit.ts";
 import {
   applyToolResultBudget,
   toolResultBudgetBytes,
@@ -27,10 +36,22 @@ export interface ToolContractContext {
   };
 }
 
+export interface ToolContractOptions {
+  /** 覆盖 Pi 状态目录（T4_HARNESS_STATE_DIR 或 PI_CODING_AGENT_DIR）；测试与备用宿主使用。 */
+  readonly stateDir?: string;
+  /** 路径锁的注入点与时限；生产默认值在 pathLock.ts。 */
+  readonly pathLock?: Omit<PathLockOptions, "directory" | "targetPath">;
+}
+
+interface MutableToolInput {
+  path?: string;
+  [key: string]: unknown;
+}
+
 interface ToolCallEventLike {
   readonly toolCallId?: string;
   readonly toolName: string;
-  readonly input?: unknown;
+  readonly input?: MutableToolInput;
 }
 
 interface ToolResultEventLike extends ToolCallEventLike {
@@ -85,19 +106,27 @@ export interface ToolContractExtensionApi {
   ): void;
   on(
     event: "tool_execution_end",
-    handler: (event: { readonly toolCallId?: string }, ctx: ToolContractContext) => void,
+    handler: (
+      event: { readonly toolCallId?: string },
+      ctx: ToolContractContext,
+    ) => Promise<void> | void,
   ): void;
   on(
     event: "agent_end" | "session_shutdown",
-    handler: (event: unknown, ctx: ToolContractContext) => void,
+    handler: (event: unknown, ctx: ToolContractContext) => Promise<void> | void,
   ): void;
+}
+
+interface WriteTarget {
+  readonly canonicalPath: string;
 }
 
 interface SessionState {
   batch: ToolBatchHandle | undefined;
   readonly pending: Set<string>;
   readonly decisions: Map<string, PreflightDecision>;
-  readonly writePaths: Map<string, string>;
+  readonly writes: Map<string, WriteTarget>;
+  readonly locks: Map<string, PathLockHandle>;
 }
 
 const sessions = new Map<string, SessionState>();
@@ -123,21 +152,34 @@ function stateFor(key: string): SessionState {
     batch: undefined,
     pending: new Set(),
     decisions: new Map(),
-    writePaths: new Map(),
+    writes: new Map(),
+    locks: new Map(),
   };
   sessions.set(key, created);
   return created;
 }
 
-function releaseBatch(state: SessionState): void {
+async function releaseLocks(state: SessionState): Promise<void> {
+  const locks = [...state.locks.values()];
+  state.locks.clear();
+  await Promise.all(locks.map((lock) => lock.release().catch(() => undefined)));
+}
+
+async function releaseBatch(state: SessionState): Promise<void> {
+  await releaseLocks(state);
   state.batch?.complete();
   state.batch = undefined;
   state.pending.clear();
   state.decisions.clear();
-  state.writePaths.clear();
+  state.writes.clear();
 }
 
-function releaseCall(state: SessionState, toolCallId: string): void {
+async function releaseCall(state: SessionState, toolCallId: string): Promise<void> {
+  const lock = state.locks.get(toolCallId);
+  if (lock !== undefined) {
+    state.locks.delete(toolCallId);
+    await lock.release().catch(() => undefined);
+  }
   state.pending.delete(toolCallId);
   state.decisions.delete(toolCallId);
   if (state.pending.size === 0) {
@@ -174,9 +216,11 @@ const pathFromInput = (input: unknown): string | undefined => {
   return typeof path === "string" && path.length > 0 ? path : undefined;
 };
 
-function toolResultStateDirectory(): string | undefined {
-  const configured = process.env.T4_HARNESS_STATE_DIR?.trim();
+function stateDirectory(override?: string): string | undefined {
+  const configured = override?.trim();
   if (configured !== undefined && configured.length > 0) return configured;
+  const env = process.env.T4_HARNESS_STATE_DIR?.trim();
+  if (env !== undefined && env.length > 0) return env;
   const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
   return agentDir !== undefined && agentDir.length > 0 ? agentDir : undefined;
 }
@@ -190,7 +234,7 @@ async function onMessageEnd(event: MessageEndEventLike, ctx: ToolContractContext
   const key = sessionKey(ctx);
   const state = stateFor(key);
   // Defensive: a turn that ended without tool results must not hold the previous batch.
-  releaseBatch(state);
+  await releaseBatch(state);
   state.batch = await scheduler.beginBatch(calls.map((call) => call.toolName));
   for (const call of calls) state.pending.add(call.toolCallId);
   const decisions = await preflightToolBatch({
@@ -202,9 +246,108 @@ async function onMessageEnd(event: MessageEndEventLike, ctx: ToolContractContext
   for (const [toolCallId, decision] of decisions) state.decisions.set(toolCallId, decision);
 }
 
+type WriteLockOutcome =
+  | {
+      readonly admission: "allow";
+      readonly canonicalPath: string;
+      readonly lock: PathLockHandle | undefined;
+    }
+  | { readonly admission: "reject"; readonly reason: string };
+
+/**
+ * 在跨进程锁内重新校验并固定目标：message_end 的预检看到的是执行前的磁盘，
+ * 两个 Pi 进程可能都通过了预检，这里必须再比一次当前哈希，否则后写会覆盖先写。
+ */
+async function lockAndAdmitWrite(input: {
+  readonly sessionId: string;
+  readonly tool: "edit" | "write";
+  readonly path: string;
+  readonly cwd: string;
+  readonly stateDir: string | undefined;
+  readonly lockOptions: ToolContractOptions["pathLock"];
+}): Promise<WriteLockOutcome> {
+  let canonicalPath: string;
+  try {
+    canonicalPath = await gate.resolve({ path: input.path, cwd: input.cwd });
+  } catch {
+    return { admission: "reject", reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+  }
+
+  let lock: PathLockHandle | undefined;
+  if (input.stateDir !== undefined) {
+    try {
+      lock = await acquirePathLock({
+        ...input.lockOptions,
+        directory: input.stateDir,
+        targetPath: canonicalPath,
+      });
+    } catch {
+      return { admission: "reject", reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+    }
+    if (lock === undefined) {
+      // 锁等待超时说明另一进程正在写同一文件：拒绝本次调用，绝不无锁继续。
+      // 复用已注册的拒绝文案，让模型重读最新快照后重试。
+      return { admission: "reject", reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+    }
+  }
+  // 状态目录不可用时没有跨进程锁可拿；进程内写批次互斥仍生效（见 pathLock.ts）。
+
+  const admission = await gate.admit({
+    sessionId: input.sessionId,
+    tool: input.tool,
+    path: canonicalPath,
+    cwd: input.cwd,
+  });
+  if (admission.admission === "reject" || admission.canonicalPath !== canonicalPath) {
+    await lock?.release().catch(() => undefined);
+    return {
+      admission: "reject",
+      reason:
+        admission.admission === "reject" ? admission.reason : T4_TOOL_CONTRACT_REJECTION_REASON,
+    };
+  }
+  return { admission: "allow", canonicalPath: admission.canonicalPath, lock };
+}
+
+async function beginWrite(
+  event: ToolCallEventLike,
+  ctx: ToolContractContext,
+  sessionId: string,
+  state: SessionState,
+  toolCallId: string,
+  options: ToolContractOptions,
+): Promise<ToolCallResultLike | undefined> {
+  if (event.toolName !== "edit" && event.toolName !== "write") return undefined;
+  const path = pathFromInput(event.input);
+  if (path === undefined) return undefined;
+
+  const outcome = await lockAndAdmitWrite({
+    sessionId,
+    tool: event.toolName,
+    path,
+    cwd: cwdFor(ctx),
+    stateDir: stateDirectory(options.stateDir),
+    lockOptions: options.pathLock,
+  });
+  if (outcome.admission === "reject") {
+    // Pi does not run tool_result for a blocked call, so release the batch slot here.
+    await releaseCall(state, toolCallId);
+    return { block: true, reason: outcome.reason };
+  }
+  if (outcome.lock !== undefined) state.locks.set(toolCallId, outcome.lock);
+  state.writes.set(toolCallId, { canonicalPath: outcome.canonicalPath });
+  // Pi 保证 tool_call 里的 event.input 可变且作用于实际执行：把目标钉到已校验的真实路径，
+  // 执行期间的软链接换靶不能再把写带到未读文件。
+  if (event.input !== undefined && typeof event.input === "object") {
+    event.input.path = outcome.canonicalPath;
+  }
+  return undefined;
+}
+
 async function onToolCall(
   event: ToolCallEventLike,
   ctx: ToolContractContext,
+  options: ToolContractOptions,
 ): Promise<ToolCallResultLike | undefined> {
   const key = sessionKey(ctx);
   const state = sessions.get(key);
@@ -213,28 +356,33 @@ async function onToolCall(
   if (toolCallId !== undefined && decision !== undefined) {
     if (decision.kind === "reject-write") {
       // Pi does not run tool_result for a blocked call, so release the batch slot here.
-      releaseCall(state!, toolCallId);
+      await releaseCall(state!, toolCallId);
       return { block: true, reason: decision.reason };
     }
     if (decision.kind === "allow-write") {
-      state!.writePaths.set(toolCallId, decision.canonicalPath);
+      return beginWrite(event, ctx, key, state!, toolCallId, options);
     }
     return undefined;
   }
 
   // Nested calls and missed preflights still get the same read-before-edit check.
   if (event.toolName !== "edit" && event.toolName !== "write") return undefined;
-  const path = pathFromInput(event.input);
-  if (path === undefined || toolCallId === undefined) return undefined;
-  const admission = await gate.admit({
-    sessionId: key,
-    tool: event.toolName,
-    path,
-    cwd: cwdFor(ctx),
-  });
-  if (admission.admission === "reject") return { block: true, reason: admission.reason };
-  stateFor(key).writePaths.set(toolCallId, admission.canonicalPath);
-  return undefined;
+  if (toolCallId === undefined) return undefined;
+  return beginWrite(event, ctx, key, stateFor(key), toolCallId, options);
+}
+
+/** 执行后复核实际落点；解析失败时返回空串，必定不匹配任何规范路径。 */
+async function executedCanonicalPath(
+  event: ToolResultEventLike,
+  ctx: ToolContractContext,
+  fallback: string,
+): Promise<string> {
+  const path = pathFromInput(event.input) ?? fallback;
+  try {
+    return await gate.resolve({ path, cwd: cwdFor(ctx) });
+  } catch {
+    return "";
+  }
 }
 
 async function onToolResult(
@@ -245,18 +393,23 @@ async function onToolResult(
   const state = sessions.get(key);
   const toolCallId = event.toolCallId;
   if (state !== undefined && toolCallId !== undefined) {
-    const canonical = state.writePaths.get(toolCallId);
-    if (canonical !== undefined) {
-      state.writePaths.delete(toolCallId);
-      // Re-read after the tool's own write (and any formatter it ran) instead of trusting the input.
-      if (event.isError !== true) await gate.commitOwnWrite(key, canonical);
+    const write = state.writes.get(toolCallId);
+    if (write !== undefined) {
+      state.writes.delete(toolCallId);
+      // 预检到执行之间目标可能换了真实路径：落点不同就不能把这次写记成会话自身的快照。
+      const executed = await executedCanonicalPath(event, ctx, write.canonicalPath);
+      if (executed !== write.canonicalPath) {
+        gate.forgetPath(key, write.canonicalPath);
+      } else if (event.isError !== true) {
+        await gate.commitOwnWrite(key, write.canonicalPath);
+      }
     } else if (event.toolName === "read" && event.isError !== true) {
       const path = pathFromInput(event.input);
       if (path !== undefined) {
         await gate.recordRead({ sessionId: key, path, cwd: cwdFor(ctx) }).catch(() => undefined);
       }
     }
-    releaseCall(state, toolCallId);
+    await releaseCall(state, toolCallId);
   }
   return budgetResult(event, ctx);
 }
@@ -267,7 +420,7 @@ async function budgetResult(
 ): Promise<ToolResultResultLike | undefined> {
   if (!Array.isArray(event.content) || event.content.length === 0) return undefined;
   const maxBytes = toolResultBudgetBytes(ctx.model?.contextWindow);
-  const stateDir = toolResultStateDirectory();
+  const stateDir = stateDirectory();
   let changed = false;
   const content: Array<Readonly<Record<string, unknown>>> = [];
   for (let index = 0; index < event.content.length; index++) {
@@ -303,31 +456,44 @@ async function budgetResult(
   };
 }
 
-function releaseTurn(ctx: ToolContractContext): void {
+async function releaseTurn(ctx: ToolContractContext): Promise<void> {
   const key = sessionKey(ctx);
   const state = sessions.get(key);
   if (state !== undefined) {
-    releaseBatch(state);
+    await releaseBatch(state);
     sessions.delete(key);
   }
 }
 
-function releaseSession(ctx: ToolContractContext): void {
-  releaseTurn(ctx);
+async function releaseSession(ctx: ToolContractContext): Promise<void> {
+  await releaseTurn(ctx);
   // 读改指纹属于整个 Pi 会话：agent_end 只结束一个回合，跨回合编辑仍须认得此前读过的文件。
   gate.forgetSession(sessionKey(ctx));
 }
 
-export default async function t4ToolContractExtension(pi: ToolContractExtensionApi): Promise<void> {
+async function registerToolContract(
+  pi: ToolContractExtensionApi,
+  options: ToolContractOptions = {},
+): Promise<void> {
   pi.on("message_end", onMessageEnd);
-  pi.on("tool_call", onToolCall);
+  pi.on("tool_call", (event, ctx) => onToolCall(event, ctx, options));
   pi.on("tool_result", onToolResult);
-  pi.on("tool_execution_end", (event, ctx) => {
+  pi.on("tool_execution_end", async (event, ctx) => {
     const key = sessionKey(ctx);
     const state = sessions.get(key);
     if (state === undefined || event.toolCallId === undefined) return;
-    releaseCall(state, event.toolCallId);
+    await releaseCall(state, event.toolCallId);
   });
   pi.on("agent_end", (_event, ctx) => releaseTurn(ctx));
   pi.on("session_shutdown", (_event, ctx) => releaseSession(ctx));
+}
+
+export function createToolContractExtension(
+  options: ToolContractOptions = {},
+): (pi: ToolContractExtensionApi) => Promise<void> {
+  return (pi) => registerToolContract(pi, options);
+}
+
+export default async function t4ToolContractExtension(pi: ToolContractExtensionApi): Promise<void> {
+  await registerToolContract(pi, {});
 }

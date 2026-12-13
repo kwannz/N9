@@ -373,6 +373,38 @@ describe("I16 property", () => {
     expect(results.filter((result) => result.accepted)).toHaveLength(1);
   });
 
+  it("refreshes the snapshot when the session's own formatter rewrote its write", async () => {
+    const io = workspaceIo();
+    const gate = new FileWriteGate(io);
+    const scheduler = new WriteBatchScheduler();
+    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    const first = await attemptWrite({
+      scheduler,
+      gate,
+      io,
+      sessionId: "a",
+      tool: "edit",
+      path: "/ws/src/app.ts",
+      content: "const value = 'one'\n",
+    });
+    expect(first.accepted).toBe(true);
+
+    // 模型经 bash 跑了格式化：引号、分号与换行变了，内容仍是自己刚写的同一条语句。
+    io.write("/ws/src/app.ts", 'const value = "one";\n');
+
+    const second = await attemptWrite({
+      scheduler,
+      gate,
+      io,
+      sessionId: "a",
+      tool: "edit",
+      path: "/ws/src/app.ts",
+      content: "const value = 'two'\n",
+    });
+    expect(second.accepted).toBe(true);
+    expect(io.files.get("/ws/src/app.ts")).toBe("const value = 'two'\n");
+  });
+
   it("does not reject the next edit after the session's own write or formatter", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);

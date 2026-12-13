@@ -5,6 +5,7 @@
 import {
   FingerprintTable,
   canonicalPath,
+  formattingLineage,
   snapshotFile,
   snapshotFileIfPresent,
   type FileSnapshot,
@@ -73,6 +74,11 @@ export class FileWriteGate {
     return this.fingerprints.latest(sessionId, canonicalFilePath);
   }
 
+  /** 解析规范路径：跨进程锁要在 admit 之前知道锁文件名。 */
+  async resolve(input: { readonly path: string; readonly cwd: string }): Promise<string> {
+    return canonicalPath({ path: input.path, cwd: input.cwd }, this.io);
+  }
+
   async diskHash(path: string, cwd: string): Promise<string | undefined> {
     const identity = await canonicalPath({ path, cwd }, this.io);
     return (await snapshotFileIfPresent(identity, this.io))?.hash;
@@ -98,6 +104,14 @@ export class FileWriteGate {
   }): Promise<FileWriteGateAdmission> {
     const identity = await canonicalPath({ path: input.path, cwd: input.cwd }, this.io);
     const disk = await snapshotFileIfPresent(identity, this.io);
+    const priorHash = this.fingerprints.latest(input.sessionId, identity);
+    if (disk !== undefined && priorHash !== undefined && priorHash !== disk.hash) {
+      // 自身写入后被自己的格式化命令改写：内容仍同谱系，刷新快照而不是要求重读。
+      const lineage = this.fingerprints.latestLineage(input.sessionId, identity);
+      if (lineage !== undefined && lineage === formattingLineage(disk.content)) {
+        this.fingerprints.record(input.sessionId, identity, disk.hash, lineage);
+      }
+    }
     const decision = admitFileWrite({
       tool: input.tool,
       exists: disk !== undefined,
@@ -128,8 +142,17 @@ export class FileWriteGate {
       this.fingerprints.forgetPath(sessionId, canonicalFilePath);
       return undefined;
     }
-    this.fingerprints.record(sessionId, canonicalFilePath, snapshot.hash);
+    this.fingerprints.record(
+      sessionId,
+      canonicalFilePath,
+      snapshot.hash,
+      formattingLineage(snapshot.content),
+    );
     return snapshot;
+  }
+
+  forgetPath(sessionId: string, canonicalFilePath: string): void {
+    this.fingerprints.forgetPath(sessionId, canonicalFilePath);
   }
 
   forgetSession(sessionId: string): void {
