@@ -176,6 +176,58 @@ describe("workflow message sources", () => {
     expect(ultracodeOptionSelected(null)).toBe(false);
   });
 
+  // P74-L02：旧式 effort 档位等价于开关，但显式 ultracode 选项永远优先。
+  it("accepts the legacy effort level unless an explicit ultracode option decides", () => {
+    expect(ultracodeOptionSelected({ options: [{ id: "effort", value: "ultracode" }] })).toBe(true);
+    expect(ultracodeOptionSelected({ options: [{ id: "effort", value: "xhigh" }] })).toBe(false);
+    expect(
+      ultracodeOptionSelected({
+        options: [
+          { id: "effort", value: "ultracode" },
+          { id: "ultracode", value: false },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      ultracodeOptionSelected({
+        options: [
+          { id: "effort", value: "high" },
+          { id: "ultracode", value: true },
+        ],
+      }),
+    ).toBe(true);
+    expect(ultracodeOptionSelected({ options: [{ id: "effort", value: "true" }] })).toBe(false);
+  });
+
+  it("∀ option lists: legacy effort grants exactly when no explicit ultracode option exists", () => {
+    const option = fc.oneof(
+      fc.record({
+        id: fc.constant("ultracode"),
+        value: fc.oneof(fc.boolean(), fc.constant("true")),
+      }),
+      fc.record({
+        id: fc.constant("effort"),
+        value: fc.constantFrom("low", "medium", "high", "xhigh", "ultracode", "true"),
+      }),
+      fc.record({
+        id: fc.constantFrom("fastMode", "speed", "model"),
+        value: fc.oneof(fc.boolean(), fc.constant("ultracode")),
+      }),
+    );
+    fc.assert(
+      fc.property(fc.array(option, { maxLength: 8 }), (options) => {
+        const explicit = options.find((value) => value.id === "ultracode");
+        const legacyEffort = options.some(
+          (value) => value.id === "effort" && value.value === "ultracode",
+        );
+        expect(ultracodeOptionSelected({ options })).toBe(
+          explicit === undefined ? legacyEffort : explicit.value === true,
+        );
+      }),
+      { numRuns: 300 },
+    );
+  });
+
   it("∀ message fields: a grant implies a human message, Labs on, and a source", () => {
     const actors = ["user", "agent", "system"] as const;
     const sources = ["web", "mobile", "mcp", "provider", "server"] as const;

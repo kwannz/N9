@@ -14,14 +14,14 @@ import type {
 import type { WorkflowPermission } from "./permission.ts";
 import { keywordPermission } from "./permission.ts";
 
-/** 线程选择里的布尔 ultracode 选项；字符串 `"true"` 与缺失都不算开启。 */
+/** 兼容旧式 `effort: "ultracode"`；存在显式 `ultracode` 选项时以它为准，字符串 `"true"` 与缺失都不算开启。 */
 export function ultracodeOptionSelected(
   selection: Pick<ModelSelection, "options"> | null | undefined,
 ): boolean {
-  return (
-    selection?.options?.some((option) => option.id === "ultracode" && option.value === true) ??
-    false
-  );
+  const options = selection?.options;
+  const explicit = options?.find((option) => option.id === "ultracode");
+  if (explicit !== undefined) return explicit.value === true;
+  return options?.some((option) => option.id === "effort" && option.value === "ultracode") ?? false;
 }
 
 /** 判断所需的最小消息形状：完整消息与测试夹具都能直接传入。 */

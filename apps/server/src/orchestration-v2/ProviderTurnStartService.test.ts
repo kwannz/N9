@@ -84,18 +84,26 @@ const scopeId = CheckpointScopeId.make("checkpoint-scope:turn-start");
 const codexInstanceId = ProviderInstanceId.make("codex");
 const t4InstanceId = ProviderInstanceId.make("t4-instance");
 
-const modelSelection = (instanceId: ProviderInstanceId, ultracode: boolean): ModelSelection => ({
+type OptionSelections = NonNullable<ModelSelection["options"]>;
+
+const modelSelection = (
+  instanceId: ProviderInstanceId,
+  options: OptionSelections | undefined,
+): ModelSelection => ({
   instanceId,
   model: instanceId === t4InstanceId ? "deepseek-flash" : "gpt-5.4",
-  ...(ultracode ? { options: [{ id: "ultracode", value: true }] } : {}),
+  ...(options === undefined ? {} : { options }),
 });
 
-const thread = (instanceId: ProviderInstanceId, ultracode: boolean): OrchestrationV2AppThread => ({
+const thread = (
+  instanceId: ProviderInstanceId,
+  options: OptionSelections | undefined,
+): OrchestrationV2AppThread => ({
   id: threadId,
   projectId,
   title: "Turn start",
   providerInstanceId: instanceId,
-  modelSelection: modelSelection(instanceId, ultracode),
+  modelSelection: modelSelection(instanceId, options),
   runtimeMode: "full-access",
   interactionMode: "default",
   branch: null,
@@ -288,7 +296,10 @@ interface SteerSpec {
 interface StartFixture {
   readonly workflowsEnabled?: boolean | undefined;
   readonly keywordEnabled?: boolean | undefined;
+  /** 显式 `ultracode` 选项；`options` 优先于便捷的布尔开关。 */
   readonly ultracode?: boolean | undefined;
+  /** 旧式线程只持有 `effort: "ultracode"`；显式 `ultracode` 选项优先（P74-L02）。 */
+  readonly options?: OptionSelections | undefined;
   readonly driver?: "codex" | "t4" | undefined;
   /** 当前 run 的触发消息；宿主手动重试时它可能没有人工身份或正文。 */
   readonly trigger: {
@@ -312,13 +323,14 @@ const projectedRun = (input: {
   readonly messageId: string;
   readonly status: OrchestrationV2Run["status"];
   readonly instanceId: ProviderInstanceId;
+  readonly options: OptionSelections | undefined;
   readonly manualContinuationOfRunId?: string | undefined;
 }): OrchestrationV2Run => ({
   id: RunId.make(input.id),
   threadId,
   ordinal: input.ordinal,
   providerInstanceId: input.instanceId,
-  modelSelection: modelSelection(input.instanceId, false),
+  modelSelection: modelSelection(input.instanceId, input.options),
   providerThreadId,
   userMessageId: MessageId.make(input.messageId),
   rootNodeId,
@@ -390,7 +402,9 @@ const makeProjection = (
   readonly chainTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 } => {
   const instanceId = fixture.driver === "t4" ? t4InstanceId : codexInstanceId;
-  const ultracode = fixture.ultracode === true;
+  const options =
+    fixture.options ??
+    (fixture.ultracode === true ? [{ id: "ultracode", value: true }] : undefined);
   const resume = fixture.resume;
   const triggerId = "message:trigger";
   const originalId = "message:original";
@@ -422,6 +436,7 @@ const makeProjection = (
           messageId: originalId,
           status: "failed",
           instanceId,
+          options,
         });
   const currentRun = projectedRun({
     id: runId,
@@ -429,6 +444,7 @@ const makeProjection = (
     messageId: triggerId,
     status: "starting",
     instanceId,
+    options,
     ...(resume === undefined ? {} : { manualContinuationOfRunId: "run:prior" }),
   });
   const currentSteers = (fixture.currentSteers ?? []).map((steer) =>
@@ -438,14 +454,8 @@ const makeProjection = (
     userTurnItem({ ...steer, runId: "run:prior", ordinal: 3 }),
   );
   const projection: OrchestrationV2ThreadProjection = {
-    thread: thread(instanceId, ultracode),
-    runs:
-      priorRun === undefined
-        ? [{ ...currentRun, modelSelection: modelSelection(instanceId, ultracode) }]
-        : [
-            { ...priorRun, modelSelection: modelSelection(instanceId, ultracode) },
-            { ...currentRun, modelSelection: modelSelection(instanceId, ultracode) },
-          ],
+    thread: thread(instanceId, options),
+    runs: priorRun === undefined ? [currentRun] : [priorRun, currentRun],
     attempts:
       priorRun === undefined
         ? [attempt]
@@ -1025,6 +1035,54 @@ describe("provider turn start workflow context", () => {
         );
       }
     }),
+  );
+
+  // P74-L02：升级前的线程只存了 effort 档位；它必须和显式开关一样置位许可与降级提示。
+  it.effect(
+    "treats a legacy effort level as Ultracode unless an explicit toggle overrides it",
+    () =>
+      Effect.gen(function* () {
+        const legacyOptions = [{ id: "effort", value: "ultracode" }] as const;
+        yield* runStart(
+          { options: legacyOptions, trigger: { text: "audit this" } },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => {
+              assert.deepEqual(
+                entries?.map((entry) => entry.key),
+                [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+              );
+              // Ultracode 常设许可，而不是正文关键词。
+              assert.include(entries?.[0]?.text ?? "", "Ultracode is on for this thread");
+            }),
+        );
+        yield* runStart(
+          {
+            options: legacyOptions,
+            workflowsEnabled: false,
+            trigger: { text: "audit this" },
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => {
+              assert.deepEqual(
+                entries?.map((entry) => entry.key),
+                [ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY],
+              );
+              assert.equal(entries?.[0]?.text, ULTRACODE_WORKFLOWS_OFF_NOTICE);
+            }),
+        );
+        // 显式关闭覆盖旧档位：既没有常设许可，也没有降级提示。
+        yield* runStart(
+          {
+            options: [
+              { id: "effort", value: "ultracode" },
+              { id: "ultracode", value: false },
+            ],
+            trigger: { text: "audit this" },
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries)),
+        );
+      }),
   );
 
   it.effect("keeps the permission reminder behind the t4 C11 admission", () =>
