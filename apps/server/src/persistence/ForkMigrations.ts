@@ -53,9 +53,46 @@ const makeForkMigrationLoader = (entries: ReadonlyArray<ForkMigration>) =>
       .sort(([left], [right]) => left - right),
   );
 
+const assertForkLedgerCompatible = Effect.fnUntraced(function* (
+  entries: ReadonlyArray<ForkMigration>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
+  `;
+  if (tables.length === 0) return;
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
+  `;
+  const recorded = new Map(rows.map((row) => [Number(row.migration_id), row.name]));
+  const maxRecorded = Math.max(0, ...recorded.keys());
+  // 只有账本最高编号属于本清单时，按编号连续性判洞；自定义清单（测试/插件）另成一条序列。
+  const maxIsManifestId = entries.some(([name]) => forkMigrationId(name) === maxRecorded);
+  for (const [name] of entries) {
+    const id = forkMigrationId(name);
+    const ledgerName = recorded.get(id);
+    if (ledgerName !== undefined && ledgerName !== name) {
+      // 同一编号在不同构建里指向不同迁移（rebase 后重新编号）：静默跳过会让新表永远不建。
+      return yield* Effect.die(
+        new Error(
+          `分支迁移账本与清单不一致：F${String(id).padStart(3, "0")} 在账本里是 ${ledgerName}，清单里是 ${name}。请重建分支账本或恢复旧编号。`,
+        ),
+      );
+    }
+    if (ledgerName === undefined && id < maxRecorded && maxIsManifestId) {
+      return yield* Effect.die(
+        new Error(
+          `分支迁移账本缺少 ${name}，但已记录更大的编号；该迁移会被静默跳过。请重建分支账本。`,
+        ),
+      );
+    }
+  }
+});
+
 export const runForkMigrations = Effect.fn("runForkMigrations")(function* (
   entries: ReadonlyArray<ForkMigration> = forkMigrations,
 ) {
+  yield* assertForkLedgerCompatible(entries);
   const run = Migrator.make({})({
     loader: makeForkMigrationLoader(entries),
     table: FORK_MIGRATIONS_TABLE,
@@ -72,6 +109,7 @@ export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(fu
   `;
   if (tables.length === 0) return true;
   if (entries.length === 0) return false;
+  yield* assertForkLedgerCompatible(entries);
   const [latest] = yield* sql<{ readonly id: number | null }>`
     SELECT MAX(migration_id) AS id FROM ${sql(FORK_MIGRATIONS_TABLE)}
   `;

@@ -13,6 +13,7 @@ import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrat
 import {
   FORK_MIGRATIONS_TABLE,
   forkMigrationManifest,
+  hasPendingForkMigrations,
   runForkMigrations,
   type ForkMigration,
 } from "./ForkMigrations.ts";
@@ -57,6 +58,19 @@ describe("fork migrations", () => {
         [102, "F102_CreateSecond"],
       ]);
       assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("refuses a fork ledger whose numbering or names diverged", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const renamed = yield* runForkMigrations([["F005_Renamed", Effect.void]]).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(renamed));
+
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 5`;
+      const hole = yield* hasPendingForkMigrations().pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(hole));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
