@@ -1,0 +1,52 @@
+{
+  "name": "@t4tools/dynamic-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./hooks": {
+      "types": "./src/hooks.ts",
+      "import": "./src/hooks.ts"
+    },
+    "./journal": {
+      "types": "./src/journal.ts",
+      "import": "./src/journal.ts"
+    },
+    "./limits": {
+      "types": "./src/limits.ts",
+      "import": "./src/limits.ts"
+    },
+    "./meta": {
+      "types": "./src/meta.ts",
+      "import": "./src/meta.ts"
+    },
+    "./preflight": {
+      "types": "./src/preflight.ts",
+      "import": "./src/preflight.ts"
+    },
+    "./replay": {
+      "types": "./src/replay.ts",
+      "import": "./src/replay.ts"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "import": "./src/runtime.ts"
+    },
+    "./schemaCheck": {
+      "types": "./src/schemaCheck.ts",
+      "import": "./src/schemaCheck.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "acorn": "8.16.0",
+    "quickjs-emscripten": "0.32.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
