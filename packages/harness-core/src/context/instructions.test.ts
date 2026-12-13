@@ -6,6 +6,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -17,20 +18,6 @@ import {
   matchesPathPattern,
   parseAtPaths,
 } from "./instructions.ts";
-
-/** 固定种子的 xorshift32，给属性测试提供可复现的任意布局。 */
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 0x100000000;
-  };
-}
-
-const pick = <T>(random: () => number, values: ReadonlyArray<T>): T =>
-  values[Math.floor(random() * values.length)]!;
 
 class VirtualReader implements InstructionReader {
   readonly files = new Map<string, string>();
@@ -135,6 +122,19 @@ describe("I6 instruction path containment", () => {
     ]);
   });
 
+  it("reads a missing @path only once", async () => {
+    const reader = new VirtualReader();
+    // 两种写法指向同一个真实路径：去重按真实路径而不是按提及文本。
+    reader.files.set("/ws/a.md", "@generated/missing.md @./generated/missing.md");
+
+    const loaded = await loadInstructionTree(reader, { workspaceRoot: "/ws" }, ["/ws/a.md"]);
+
+    expect(loaded.sections.map((section) => section.realPath)).toEqual(["/ws/a.md"]);
+    expect(reader.reads).toEqual(["/ws/a.md", "/ws/generated/missing.md"]);
+    expect(loaded.diagnostics).toHaveLength(1);
+    expect(loaded.diagnostics[0]).toMatchObject({ code: "missing" });
+  });
+
   it("holds I6 for every generated layout", async () => {
     const candidates = [
       "/ws/a.md",
@@ -145,45 +145,47 @@ describe("I6 instruction path containment", () => {
       "/ws/link-out",
       "/ws/link-in",
     ] as const;
-    for (let seed = 1; seed <= 64; seed++) {
-      const random = seededRandom(seed);
-      const reader = new VirtualReader();
-      reader.links.set("/ws/link-out", "/outside/secret.md");
-      reader.links.set("/ws/link-in", "/ws/dir/b.md");
-      for (const candidate of candidates) {
-        if (candidate === "/ws/link-out" || candidate === "/ws/link-in") continue;
-        const mentions = Array.from({ length: Math.floor(random() * 3) }, () => {
-          const target = pick(random, candidates);
-          return `@${target.startsWith("/ws/") ? target.slice(4) : target}`;
-        });
-        reader.files.set(candidate, [`file ${candidate}`, ...mentions].join("\n"));
-      }
-      const entry = pick(random, candidates);
+    const candidateArb = fc.constantFrom(...candidates);
 
-      const first = await loadInstructionTree(
-        reader,
-        { workspaceRoot: "/ws", userInstructionRoots: ["/user"] },
-        [entry],
-      );
-      const firstReads = [...reader.reads];
-      reader.reads.length = 0;
-      const second = await loadInstructionTree(
-        reader,
-        { workspaceRoot: "/ws", userInstructionRoots: ["/user"] },
-        [entry],
-      );
+    await fc.assert(
+      fc.asyncProperty(
+        candidateArb,
+        fc.array(
+          fc.record({ path: candidateArb, mentions: fc.array(candidateArb, { maxLength: 3 }) }),
+          { maxLength: candidates.length },
+        ),
+        async (entry, layout) => {
+          const reader = new VirtualReader();
+          reader.links.set("/ws/link-out", "/outside/secret.md");
+          reader.links.set("/ws/link-in", "/ws/dir/b.md");
+          for (const file of layout) {
+            if (file.path === "/ws/link-out" || file.path === "/ws/link-in") continue;
+            const mentions = file.mentions.map(
+              (target) => `@${target.startsWith("/ws/") ? target.slice(4) : target}`,
+            );
+            reader.files.set(file.path, [`file ${file.path}`, ...mentions].join("\n"));
+          }
 
-      expect(second.sections).toEqual(first.sections);
-      expect(second.diagnostics).toEqual(first.diagnostics);
-      expect(reader.reads).toEqual(firstReads);
-      for (const section of first.sections) {
-        expect(ALLOWED_ROOTS.some((root) => isPathInside(root, section.realPath))).toBe(true);
-      }
-      for (const read of firstReads) {
-        expect(ALLOWED_ROOTS.some((root) => isPathInside(root, read))).toBe(true);
-      }
-      expect(new Set(firstReads).size).toBe(firstReads.length);
-    }
+          const roots = { workspaceRoot: "/ws", userInstructionRoots: ["/user"] };
+          const first = await loadInstructionTree(reader, roots, [entry]);
+          const firstReads = [...reader.reads];
+          reader.reads.length = 0;
+          const second = await loadInstructionTree(reader, roots, [entry]);
+
+          expect(second.sections).toEqual(first.sections);
+          expect(second.diagnostics).toEqual(first.diagnostics);
+          expect(reader.reads).toEqual(firstReads);
+          for (const section of first.sections) {
+            expect(ALLOWED_ROOTS.some((root) => isPathInside(root, section.realPath))).toBe(true);
+          }
+          for (const read of firstReads) {
+            expect(ALLOWED_ROOTS.some((root) => isPathInside(root, read))).toBe(true);
+          }
+          expect(new Set(firstReads).size).toBe(firstReads.length);
+        },
+      ),
+      { numRuns: 64 },
+    );
   });
 });
 
@@ -266,6 +268,128 @@ describe("path-gated rules", () => {
       { path: "/ws/rules/link.md", code: "outside-root", detail: "/outside/secret.md" },
     ]);
     expect(reader.reads).toEqual([]);
+  });
+});
+
+describe("path-gated rules over arbitrary layouts", () => {
+  const segment = fc.stringMatching(/^[a-z][a-z0-9]{0,6}$/u);
+  const rulePattern = fc.constantFrom("src/**", "docs/*.md", "**/*.ts");
+  const sourceArb = fc
+    .record({
+      id: fc.stringMatching(/^[a-z][a-z0-9]{0,5}$/u),
+      paths: fc.array(rulePattern, { minLength: 1, maxLength: 2 }),
+    })
+    // 同一 id 共用同一规则文件，缓存复用与顺序都按文件走。
+    .map((source) => ({ ...source, file: `/ws/rules/${source.id}.md` }));
+
+  /** 由 pattern 反推出一个必然命中的已读路径；匹配语义由 matchesPathPattern 独立验证过。 */
+  const matchingPath = (pattern: string, suffix: string): string => {
+    if (pattern === "src/**") return `/ws/src/${suffix}`;
+    if (pattern === "docs/*.md") return `/ws/docs/${suffix}.md`;
+    return `/ws/${suffix}.ts`;
+  };
+
+  it("activates exactly the rules whose globs match a read path, and reads only those files", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(sourceArb, { maxLength: 4 }), segment, async (sources, suffix) => {
+        const reader = new VirtualReader();
+        for (const source of sources) reader.files.set(source.file, `rule for ${source.id}`);
+        const readPaths = sources.map((source) => matchingPath(source.paths[0]!, suffix));
+
+        const loaded = await loadActivePathRules(
+          reader,
+          { workspaceRoot: "/ws" },
+          sources,
+          readPaths,
+        );
+
+        expect(loaded.diagnostics).toEqual([]);
+        expect(loaded.active.map((rule) => rule.id)).toEqual(sources.map((source) => source.id));
+        for (const [index, rule] of loaded.active.entries()) {
+          expect(rule.body).toBe(`rule for ${sources[index]!.id}`);
+          expect(rule.realFile).toBe(sources[index]!.file);
+        }
+        const uniqueFiles = [...new Set(sources.map((source) => source.file))];
+        expect(reader.reads).toEqual(uniqueFiles);
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it("never reads a rule file when no read path matches", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(sourceArb, { maxLength: 4 }), segment, async (sources, suffix) => {
+        const reader = new VirtualReader();
+        for (const source of sources) reader.files.set(source.file, `rule for ${source.id}`);
+
+        const loaded = await loadActivePathRules(reader, { workspaceRoot: "/ws" }, sources, [
+          `/ws/other/${suffix}`,
+        ]);
+
+        expect(loaded.active).toEqual([]);
+        expect(reader.reads).toEqual([]);
+        expect(loaded.diagnostics).toEqual([]);
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it("gives the same activation for the same layout, whatever the rule order", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(sourceArb, { maxLength: 4 }), segment, async (sources, suffix) => {
+        const reader = new VirtualReader();
+        for (const source of sources) reader.files.set(source.file, `rule for ${source.id}`);
+        const readPaths = sources.map((source) => matchingPath(source.paths[0]!, suffix));
+
+        const first = await loadActivePathRules(
+          reader,
+          { workspaceRoot: "/ws" },
+          sources,
+          readPaths,
+        );
+        const firstReads = [...reader.reads];
+        reader.reads.length = 0;
+        const second = await loadActivePathRules(
+          reader,
+          { workspaceRoot: "/ws" },
+          sources,
+          readPaths,
+        );
+
+        expect(second).toEqual(first);
+        expect(reader.reads).toEqual(firstReads);
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it("refuses a rule file that resolves outside the allowed roots", async () => {
+    await fc.assert(
+      fc.asyncProperty(segment, async (suffix) => {
+        const reader = new VirtualReader();
+        reader.links.set("/ws/rules/link.md", "/outside/secret.md");
+        reader.files.set("/outside/secret.md", "secret");
+        const linked: PathGatedRuleSource = {
+          id: "linked",
+          paths: ["**"],
+          file: "/ws/rules/link.md",
+        };
+
+        const loaded = await loadActivePathRules(
+          reader,
+          { workspaceRoot: "/ws" },
+          [linked],
+          [`/ws/src/${suffix}`],
+        );
+
+        expect(loaded.active).toEqual([]);
+        expect(loaded.diagnostics).toEqual([
+          { path: "/ws/rules/link.md", code: "outside-root", detail: "/outside/secret.md" },
+        ]);
+        expect(reader.reads).toEqual([]);
+      }),
+      { numRuns: 20 },
+    );
   });
 });
 

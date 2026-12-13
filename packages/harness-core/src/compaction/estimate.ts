@@ -14,6 +14,15 @@ export const MESSAGE_OVERHEAD_TOKENS = 4;
 /** 一次工具调用的名称与参数之外的结构开销。 */
 export const TOOL_CALL_OVERHEAD_TOKENS = 6;
 
+/**
+ * 真实请求里每条消息还带 role、content 数组与 JSON 键名，4 个令牌只是文本骨架；
+ * 压缩底座用两倍作为结构下限，结构开销才不会被“总量相减”钳成 0。
+ */
+export const MESSAGE_STRUCTURAL_TOKENS = MESSAGE_OVERHEAD_TOKENS * 2;
+
+/** 工具调用骨架（id、name、arguments 的包装）同样高于 6 个令牌。 */
+export const TOOL_CALL_STRUCTURAL_TOKENS = TOOL_CALL_OVERHEAD_TOKENS * 2;
+
 export function estimateTokens(text: string): number {
   if (text.length === 0) return 0;
   return Math.ceil(text.length / CHARS_PER_TOKEN);

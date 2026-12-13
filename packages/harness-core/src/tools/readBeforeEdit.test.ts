@@ -1,7 +1,8 @@
 // 职责：守住 I16：写入被接受时磁盘哈希等于该会话最近一次读取或自身写入的哈希，校验与写入同锁。
 // 边界：属性测试用内存文件系统与真实调度器组合，不启动 Pi 进程；软链接/大小写由指纹层保证。
-// 不变量：并发两个会话对同一文件不会都成功；自身写入（含格式化）后下一次编辑不被拒；被拒后重读可编辑。
+// 不变量：放行必然 prior===disk（新文件 write 除外），拦截必然 prior 缺失或与 disk 不同；两者都不写盘。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { WriteBatchScheduler } from "./execution.ts";
@@ -10,8 +11,9 @@ import {
   FileWriteGate,
   T4_TOOL_CONTRACT_REJECTION_REASON,
   admitFileWrite,
+  type RejectionCause,
 } from "./readBeforeEdit.ts";
-import type { FileSnapshotIo } from "./fingerprint.ts";
+import { contentHash, type FileSnapshotIo } from "./fingerprint.ts";
 
 class MemoryFileIo implements FileSnapshotIo {
   readonly files = new Map<string, string>();
@@ -52,33 +54,25 @@ class MemoryFileIo implements FileSnapshotIo {
   }
 }
 
+const CANONICAL = "/ws/src/app.ts";
+
 function workspaceIo(): MemoryFileIo {
   const io = new MemoryFileIo();
   io.entries.set("/", ["ws"]);
   io.entries.set("/ws", ["src", "link.ts"]);
   io.entries.set("/ws/src", ["app.ts"]);
-  io.files.set("/ws/src/app.ts", "one\n");
-  io.links.set("/ws/link.ts", "/ws/src/app.ts");
+  io.files.set(CANONICAL, "one\n");
+  io.links.set("/ws/link.ts", CANONICAL);
   return io;
-}
-
-/** 固定种子的 xorshift32，给属性测试提供可复现的任意输入。 */
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 0x100000000;
-  };
 }
 
 interface AttemptResult {
   readonly accepted: boolean;
+  readonly cause?: RejectionCause;
   readonly reason?: string;
 }
 
-async function attemptWrite(input: {
+interface AttemptInput {
   readonly scheduler: WriteBatchScheduler;
   readonly gate: FileWriteGate;
   readonly io: MemoryFileIo;
@@ -87,7 +81,9 @@ async function attemptWrite(input: {
   readonly path: string;
   readonly content: string;
   readonly format?: (content: string) => string;
-}): Promise<AttemptResult> {
+}
+
+async function attemptWrite(input: AttemptInput): Promise<AttemptResult> {
   const batch = await input.scheduler.beginBatch([input.tool]);
   try {
     const admission = await input.gate.admit({
@@ -97,7 +93,7 @@ async function attemptWrite(input: {
       cwd: "/ws",
     });
     if (admission.admission === "reject") {
-      return { accepted: false, reason: admission.reason };
+      return { accepted: false, cause: admission.cause, reason: admission.reason };
     }
     const written = input.format === undefined ? input.content : input.format(input.content);
     input.io.write(admission.canonicalPath, written);
@@ -162,7 +158,7 @@ describe("FileWriteGate", () => {
   it("does not treat another session's read as authorization", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const decision = await gate.admit({
       sessionId: "b",
       tool: "edit",
@@ -175,8 +171,8 @@ describe("FileWriteGate", () => {
   it("admits a read path, a symlink to it, and a case variant as the same file", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
-    for (const path of ["/ws/src/app.ts", "/ws/link.ts", "/WS/SRC/APP.TS"]) {
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
+    for (const path of [CANONICAL, "/ws/link.ts", "/WS/SRC/APP.TS"]) {
       expect(await gate.admit({ sessionId: "a", tool: "edit", path, cwd: "/ws" })).toMatchObject({
         admission: "allow",
       });
@@ -186,14 +182,14 @@ describe("FileWriteGate", () => {
   it("rejects after an external change and allows after a re-read", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
-    io.write("/ws/src/app.ts", "externally changed\n");
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
+    io.write(CANONICAL, "externally changed\n");
     expect(
-      await gate.admit({ sessionId: "a", tool: "edit", path: "/ws/src/app.ts", cwd: "/ws" }),
+      await gate.admit({ sessionId: "a", tool: "edit", path: CANONICAL, cwd: "/ws" }),
     ).toMatchObject({ admission: "reject", cause: "changed" });
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     expect(
-      await gate.admit({ sessionId: "a", tool: "edit", path: "/ws/src/app.ts", cwd: "/ws" }),
+      await gate.admit({ sessionId: "a", tool: "edit", path: CANONICAL, cwd: "/ws" }),
     ).toMatchObject({ admission: "allow" });
   });
 });
@@ -206,7 +202,7 @@ describe("preflightToolBatch", () => {
       sessionId: "a",
       cwd: "/ws",
       calls: [
-        { toolCallId: "1", toolName: "read", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "1", toolName: "read", input: { path: CANONICAL } },
         { toolCallId: "2", toolName: "grep", input: { pattern: "app" } },
       ],
       gate,
@@ -218,23 +214,23 @@ describe("preflightToolBatch", () => {
   it("allows one write per real file and rejects a duplicate spelled through a symlink", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const decisions = await preflightToolBatch({
       sessionId: "a",
       cwd: "/ws",
       calls: [
-        { toolCallId: "direct", toolName: "edit", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "direct", toolName: "edit", input: { path: CANONICAL } },
         { toolCallId: "linked", toolName: "write", input: { path: "/ws/link.ts" } },
       ],
       gate,
     });
     expect(decisions.get("direct")).toMatchObject({
       kind: "allow-write",
-      canonicalPath: "/ws/src/app.ts",
+      canonicalPath: CANONICAL,
     });
     expect(decisions.get("linked")).toMatchObject({
       kind: "reject-write",
-      canonicalPath: "/ws/src/app.ts",
+      canonicalPath: CANONICAL,
       reason: T4_TOOL_CONTRACT_REJECTION_REASON,
     });
   });
@@ -242,7 +238,7 @@ describe("preflightToolBatch", () => {
   it("keeps the batch verdicts when one call's path cannot be resolved", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const realpath = io.realpath.bind(io);
     // mode-000 / 符号链接环等会让 realpath 抛出 ENOENT 之外的错误，旧实现让整批 Promise.all 拒绝。
     io.realpath = async (path) => {
@@ -256,9 +252,9 @@ describe("preflightToolBatch", () => {
       sessionId: "a",
       cwd: "/ws",
       calls: [
-        { toolCallId: "first", toolName: "write", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "first", toolName: "write", input: { path: CANONICAL } },
         { toolCallId: "secret", toolName: "edit", input: { path: "/ws/secret.txt" } },
-        { toolCallId: "second", toolName: "write", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "second", toolName: "write", input: { path: CANONICAL } },
       ],
       gate,
     });
@@ -266,7 +262,7 @@ describe("preflightToolBatch", () => {
     expect(decisions.size).toBe(3);
     expect(decisions.get("first")).toMatchObject({
       kind: "allow-write",
-      canonicalPath: "/ws/src/app.ts",
+      canonicalPath: CANONICAL,
     });
     // 无法规范化路径的调用 fail closed；同批第二次写仍要看到 first 已占用该文件。
     expect(decisions.get("secret")).toEqual({
@@ -275,7 +271,7 @@ describe("preflightToolBatch", () => {
     });
     expect(decisions.get("second")).toMatchObject({
       kind: "reject-write",
-      canonicalPath: "/ws/src/app.ts",
+      canonicalPath: CANONICAL,
       reason: T4_TOOL_CONTRACT_REJECTION_REASON,
     });
   });
@@ -287,7 +283,7 @@ describe("preflightToolBatch", () => {
       sessionId: "a",
       cwd: "/ws",
       calls: [
-        { toolCallId: "existing", toolName: "edit", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "existing", toolName: "edit", input: { path: CANONICAL } },
         { toolCallId: "new", toolName: "write", input: { path: "/ws/src/new.ts" } },
         { toolCallId: "bad", toolName: "edit", input: {} },
       ],
@@ -302,45 +298,140 @@ describe("preflightToolBatch", () => {
   });
 });
 
-describe("I16 property", () => {
-  it("keeps the accepted-write hash equal to the session's snapshot for random histories", async () => {
-    const random = seededRandom(20);
-    for (let run = 0; run < 40; run++) {
-      const io = workspaceIo();
-      const gate = new FileWriteGate(io);
-      const scheduler = new WriteBatchScheduler();
-      const sessions = ["s0", "s1"] as const;
-      const readPaths = ["/ws/src/app.ts", "/ws/link.ts", "/WS/SRC/APP.TS"] as const;
+type HistoryOp =
+  | { readonly kind: "read"; readonly session: string; readonly path: string }
+  | { readonly kind: "external"; readonly content: string }
+  | { readonly kind: "remove" }
+  | {
+      readonly kind: "write";
+      readonly session: string;
+      readonly tool: "edit" | "write";
+      readonly path: string;
+      readonly content: string;
+      readonly format: boolean;
+    };
 
-      for (let step = 0; step < 25; step++) {
-        const sessionId = sessions[Math.floor(random() * sessions.length)]!;
-        const roll = random();
-        if (roll < 0.3) {
-          const path = readPaths[Math.floor(random() * readPaths.length)]!;
-          await gate.recordRead({ sessionId, path, cwd: "/ws" });
-          continue;
-        }
-        if (roll < 0.45) {
-          io.write("/ws/src/app.ts", `external ${run}-${step}\n`);
-          continue;
-        }
-        const result = await attemptWrite({
-          scheduler,
-          gate,
-          io,
-          sessionId,
-          tool: random() < 0.5 ? "edit" : "write",
-          path: readPaths[Math.floor(random() * readPaths.length)]!,
-          content: `own ${run}-${step}\n`,
-          ...(random() < 0.3 ? { format: (content: string) => `${content.trimEnd()}\n` } : {}),
-        });
-        if (result.accepted) {
-          // I16: after acceptance the disk equals the session's latest snapshot.
-          const diskHash = await gate.diskHash("/ws/src/app.ts", "/ws");
-          expect(gate.latest(sessionId, "/ws/src/app.ts")).toBe(diskHash);
-        }
-      }
-    }
+const SESSIONS = ["s0", "s1"] as const;
+const READ_PATHS = [CANONICAL, "/ws/link.ts", "/WS/SRC/APP.TS"] as const;
+const contentArb = fc.stringMatching(/^[a-z0-9 ]{0,24}$/u);
+
+const historyOp: fc.Arbitrary<HistoryOp> = fc.oneof(
+  fc.record({
+    kind: fc.constant("read" as const),
+    session: fc.constantFrom(...SESSIONS),
+    path: fc.constantFrom(...READ_PATHS),
+  }),
+  fc.record({ kind: fc.constant("external" as const), content: contentArb }),
+  fc.record({ kind: fc.constant("remove" as const) }),
+  fc.record({
+    kind: fc.constant("write" as const),
+    session: fc.constantFrom(...SESSIONS),
+    tool: fc.constantFrom("edit" as const, "write" as const),
+    path: fc.constantFrom(...READ_PATHS),
+    content: contentArb,
+    format: fc.boolean(),
+  }),
+);
+
+const rejectionCause = (prior: string | undefined): RejectionCause =>
+  prior === undefined ? "unread" : "changed";
+
+describe("I16 property", () => {
+  it("only accepts a write whose prior snapshot equals the disk, and always blocks the other branch", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(historyOp, { maxLength: 12 }),
+        contentArb,
+        contentArb,
+        async (ops, external, own) => {
+          const io = workspaceIo();
+          const gate = new FileWriteGate(io);
+          const scheduler = new WriteBatchScheduler();
+
+          for (const op of ops) {
+            if (op.kind === "read") {
+              // 读一个已被删除的文件只会报错，不会授权任何写入。
+              await gate
+                .recordRead({ sessionId: op.session, path: op.path, cwd: "/ws" })
+                .catch(() => undefined);
+              continue;
+            }
+            if (op.kind === "external") {
+              io.write(CANONICAL, `external ${op.content}\n`);
+              continue;
+            }
+            if (op.kind === "remove") {
+              io.files.delete(CANONICAL);
+              continue;
+            }
+            // 文件已删除时大小写变体不再能归一（没有实项可校正），所以按实际规范路径判断。
+            const canonical = await gate.resolve({ path: op.path, cwd: "/ws" });
+            const exists = io.files.has(canonical);
+            const prior = gate.latest(op.session, canonical);
+            const diskHash = exists ? contentHash(io.files.get(canonical) ?? "") : undefined;
+            const result = await attemptWrite({
+              scheduler,
+              gate,
+              io,
+              sessionId: op.session,
+              tool: op.tool,
+              path: op.path,
+              content: op.content,
+              ...(op.format ? { format: (text: string) => `${text.trimEnd()}\n` } : {}),
+            });
+            if (result.accepted) {
+              // 放行分支：只有“新文件 write”或 prior 与磁盘一致才允许，且落盘即会话快照。
+              expect((op.tool === "write" && !exists) || prior === diskHash).toBe(true);
+              expect(gate.latest(op.session, canonical)).toBe(
+                contentHash(io.files.get(canonical) ?? ""),
+              );
+              continue;
+            }
+            // 拦截分支：必须给出契约文案与真实原因，且磁盘一个字节都不许变。
+            expect(result.reason).toBe(T4_TOOL_CONTRACT_REJECTION_REASON);
+            expect(result.cause).toBe(rejectionCause(prior));
+            expect(io.files.has(canonical)).toBe(exists);
+            expect(await gate.diskHash(op.path, "/ws")).toBe(diskHash);
+          }
+
+          // 拦截分支：外部改写让该会话的旧快照失效。
+          io.write(CANONICAL, `restored ${external}\n`);
+          await gate.recordRead({ sessionId: "s0", path: CANONICAL, cwd: "/ws" });
+          io.write(CANONICAL, `external ${external}\n`);
+          const blocked = await attemptWrite({
+            scheduler,
+            gate,
+            io,
+            sessionId: "s0",
+            tool: "edit",
+            path: CANONICAL,
+            content: own,
+          });
+          expect(blocked).toMatchObject({
+            accepted: false,
+            cause: "changed",
+            reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+          });
+          expect(io.files.get(CANONICAL)).toBe(`external ${external}\n`);
+
+          // 放行分支：重读之后同一会话可以继续写，并且写后快照就是磁盘。
+          await gate.recordRead({ sessionId: "s0", path: CANONICAL, cwd: "/ws" });
+          const allowed = await attemptWrite({
+            scheduler,
+            gate,
+            io,
+            sessionId: "s0",
+            tool: "edit",
+            path: CANONICAL,
+            content: own,
+          });
+          expect(allowed).toMatchObject({ accepted: true });
+          expect(io.files.get(CANONICAL)).toBe(own);
+          expect(gate.latest("s0", CANONICAL)).toBe(await gate.diskHash(CANONICAL, "/ws"));
+        },
+      ),
+      { numRuns: 40 },
+    );
   });
 
   it("lets only one of two concurrent sessions edit the same file", async () => {
@@ -348,7 +439,7 @@ describe("I16 property", () => {
     const gate = new FileWriteGate(io);
     const scheduler = new WriteBatchScheduler();
     for (const sessionId of ["a", "b"]) {
-      await gate.recordRead({ sessionId, path: "/ws/src/app.ts", cwd: "/ws" });
+      await gate.recordRead({ sessionId, path: CANONICAL, cwd: "/ws" });
     }
     const results = await Promise.all([
       attemptWrite({
@@ -357,7 +448,7 @@ describe("I16 property", () => {
         io,
         sessionId: "a",
         tool: "write",
-        path: "/ws/src/app.ts",
+        path: CANONICAL,
         content: "from a\n",
       }),
       attemptWrite({
@@ -366,7 +457,7 @@ describe("I16 property", () => {
         io,
         sessionId: "b",
         tool: "write",
-        path: "/ws/src/app.ts",
+        path: CANONICAL,
         content: "from b\n",
       }),
     ]);
@@ -377,20 +468,20 @@ describe("I16 property", () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
     const scheduler = new WriteBatchScheduler();
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const first = await attemptWrite({
       scheduler,
       gate,
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "const value = 'one'\n",
     });
     expect(first.accepted).toBe(true);
 
     // 模型经 bash 跑了格式化：引号、分号与换行变了，内容仍是自己刚写的同一条语句。
-    io.write("/ws/src/app.ts", 'const value = "one";\n');
+    io.write(CANONICAL, 'const value = "one";\n');
 
     const second = await attemptWrite({
       scheduler,
@@ -398,25 +489,25 @@ describe("I16 property", () => {
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "const value = 'two'\n",
     });
     expect(second.accepted).toBe(true);
-    expect(io.files.get("/ws/src/app.ts")).toBe("const value = 'two'\n");
+    expect(io.files.get(CANONICAL)).toBe("const value = 'two'\n");
   });
 
   it("does not reject the next edit after the session's own write or formatter", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
     const scheduler = new WriteBatchScheduler();
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const first = await attemptWrite({
       scheduler,
       gate,
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "edited\n",
       format: (content: string) => `${content.trimEnd()} // formatted\n`,
     });
@@ -427,7 +518,7 @@ describe("I16 property", () => {
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "edited again\n",
     });
     expect(second.accepted).toBe(true);
@@ -437,32 +528,32 @@ describe("I16 property", () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);
     const scheduler = new WriteBatchScheduler();
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
-    io.write("/ws/src/app.ts", "moved\n");
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
+    io.write(CANONICAL, "moved\n");
     const rejected = await attemptWrite({
       scheduler,
       gate,
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "stale write\n",
     });
     expect(rejected).toMatchObject({
       accepted: false,
       reason: T4_TOOL_CONTRACT_REJECTION_REASON,
     });
-    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const accepted = await attemptWrite({
       scheduler,
       gate,
       io,
       sessionId: "a",
       tool: "edit",
-      path: "/ws/src/app.ts",
+      path: CANONICAL,
       content: "fresh write\n",
     });
     expect(accepted.accepted).toBe(true);
-    expect(io.files.get("/ws/src/app.ts")).toBe("fresh write\n");
+    expect(io.files.get(CANONICAL)).toBe("fresh write\n");
   });
 });

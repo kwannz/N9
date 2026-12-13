@@ -42,15 +42,15 @@ const COMMAND_PATTERNS: ReadonlyArray<{
 }> = [
   {
     kind: "force-push",
-    // git 与 push 之间允许 -C、-c 等参数；push 之后出现 --force*、短选项簇里的 f、
-    // --delete/--mirror/--prune、+refspec 或 :refspec（删除远端分支）。
+    // git 与 push 之间允许 -C、-c 等参数；push 之后出现 --force*、短选项簇里的 f/d、
+    // --delete/--mirror/--prune、或带引号的 +refspec / :refspec（删除远端分支）。
     pattern:
-      /\bgit\b[^\n]*?\bpush\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?|(?:^|\s)-[a-z]*f[a-z]*(?=\s|$)|--delete(?=\s|$)|--mirror(?=\s|$)|--prune(?=\s|$)|\s\+\S|\s:\S)/i,
+      /\bgit\b[^\n]*?\bpush\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?|(?:^|\s)-[a-z]*[df][a-z]*(?=\s|$)|--delete(?=\s|=|$)|--mirror(?=\s|$)|--prune(?=\s|$)|(?:^|\s)["']?[+:][^\s"'])/i,
   },
   {
     kind: "deploy",
     pattern:
-      /\b(?:deploy|kubectl\s+(?:apply|create|replace|delete)|helm\s+(?:upgrade|install|uninstall)|terraform\s+(?:apply|destroy)|vercel(?:\s+deploy|\s+--prod)|netlify\s+deploy|fly(?:ctl)?\s+deploy|npm\s+publish|yarn\s+publish|pnpm\s+publish|cargo\s+publish|gem\s+push|twine\s+upload|poetry\s+publish|dotnet\s+nuget\s+push|docker\s+push|gh\s+release\s+(?:create|upload)|aws\s+[^\n]*\bdeploy)\b/i,
+      /\b(?:deploy|kubectl\s+(?:apply|create|replace|delete)|helm\s+(?:upgrade|install|uninstall)|terraform\s+(?:apply|destroy)|vercel(?:\s+deploy|\s+--prod)|netlify\s+deploy|fly(?:ctl)?\s+deploy|npm\s+publish|yarn\s+publish|pnpm\s+publish|cargo\s+publish|gem\s+push|twine\s+upload|poetry\s+publish|dotnet\s+nuget\s+push|docker\s+push|gh\s+release\s+(?:create|upload)|aws\s+[^\n]*\bdeploy|(?:npm|pnpm|yarn|bun)(?:\s+(?:pm|npm))?\s+(?:publish|release)|cargo\s+release|uv\s+publish|pip\s+publish|gem\s+release|dotnet\s+publish)\b/i,
   },
   {
     kind: "delete-data",

@@ -143,6 +143,77 @@ describe("deterministic summary", () => {
     expect(first).toContain("Retry-After");
   });
 
+  it("passes the manual compaction focus through to the deterministic summary", () => {
+    const messages: ReadonlyArray<AgentMessageLike> = [user("Continue the retry refactor.")];
+    const identifiers = extractKeyIdentifiers(messages);
+    const focus = "Focus on `src/http/client.ts` and the Retry-After delay.";
+    const summary = deterministicSummary({
+      messages,
+      requiredIdentifiers: identifiers,
+      customInstructions: focus,
+    });
+    expect(summary).toContain(focus);
+    expect(auditSummary({ summary, requiredIdentifiers: identifiers }).ok).toBe(true);
+  });
+
+  it("keeps re-compaction summaries flat instead of nesting the previous envelope", () => {
+    const identifiers = ["src/http/client.ts", "Retry-After", "requestWithRetry"];
+    let summary = "";
+    const lengths: Array<number> = [];
+    for (let round = 0; round < 20; round++) {
+      // 目标每轮都变，约束逐字不变：只有历史目标会多出一行，约束靠去重收敛。
+      const messages: ReadonlyArray<AgentMessageLike> = [
+        user(`Round ${round}: fix \`src/http/client.ts\` and the \`Retry-After\` header.`),
+        user("Do not change the public API of `requestWithRetry`."),
+      ];
+      summary = deterministicSummary({
+        messages,
+        requiredIdentifiers: identifiers,
+        ...(round === 0 ? {} : { previousSummary: summary }),
+      });
+      lengths.push(summary.length);
+      expect(auditSummary({ summary, requiredIdentifiers: identifiers }).ok, `round ${round}`).toBe(
+        true,
+      );
+      expect(
+        summary.match(/## Earlier summary/gu)?.length ?? 0,
+        `round ${round}`,
+      ).toBeLessThanOrEqual(1);
+    }
+    // 每轮的目标都换，前序摘要仍只多一行 Goal；长度从两位数轮次起逐字节稳定。
+    expect(new Set(lengths.slice(11)).size).toBe(1);
+    expect(summary.length).toBeLessThanOrEqual(1_200);
+    expect(summary.match(/## Goal/gu)).toHaveLength(1);
+  });
+
+  it("flattens the nested envelope that older summaries put around the previous summary", () => {
+    const legacy = [
+      "## Earlier summary",
+      "## Goal",
+      "Keep `src/old/a.ts` working.",
+      "",
+      "## Files",
+      "- src/old/a.ts",
+      "",
+      "## Constraints",
+      "- Never delete `src/old/a.ts`.",
+      "",
+      "## Goal",
+      "Ship the rename.",
+    ].join("\n");
+    const messages: ReadonlyArray<AgentMessageLike> = [user("Continue the rename.")];
+    const summary = deterministicSummary({
+      messages,
+      requiredIdentifiers: extractKeyIdentifiers(messages),
+      previousSummary: legacy,
+    });
+    // 最后一个 Goal 才是当前目标；前序的文件与约束被摊进同一层，不再多套一层信封。
+    expect(summary).toContain("Ship the rename.");
+    expect(summary).toContain("Never delete `src/old/a.ts`.");
+    expect(summary.match(/## Goal/gu)).toHaveLength(1);
+    expect(summary.match(/## Earlier summary/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+  });
+
   it("carries the previous summary's goal, files and constraints forward", () => {
     const previousSummary = [
       "## Goal",

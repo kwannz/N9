@@ -1,10 +1,17 @@
-// 职责：守住跨进程路径锁：同一路径串行、过期锁可接管、等待超时拒绝、只释放自己的锁。
+// 职责：守住跨进程路径锁：共享锁根、同一路径串行、活着的持有者不被接管、超时拒绝、只释放自己的锁。
 // 边界：内存锁 IO 与手动/逻辑时钟，不启动 Pi 进程，也不使用真实定时器。
-// 不变量：第二把锁只在第一把释放后到手；超时返回 undefined；被接管后原持有者释放不删除新锁。
+// 不变量：第二把锁只在第一把释放后到手；活着的持有者永不被过期接管；revalidate 同时校验 token 与目标指纹。
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { acquirePathLock, pathLockFile, type PathLockClock, type PathLockIo } from "./pathLock.ts";
+import {
+  SHARED_PATH_LOCK_ROOT,
+  acquirePathLock,
+  pathLockFile,
+  type PathLockClock,
+  type PathLockIo,
+  type TargetFingerprint,
+} from "./pathLock.ts";
 
 const flush = async (): Promise<void> => {
   for (let index = 0; index < 20; index++) await Promise.resolve();
@@ -21,6 +28,9 @@ interface LockFile {
 class MemoryLockIo implements PathLockIo {
   readonly files = new Map<string, LockFile>();
   readonly directories = new Set<string>();
+  readonly targets = new Map<string, TargetFingerprint>();
+  readonly alive = new Set<number>();
+  fingerprintError: Error | undefined;
   private readonly now: () => number;
 
   constructor(now: () => number) {
@@ -49,6 +59,37 @@ class MemoryLockIo implements PathLockIo {
 
   async remove(path: string): Promise<void> {
     this.files.delete(path);
+  }
+
+  async fingerprint(path: string): Promise<TargetFingerprint> {
+    if (this.fingerprintError !== undefined) throw this.fingerprintError;
+    return this.targets.get(path) ?? { exists: false };
+  }
+
+  isProcessAlive(pid: number): boolean {
+    return this.alive.has(pid);
+  }
+
+  /** 伪造目标文件：哈希就用内容本身，测试只需要可比性。 */
+  writeTarget(path: string, content: string, mtimeMs: number): void {
+    this.targets.set(path, {
+      exists: true,
+      mtimeMs,
+      size: content.length,
+      hash: content,
+    });
+  }
+
+  dropTarget(path: string): void {
+    this.targets.delete(path);
+  }
+
+  /** 把锁文件换成另一个持有者的记录，并把它推到过期。 */
+  expireLock(lockPath: string, pid: number, mtimeMs: number): void {
+    this.files.set(lockPath, {
+      contents: JSON.stringify({ pid, createdAt: mtimeMs, token: `holder-${pid}` }),
+      mtimeMs,
+    });
   }
 
   touch(path: string, mtimeMs: number): void {
@@ -98,11 +139,14 @@ function autoClock(): { readonly clock: PathLockClock; readonly now: () => numbe
   };
 }
 
+const TARGET = "/ws/src/app.ts";
+const LOCK_ROOT = "/shared/state/path-locks";
+
 describe("acquirePathLock", () => {
   it("serializes two acquisitions on the same canonical path", async () => {
     const clock = new ManualClock();
     const io = new MemoryLockIo(() => clock.now());
-    const options = { directory: "/state", targetPath: "/ws/src/app.ts", io, clock };
+    const options = { directory: "/state", lockRoot: LOCK_ROOT, targetPath: TARGET, io, clock };
 
     const first = await acquirePathLock(options);
     expect(first).toBeDefined();
@@ -131,7 +175,8 @@ describe("acquirePathLock", () => {
     const io = new MemoryLockIo(() => clock.now());
     const first = await acquirePathLock({
       directory: "/state",
-      targetPath: "/ws/src/app.ts",
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
       io,
       clock,
     });
@@ -139,6 +184,7 @@ describe("acquirePathLock", () => {
 
     const other = await acquirePathLock({
       directory: "/state",
+      lockRoot: LOCK_ROOT,
       targetPath: "/ws/src/other.ts",
       io,
       clock,
@@ -150,14 +196,65 @@ describe("acquirePathLock", () => {
     await other!.release();
   });
 
-  it("takes over a lock whose mtime is older than the stale threshold", async () => {
+  it("shares one lock file across instances that have their own state directory", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const common = { lockRoot: LOCK_ROOT, targetPath: TARGET, io, clock };
+    const first = await acquirePathLock({ ...common, directory: "/state/pi-instance-a" });
+    expect(first).toBeDefined();
+    expect([...io.files.keys()]).toEqual([pathLockFile(LOCK_ROOT, TARGET)]);
+
+    // 第二个 Pi 实例有自己的 agentDir；锁身份只由规范路径决定，所以必须被拒绝。
+    const second = await acquirePathLock({
+      ...common,
+      directory: "/state/pi-instance-b",
+      timeoutMs: 120,
+      retryMs: 20,
+    });
+    expect(second).toBeUndefined();
+    expect(io.files.size).toBe(1);
+
+    await first!.release();
+  });
+
+  it("never takes over a lock whose recorded process is still alive", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const options = {
+      directory: "/state",
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      staleMs: 100,
+    };
+    const held = await acquirePathLock(options);
+    expect(held).toBeDefined();
+    // 人工审批耗时越过 stale 阈值，但持有进程还活着：绝不能接管。
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.expireLock(lockPath, 424_242, clock.now() - 10_000);
+    io.alive.add(424_242);
+
+    const refused = await acquirePathLock({ ...options, timeoutMs: 200, retryMs: 50 });
+    expect(refused).toBeUndefined();
+    expect(io.files.get(lockPath)?.contents).toContain("holder-424242");
+  });
+
+  it("takes over a stale lock only after its holder process died", async () => {
     const clock = new ManualClock();
     const io = new MemoryLockIo(() => clock.now());
-    const options = { directory: "/state", targetPath: "/ws/src/app.ts", io, clock, staleMs: 100 };
+    const options = {
+      directory: "/state",
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      staleMs: 100,
+    };
     const first = await acquirePathLock(options);
     expect(first).toBeDefined();
-    const lockPath = pathLockFile("/state", "/ws/src/app.ts");
-    io.touch(lockPath, clock.now() - 101);
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.expireLock(lockPath, 424_242, clock.now() - 101);
 
     const second = await acquirePathLock(options);
     expect(second).toBeDefined();
@@ -172,7 +269,7 @@ describe("acquirePathLock", () => {
   it("returns undefined when the wait exceeds the timeout instead of proceeding", async () => {
     const { clock, now } = autoClock();
     const io = new MemoryLockIo(now);
-    const base = { directory: "/state", targetPath: "/ws/src/app.ts", io, clock };
+    const base = { directory: "/state", lockRoot: LOCK_ROOT, targetPath: TARGET, io, clock };
     const held = await acquirePathLock(base);
     expect(held).toBeDefined();
 
@@ -181,6 +278,108 @@ describe("acquirePathLock", () => {
     expect(io.files.size).toBe(1);
 
     await held!.release();
+    expect(io.files.size).toBe(0);
+  });
+
+  it("derives the lock file from the root and the canonical target only", () => {
+    const file = pathLockFile(SHARED_PATH_LOCK_ROOT, TARGET);
+    expect(file.startsWith(`${SHARED_PATH_LOCK_ROOT}/`)).toBe(true);
+    expect(file.endsWith(".lock")).toBe(true);
+    // 目标路径本身（含分隔符）不进入文件名，只留摘要。
+    expect(file).not.toContain("app.ts");
+    expect(pathLockFile(SHARED_PATH_LOCK_ROOT, "/ws/src/other.ts")).not.toBe(file);
+    expect(pathLockFile("/other-root", TARGET)).not.toBe(file);
+    expect(pathLockFile(SHARED_PATH_LOCK_ROOT, TARGET)).toBe(file);
+  });
+});
+
+describe("revalidate before resuming a write", () => {
+  const acquire = async (
+    io: MemoryLockIo,
+    options: { readonly targetPath?: string } = {},
+  ): Promise<NonNullable<Awaited<ReturnType<typeof acquirePathLock>>>> => {
+    const handle = await acquirePathLock({
+      directory: "/state",
+      lockRoot: LOCK_ROOT,
+      targetPath: options.targetPath ?? TARGET,
+      io,
+      clock: { now: () => 0, sleep: async () => undefined },
+      timeoutMs: 0,
+    });
+    expect(handle).toBeDefined();
+    return handle!;
+  };
+
+  it("allows the resume when the lock and the target file are unchanged", async () => {
+    const io = new MemoryLockIo(() => 0);
+    io.writeTarget(TARGET, "one\n", 1_000);
+    const handle = await acquire(io);
+    expect(handle.target).toEqual({ exists: true, mtimeMs: 1_000, size: 4, hash: "one\n" });
+
+    expect(await handle.revalidate()).toEqual({ ok: true });
+    await handle.release();
+  });
+
+  it("fails closed when another session took the lock over", async () => {
+    const io = new MemoryLockIo(() => 0);
+    io.writeTarget(TARGET, "one\n", 1_000);
+    const handle = await acquire(io);
+    io.expireLock(pathLockFile(LOCK_ROOT, TARGET), 999_999, 0);
+
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "lock-lost" });
+    expect(await handle.revalidate()).toMatchObject({ ok: false });
+  });
+
+  it("fails closed when the target changed, vanished, or was rebuilt from the same bytes", async () => {
+    const io = new MemoryLockIo(() => 0);
+    io.writeTarget(TARGET, "one\n", 1_000);
+    const handle = await acquire(io);
+
+    io.writeTarget(TARGET, "two\n", 2_000);
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-changed" });
+
+    io.dropTarget(TARGET);
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-changed" });
+
+    // 删除后按同一内容重建：内容哈希回来了，mtime 变了，仍然不是同一个文件状态。
+    io.writeTarget(TARGET, "one\n", 3_000);
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-changed" });
+    await handle.release();
+  });
+
+  it("fails closed when a new file appeared under a lock taken before it existed", async () => {
+    const io = new MemoryLockIo(() => 0);
+    const handle = await acquire(io);
+    expect(handle.target).toEqual({ exists: false });
+
+    io.writeTarget(TARGET, "created by someone else\n", 500);
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-changed" });
+    await handle.release();
+  });
+
+  it("fails closed when the target cannot be read back", async () => {
+    const io = new MemoryLockIo(() => 0);
+    io.writeTarget(TARGET, "one\n", 1_000);
+    const handle = await acquire(io);
+    io.fingerprintError = Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+
+    expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-unreadable" });
+    await handle.release();
+  });
+
+  it("does not hand out a lock it cannot fingerprint", async () => {
+    const io = new MemoryLockIo(() => 0);
+    io.fingerprintError = Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+    await expect(
+      acquirePathLock({
+        directory: "/state",
+        lockRoot: LOCK_ROOT,
+        targetPath: TARGET,
+        io,
+        clock: { now: () => 0, sleep: async () => undefined },
+        timeoutMs: 0,
+      }),
+    ).rejects.toThrow("EACCES");
     expect(io.files.size).toBe(0);
   });
 });

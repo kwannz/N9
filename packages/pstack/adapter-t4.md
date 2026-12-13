@@ -49,4 +49,4 @@ bug-fix: inherit-parent
 arena runners: opus xhigh, gemini-4-neon-xhigh
 ```
 
-合法角色固定为 `src/roleModels.ts` 的 `ROLE_LABELS`。未知角色、重复角色、单角色多值、空值或非法模型值都只进入 `rejected`，不会进入重建结果；`rebuildRoleModels` 按固定角色顺序输出合法行。
+合法角色固定为 `src/roleModels.ts` 的 `ROLE_LABELS`。单角色写多个值是合法的：逗号分隔的顺序列表既是 panel 角色的席位列表（`arena runners`、`arena cross-judge pool`、`interrogate reviewers`，允许重复席位），也是工作角色的升级梯（如 `feature, refactoring: opus xhigh, opus low`），重建时按书写顺序逐项保留。只有未知角色、重复角色、畸形行、空值与非法模型值（如带引号或缺推理档位）进入 `rejected`，不会进入重建结果；`rebuildRoleModels` 按固定角色顺序输出合法行。

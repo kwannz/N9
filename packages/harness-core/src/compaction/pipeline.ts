@@ -6,6 +6,7 @@ import { estimateTokens } from "./estimate.ts";
 import {
   type AgentMessageLike,
   applyResultBudget,
+  estimateMessagesStructureTokens,
   estimateMessagesTokens,
   microcompactMessages,
 } from "./messages.ts";
@@ -14,6 +15,7 @@ import {
   type BranchEntryLike,
   entryMessage,
   entryTokens,
+  estimateEntriesStructureTokens,
   estimateEntriesTokens,
   selectPrunedCut,
 } from "./prune.ts";
@@ -149,7 +151,12 @@ export async function runCompactionPipeline(
     estimateMessagesTokens(input.turnPrefixMessages) +
     keptEntryTokens +
     previousSummaryTokens;
-  const nonEntryOverhead = Math.max(0, input.tokensBefore - projectedMessageTokens);
+  const nonEntryOverhead = Math.max(
+    // 估算本身偏保守时相减会钳到 0，连真实结构开销一起丢掉；用结构下限兜住它。
+    estimateMessagesStructureTokens([...input.messagesToSummarize, ...input.turnPrefixMessages]) +
+      estimateEntriesStructureTokens(input.branchEntries.slice(originalIndex)),
+    input.tokensBefore - projectedMessageTokens,
+  );
   let lastMessageIndex = -1;
   for (let index = input.branchEntries.length - 1; index >= 0; index -= 1) {
     if (entryMessage(input.branchEntries[index] as BranchEntryLike) !== undefined) {
@@ -270,6 +277,9 @@ export async function runCompactionPipeline(
         messages: micro.messages,
         requiredIdentifiers,
         ...(input.previousSummary === undefined ? {} : { previousSummary: input.previousSummary }),
+        ...(input.customInstructions === undefined
+          ? {}
+          : { customInstructions: input.customInstructions }),
       });
       const audit = auditSummary({ summary: text, requiredIdentifiers });
       candidate = {

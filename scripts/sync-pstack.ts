@@ -16,6 +16,10 @@ import { Command, Flag } from "effect/cli";
 const PLAYBOOK_COUNT = 22;
 const PRINCIPLE_COUNT = 24;
 
+/** 同步与测试共用的上游数量；vendored 副本少于或多于它们都算上游漂移。 */
+export const EXPECTED_PLAYBOOK_COUNT = PLAYBOOK_COUNT;
+export const EXPECTED_PRINCIPLE_COUNT = PRINCIPLE_COUNT;
+
 export type PstackFileChangeKind = "add" | "update" | "remove";
 
 export interface PstackFileChange {
