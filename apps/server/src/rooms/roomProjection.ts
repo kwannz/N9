@@ -127,7 +127,19 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     });
   }
 
-  items.sort((left, right) => left.order - right.order || left.type.localeCompare(right.type));
+  // 事件序号缺失会退化成 0；再用稳定的条目 id 兜底，避免同序条目随排序实现漂移。
+  const tiebreak = (item: RoomTimelineItem): string =>
+    item.type === "message"
+      ? item.messageId
+      : item.type === "proposal"
+        ? item.delivery.deliveryId
+        : `${item.type}:${item.kind}`;
+  items.sort(
+    (left, right) =>
+      left.order - right.order ||
+      left.type.localeCompare(right.type) ||
+      tiebreak(left).localeCompare(tiebreak(right)),
+  );
   const maxOrder = items.reduce((max, item) => Math.max(max, item.order), 0);
   let order = maxOrder;
   if (input.state.paused) {

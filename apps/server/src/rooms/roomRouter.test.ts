@@ -14,6 +14,7 @@ import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 
 import {
+  applyAnswer,
   applyBotDelivery,
   applyHumanUtterance,
   commitDelivery,
@@ -356,6 +357,108 @@ describe("room router", () => {
         "Passed",
         result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
       );
+    }),
+  );
+});
+
+describe("room routing review fixes", () => {
+  const state = () => emptyRoomRouteState("room:review", 5);
+  const low = bot("low", "approval-required");
+  const high = bot("high", "full-access");
+
+  it.effect("a proposal never registers an open ask, so its target's output is not an answer", () =>
+    Effect.sync(() => {
+      const routed = applyBotDelivery(state(), {
+        tool: "ask",
+        sourceKey: "ask-1",
+        sourceMessageId: MessageId.make("message:ask-1"),
+        target: high,
+        author: { kind: "bot", botId: low.botId!, name: low.name },
+        authorMemberId: low.memberId,
+        authorRuntimeMode: low.runtimeMode,
+        text: "do the thing",
+        envelopeText: "do the thing",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        epoch: 0,
+      });
+      assert.isNull(routed.refusal);
+      assert.strictEqual(routed.state.pending[0]?.status, "proposal");
+      assert.lengthOf(routed.state.openAsks, 0);
+      const answered = applyAnswer(routed.state, {
+        askId: routed.state.pending[0]!.deliveryId,
+        targetMemberId: high.memberId,
+        asker: low,
+        author: { kind: "bot", botId: high.botId!, name: high.name },
+        authorRuntimeMode: high.runtimeMode,
+        answerText: "done",
+        envelopeText: "done",
+        createdAt: "2026-01-01T00:01:00.000Z",
+      });
+      assert.strictEqual(answered.refusal, "stale");
+    }),
+  );
+
+  it.effect("an answer carries its own source id, so the timeline keeps both deliveries", () =>
+    Effect.sync(() => {
+      const asked = applyBotDelivery(state(), {
+        tool: "ask",
+        sourceKey: "ask-2",
+        sourceMessageId: MessageId.make("message:ask-2"),
+        target: high,
+        author: { kind: "bot", botId: low.botId!, name: low.name },
+        authorMemberId: low.memberId,
+        // The target's mode equals the author's: this delivery is not a proposal.
+        authorRuntimeMode: "full-access",
+        text: "question",
+        envelopeText: "question",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        epoch: 0,
+      });
+      const ask = asked.state.pending[0]!;
+      const answered = applyAnswer(asked.state, {
+        askId: ask.deliveryId,
+        targetMemberId: high.memberId,
+        asker: low,
+        author: { kind: "bot", botId: high.botId!, name: high.name },
+        authorRuntimeMode: "full-access",
+        answerText: "answer",
+        envelopeText: "answer",
+        createdAt: "2026-01-01T00:01:00.000Z",
+      });
+      const answer = answered.state.pending.find((entry) => entry.kind === "answer");
+      assert.isDefined(answer);
+      assert.strictEqual(answer?.sourceMessageId, answer?.deliveryId);
+      assert.notStrictEqual(answer?.sourceMessageId, ask.sourceMessageId);
+    }),
+  );
+
+  it.effect("mentions inside an email address do not wake anyone", () =>
+    Effect.sync(() => {
+      const parsed = parseRoomMentions("mail a@everyone.com or b@red.example", [
+        { name: "red" },
+        { name: "blue" },
+      ]);
+      assert.isFalse(parsed.everyone);
+      assert.deepStrictEqual(parsed.names, []);
+      const direct = parseRoomMentions("please ask @red about it", [{ name: "red" }]);
+      assert.deepStrictEqual(direct.names, ["red"]);
+    }),
+  );
+
+  it.effect("a command id that names an object prototype key is not a receipt", () =>
+    Effect.sync(() => {
+      const routed = applyHumanUtterance(state(), {
+        roomName: "Test",
+        text: "hello",
+        authorName: "You",
+        messageId: MessageId.make("message:human:proto"),
+        recipients: [low],
+        eventSequence: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        commandId: "constructor",
+      });
+      assert.isNull(routed.refusal);
+      assert.lengthOf(routed.state.humanUtterances, 1);
     }),
   );
 });

@@ -247,6 +247,8 @@ export class RoomService extends Context.Service<RoomService, RoomServiceShape>(
 const fail = (code: RoomErrorCode, message: string) =>
   Effect.fail(new RoomError({ code, message }));
 
+const isRoomError = Schema.is(RoomError);
+
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
 
@@ -362,28 +364,55 @@ const make = Effect.gen(function* () {
     state: RoomRouteState,
     updatedAt: string,
   ) {
-    yield* sql`
-      UPDATE room_route_state SET
-        epoch = ${state.epoch},
-        last_sequence = ${state.lastSequence},
-        human_utterance_count = ${state.humanUtteranceCount},
-        handoff_count = ${state.handoffCount},
-        handoff_limit = ${state.handoffLimit},
-        paused = ${state.paused ? 1 : 0},
-        stop_reason = ${state.stopReason},
-        watermarks_json = ${json(state.watermarks)},
-        pending_json = ${json(state.pending)},
-        open_asks_json = ${json(state.openAsks)},
-        human_utterances_json = ${json(state.humanUtterances)},
-        delivered_json = ${json(state.delivered)},
-        command_receipts_json = ${json(state.commandReceipts)},
-        updated_at = ${updatedAt}
-      WHERE room_id = ${state.roomId}
-    `.pipe(Effect.mapError(toRoomError("save room routing state")));
-    yield* sql`
-        UPDATE rooms SET paused = ${state.paused ? 1 : 0}, epoch = ${state.epoch}, updated_at = ${updatedAt}
-        WHERE room_id = ${state.roomId}
-      `.pipe(Effect.mapError(toRoomError("sync a room's route state")));
+    // 缺失的状态行按当前状态补建；只做 UPDATE 会让恢复出来的空状态永远落不了库。
+    yield* sql
+      .withTransaction(
+        Effect.andThen(
+          sql`
+          INSERT INTO room_route_state (
+            room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
+            paused, stop_reason, watermarks_json, pending_json, open_asks_json,
+            human_utterances_json, delivered_json, command_receipts_json, updated_at
+          ) VALUES (
+            ${state.roomId}, ${state.epoch}, ${state.lastSequence}, ${state.humanUtteranceCount},
+            ${state.handoffCount}, ${state.handoffLimit}, ${state.paused ? 1 : 0},
+            ${state.stopReason}, ${json(state.watermarks)}, ${json(state.pending)},
+            ${json(state.openAsks)}, ${json(state.humanUtterances)}, ${json(state.delivered)},
+            ${json(state.commandReceipts)}, ${updatedAt}
+          )
+          ON CONFLICT(room_id) DO UPDATE SET
+            epoch = excluded.epoch,
+            last_sequence = excluded.last_sequence,
+            human_utterance_count = excluded.human_utterance_count,
+            handoff_count = excluded.handoff_count,
+            handoff_limit = excluded.handoff_limit,
+            paused = excluded.paused,
+            stop_reason = excluded.stop_reason,
+            watermarks_json = excluded.watermarks_json,
+            pending_json = excluded.pending_json,
+            open_asks_json = excluded.open_asks_json,
+            human_utterances_json = excluded.human_utterances_json,
+            delivered_json = excluded.delivered_json,
+            command_receipts_json = excluded.command_receipts_json,
+            updated_at = excluded.updated_at
+        `.pipe(Effect.mapError(toRoomError("save room routing state"))),
+          sql`
+          UPDATE rooms SET paused = ${state.paused ? 1 : 0}, epoch = ${state.epoch}, updated_at = ${updatedAt}
+          WHERE room_id = ${state.roomId}
+        `.pipe(Effect.mapError(toRoomError("sync a room's route state"))),
+        ),
+      )
+      .pipe(
+        // BEGIN/COMMIT 的 SqlError 也要落回服务契约里的 RoomError。
+        Effect.mapError((cause) =>
+          isRoomError(cause)
+            ? cause
+            : new RoomError({
+                code: "internal",
+                message: "The room store could not save room routing state.",
+              }),
+        ),
+      );
   });
 
   const threadShell = (threadId: ThreadId) =>
@@ -885,7 +914,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         const receipt =
-          input.commandId === undefined ? undefined : loaded.state.commandReceipts[input.commandId];
+          input.commandId !== undefined &&
+          Object.hasOwn(loaded.state.commandReceipts, input.commandId)
+            ? loaded.state.commandReceipts[input.commandId]
+            : undefined;
         if (receipt !== undefined) {
           return {
             utteranceNumber: receipt,

@@ -62,6 +62,8 @@ export interface RoomRouteResult {
 export const ROOM_UTTERANCE_HISTORY = 200;
 export const ROOM_DELIVERY_HISTORY = 1_000;
 export const ROOM_COMMAND_RECEIPTS = 50;
+/** 待投递条目（含未接受的提案）上限；超过就按移交上限暂停，避免路由状态无界增长。 */
+export const ROOM_PENDING_LIMIT = 200;
 
 export const emptyRoomRouteState = (roomId: string, handoffLimit: number): RoomRouteState => ({
   roomId,
@@ -97,7 +99,8 @@ export const roomDeliveryId = (
 ): MessageId =>
   `room:${fnv1aHex(`${roomId}\u0000${sourceKey}\u0000${targetMemberId}`)}` as MessageId;
 
-const MENTION = /@([^\s@]+)/gu;
+// 邮箱主文里的 @ 不是点名：只有行首/空白/标点之后的 @ 才算。
+const MENTION = /(?<![A-Za-z0-9])@([^\s@]+)/gu;
 const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》]+$/u;
 
 export interface RoomMentions {
@@ -192,6 +195,10 @@ export function applyBotDelivery(
     return { state, refusal: "duplicate" };
   }
   const proposal = isRuntimeModeAbove(input.target.runtimeMode, input.authorRuntimeMode);
+  // 提案也是待办事项；无界堆积会把路由状态撑爆，到上限就按移交上限暂停。
+  if (state.pending.length >= ROOM_PENDING_LIMIT) {
+    return { state: pauseAtHandoffLimit(state), refusal: "limit" };
+  }
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -206,8 +213,9 @@ export function applyBotDelivery(
     epoch: state.epoch,
     createdAt: input.createdAt,
   };
+  // 只有真正会投递的提问才登记 open ask；提案未被接受时目标的任何输出都不是答案（I7）。
   const openAsks: ReadonlyArray<RoomOpenAsk> =
-    input.tool === "ask"
+    input.tool === "ask" && !proposal
       ? boundedPush(
           state.openAsks,
           {
@@ -272,11 +280,15 @@ export function applyAnswer(
     return { state: withoutAsk, refusal: "duplicate" };
   }
   const proposal = isRuntimeModeAbove(input.asker.runtimeMode, input.authorRuntimeMode);
+  if (state.pending.length >= ROOM_PENDING_LIMIT) {
+    return { state: pauseAtHandoffLimit(withoutAsk), refusal: "limit" };
+  }
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
     sourceKey: `answer:${ask.askId}`,
-    sourceMessageId: ask.sourceMessageId,
+    // 答案用自己的投递 id，不能复用提问的 sourceMessageId，否则时间线去重会丢掉一条。
+    sourceMessageId: deliveryId,
     targetMemberId: input.asker.memberId,
     kind: "answer",
     text: input.envelopeText,
@@ -315,7 +327,8 @@ export function applyHumanUtterance(
     readonly commandId?: string;
   },
 ): RoomRouteResult {
-  if (state.commandReceipts[input.commandId ?? ""] !== undefined) {
+  // 只认自有键：`constructor` / `__proto__` 之类的命令 id 不能命中原型链。
+  if (input.commandId !== undefined && Object.hasOwn(state.commandReceipts, input.commandId)) {
     return { state, refusal: "duplicate" };
   }
   if (state.humanUtterances.some((utterance) => utterance.messageId === input.messageId)) {
