@@ -428,7 +428,12 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 
 const layerRoomRouter = Layer.effectDiscard(
   Effect.flatMap(RoomService.RoomService, (rooms) => rooms.start()),
-).pipe(Layer.provideMerge(RoomService.layer));
+).pipe(
+  Layer.provideMerge(RoomService.layer),
+  // The room service reads threads; provide its dependency here so the server layer's own
+  // environment is unchanged for every caller (CLI, tests) that never touches rooms.
+  Layer.provide(layerThreadManagementProvided),
+);
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
