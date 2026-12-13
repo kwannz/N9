@@ -205,6 +205,63 @@ describe("room projection", () => {
     }),
   );
 
+  it.effect("restores a human utterance the routing ring already evicted from a member copy", () =>
+    Effect.sync(() => {
+      const humanUtterances = Array.from({ length: 200 }, (_, index) => ({
+        utteranceNumber: index + 2,
+        messageId: MessageId.make(`message:human:${index + 2}`),
+        authorName: "You",
+        text: `question ${index + 2}`,
+        eventSequence: index + 2,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }));
+      const state = { ...emptyRoomRouteState(roomId, 3), humanUtterances };
+      const items = projectRoomTimeline({
+        room: {
+          id: roomId,
+          name: "Timeline",
+          projectId: "project" as never,
+          hostThreadId: hostThread,
+          replyPolicy: "mentions",
+          handoffLimit: 3,
+          epoch: 0,
+          paused: false,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        members,
+        state,
+        rows: [
+          {
+            eventSequence: 1,
+            message: message({
+              // Only the deterministic delivery id a server dispatch would produce is trusted.
+              id: roomDeliveryId(roomId, "human:1", "bot:red"),
+              threadId: redThread,
+              role: "user",
+              text: "[Room Timeline] You: evicted question",
+              runId: "run:1",
+              minute: 1,
+              context: humanMarker(1) as never,
+            }),
+          },
+        ],
+      });
+      const humanItems = items.filter(
+        (item) => item.type === "message" && item.utteranceNumber === 1,
+      );
+      assert.lengthOf(humanItems, 1);
+      assert.strictEqual(
+        humanItems[0]?.type === "message" ? humanItems[0].text : undefined,
+        "evicted question",
+      );
+      assert.lengthOf(
+        items.filter((item) => item.type === "message"),
+        201,
+      );
+    }),
+  );
+
   it.effect("shows one bot envelope copy and its answer, ordered by event sequence", () =>
     Effect.sync(() => {
       const state = emptyRoomRouteState(roomId, 3);

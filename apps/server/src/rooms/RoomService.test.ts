@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create a real temporary SQLite file on the Node filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -54,6 +55,13 @@ interface ThreadUsage {
   readonly autoCompactThreshold?: number;
 }
 
+interface ProviderThreadFixture {
+  readonly id: string;
+  readonly lastRunOrdinal: number | null;
+  readonly contextUsage: ThreadUsage | null;
+  readonly updatedAt: string;
+}
+
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
   readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
@@ -62,6 +70,9 @@ interface Harness {
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
   readonly usage: Ref.Ref<Readonly<Record<string, ThreadUsage>>>;
   readonly compactions: Ref.Ref<Readonly<Record<string, ReadonlyArray<string>>>>;
+  readonly providerThreadFixtures: Ref.Ref<
+    Readonly<Record<string, ReadonlyArray<ProviderThreadFixture>>>
+  >;
 }
 
 const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: ThreadId) => {
@@ -91,6 +102,9 @@ const withHarness = <A, E>(
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
     const usage = yield* Ref.make<Readonly<Record<string, ThreadUsage>>>({});
     const compactions = yield* Ref.make<Readonly<Record<string, ReadonlyArray<string>>>>({});
+    const providerThreadFixtures = yield* Ref.make<
+      Readonly<Record<string, ReadonlyArray<ProviderThreadFixture>>>
+    >({});
     const fake: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {
       getThreadShell: (threadId: ThreadId) =>
         Effect.gen(function* () {
@@ -99,13 +113,26 @@ const withHarness = <A, E>(
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
-          const [running, waitingThreads, usages, compactionTimes] = yield* Effect.all([
+          const [running, waitingThreads, usages, compactionTimes, fixtures] = yield* Effect.all([
             Ref.get(busy),
             Ref.get(waiting),
             Ref.get(usage),
             Ref.get(compactions),
+            Ref.get(providerThreadFixtures),
           ]);
           const threadUsage = usages[threadId];
+          const providerThreads =
+            fixtures[threadId] ??
+            (threadUsage === undefined
+              ? []
+              : [
+                  {
+                    id: `pt:${threadId}`,
+                    lastRunOrdinal: 1,
+                    contextUsage: threadUsage,
+                    updatedAt: "1970-01-01T00:00:00.000Z",
+                  },
+                ]);
           return {
             thread: {
               id: threadId,
@@ -117,10 +144,10 @@ const withHarness = <A, E>(
             },
             runs: running.has(threadId) ? [{ status: "running" }] : [],
             runtimeRequests: waitingThreads.has(threadId) ? [{ status: "pending" }] : [],
-            providerThreads:
-              threadUsage === undefined
-                ? []
-                : [{ id: `pt:${threadId}`, lastRunOrdinal: 1, contextUsage: threadUsage }],
+            providerThreads: providerThreads.map((providerThread) => ({
+              ...providerThread,
+              updatedAt: DateTime.makeUnsafe(providerThread.updatedAt),
+            })),
             turnItems: (compactionTimes[threadId] ?? []).map((completedAt) => ({
               type: "compaction",
               status: "completed",
@@ -168,7 +195,16 @@ const withHarness = <A, E>(
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const rooms = yield* RoomService.RoomService;
-      return yield* use({ rooms, dispatched, busy, waiting, modes, usage, compactions });
+      return yield* use({
+        rooms,
+        dispatched,
+        busy,
+        waiting,
+        modes,
+        usage,
+        compactions,
+        providerThreadFixtures,
+      });
     }).pipe(Effect.provide(Layer.merge(database, layer)));
   });
 
@@ -1258,6 +1294,147 @@ describe("RoomService", () => {
             .updateBot({ botId: bot.id, name: "everyone" })
             .pipe(Effect.flip);
           assert.strictEqual(errorCode(renamed), "invalid_request");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("persists the pause when a room tool hits the handoff limit", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 0);
+          const refused = yield* harness.rooms
+            .ask({
+              room: "daily",
+              target: "blue",
+              question: "too soon",
+              threadId: redThread,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "limit");
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.isTrue(room.state.paused);
+          assert.isTrue(room.room.paused);
+          assert.strictEqual(room.state.stopReason, "handoff_limit");
+          assert.lengthOf(room.state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("an answer closes a shared thread's open ask in every room, not only the first", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, red, blue } = yield* seed(harness.rooms, 10);
+          const second = yield* harness.rooms.createRoom(roomInput(10));
+          yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: red.id,
+            threadId: redThread,
+          });
+          yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: blue.id,
+            threadId: blueThread,
+          });
+          const asked = yield* harness.rooms.ask({
+            room: second.room.id,
+            target: "blue",
+            question: "room two question",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "delivered");
+          yield* harness.rooms.observeMemberMessage({
+            type: "assistant_message",
+            threadId: blueThread,
+            text: "room two answer",
+          });
+          const after = yield* harness.rooms.getRoom(second.room.id);
+          assert.lengthOf(after.state.openAsks, 0);
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.isTrue(
+            dispatches.some(
+              (message) =>
+                message.threadId === redThread && message.text.includes("room two answer"),
+            ),
+          );
+          const firstRoom = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(firstRoom.state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("ignores a replaced provider thread's usage so the wake counter still rotates", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO room_member_sessions (
+              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '1970-01-01T00:00:00.000Z')
+          `;
+          yield* Ref.set(harness.providerThreadFixtures, {
+            [redThread]: [
+              {
+                id: "pt:old",
+                lastRunOrdinal: 1,
+                contextUsage: { usedTokens: 100, maxTokens: 100_000 },
+                updatedAt: "1970-01-01T00:00:01.000Z",
+              },
+              {
+                id: "pt:new",
+                lastRunOrdinal: null,
+                contextUsage: null,
+                updatedAt: "1970-01-01T00:00:02.000Z",
+              },
+            ],
+          });
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("records the rotation at dispatch time, so a queued entry is not rotated twice", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10, "mentions");
+          yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red first" });
+          yield* TestClock.adjust("1 second");
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red second" });
+          // The compaction completes after the first entry was queued but before the rotation runs.
+          yield* Ref.set(harness.compactions, {
+            [redThread]: ["1970-01-01T00:00:00.500Z"],
+          });
+          yield* Ref.update(
+            harness.busy,
+            (current) => new Set([...current].filter((thread) => thread !== redThread)),
+          );
+          yield* harness.rooms.observeMemberMessage({
+            type: "run_terminal",
+            threadId: redThread,
+          });
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(dispatches, 2);
+          assert.strictEqual(dispatches[0]?.freshContext, true);
+          assert.strictEqual(dispatches[1]?.freshContext, false);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

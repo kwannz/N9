@@ -47,15 +47,18 @@ HumanSpeak(msg) ==
   /\ UNCHANGED <<log, proposals>>
 
 \* 把人类发言投递给一个成员；同一 (消息, 成员) 至多一次。
+\* 暂停后不得再投递：否则 Stop 之后仍能把一条已排队的发言写进 log（I20）。
 HumanDeliver(msg, member) ==
   /\ msg \in Msg
   /\ member \in Member
+  /\ ~paused
   /\ lastHuman = msg
   /\ <<msg, member>> \notin Delivered
   /\ log' = Append(log, <<msg, member>>)
   /\ UNCHANGED <<epoch, paused, handoff, lastHuman, proposals>>
 
 \* bot 回合：ask/tell/answer 都走这里。目标模式高于作者上限时只记提议（I7），不投递。
+\* 只有真正投递才消耗一次移交额度并可能触发暂停；提议不计数，与 roomRouter.commitDelivery 一致。
 BotTurn(msg, member) ==
   /\ msg \in Msg
   /\ member \in Member
@@ -65,12 +68,15 @@ BotTurn(msg, member) ==
        THEN /\ <<msg, member>> \notin Delivered
             /\ log' = Append(log, <<msg, member>>)
             /\ proposals' = proposals
+            /\ handoff' = handoff + 1
+            /\ paused' = (handoff + 1 >= HandoffLimit)
+            /\ epoch' = IF handoff + 1 >= HandoffLimit THEN epoch + 1 ELSE epoch
        ELSE /\ log' = log
             /\ proposals' = proposals \cup
                  {[msg |-> msg, member |-> member, ceiling |-> Ceiling[msg]]}
-  /\ handoff' = handoff + 1
-  /\ paused' = (handoff + 1 >= HandoffLimit)
-  /\ epoch' = IF handoff + 1 >= HandoffLimit THEN epoch + 1 ELSE epoch
+            /\ handoff' = handoff
+            /\ paused' = paused
+            /\ epoch' = epoch
   /\ UNCHANGED lastHuman
 
 \* 人类显式停止：纪元递增并使所有在途与待投的 bot 唤醒过期。
@@ -98,6 +104,7 @@ AtMostOnce ==
 BotTurnsBounded == handoff <= HandoffLimit
 
 \* I20：停止后迟到消息不再触发任何投递。
+\* 这是时序性质（[][...]_vars），TLC 里必须用 PROPERTY 检查，不能放进 INVARIANT。
 NoLateDeliveryWhilePaused == [][paused => UNCHANGED log]_vars
 
 \* I7：目标运行模式高于作者上限时只形成提议。

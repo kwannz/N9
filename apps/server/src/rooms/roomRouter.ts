@@ -398,13 +398,30 @@ export function applyHumanUtterance(
   const utteranceNumber = resumed.humanUtteranceCount + 1;
   const sourceKey = `human:${utteranceNumber}`;
   const delivered = new Set(resumed.delivered);
-  let sequence = resumed.lastSequence;
-  const pending: Array<RoomPendingDelivery> = [...resumed.pending];
+  // A human utterance is delivered to every recipient, so an @everyone in a large room could grow
+  // the pending queue without bound. Refuse the utterance instead of exceeding the same cap the
+  // bot paths enforce; the message is not recorded, so the human can retry once the room catches up.
+  const freshRecipients: Array<RoomRouteMember> = [];
+  const planned = new Set<string>();
   for (const recipient of input.recipients) {
     const deliveryId = roomDeliveryId(resumed.roomId, sourceKey, recipient.memberId);
-    if (delivered.has(deliveryId) || pending.some((entry) => entry.deliveryId === deliveryId)) {
+    if (
+      delivered.has(deliveryId) ||
+      planned.has(deliveryId) ||
+      resumed.pending.some((entry) => entry.deliveryId === deliveryId)
+    ) {
       continue;
     }
+    planned.add(deliveryId);
+    freshRecipients.push(recipient);
+  }
+  if (resumed.pending.length + freshRecipients.length > ROOM_PENDING_LIMIT) {
+    return { state, refusal: "limit" };
+  }
+  let sequence = resumed.lastSequence;
+  const pending: Array<RoomPendingDelivery> = [...resumed.pending];
+  for (const recipient of freshRecipients) {
+    const deliveryId = roomDeliveryId(resumed.roomId, sourceKey, recipient.memberId);
     sequence += 1;
     pending.push({
       deliveryId,

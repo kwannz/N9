@@ -12,7 +12,7 @@ import {
 } from "@t4tools/contracts";
 import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@t4tools/contracts";
 
-import type { RoomRouteState } from "./roomRouter.ts";
+import { roomDeliveryId, type RoomRouteState } from "./roomRouter.ts";
 
 export interface RoomTimelineRow {
   readonly message: OrchestrationV2ConversationMessage;
@@ -34,14 +34,16 @@ function roomStoppedNotice(handoffCount: number): string {
 export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<RoomTimelineItem> {
   const memberByThread = new Map(input.members.map((member) => [member.threadId, member]));
   const items: Array<RoomTimelineItem> = [];
-  const seenHumanUtterances = new Set<number>();
+  const ringUtterances = new Set(
+    input.state.humanUtterances.map((utterance) => utterance.utteranceNumber),
+  );
+  const renderedHumanCopies = new Set<number>();
   const seenBotSources = new Set<string>();
   const seenAssistantMessages = new Set<string>();
 
   // The routing state holds the canonical copy of each human utterance, so it appears once even
   // before any member thread commits its copy.
   for (const utterance of input.state.humanUtterances) {
-    seenHumanUtterances.add(utterance.utteranceNumber);
     items.push({
       type: "message",
       order: utterance.eventSequence,
@@ -60,11 +62,6 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
   for (const { message } of input.rows) {
     const marker = roomMarkerOf(message.context);
     if (marker === null || marker.roomId !== input.room.id) continue;
-    if (message.role === "user" && marker.kind === "human") {
-      if (marker.utteranceNumber !== undefined) {
-        seenHumanUtterances.add(marker.utteranceNumber);
-      }
-    }
     if (message.role !== "assistant" && message.runId !== null) roomRunIds.add(message.runId);
   }
 
@@ -95,8 +92,39 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
 
     const marker = roomMarkerOf(message.context);
     if (marker === null || marker.roomId !== input.room.id) continue;
-    // 人类发言的权威副本在路由状态里；成员线程里的带标记副本一律不渲染，避免伪造标记冒充人类。
-    if (marker.kind === "human") continue;
+    // 人类发言的权威副本在路由状态里；只有当 200 条发言窗口已把它挤出时，才用成员线程里的
+    // 投递副本补齐（同一发言只补一次）。副本还必须满足服务端派发的确定性投递 id，避免伪造
+    // 标记冒充人类；正常房间里这些副本一律跳过，行为与之前一致。
+    if (marker.kind === "human") {
+      const utteranceNumber = marker.utteranceNumber;
+      const target = memberByThread.get(message.threadId);
+      if (
+        utteranceNumber === undefined ||
+        marker.author.kind !== "human" ||
+        target === undefined ||
+        target.kind !== "bot" ||
+        ringUtterances.has(utteranceNumber) ||
+        renderedHumanCopies.has(utteranceNumber) ||
+        message.id !== roomDeliveryId(input.room.id, `human:${utteranceNumber}`, target.memberId)
+      ) {
+        continue;
+      }
+      renderedHumanCopies.add(utteranceNumber);
+      const prefix = `[Room ${input.room.name}] ${marker.author.name}: `;
+      items.push({
+        type: "message",
+        order: eventSequence,
+        eventSequence,
+        messageId: message.id,
+        threadId: message.threadId,
+        role: "user",
+        author: { kind: "human", name: marker.author.name },
+        text: message.text.startsWith(prefix) ? message.text.slice(prefix.length) : message.text,
+        createdAt: DateTime.formatIso(message.createdAt),
+        utteranceNumber,
+      });
+      continue;
+    }
     // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
     const target = memberByThread.get(message.threadId);
     const author =

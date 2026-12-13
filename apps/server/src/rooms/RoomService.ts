@@ -828,9 +828,14 @@ const make = Effect.gen(function* () {
     if (Option.isNone(records)) return { usage: null, observedCompaction: false };
     const rotatedAt = lastRotationAt === null ? null : Date.parse(lastRotationAt);
     const providerThreads = records.value.providerThreads ?? [];
-    const newest = providerThreads
-      .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))
-      .find((candidate) => (candidate.contextUsage ?? null) !== null);
+    // The current provider thread is the most recently written one: a provider switch creates a new
+    // row with no usage yet, and falling back to an older row's usage would freeze the count
+    // triggers forever. A null usage on the current row lets wakes/bytes decide instead.
+    const newest = providerThreads.toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
+        (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0),
+    )[0];
     // Usage measured before the last rotation describes the replaced session; counting it again
     // would rotate twice in a row. The new provider thread's snapshot is what decides next time.
     const thread =
@@ -899,8 +904,12 @@ const make = Effect.gen(function* () {
         ...(authorMember === undefined ? {} : { senderThreadId: authorMember.threadId }),
       })
       .pipe(Effect.mapError(toRoomError("deliver a room message")));
+    // A rotation happens now, not when the entry was queued: recording the enqueue time would make a
+    // compaction that completed during the member's turn look newer than the rotation and rotate
+    // every remaining queued entry again.
+    const deliveredAt = yield* nowIso;
     const nextCounters = decision.rotate
-      ? recordRotation(counters, entry.createdAt)
+      ? recordRotation(counters, deliveredAt)
       : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
     // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
     yield* provideSql(
@@ -908,7 +917,7 @@ const make = Effect.gen(function* () {
         roomId: loaded.room.id,
         memberId: member.memberId,
         counters: nextCounters,
-        updatedAt: entry.createdAt,
+        updatedAt: deliveredAt,
       }),
     ).pipe(Effect.ignore);
   });
@@ -1141,6 +1150,23 @@ const make = Effect.gen(function* () {
           return yield* fail("stale", "The room moved on before this call arrived.");
         }
         if (routed.refusal === "limit") {
+          // applyBotDelivery answered with a paused state; the refusal must persist it or the room
+          // keeps reporting paused=false and the same limit rejects every retry. Pausing also
+          // clears open work, so rebuild the stored summary that still lists it.
+          yield* saveRouteState(routed.state, createdAt);
+          yield* sql`
+            UPDATE rooms SET paused = 1, epoch = ${routed.state.epoch}, updated_at = ${createdAt}
+            WHERE room_id = ${roomId}
+          `.pipe(Effect.mapError(toRoomError("pause a room")));
+          const pausedPins = yield* provideSql(readRoomPins({ roomId })).pipe(
+            Effect.mapError(toRoomError("read room pins")),
+            Effect.orElseSucceed(() => []),
+          );
+          yield* refreshSummaryForRoom(
+            { ...loaded, state: routed.state },
+            pausedPins,
+            deriveWorkLedger(routed.state),
+          ).pipe(Effect.ignore);
           return yield* fail("limit", "This room reached its handoff limit. Reply to continue.");
         }
         if (routed.refusal === "duplicate") {
@@ -1479,6 +1505,12 @@ const make = Effect.gen(function* () {
             paused: routed.state.paused,
           } satisfies RoomPostMessageResult;
         }
+        if (routed.refusal === "limit") {
+          return yield* fail(
+            "limit",
+            "Too many deliveries are queued for this room. Wait for the room to catch up, then post again.",
+          );
+        }
         const drained = yield* drainRoom({ ...loaded, state: routed.state }, createdAt);
         const queued = drained.pending
           .filter((entry) => entry.kind === "human" && entry.epoch === drained.epoch)
@@ -1784,101 +1816,107 @@ const make = Effect.gen(function* () {
       readonly room_id: string;
       readonly member_id: string;
     }>`
-        SELECT room_id, member_id FROM room_members WHERE thread_id = ${input.threadId} LIMIT 1
+        SELECT room_id, member_id FROM room_members WHERE thread_id = ${input.threadId}
       `.pipe(Effect.mapError(toRoomError("read a member thread")));
-    const row = membership[0];
-    if (row === undefined) return;
-    const roomId = RoomId.make(row.room_id);
-    const memberId = RoomMemberId.make(row.member_id);
-    yield* lockRoom(
-      roomId,
-      Effect.gen(function* () {
-        const loaded = yield* loadRoom(roomId);
-        if (input.type === "run_terminal") {
-          const now = yield* nowIso;
-          yield* drainRoom(loaded, now);
-          return;
-        }
-        if (loaded.state.paused) return;
-        // Only a delivery that actually reached the member can be answered: an ask or handoff
-        // still queued behind a busy run does not treat that run's earlier output as the answer.
-        const queued = new Set<string>(loaded.state.pending.map((entry) => entry.deliveryId));
-        const ask = loaded.state.openAsks.find(
-          (candidate) =>
-            candidate.targetMemberId === memberId &&
-            candidate.epoch === loaded.state.epoch &&
-            !queued.has(candidate.askId),
-        );
-        if (ask === undefined) {
-          // A reply with no open ask still answers the member's oldest delivered handoff (I38).
-          const answeredTell = loaded.state.openTells.find(
-            (tell) =>
-              tell.targetMemberId === memberId &&
-              tell.epoch === loaded.state.epoch &&
-              !queued.has(tell.tellId),
-          );
-          if (answeredTell !== undefined) {
-            const closedState = {
-              ...loaded.state,
-              openTells: loaded.state.openTells.filter(
-                (tell) => tell.tellId !== answeredTell.tellId,
-              ),
-            };
+    // A thread can be a member of several rooms (uniqueness is per room), and every room with open
+    // work for it needs the observation; resolving only one membership starves the others.
+    const observeInRoom = (roomId: RoomId, memberId: RoomMemberId) =>
+      lockRoom(
+        roomId,
+        Effect.gen(function* () {
+          const loaded = yield* loadRoom(roomId);
+          if (input.type === "run_terminal") {
             const now = yield* nowIso;
-            yield* saveRouteState(closedState, now);
-            const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
-              Effect.mapError(toRoomError("read room pins")),
-              Effect.orElseSucceed(() => []),
-            );
-            yield* refreshSummaryForRoom(
-              { ...loaded, state: closedState },
-              pins,
-              deriveWorkLedger(closedState),
-            ).pipe(Effect.ignore);
+            yield* drainRoom(loaded, now);
+            return;
           }
-          return;
-        }
-        const target = loaded.routeMembers.find((member) => member.memberId === memberId);
-        const asker = loaded.routeMembers.find((member) => member.memberId === ask.askerMemberId);
-        if (target === undefined || asker === undefined) return;
-        const createdAt = yield* nowIso;
-        const tag = yield* envelopeTag;
-        const envelope = roomEnvelopeText({
-          tag,
-          authorName: target.name,
-          roomName: loaded.room.name,
-          kind: "answer",
-          text: input.text,
-        });
-        const routed = applyAnswer(loaded.state, {
-          askId: ask.askId,
-          targetMemberId: memberId,
-          asker,
-          author: {
-            kind: "bot",
-            botId: target.botId ?? BotId.make(target.memberId),
-            name: target.name,
-          },
-          authorRuntimeMode: target.runtimeMode,
-          answerText: input.text,
-          envelopeText: envelope,
-          createdAt,
-        });
-        if (routed.refusal === "paused" || routed.refusal === "stale") {
-          yield* saveRouteState(routed.state, createdAt);
-          return;
-        }
-        if (routed.refusal === "limit") {
-          yield* saveRouteState(routed.state, createdAt);
-          yield* sql`
+          if (loaded.state.paused) return;
+          // Only a delivery that actually reached the member can be answered: an ask or handoff
+          // still queued behind a busy run does not treat that run's earlier output as the answer.
+          const queued = new Set<string>(loaded.state.pending.map((entry) => entry.deliveryId));
+          const ask = loaded.state.openAsks.find(
+            (candidate) =>
+              candidate.targetMemberId === memberId &&
+              candidate.epoch === loaded.state.epoch &&
+              !queued.has(candidate.askId),
+          );
+          if (ask === undefined) {
+            // A reply with no open ask still answers the member's oldest delivered handoff (I38).
+            const answeredTell = loaded.state.openTells.find(
+              (tell) =>
+                tell.targetMemberId === memberId &&
+                tell.epoch === loaded.state.epoch &&
+                !queued.has(tell.tellId),
+            );
+            if (answeredTell !== undefined) {
+              const closedState = {
+                ...loaded.state,
+                openTells: loaded.state.openTells.filter(
+                  (tell) => tell.tellId !== answeredTell.tellId,
+                ),
+              };
+              const now = yield* nowIso;
+              yield* saveRouteState(closedState, now);
+              const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
+                Effect.mapError(toRoomError("read room pins")),
+                Effect.orElseSucceed(() => []),
+              );
+              yield* refreshSummaryForRoom(
+                { ...loaded, state: closedState },
+                pins,
+                deriveWorkLedger(closedState),
+              ).pipe(Effect.ignore);
+            }
+            return;
+          }
+          const target = loaded.routeMembers.find((member) => member.memberId === memberId);
+          const asker = loaded.routeMembers.find((member) => member.memberId === ask.askerMemberId);
+          if (target === undefined || asker === undefined) return;
+          const createdAt = yield* nowIso;
+          const tag = yield* envelopeTag;
+          const envelope = roomEnvelopeText({
+            tag,
+            authorName: target.name,
+            roomName: loaded.room.name,
+            kind: "answer",
+            text: input.text,
+          });
+          const routed = applyAnswer(loaded.state, {
+            askId: ask.askId,
+            targetMemberId: memberId,
+            asker,
+            author: {
+              kind: "bot",
+              botId: target.botId ?? BotId.make(target.memberId),
+              name: target.name,
+            },
+            authorRuntimeMode: target.runtimeMode,
+            answerText: input.text,
+            envelopeText: envelope,
+            createdAt,
+          });
+          if (routed.refusal === "paused" || routed.refusal === "stale") {
+            yield* saveRouteState(routed.state, createdAt);
+            return;
+          }
+          if (routed.refusal === "limit") {
+            yield* saveRouteState(routed.state, createdAt);
+            yield* sql`
               UPDATE rooms SET paused = 1, epoch = ${routed.state.epoch}, updated_at = ${createdAt}
               WHERE room_id = ${roomId}
             `.pipe(Effect.mapError(toRoomError("pause a room")));
-          return;
-        }
-        yield* drainRoom({ ...loaded, state: routed.state }, createdAt, new Set([asker.memberId]));
-      }),
-    );
+            return;
+          }
+          yield* drainRoom(
+            { ...loaded, state: routed.state },
+            createdAt,
+            new Set([asker.memberId]),
+          );
+        }),
+      );
+    for (const row of membership) {
+      yield* observeInRoom(RoomId.make(row.room_id), RoomMemberId.make(row.member_id));
+    }
   });
 
   const currentEventSequence = sql<{ readonly sequence: number | null }>`

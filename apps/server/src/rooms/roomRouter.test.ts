@@ -634,6 +634,42 @@ describe("room routing delivery-time fixes", () => {
     }),
   );
 
+  it.effect("refuses a human utterance that would grow the pending queue past its cap", () =>
+    Effect.sync(() => {
+      let state = emptyRoomRouteState("room:human-pending-cap", 1_000_000);
+      for (let index = 0; index < 200; index += 1) {
+        const routed = applyHumanUtterance(state, {
+          roomName: "Cap",
+          text: `message ${index}`,
+          authorName: "You",
+          messageId: MessageId.make(`message:human-cap:${index}`),
+          recipients: [BOTS[0]!],
+          eventSequence: index,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        assert.isNull(routed.refusal);
+        state = routed.state;
+      }
+      assert.lengthOf(state.pending, 200);
+      const over = applyHumanUtterance(state, {
+        roomName: "Cap",
+        text: "one too many",
+        authorName: "You",
+        messageId: MessageId.make("message:human-cap:over"),
+        recipients: [BOTS[0]!],
+        eventSequence: 201,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+      assert.strictEqual(over.refusal, "limit");
+      assert.strictEqual(over.state.humanUtteranceCount, 200);
+      assert.lengthOf(over.state.pending, 200);
+      assert.notInclude(
+        over.state.humanUtterances.map((utterance) => utterance.text),
+        "one too many",
+      );
+    }),
+  );
+
   it.effect("the open-work cap pauses instead of silently evicting an unanswered ask (I38)", () =>
     Effect.sync(() => {
       const author = bot("author", "full-access");
