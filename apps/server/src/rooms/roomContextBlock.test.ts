@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   BotId,
   MessageId,
+  RoomId,
   RoomMemberId,
   type RoomBotNote,
   type RoomWorkLedger,
@@ -210,6 +211,35 @@ describe("room context block", () => {
     Effect.sync(() => {
       assert.strictEqual(ROOM_CONTEXT_FIXED_BYTES, budget.roomContextBlockFixedBytes);
       assert.strictEqual(ROOM_CONTEXT_INCREMENTAL_BYTES, budget.roomContextBlockIncrementalBytes);
+    }),
+  );
+
+  it.effect("renders pinned notes and the rolling summary as author-labelled data", () =>
+    Effect.sync(() => {
+      const rendered = renderRoomContextBlock(
+        input({
+          pins: [
+            {
+              pinId: "pin:1",
+              roomId: RoomId.make("room:daily"),
+              text: "keep the tests green",
+              author: { kind: "human", name: "You" },
+              createdAt: "2026-12-13T00:00:00.000Z",
+            },
+          ],
+          summary: {
+            text: '<room_summary covered="3" last="room:msg-1">\n<summary_goal>\n- goal\n</summary_goal>\n</room_summary>',
+            watermark: { messageCount: 3, lastMessageId: "room:msg-1" },
+          },
+        }),
+      );
+      assert.include(rendered.incrementalText, "<room_pins>");
+      assert.include(rendered.incrementalText, "keep the tests green");
+      assert.include(rendered.incrementalText, "<room-data-");
+      assert.include(rendered.incrementalText, "<room_summary_delta>");
+      assert.include(rendered.incrementalText, '<room_summary covered="3"');
+      assert.isAtMost(rendered.incrementalBytes, ROOM_CONTEXT_INCREMENTAL_BYTES);
+      assertEnvelopesBalanced(rendered.text);
     }),
   );
 });

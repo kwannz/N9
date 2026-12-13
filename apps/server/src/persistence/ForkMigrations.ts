@@ -9,6 +9,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import F002_LocalIssues from "./ForkMigrations/F002_LocalIssues.ts";
 import F003_Rooms from "./ForkMigrations/F003_Rooms.ts";
 import F004_RoomContext from "./ForkMigrations/F004_RoomContext.ts";
+import F006_RoomSummaryPins from "./ForkMigrations/F006_RoomSummaryPins.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -27,6 +28,8 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F004_RoomContext", F004_RoomContext],
 
   ["F005_DynamicWorkflows", F005_DynamicWorkflows],
+
+  ["F006_RoomSummaryPins", F006_RoomSummaryPins],
 ];
 
 const forkMigrationId = (name: string): number => {

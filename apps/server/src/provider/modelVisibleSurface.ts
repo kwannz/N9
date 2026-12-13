@@ -5,7 +5,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { BotId, MessageId, ProviderInstanceId, RoomMemberId } from "@t4tools/contracts";
+import { BotId, MessageId, ProviderInstanceId, RoomId, RoomMemberId } from "@t4tools/contracts";
 import { McpProviderSessions } from "@t4tools/provider-core/server/McpProviderSessions";
 import {
   T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -43,6 +43,7 @@ import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
 import { RoomService } from "../rooms/RoomService.ts";
 import { renderRoomContextBlock } from "../rooms/roomContextBlock.ts";
+import { buildRoomSummary } from "../rooms/roomSummary.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -249,12 +250,81 @@ const mcpToolListJsonText = (mcp: McpServerInstance): string =>
       })),
   );
 
+const roomSummarySample = buildRoomSummary({
+  room: {
+    roomId: "room:sample",
+    roomName: "sample",
+    replyPolicy: "mentions",
+    handoffLimit: 12,
+  },
+  members: [
+    { memberId: "human:host", name: "You", kind: "human" },
+    { memberId: "bot:sample", name: "sample", kind: "bot" },
+  ],
+  status: { epoch: 1, paused: false, stopReason: null },
+  ledger: {
+    items: [
+      {
+        kind: "owe_answer",
+        memberId: RoomMemberId.make("bot:sample"),
+        counterpartMemberId: RoomMemberId.make("human:host"),
+        workId: MessageId.make("room:work-1"),
+        summary: "review the patch",
+        createdAt: "2026-12-13T00:00:00.000Z",
+      },
+    ],
+  },
+  openAsks: [
+    {
+      askId: "room:ask-1",
+      askerMemberId: RoomMemberId.make("human:host"),
+      targetMemberId: RoomMemberId.make("bot:sample"),
+      epoch: 1,
+      sourceMessageId: MessageId.make("room:msg-1"),
+      question: "is main affected?",
+      createdAt: "2026-12-13T00:00:00.000Z",
+    },
+  ],
+  openTells: [],
+  messages: [
+    {
+      messageId: "room:msg-1",
+      author: { kind: "human", name: "You" },
+      role: "user",
+      text: "review the patch and cite the failing test",
+      createdAt: "2026-12-13T00:00:00.000Z",
+    },
+    {
+      messageId: "room:msg-2",
+      author: { kind: "bot", botId: BotId.make("bot:sample"), name: "sample" },
+      role: "assistant",
+      text: "The parser test fails on the tokenizer snapshot.",
+      createdAt: "2026-12-13T00:00:01.000Z",
+      handoff: {
+        done: "found the failing parser test",
+        evidence: [{ kind: "url", url: "https://example.com/pr/1" }],
+        openQuestions: ["does main need the same fix?"],
+        nextStep: "ask the host to confirm the backport",
+      },
+    },
+  ],
+  pins: [
+    {
+      pinId: "pin:1",
+      roomId: RoomId.make("room:sample"),
+      text: "keep the parser tests green",
+      author: { kind: "human", name: "You" },
+      createdAt: "2026-12-13T00:00:00.000Z",
+    },
+  ],
+}).text;
+
 // A fixed room state keeps the registered text deterministic; live blocks vary with stored state,
 // but every section label, envelope shape and pointer line comes from this renderer.
 const roomContextBlockText = (): string =>
   renderRoomContextBlock({
     identity: {
-      roomId: "room:sample",
+      roomId: RoomId.make("room:sample"),
       roomName: "sample",
       replyPolicy: "mentions",
       handoffLimit: 12,
@@ -292,6 +362,19 @@ const roomContextBlockText = (): string =>
     ],
     conclusions: [],
     pointers: [],
+    pins: [
+      {
+        pinId: "pin:1",
+        roomId: RoomId.make("room:sample"),
+        text: "keep the parser tests green",
+        author: { kind: "human", name: "You" },
+        createdAt: "2026-12-13T00:00:00.000Z",
+      },
+    ],
+    summary: {
+      text: roomSummarySample,
+      watermark: { messageCount: 2, lastMessageId: "room:msg-2" },
+    },
     roomMessageIds: new Set(["room:work-1"]),
   }).text;
 

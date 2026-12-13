@@ -1,7 +1,7 @@
-// 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、记事、最近结论与指针），并做字节预算裁剪。
-// 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事与指针。
-// 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I41）。
-import type { RoomBotNote, RoomWorkItem, RoomWorkLedger } from "@t4tools/contracts";
+// 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、最近结论、摘要增量与指针），并做字节预算裁剪。
+// 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事、置顶与摘要。
+// 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I40、I41）。
+import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@t4tools/contracts";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
 
@@ -49,12 +49,25 @@ export interface RoomContextBudget {
   readonly incrementalBytes: number;
 }
 
+/** The rolling summary slice carried with a delivery; its text already carries data envelopes. */
+export interface RoomContextSummary {
+  readonly text: string;
+  readonly watermark: {
+    readonly messageCount: number;
+    readonly lastMessageId: string | null;
+  };
+}
+
 export interface RoomContextBlockInput {
   readonly identity: RoomContextIdentity;
   readonly ledger: RoomWorkLedger;
   readonly notes: ReadonlyArray<RoomBotNote>;
   readonly conclusions: ReadonlyArray<RoomContextConclusion>;
   readonly pointers: ReadonlyArray<RoomContextPointer>;
+  /** Room-level pinned notebook; each entry keeps its author in a data envelope (I41). */
+  readonly pins?: ReadonlyArray<RoomPin>;
+  /** The deterministic rolling summary through its watermark, if one has been generated yet. */
+  readonly summary?: RoomContextSummary | null;
   /** Every message id in the room timeline; pointers or conclusions outside it are dropped. */
   readonly roomMessageIds: ReadonlySet<string>;
   readonly budget?: RoomContextBudget;
@@ -105,7 +118,8 @@ export function escapeEnvelopeBody(text: string): string {
   return text.replace(/<(\/?)(room-(?:data|context)[^>]*>)/gu, "&lt;$1$2");
 }
 
-function envelope(input: {
+/** Deterministic data envelope shared by the context block and the rolling summary. */
+export function roomDataEnvelope(input: {
   readonly kind: string;
   readonly author: string;
   readonly text: string;
@@ -132,7 +146,7 @@ function renderLedgerItem(
         : `received handoff from ${counterpart}`;
   return [
     `- ${label}:`,
-    envelope({ kind: item.kind, author, text: item.summary }),
+    roomDataEnvelope({ kind: item.kind, author, text: item.summary }),
     // A pending delivery's message is not in the timeline yet, so it carries no pointer.
     ...(roomMessageIds.has(item.workId) ? [`  pointer message ${item.workId}`] : []),
   ].join("\n");
@@ -141,7 +155,7 @@ function renderLedgerItem(
 function renderNote(identity: RoomContextIdentity, note: RoomBotNote): string {
   return [
     `- note (${note.source}) at ${note.createdAt}:`,
-    envelope({ kind: "note", author: identity.botName, text: note.text }),
+    roomDataEnvelope({ kind: "note", author: identity.botName, text: note.text }),
   ].join("\n");
 }
 
@@ -151,14 +165,21 @@ function renderConclusion(
 ): string {
   return [
     `- conclusion at pointer ${conclusion.messageId}:`,
-    envelope({ kind: "conclusion", author: identity.botName, text: conclusion.text }),
+    roomDataEnvelope({ kind: "conclusion", author: identity.botName, text: conclusion.text }),
   ].join("\n");
 }
 
 function renderPointer(pointer: RoomContextPointer): string {
   return [
     `- pointer ${pointer.messageId} (${pointer.kind}) by ${pointer.author}:`,
-    envelope({ kind: "pointer", author: pointer.author, text: pointer.text }),
+    roomDataEnvelope({ kind: "pointer", author: pointer.author, text: pointer.text }),
+  ].join("\n");
+}
+
+function renderPin(pin: RoomPin): string {
+  return [
+    `- pin by ${pin.author.name} (${pin.author.kind}):`,
+    roomDataEnvelope({ kind: "pin", author: pin.author.name, text: pin.text }),
   ].join("\n");
 }
 
@@ -182,7 +203,7 @@ function renderFixed(identity: RoomContextIdentity): string {
     `reply policy: ${identity.replyPolicy}; handoff limit: ${identity.handoffLimit}; epoch: ${identity.epoch}; paused: ${identity.paused}`,
     `you: ${identity.botName} (${identity.botId}); mode limit: ${identity.runtimeModeLimit}`,
     "persona:",
-    envelope({ kind: "persona", author: identity.botName, text: identity.persona }),
+    roomDataEnvelope({ kind: "persona", author: identity.botName, text: identity.persona }),
     "</room_identity>",
     "<room_roster>",
     ...roster,
@@ -191,10 +212,23 @@ function renderFixed(identity: RoomContextIdentity): string {
   ].join("\n");
 }
 
+type IncrementalSection = "unfinished" | "pins" | "notes" | "conclusions" | "pointers" | "summary";
+
 interface IncrementalUnit {
+  readonly section: IncrementalSection;
   readonly priority: number;
   readonly text: string;
 }
+
+/** Render order is fixed; priority only decides what survives the byte budget (summary early). */
+const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, string]> = [
+  ["unfinished", "<unfinished_work>", "</unfinished_work>"],
+  ["pins", "<room_pins>", "</room_pins>"],
+  ["notes", "<bot_notes>", "</bot_notes>"],
+  ["conclusions", "<recent_conclusions>", "</recent_conclusions>"],
+  ["pointers", "<pointers>", "</pointers>"],
+  ["summary", "<room_summary_delta>", "</room_summary_delta>"],
+];
 
 function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<IncrementalUnit> {
   const { identity, ledger } = input;
@@ -207,45 +241,56 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
         compareText(left.kind, right.kind),
     )
     .map((item) => ({
+      section: "unfinished" as const,
       priority: 0,
       text: renderLedgerItem(identity, item, input.roomMessageIds),
     }));
+  const summary: ReadonlyArray<IncrementalUnit> =
+    input.summary == null || input.summary.text === ""
+      ? []
+      : [{ section: "summary", priority: 1, text: input.summary.text }];
+  const pins = (input.pins ?? [])
+    .toSorted(
+      (left, right) =>
+        compareText(left.createdAt, right.createdAt) || compareText(left.pinId, right.pinId),
+    )
+    .map((pin) => ({ section: "pins" as const, priority: 2, text: renderPin(pin) }));
   const notes = input.notes
     .toSorted(
       (left, right) =>
         compareText(left.createdAt, right.createdAt) || compareText(left.noteId, right.noteId),
     )
-    .map((note) => ({ priority: 1, text: renderNote(identity, note) }));
+    .map((note) => ({ section: "notes" as const, priority: 3, text: renderNote(identity, note) }));
   const conclusions = input.conclusions
     .filter((conclusion) => input.roomMessageIds.has(conclusion.messageId))
     .toSorted((left, right) => compareText(left.messageId, right.messageId))
-    .map((conclusion) => ({ priority: 2, text: renderConclusion(identity, conclusion) }));
+    .map((conclusion) => ({
+      section: "conclusions" as const,
+      priority: 4,
+      text: renderConclusion(identity, conclusion),
+    }));
   const pointers = input.pointers
     .filter((pointer) => input.roomMessageIds.has(pointer.messageId))
     .toSorted((left, right) => compareText(left.messageId, right.messageId))
-    .map((pointer) => ({ priority: 3, text: renderPointer(pointer) }));
-  return [...unfinished, ...notes, ...conclusions, ...pointers];
+    .map((pointer) => ({
+      section: "pointers" as const,
+      priority: 5,
+      text: renderPointer(pointer),
+    }));
+  return [...unfinished, ...summary, ...pins, ...notes, ...conclusions, ...pointers];
 }
 
 function renderIncremental(units: ReadonlyArray<IncrementalUnit>, droppedItems: number): string {
   if (units.length === 0) return "";
-  return [
-    "<room_state>",
-    "<unfinished_work>",
-    ...units.filter((unit) => unit.priority === 0).map((unit) => unit.text),
-    "</unfinished_work>",
-    "<bot_notes>",
-    ...units.filter((unit) => unit.priority === 1).map((unit) => unit.text),
-    "</bot_notes>",
-    "<recent_conclusions>",
-    ...units.filter((unit) => unit.priority === 2).map((unit) => unit.text),
-    "</recent_conclusions>",
-    "<pointers>",
-    ...units.filter((unit) => unit.priority === 3).map((unit) => unit.text),
-    "</pointers>",
-    ...(droppedItems === 0 ? [] : [`<omitted>${droppedItems} earlier items omitted</omitted>`]),
-    "</room_state>",
-  ].join("\n");
+  const parts: Array<string> = ["<room_state>"];
+  for (const [section, open, close] of INCREMENTAL_SECTIONS) {
+    const own = units.filter((unit) => unit.section === section);
+    if (own.length === 0) continue;
+    parts.push(open, ...own.map((unit) => unit.text), close);
+  }
+  if (droppedItems > 0) parts.push(`<omitted>${droppedItems} earlier items omitted</omitted>`);
+  parts.push("</room_state>");
+  return parts.join("\n");
 }
 
 /**

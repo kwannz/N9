@@ -123,7 +123,9 @@ const runCli = async () => {
       "dry-run": { type: "boolean", default: false },
     },
   });
-  const { cases } = await import("./cases/room-context.ts");
+  const base = await import("./cases/room-context.ts");
+  const rolling = await import("./cases/rolling-summary.ts");
+  const cases = [...base.cases, ...rolling.rollingSummaryCases];
   const selected =
     values.case === undefined ? cases : cases.filter((entry) => values.case!.includes(entry.id));
   if (selected.length === 0) throw new Error("No cases selected.");
