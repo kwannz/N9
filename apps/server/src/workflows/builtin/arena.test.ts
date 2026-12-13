@@ -130,3 +130,30 @@ it.effect("is INCONCLUSIVE when every candidate drops out", () =>
     assert.strictEqual(result.note, "Every candidate dropped out.");
   }),
 );
+
+it.effect("does not declare a winner when the judge leaves completed candidates unscored", () =>
+  Effect.gen(function* () {
+    const { executor } = fake(
+      [
+        { summary: "virtualized list", commit: "aaa" },
+        { summary: "windowed list", commit: "bbb" },
+        { summary: "paged list", commit: "ccc" },
+      ],
+      [{ candidate: "candidate-0", score: 5, reason: "only one scored" }],
+    );
+    const result = yield* runArena(payload(), executor);
+
+    // 残缺的排名是缺口：即使有一条分数，也不能据此交接获胜提交。
+    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.strictEqual(result.winner, undefined);
+    assert.include(result.note ?? "", "2 of the 3");
+    assert.deepStrictEqual(
+      result.candidates.map((candidate) => [candidate.index, candidate.outcome, candidate.score]),
+      [
+        [0, "completed", 5],
+        [1, "completed", undefined],
+        [2, "completed", undefined],
+      ],
+    );
+  }),
+);

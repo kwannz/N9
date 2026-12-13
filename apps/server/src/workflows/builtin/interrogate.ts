@@ -1,8 +1,9 @@
 // 职责：内置 interrogate workflow：复述意图、多个评审者独立击破、验证者重跑命令、按根因合并。
 // 边界：只依赖 workflow/agent 原语与 process 的 Verdict 词表；服务端从不直接执行提交的命令。
-// 核心不变量：无 command 的发现丢弃；重跑未复现的计入 Dropped；不足两个厂商时 INCONCLUSIVE。
+// 核心不变量：无 command 的发现丢弃；重跑未复现的计入 Dropped；没有评审者完成或存在验证
+// 缺口时 INCONCLUSIVE；只有单一厂商时照常按存活发现裁决并标注（D17）。
 
-import { RuntimeMode } from "@t4tools/contracts";
+import { ProviderOptionSelection, RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -11,10 +12,12 @@ import { NO_CROSS_VENDOR_DIVERSITY, type InterrogationCheck } from "../process/g
 import { Verdict } from "../process/phase.ts";
 import { type InRun, workflow } from "../workflow.ts";
 
+/** 模型自身的选项（如 Ultracode 开关）；评审线程沿用父线程的画像时随模型启动参数带上。 */
 const ModelRef = Schema.Struct({
   vendor: Schema.NonEmptyString,
   instanceId: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
 });
 export type ModelRef = typeof ModelRef.Type;
 
@@ -122,12 +125,24 @@ const hasCommand = (finding: Finding): finding is Finding & { command: string } 
 
 const commandOf = (finding: Finding & { command: string }): string => finding.command.trim();
 
-/** 同根因的发现只留第一条；没有根因时用归一化标题代替。 */
-const rootCauseKey = (finding: Finding): string =>
-  (finding.rootCause ?? finding.title)
+/** 任何文字的字母与数字都保留；空白与标点归一化，中文标题不会被抹成空串。 */
+const normalizeKey = (text: string): string =>
+  text
     .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+
+/**
+ * 同根因的发现只留第一条。没有根因时用归一化标题代替，但标题是通用的
+ * （如两条不同的 "Missing input validation"），所以还要求命令相同才视为重复；
+ * 否则两条已复现的不同缺陷会被静默并成一条。
+ */
+export const rootCauseKey = (finding: Finding & { readonly command: string }): string => {
+  const rootCause = normalizeKey(finding.rootCause ?? "");
+  if (rootCause !== "") return rootCause;
+  const title = normalizeKey(finding.title);
+  return title === "" ? "" : `${title}|${finding.command.trim()}`;
+};
 
 /** 无 command 的发现直接丢弃；可运行的发现留下。 */
 const partitionRunnable = (
@@ -254,7 +269,11 @@ export const reviewerOptions = (
   project: payload.project,
   workspace: { type: "worktree" as const, baseRef: payload.baseRef },
   runtimeMode: payload.runtimeMode,
-  model: { instanceId: reviewer.instanceId, model: reviewer.model },
+  model: {
+    instanceId: reviewer.instanceId,
+    model: reviewer.model,
+    ...(reviewer.options === undefined ? {} : { options: reviewer.options }),
+  },
   brief: reviewerBrief(intent, payload.baseRef),
   returns: ReviewerReport,
 });
@@ -269,7 +288,11 @@ export const verifierOptions = (
   // 验证者必须重跑评审者看到的那份代码，而不是项目当前的检出。
   workspace: { type: "worktree" as const, baseRef: payload.baseRef },
   runtimeMode: payload.runtimeMode,
-  model: { instanceId: model.instanceId, model: model.model },
+  model: {
+    instanceId: model.instanceId,
+    model: model.model,
+    ...(model.options === undefined ? {} : { options: model.options }),
+  },
   brief: verifierBrief(intent, findings),
   returns: VerifierReport,
 });
@@ -345,8 +368,10 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
   // 验证者没跑成、报告为空或漏掉某条命令时，发现是未验证的缺口，不是「未复现」；缺口不能变成通过。
   const verificationGap =
     runnable.runnable.length > 0 && (verified === undefined || survived.missing.length > 0);
+  // 席位要求由调用方的门禁（gate.reviewers）与 payload 决定：一轮至少要有评审者完成，
+  // 但不在这里硬编码两席，否则单评审者的合法调用永远到不了裁决（D17 的单厂商默认）。
   const verdict: Verdict =
-    completed.length < 2 || verificationGap
+    completed.length === 0 || verificationGap
       ? "INCONCLUSIVE"
       : findings.length > 0
         ? "NOT VERIFIED"

@@ -32,13 +32,20 @@ export const WorkerReport = Schema.Struct({
 });
 export type WorkerReport = typeof WorkerReport.Type;
 
+/** 切片 id 拼进步骤名；重复 id 会让 claim 在运行中 die 并把 run 永久卡住，必须在启动时拒绝。 */
+const UniqueSliceIds = Schema.makeFilter((slices: ReadonlyArray<Slice>) =>
+  new Set(slices.map((slice) => slice.id)).size === slices.length
+    ? true
+    : "Each slice needs an id of its own; two slices share an id.",
+);
+
 const SwarmPayload = Schema.Struct({
   task: Schema.NonEmptyString,
   project: Schema.NonEmptyString,
   baseRef: Schema.NonEmptyString,
   runtimeMode: RuntimeMode,
   worker: ModelRef,
-  slices: Schema.Array(Slice).check(Schema.isMinLength(1)),
+  slices: Schema.Array(Slice).check(Schema.isMinLength(1), UniqueSliceIds),
 });
 export type SwarmPayload = typeof SwarmPayload.Type;
 

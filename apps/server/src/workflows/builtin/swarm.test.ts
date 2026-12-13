@@ -4,6 +4,8 @@
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 
 import {
   type SwarmExecutor,
@@ -11,6 +13,7 @@ import {
   type SwarmWorkerInput,
   type WorkerOutcome,
   runSwarm,
+  swarm,
   workerOptions,
 } from "./swarm.ts";
 
@@ -115,4 +118,30 @@ it("keeps every worker at or below the caller's runtime mode", () => {
   const options = workerOptions(input, "Do the slice.");
   assert.strictEqual(options.runtimeMode, "auto");
   assert.deepStrictEqual(options.workspace, { type: "worktree", baseRef: "origin/main" });
+});
+
+it("rejects duplicate slice ids instead of wedging the run on a duplicate step name", () => {
+  const decode = Schema.decodeUnknownExit(swarm.payload);
+  const duplicate = decode(
+    payload({
+      slices: [
+        { id: "x", brief: "a" },
+        { id: "x", brief: "b" },
+      ],
+    }),
+  );
+  assert.isTrue(Exit.isFailure(duplicate));
+  // 唯一 id 的载荷仍然可启动。
+  assert.isTrue(
+    Exit.isSuccess(
+      decode(
+        payload({
+          slices: [
+            { id: "x", brief: "a" },
+            { id: "y", brief: "b" },
+          ],
+        }),
+      ),
+    ),
+  );
 });

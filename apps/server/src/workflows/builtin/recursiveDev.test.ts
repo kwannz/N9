@@ -7,12 +7,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import WorkflowsMigration from "../../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -26,7 +28,7 @@ import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131
 import { GitVcsDriver, type GitMergeInput, type GitMergeResult } from "../../vcs/GitVcsDriver.ts";
 import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
 import * as WorkflowEngine from "../WorkflowEngine.ts";
-import { unavailable, WorkflowForge } from "../WorkflowForge.ts";
+import { unavailable, WorkflowForge, WorkflowForgeError } from "../WorkflowForge.ts";
 import * as Workflows from "../Workflows.ts";
 import type { WorkflowRun } from "../WorkflowStore.ts";
 import { interrogate } from "./interrogate.ts";
@@ -51,15 +53,19 @@ import {
   allocateBudget,
   combineVerdicts,
   findDependencyCycle,
+  issueMarkerOf,
   limitsOf,
   makeRecursiveDev,
   planDecision,
   realRecursiveExecutor,
+  recursiveDev,
   runRecursiveDev,
   scriptVerificationBrief,
 } from "./recursiveDev.ts";
 
 const sha = (character: string) => character.repeat(40);
+
+const decodeRecursivePayload = Schema.decodeExit(recursiveDev.payload);
 
 const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload => ({
   task: "Add a rate-limit filter with a CLI flag and tests.",
@@ -218,9 +224,10 @@ it("defaults and caps the recursion guards", () => {
     maxDepth: DEFAULT_MAX_DEPTH,
     budget: DEFAULT_TASK_BUDGET,
   });
+  // invoke 深度上限是 5（含调用方自身），深度 4 的 run 无法再起 interrogate；4/5 不可用，钳到 3。
   assert.deepStrictEqual(limitsOf(payload({ maxDepth: 9 })), {
     depth: 0,
-    maxDepth: 5,
+    maxDepth: 3,
     budget: DEFAULT_TASK_BUDGET,
   });
   assert.deepStrictEqual(limitsOf(payload({ maxDepth: 1, depth: 2, budget: 4 })), {
@@ -228,6 +235,38 @@ it("defaults and caps the recursion guards", () => {
     maxDepth: 1,
     budget: 4,
   });
+});
+
+it("rejects maxDepth 4/5 at the schema instead of starting an unverifiable run", () => {
+  for (const maxDepth of [4, 5] as const) {
+    assert.isTrue(Exit.isFailure(decodeRecursivePayload(payload({ maxDepth }))));
+  }
+  assert.isTrue(Exit.isSuccess(decodeRecursivePayload(payload())));
+});
+
+it("derives a marker for every task id that is unique and never a prefix of a sibling's", () => {
+  const run = "11111111-2222-3333-4444-555555555555";
+  // 具体回归：`cli` 的标记曾是 `cli-tests` 标记的前缀，导致兄弟任务冒领 issue。
+  assert.notInclude(issueMarkerOf(run, "cli-tests"), issueMarkerOf(run, "cli"));
+  assert.notStrictEqual(issueMarkerOf(run, "a b"), issueMarkerOf(run, "a-b"));
+  assert.notStrictEqual(issueMarkerOf(run, "CLI"), issueMarkerOf(run, "cli"));
+
+  fc.assert(
+    fc.property(fc.string(), fc.string(), (left, right) => {
+      const first = issueMarkerOf(run, left);
+      const second = issueMarkerOf(run, right);
+      // 标记全部小写，正文搜索（本地 tracker 先把查询小写）才能命中。
+      assert.match(first, /^[a-z0-9_~-]+$/u);
+      if (left === right) {
+        assert.strictEqual(first, second);
+        return;
+      }
+      assert.notStrictEqual(first, second);
+      assert.isFalse(second.includes(first));
+      assert.isFalse(first.includes(second));
+    }),
+    { numRuns: 200 },
+  );
 });
 
 it("accepts a leaf and rejects every malformed decomposition", () => {
@@ -794,14 +833,22 @@ const fakeForge = () => {
   let n = 0;
   let crashes = 0;
   let crashesAfter = 0;
+  let listCalls = 0;
+  const listFailureCalls = new Set<number>();
   return {
     service: WorkflowForge.of({
       ...unavailable,
       issues: {
         ...unavailable.issues,
         // 像本地 tracker 一样按 free text 搜索正文，让幂等标记在重放时能被找回。
-        list: (query) =>
-          Effect.succeed(
+        list: (query) => {
+          listCalls += 1;
+          if (listFailureCalls.delete(listCalls)) {
+            return Effect.fail(
+              new WorkflowForgeError({ reason: "injected list failure" }),
+            ) as never;
+          }
+          return Effect.succeed(
             filed
               .filter((issue) => query.query === undefined || issue.body.includes(query.query))
               .map((issue) => ({
@@ -810,7 +857,8 @@ const fakeForge = () => {
                 title: issue.title,
                 url: `https://local.example/issues/${issue.key}`,
               })) as never,
-          ),
+          );
+        },
         read: (issue) =>
           Effect.succeed({
             key: "key" in issue ? issue.key : "unknown",
@@ -845,6 +893,9 @@ const fakeForge = () => {
     },
     crashAfterOnce: () => {
       crashesAfter += 1;
+    },
+    failListAt: (call: number) => {
+      listFailureCalls.add(call);
     },
   };
 };
@@ -1019,6 +1070,41 @@ it.effect("replays after a crash between filing an issue and its journal write",
     );
     assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
     assert.strictEqual(agents.implementStarts(), 2);
+    assert.strictEqual(git.merges.length, 3);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pauses instead of filing a duplicate when the replay lookup fails", () =>
+  Effect.gen(function* () {
+    const { boot, agents, forge, git } = yield* engineHarness();
+    forge.crashAfterOnce();
+    // 第一次 list 是创建前的正常查找；重放时的第二次 list 失败。
+    forge.failListAt(2);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("recursive-dev", payload(), {
+          idempotencyKey: "replay-list-failure",
+        });
+        yield* workflows.waitFor(runId, atQuestion("confirm/decompose"));
+        yield* workflows.answer(runId, "confirm/decompose", { choice: "approve" });
+        const crashed = yield* workflows.waitFor(runId, (run) => run.status === "paused");
+        assert.include(crashed.detail ?? "", "injected crash after the issue was filed");
+        // 重放时 tracker 查找失败：不能当成「没有 issue」再建一个，步骤必须失败并暂停。
+        yield* workflows.resume(runId);
+        const lookupFailed = yield* workflows.waitFor(runId, (run) => run.status === "paused");
+        assert.include(lookupFailed.detail ?? "", "injected list failure");
+        assert.deepStrictEqual(forge.titles, ["CLI flag"]);
+        // tracker 恢复后重放找回已提交的 issue，接着建第二个子任务的 issue。
+        yield* workflows.resume(runId);
+        yield* workflows.waitFor(runId, atQuestion("confirm/land"));
+        assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+        assert.strictEqual(agents.implementStarts(), 2);
+        yield* workflows.answer(runId, "confirm/land", { choice: "approve" });
+        yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      }),
+    );
+    assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
     assert.strictEqual(git.merges.length, 3);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

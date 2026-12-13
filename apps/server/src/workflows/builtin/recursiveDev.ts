@@ -1,6 +1,6 @@
 // 职责：内置 recursive-dev workflow：架构评估（叶子/分解）→ 人工确认 → 子任务（issue/worktree/验证/递归）→ 集成与人工合入。
 // 边界：只依赖 workflow/agent/ask/invoke/within/step 原语与内置 interrogate；服务端从不直接执行提交的命令。
-// 核心不变量：深度 ≤ 5（默认 3）、任务预算（默认 30）、每任务自动尝试 ≤ 3；副作用都经 journaled step，
+// 核心不变量：深度 ≤ 3（默认 3，受引擎 invoke 深度限制）、任务预算（默认 30）、每任务自动尝试 ≤ 3；副作用都经 journaled step，
 // 重放不重复派发或重复建 issue；集成只合并已验证的提交号，合入目标分支前恒等人工确认。
 
 import { RuntimeMode } from "@t4tools/contracts";
@@ -33,9 +33,13 @@ const ModelRef = Schema.Struct({
 });
 export type ModelRef = typeof ModelRef.Type;
 
-/** 默认深度上限；调用方可降到更低，但 5 是硬上限。 */
+/**
+ * 默认深度上限；调用方可降到更低。引擎的 invoke 深度上限是 5（含调用方自身），
+ * 深度 d 的 run 链长 d+1，只有 d ≤ 3 的 run 还能 invoke interrogate 子 run，
+ * 所以 3 是这里可用的硬上限；4/5 会把叶子带进永远无法验证的分支。
+ */
 export const DEFAULT_MAX_DEPTH = 3;
-const MAX_DEPTH_CAP = 5;
+const MAX_DEPTH_CAP = 3;
 /** 一棵递归树默认可派发的任务数上限，冲突解决任务也计入。 */
 export const DEFAULT_TASK_BUDGET = 30;
 /** 同一任务在问你之前的自动验证尝试次数。 */
@@ -94,7 +98,7 @@ export const ScriptReport = Schema.Struct({
 });
 export type ScriptReport = typeof ScriptReport.Type;
 
-/** interrogate 的裁决摘要；评审者不足两个厂商时它自己是 INCONCLUSIVE。 */
+/** interrogate 的裁决摘要；没有评审者完成或存在验证缺口时它自己是 INCONCLUSIVE。 */
 export const InterrogationOutcome = Schema.Struct({
   verdict: Verdict,
   findings: Schema.Number,
@@ -134,7 +138,7 @@ export const RecursivePayload = Schema.Struct({
   builder: ModelRef,
   /** 做叶子/分解判断的模型。 */
   evaluator: ModelRef,
-  /** 验证用的评审者；至少两个厂商，interrogate 才会判 VERIFIED。 */
+  /** 验证用的评审者；至少一席，单厂商照常裁决并标注（D17），席位不足时门禁判缺口。 */
   reviewers: Schema.Array(ModelRef).check(Schema.isMinLength(1)),
   resolver: Schema.optional(ModelRef),
   /** 验证阶段只运行这里列出的已批准脚本。 */
@@ -164,8 +168,10 @@ export const RecursivePayload = Schema.Struct({
   budget: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /** 当前深度；根为 0。 */
   depth: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  /** 分解深度上限；默认 3，硬上限 5。 */
-  maxDepth: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /** 分解深度上限；默认 3，受引擎 invoke 深度限制，硬上限为 3。 */
+  maxDepth: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(MAX_DEPTH_CAP)),
+  ),
   /** 分解前是否等你确认；默认开。 */
   confirmDecomposition: Schema.optional(Schema.Boolean),
 });
@@ -244,7 +250,7 @@ export interface RecursiveLimits {
   readonly budget: number;
 }
 
-/** 读护栏：深度默认 3、上限 5；任务预算默认 30 且至少 1。 */
+/** 读护栏：深度默认 3、上限 3（invoke 深度限制）；任务预算默认 30 且至少 1。 */
 export const limitsOf = (payload: RecursivePayload): RecursiveLimits => {
   const depth = Math.max(0, Math.trunc(payload.depth ?? 0));
   const asked = Math.trunc(payload.maxDepth ?? DEFAULT_MAX_DEPTH);
@@ -523,11 +529,22 @@ export interface RecursiveExecutor<R = never> {
 }
 
 /**
+ * 标记片段的单射编码：小写字母与数字保留，其余字符（含大写、空白、`-`、`_`）都变成
+ * `_<codePoint 十六进制>_`。这样不同 id 不会归一成同一个标记，也不会有前缀包含
+ * （`cli` 的标记不会命中 `cli-tests` 的 issue）。
+ */
+const encodeMarkerPart = (value: string): string =>
+  Array.from(value)
+    .map((char) => (/[a-z0-9]/u.test(char) ? char : `_${(char.codePointAt(0) ?? 0).toString(16)}_`))
+    .join("");
+
+/**
  * 建 issue 的幂等标记：run 内每个子任务的 issue 正文都带这一行，
  * 崩溃重放时先按它找回已提交的 issue，而不是再建一个。
+ * 片段之间与末尾的 `~` 不在编码字母表里，所以标记两两互不为子串。
  */
-const issueMarkerOf = (runId: string, taskId: string) =>
-  `t4-recursive-dev-run-${runId}-task-${taskId}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+export const issueMarkerOf = (runId: string, taskId: string) =>
+  `t4-recursive-dev-run-${encodeMarkerPart(runId)}~-task-${encodeMarkerPart(taskId)}~`;
 
 /** 真实执行者：每一步都经 step/agent/ask/invoke；建 issue 另带幂等标记，重放不重复创建。 */
 export const realRecursiveExecutor = (
@@ -672,23 +689,24 @@ export const realRecursiveExecutor = (
         Effect.gen(function* () {
           const forge = yield* WorkflowForge;
           // 崩溃可能落在 create 已提交、journal 尚未写入之间；正文里的标记让重放找回它。
-          const listed = yield* forge.issues
-            .list({
-              project: payload.project,
-              state: "all",
-              query: marker,
-              sort: "updated",
-              limit: 10,
-            })
-            .pipe(Effect.orElseSucceed(() => []));
+          // 查找失败不能当成「没有 issue」：那会在重放时再建一个，所以让步骤失败并暂停，
+          // 等 tracker 恢复后重放再判断（重放 N 次仍等于一次）。
+          const listed = yield* forge.issues.list({
+            project: payload.project,
+            state: "all",
+            query: marker,
+            sort: "updated",
+            limit: 10,
+          });
           const found = yield* Effect.forEach(listed, (issue) =>
-            forge.issues.read(issue).pipe(
-              Effect.map((detail) => ({ key: issue.key, url: issue.url, body: detail.body })),
-              Effect.orElseSucceed(() => undefined),
-            ),
+            forge.issues
+              .read(issue)
+              .pipe(
+                Effect.map((detail) => ({ key: issue.key, url: issue.url, body: detail.body })),
+              ),
           );
           for (const existing of found) {
-            if (existing !== undefined && existing.body.includes(marker)) {
+            if (existing.body.includes(marker)) {
               return { key: existing.key, url: existing.url };
             }
           }

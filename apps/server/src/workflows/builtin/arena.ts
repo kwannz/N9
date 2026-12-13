@@ -1,8 +1,9 @@
 // 职责：内置 arena workflow：并行候选实现同一任务，再由评审者按隐藏评分标准打分选优。
 // 边界：只依赖 workflow/agent 原语；评分标准只进评审者指令，绝不进候选指令。
-// 核心不变量：候选掉线按 N-1 继续；没有候选返回结果时 INCONCLUSIVE，绝不凭缺省选优。
+// 核心不变量：候选掉线按 N-1 继续；没有候选返回结果或评审漏评任一完成候选时 INCONCLUSIVE，
+// 绝不凭缺省或残缺排名选优。
 
-import { RuntimeMode } from "@t4tools/contracts";
+import { ProviderOptionSelection, RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -10,10 +11,12 @@ import { agent } from "../api.ts";
 import { Verdict } from "../process/phase.ts";
 import { type InRun, workflow } from "../workflow.ts";
 
+/** 模型自身的选项（如 Ultracode 开关）；子线程沿用父线程的画像时随模型启动参数带上。 */
 const ModelRef = Schema.Struct({
   vendor: Schema.NonEmptyString,
   instanceId: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
 });
 export type ModelRef = typeof ModelRef.Type;
 
@@ -146,7 +149,11 @@ const candidateOptions = (payload: ArenaPayload, candidate: ModelRef, brief: str
   project: payload.project,
   workspace: { type: "worktree" as const, baseRef: payload.baseRef },
   runtimeMode: payload.runtimeMode,
-  model: { instanceId: candidate.instanceId, model: candidate.model },
+  model: {
+    instanceId: candidate.instanceId,
+    model: candidate.model,
+    ...(candidate.options === undefined ? {} : { options: candidate.options }),
+  },
   brief,
   returns: CandidateReport,
 });
@@ -154,7 +161,11 @@ const candidateOptions = (payload: ArenaPayload, candidate: ModelRef, brief: str
 const judgeOptions = (payload: ArenaPayload, brief: string) => ({
   project: payload.project,
   runtimeMode: payload.runtimeMode,
-  model: { instanceId: payload.judge.instanceId, model: payload.judge.model },
+  model: {
+    instanceId: payload.judge.instanceId,
+    model: payload.judge.model,
+    ...(payload.judge.options === undefined ? {} : { options: payload.judge.options }),
+  },
   brief,
   returns: JudgeReport,
 });
@@ -238,16 +249,21 @@ export const runArena = Effect.fn("arena.run")(function* <R>(
           : best,
     undefined,
   );
+  // 评审漏掉任一完成的候选都是缺口：残缺排名不能当作结论，也不能据此交接获胜提交。
+  const unscored = completed.length - scored.length;
   const note =
     completed.length === 0
       ? "Every candidate dropped out."
       : scored.length === 0
         ? "The judge did not score any candidate."
-        : undefined;
+        : unscored > 0
+          ? `The judge did not score ${unscored} of the ${completed.length} completed candidates.`
+          : undefined;
+  const gap = completed.length > 0 && unscored > 0;
   return {
     task: payload.task,
     candidates,
-    ...(top === undefined
+    ...(top === undefined || gap
       ? {}
       : {
           winner: {
@@ -256,7 +272,7 @@ export const runArena = Effect.fn("arena.run")(function* <R>(
             ...(top.commit === undefined ? {} : { commit: top.commit }),
           },
         }),
-    verdict: top === undefined ? "INCONCLUSIVE" : "VERIFIED",
+    verdict: top === undefined || gap ? "INCONCLUSIVE" : "VERIFIED",
     ...(note === undefined ? {} : { note }),
   } satisfies ArenaResult;
 });

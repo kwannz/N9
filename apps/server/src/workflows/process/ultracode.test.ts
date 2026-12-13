@@ -14,7 +14,9 @@ import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { validateModelOptions } from "../../mcp/OrchestratorMcpService.ts";
+import { bugFix } from "../builtin/playbooks/bugFix.ts";
 import { feature } from "../builtin/playbooks/feature.ts";
+import { refactoring } from "../builtin/playbooks/refactoring.ts";
 import { routeTask } from "./router.ts";
 import {
   type UltracodeProfile,
@@ -63,6 +65,45 @@ describe("ultracode profile", () => {
     {
       name: "off when the selection is a string",
       input: settings({ options: [{ id: ULTRACODE_OPTION_ID, value: "true" }] }),
+      kind: "off",
+    },
+    {
+      name: "is active when the legacy effort level is ultracode",
+      input: settings({ options: [{ id: "effort", value: "ultracode" }] }),
+      kind: "active",
+    },
+    {
+      name: "lets an explicit false override the legacy effort level",
+      input: settings({
+        options: [
+          { id: "effort", value: "ultracode" },
+          { id: ULTRACODE_OPTION_ID, value: false },
+        ],
+      }),
+      kind: "off",
+    },
+    {
+      name: "follows a boolean descriptor that defaults to on",
+      input: settings({
+        capabilities: {
+          optionDescriptors: [
+            { id: ULTRACODE_OPTION_ID, label: "Ultracode", type: "boolean", currentValue: true },
+          ],
+        },
+        options: undefined,
+      }),
+      kind: "active",
+    },
+    {
+      name: "lets an explicit false override a descriptor that defaults to on",
+      input: settings({
+        capabilities: {
+          optionDescriptors: [
+            { id: ULTRACODE_OPTION_ID, label: "Ultracode", type: "boolean", currentValue: true },
+          ],
+        },
+        options: [{ id: ULTRACODE_OPTION_ID, value: false }],
+      }),
       kind: "off",
     },
     {
@@ -136,11 +177,49 @@ describe("feature phase expansion", () => {
     },
   );
 
-  it("leaves phase lists without the feature ids unchanged", () => {
+  it("leaves phase lists without an implementation or verification id unchanged", () => {
     const profile = ultracodeProfile(settings());
     if (profile.kind !== "active") throw new Error("expected an active profile");
     const phases = feature.phases.filter((phase) => phase.id === "design");
     expect(expandFeaturePhases(phases, profile)).toEqual(phases);
+  });
+
+  it("expands a refactoring run: migrate becomes arena and value forces interrogate", () => {
+    const profile = ultracodeProfile(settings());
+    if (profile.kind !== "active") throw new Error("expected an active profile");
+    const expanded = expandFeaturePhases(refactoring.phases, profile);
+
+    expect(expanded.map((phase) => phase.id)).toEqual([
+      "pin",
+      "target",
+      "arena",
+      "value",
+      "report",
+    ]);
+    // 迁移阶段的 pin/script 门禁原样保留。
+    const migrate = refactoring.phases.find((phase) => phase.id === "migrate");
+    const expandedMigrate = expanded.find((phase) => phase.id === "arena");
+    expect(expandedMigrate?.gates).toEqual(migrate?.gates);
+    // 价值确认仍然由人回答，同时追加画像要求的对抗评审。
+    const value = expanded.find((phase) => phase.id === "value");
+    expect(value?.gates.filter((gate) => gate.kind === "human")).toHaveLength(1);
+    expect(value?.gates).toContainEqual({ kind: "interrogate", reviewers: 2 });
+  });
+
+  it("expands a bug-fix run: fix becomes arena and adversarial keeps two reviewers", () => {
+    const profile = ultracodeProfile(settings());
+    if (profile.kind !== "active") throw new Error("expected an active profile");
+    const expanded = expandFeaturePhases(bugFix.phases, profile);
+
+    expect(expanded.map((phase) => phase.id)).toEqual([
+      "reproduce",
+      "locate",
+      "arena",
+      "adversarial",
+      "report",
+    ]);
+    const adversarial = expanded.find((phase) => phase.id === "adversarial");
+    expect(adversarial?.gates).toEqual([{ kind: "interrogate", reviewers: 2 }]);
   });
 });
 

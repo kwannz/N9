@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 import type { AgentModel } from "../../WorkflowAgents.ts";
 import {
   ARENA_NO_WINNER_BRIEF,
+  type ActiveUltracodeProfile,
+  ULTRACODE_OPTION_ID,
   ULTRACODE_RUBRIC,
   type UltracodeArenaSummary,
   arenaHandoffBrief,
@@ -199,15 +201,24 @@ export interface HumanAskInput {
   readonly choices: ReadonlyArray<string>;
 }
 
+/** 模型自身的选项；Ultracode 用它把开关交给流程新起的子线程。 */
+export type ChildModelOptions = ReadonlyArray<{
+  readonly id: string;
+  readonly value: string | boolean;
+}>;
+
+export interface ReviewModelRef {
+  readonly vendor: string;
+  readonly instanceId: string;
+  readonly model: string;
+  readonly options?: ChildModelOptions | undefined;
+}
+
 export interface InterrogateInput {
   readonly name: string;
   readonly goal: string;
   readonly baseRef: string;
-  readonly reviewers: ReadonlyArray<{
-    readonly vendor: string;
-    readonly instanceId: string;
-    readonly model: string;
-  }>;
+  readonly reviewers: ReadonlyArray<ReviewModelRef>;
   readonly runtimeMode?: RuntimeMode | undefined;
 }
 
@@ -215,11 +226,7 @@ export interface ArenaInput {
   readonly name: string;
   readonly task: string;
   readonly baseRef: string;
-  readonly reviewers: ReadonlyArray<{
-    readonly vendor: string;
-    readonly instanceId: string;
-    readonly model: string;
-  }>;
+  readonly reviewers: ReadonlyArray<ReviewModelRef>;
   readonly runtimeMode?: RuntimeMode | undefined;
 }
 
@@ -286,14 +293,50 @@ const readSubmission = (value: unknown): PhaseSubmission | undefined => {
 const evidenceOf = (submission: PhaseSubmission | undefined): ReadonlyArray<EvidenceRef> =>
   submission?.evidence ?? [];
 
-/** 需要人工裁决的门禁；对抗评审跑过之后就不再问人。 */
+/**
+ * 需要人工裁决的门禁；对抗评审给出结论后就不再问人。评审本身没完成（INCONCLUSIVE）
+ * 仍是缺口，和没有评审结果一样落到人工，绝不静默通过也绝不让阶段永远卡住。
+ */
 const humanGates = (gates: ReadonlyArray<Gate>, interrogated: boolean): ReadonlyArray<Gate> =>
   gates.filter((gate) => gate.kind === "human" || (gate.kind === "interrogate" && !interrogated));
 
 const gateTitle = (gate: Gate): string =>
   gate.kind === "human"
     ? gate.ask.title
-    : "Interrogate is not enabled until P51 is merged. Decide this gate yourself.";
+    : "The interrogation did not reach a verdict. Decide this gate yourself.";
+
+/**
+ * 真实核查线程的启动参数。有项目就新起一条非作者线程（优先第二评审席的模型），
+ * 不再续接刚写下阶段产物的那条线程；没有项目时调用方只能续接原线程。
+ */
+export const verificationLaunch = (
+  payload: ProcessPayload,
+):
+  | {
+      readonly project: string;
+      readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+      readonly runtimeMode?: RuntimeMode;
+      readonly model?: AgentModel;
+    }
+  | undefined => {
+  if (payload.project === undefined) return undefined;
+  const verifier = payload.reviewers?.[1] ?? payload.reviewers?.[0];
+  const childOptions = activeUltracodeProfile(payload)?.childOptions;
+  return {
+    project: payload.project,
+    ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
+    ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+    ...(verifier === undefined
+      ? {}
+      : {
+          model: {
+            instanceId: verifier.instanceId,
+            model: verifier.model,
+            ...(childOptions === undefined ? {} : { options: childOptions }),
+          },
+        }),
+  };
+};
 
 export const VERIFICATION_BRIEF_PREFIX =
   "You are the verifier for one process phase. Check only the facts below; do not change the work.";
@@ -319,10 +362,11 @@ const verificationBrief = (
     }
     if (gate.kind === "rerun") {
       const command = (submission.commands ?? []).find((entry) => entry.name === gate.field);
+      // 不把门禁期望的结果告诉核查方：只报实际看到的退出码，避免按期望自证。
       lines.push(
         command === undefined
           ? `No command named "${gate.field}" was submitted.`
-          : `Re-run the command named "${gate.field}": ${command.command}\nIt is expected to ${gate.expect === "fails" ? "fail" : "pass"}.`,
+          : `Re-run the command named "${gate.field}": ${command.command}\nReport the command you ran and its real exit code.`,
       );
     }
     if (gate.kind === "script") {
@@ -386,6 +430,18 @@ const boundCommandNote = (
   return lines.length === 0 ? undefined : lines.join("\n");
 };
 
+/** 服务端盖章的 Ultracode 画像；runner 与真实执行者都从这里取子线程要继承的选项。 */
+const activeUltracodeProfile = (payload: ProcessPayload): ActiveUltracodeProfile | undefined =>
+  payload.ultracode === true
+    ? {
+        kind: "active",
+        implementation: "arena",
+        verification: { gate: "interrogate", reviewers: 2 },
+        route: { avoidDirect: true },
+        childOptions: [{ id: ULTRACODE_OPTION_ID, value: true }],
+      }
+    : undefined;
+
 const reportOf = (state: ProcessState, outcome: "completed" | "stopped"): ProcessReport => ({
   outcome,
   playbook: state.playbook,
@@ -406,16 +462,18 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   runId: string,
   executor: ProcessExecutor<R>,
 ): Effect.fn.Return<ProcessReport, WorkflowStop, R> {
+  const ultracode = activeUltracodeProfile(payload);
   const activePhases =
-    payload.ultracode === true
-      ? expandFeaturePhases(spec.phases, {
-          kind: "active",
-          implementation: "arena",
-          verification: { gate: "interrogate", reviewers: 2 },
-          route: { avoidDirect: true },
-          childOptions: [{ id: "ultracode", value: true }],
-        })
-      : spec.phases;
+    ultracode === undefined ? spec.phases : expandFeaturePhases(spec.phases, ultracode);
+  const childOptions = ultracode?.childOptions;
+  const reviewersWithOptions = (
+    reviewers: ReadonlyArray<ReviewModelRef>,
+  ): ReadonlyArray<ReviewModelRef> =>
+    childOptions === undefined
+      ? reviewers
+      : reviewers.map((reviewer) => ({ ...reviewer, options: childOptions }));
+  const modelWithOptions = (model: AgentModel): AgentModel =>
+    childOptions === undefined ? model : { ...model, options: childOptions };
   let state = initialState(spec.name, activePhases);
   let thread: AgentThread = { threadId: payload.thread.threadId };
   // 人工重试回到原线程与主模型；升级线程只在本轮阶梯内使用。
@@ -525,7 +583,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
               name: `arena/${phase.id}`,
               task: arenaTask,
               baseRef: payload.baseRef,
-              reviewers: payload.reviewers,
+              reviewers: reviewersWithOptions(payload.reviewers),
               ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
             } satisfies ArenaInput,
           }
@@ -588,17 +646,18 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       lastSubmission ?? (attempt?.outcome === "done" ? readSubmission(attempt.value) : undefined);
     if (submitted !== undefined) submissions.set(state.current, submitted);
     const sameCommands = sameCommandsOf(phase, boundCommands);
-    // 服务端给了评审者与基线就真跑对抗评审；没有就退回人工裁决。
+    // 服务端给了评审者与基线就真跑对抗评审；空列表不能起评审（载荷要求至少一席），退回人工裁决。
     const interrogationOutcome =
       submitted !== undefined &&
       payload.reviewers !== undefined &&
+      payload.reviewers.length > 0 &&
       payload.baseRef !== undefined &&
       phase.gates.some((gate) => gate.kind === "interrogate")
         ? yield* executor.interrogate({
             name: `interrogate/${phase.id}/${attemptNo}`,
             goal: `${phase.id}: ${submitted.summary}`,
             baseRef: payload.baseRef,
-            reviewers: payload.reviewers,
+            reviewers: reviewersWithOptions(payload.reviewers),
             ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
           })
         : undefined;
@@ -627,15 +686,24 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       continue;
     }
     const verification = verificationChecks(verificationOutcome);
-    const checks: GateChecks = {
-      ...verification,
-      ...(interrogation === undefined ? {} : { interrogation }),
-      ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
-    };
-
+    const inconclusiveInterrogation =
+      interrogation !== undefined && interrogation.verdict === "INCONCLUSIVE";
     // 没有提交就没有可确认的东西：只对完整的阶段提交问人。
     let humanApproved = submitted !== undefined;
-    const human = humanGates(phase.gates, interrogation !== undefined);
+    const human = humanGates(
+      phase.gates,
+      interrogation !== undefined && !inconclusiveInterrogation,
+    );
+    // 交给人工的缺口不再作为评审结论参与判定，人工的回答就是这道门禁的裁决。
+    const interrogationForGate =
+      interrogation === undefined || (inconclusiveInterrogation && human.length > 0)
+        ? undefined
+        : interrogation;
+    const checks: GateChecks = {
+      ...verification,
+      ...(interrogationForGate === undefined ? {} : { interrogation: interrogationForGate }),
+      ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
+    };
     if (submitted !== undefined) {
       for (const gate of human) {
         const answer = yield* executor.decideGate({
@@ -657,7 +725,9 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
             human: {
               verified: humanApproved,
               detail: humanApproved
-                ? "A person approved this gate."
+                ? inconclusiveInterrogation && interrogation?.note !== undefined
+                  ? `A person approved this gate despite an inconclusive interrogation: ${interrogation.note}`
+                  : "A person approved this gate."
                 : "A person rejected this gate.",
             },
           }),
@@ -711,7 +781,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       if (payload.project !== undefined && payload.strongerModel !== undefined) {
         fresh = {
           project: payload.project,
-          model: payload.strongerModel,
+          // 升级线程也继承 Ultracode 开关；角色表里的更强模型与发起模型不同，options 不会自动带上。
+          model: modelWithOptions(payload.strongerModel),
           ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
           ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
         };
@@ -763,13 +834,24 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
               },
         ),
       ),
-  verify: (input) =>
-    agent
-      .try(input.name, {
-        thread: input.thread,
-        brief: input.brief,
-        returns: input.returns,
-      })
+  verify: (input) => {
+    // 核查不能由刚写下阶段产物的同一条线程自证：有项目时新起一条非作者线程。
+    const launch = verificationLaunch(payload);
+    return agent
+      .try(
+        input.name,
+        launch === undefined
+          ? {
+              thread: input.thread,
+              brief: input.brief,
+              returns: input.returns,
+            }
+          : {
+              ...launch,
+              brief: input.brief,
+              returns: input.returns,
+            },
+      )
       .pipe(
         Effect.map((result) =>
           result.outcome === "done"
@@ -778,7 +860,8 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
               ? { kind: "stopped" as const, reason: result.reason }
               : undefined,
         ),
-      ),
+      );
+  },
   arena: (input) => {
     const project = payload.project;
     const judge = input.reviewers[0];

@@ -5,6 +5,7 @@
 import { assert, it } from "@effect/vitest";
 import { isRuntimeModeAbove } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 
 import { NO_CROSS_VENDOR_DIVERSITY, evaluateGates } from "../process/gates.ts";
 import type { Gate } from "../process/phase.ts";
@@ -18,6 +19,7 @@ import {
   type VerifyInput,
   interrogationCheck,
   reviewerOptions,
+  rootCauseKey,
   runInterrogate,
   verifierOptions,
 } from "./interrogate.ts";
@@ -264,6 +266,74 @@ it.effect("merges findings with the same root cause", () =>
   }),
 );
 
+it.effect("judges a single-reviewer round normally instead of requiring two seats", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({ reports: [{ findings: [] }] });
+    const result = yield* runInterrogate(payload({ reviewers: [MODELS[0]!] }), executor);
+
+    // 席位要求由调用方的门禁决定：只给一席的合法调用不能被硬编码的两席规则判死。
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.strictEqual(result.reviewers.completed, 1);
+    assert.strictEqual(result.note, NO_CROSS_VENDOR_DIVERSITY);
+  }),
+);
+
+it.effect("keeps same-title findings with different commands when no root cause is given", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            { title: "Missing input validation", command: "pnpm test api", output: "500" },
+          ],
+        },
+        {
+          findings: [
+            { title: "Missing input validation", command: "pnpm test form", output: "400 missing" },
+          ],
+        },
+      ],
+      verifier: {
+        results: [
+          { command: "pnpm test api", reproduced: true },
+          { command: "pnpm test form", reproduced: true },
+        ],
+      },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    // 通用标题不是同一根因：两条不同命令的已复现缺陷都必须留给修复阶段。
+    assert.strictEqual(result.findings.length, 2);
+    assert.deepStrictEqual(
+      result.findings.map((finding) => finding.command),
+      ["pnpm test api", "pnpm test form"],
+    );
+    assert.strictEqual(result.verdict, "NOT VERIFIED");
+  }),
+);
+
+it("normalizes root causes and titles in any script, not only ASCII", () => {
+  fc.assert(
+    fc.property(
+      fc.string(),
+      fc.constantFrom("", "。", "！", "!!", " ", "\n"),
+      (prefix, punctuation) => {
+        const base = `${prefix}重试计数器从不递增`;
+        const plain = rootCauseKey({ title: "A", command: "one", rootCause: base });
+        const decorated = rootCauseKey({
+          title: "B",
+          command: "two",
+          rootCause: `${base}${punctuation}`,
+        });
+        // 中文根因不能归一化成空串；只有标点不同时键必须相同。
+        assert.notStrictEqual(plain, "");
+        assert.strictEqual(plain, decorated);
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
 it.effect("D17: judges a same-vendor review normally and notes the missing diversity", () =>
   Effect.gen(function* () {
     const { executor } = fake({
@@ -306,4 +376,16 @@ it("never gives the verifier a runtime mode above the caller's", () => {
     baseRef: "origin/main",
   });
   assert.deepStrictEqual(verifier.workspace, reviewer.workspace);
+});
+
+it("carries the parent's model options into reviewer and verifier threads", () => {
+  const options = [{ id: "ultracode", value: true }];
+  const input = payload({
+    reviewers: [{ ...MODELS[0]!, options }],
+  });
+  const reviewer = reviewerOptions(input, input.reviewers[0]!, "The intent.");
+  const verifier = verifierOptions(input, input.reviewers[0]!, "The intent.", []);
+
+  assert.deepStrictEqual(reviewer.model.options, options);
+  assert.deepStrictEqual(verifier.model.options, options);
 });

@@ -20,6 +20,7 @@ import {
   phaseReturns,
   runProcess,
   submission,
+  verificationLaunch,
 } from "./runner.ts";
 
 const returns = phaseReturns(submission({}));
@@ -337,6 +338,7 @@ it.effect("switches to a fresh stronger-model thread after two corrections when 
           project: "project-1",
           strongerModel: { instanceId: "pi", model: "stronger" },
           task: "Fix rate limiting.",
+          ultracode: true,
           workspace: { type: "existing_worktree", worktreePath: "/work/trees/rate-limit" },
         },
         "run-escalate",
@@ -347,6 +349,8 @@ it.effect("switches to a fresh stronger-model thread after two corrections when 
     const fresh = state.inputs.filter((input) => input.fresh !== undefined);
     assert.strictEqual(fresh.length, 1);
     assert.strictEqual(fresh[0]?.fresh?.project, "project-1");
+    // 升级到更强的角色模型也是画像的子线程：Ultracode 开关必须随模型选项带上。
+    assert.deepStrictEqual(fresh[0]?.fresh?.model.options, [{ id: "ultracode", value: true }]);
     assert.deepStrictEqual(fresh[0]?.fresh?.workspace, {
       type: "existing_worktree",
       worktreePath: "/work/trees/rate-limit",
@@ -512,6 +516,11 @@ it.effect("runs an arena for the Ultracode implement phase and hands over the wi
     assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
     assert.include(state.log, "arena:arena/arena");
     assert.include(state.log, "journal:arena/arena/result");
+    // 候选线程与评审线程都继承父线程的 Ultracode 开关。
+    assert.deepStrictEqual(
+      state.arenaInputs[0]?.reviewers.map((reviewer) => reviewer.options),
+      [[{ id: "ultracode", value: true }], [{ id: "ultracode", value: true }]],
+    );
     const brief = state.inputs[0]?.brief ?? "";
     assert.include(brief, "git cherry-pick abc123");
     assert.include(brief, "Candidate 1 (deepseek)");
@@ -591,17 +600,55 @@ it.effect(
     }),
 );
 
-it.effect("an INCONCLUSIVE interrogation with zero findings never advances", () =>
+const INCONCLUSIVE_INTERROGATION = {
+  reviewers: 2,
+  vendors: ["anthropic", "deepseek"],
+  findings: 0,
+  verdict: "INCONCLUSIVE" as const,
+  note: "The verifier did not report, so the findings are unverified.",
+};
+
+it.effect("an INCONCLUSIVE interrogation is handed to a person and their approval decides it", () =>
   Effect.gen(function* () {
     const { executor, state } = fake({
       attempts: [verifiedAttempt()],
-      interrogation: {
-        reviewers: 2,
-        vendors: ["anthropic", "deepseek"],
-        findings: 0,
-        verdict: "INCONCLUSIVE",
-        note: "The verifier did not report, so the findings are unverified.",
-      },
+      interrogation: INCONCLUSIVE_INTERROGATION,
+      gateAnswers: ["approve"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([
+          phase("adversarial", [{ kind: "interrogate", reviewers: 2 }]),
+          phase("report", [{ kind: "schema" }]),
+        ]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-inconclusive-approve",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    // 缺口的轮次没有被静默当成通过：它先落到人工，人工批准才算过，且不重复投递阶段。
+    assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
+    assert.deepStrictEqual(
+      state.inputs.map((input) => input.name.split("/")[1]),
+      ["adversarial", "report"],
+    );
+  }),
+);
+
+it.effect("a person can reject an INCONCLUSIVE interrogation so the phase never advances", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: INCONCLUSIVE_INTERROGATION,
+      gateAnswers: ["reject"],
       humanAnswers: ["stop"],
     });
     const exit = yield* Effect.exit(
@@ -618,12 +665,34 @@ it.effect("an INCONCLUSIVE interrogation with zero findings never advances", () 
             { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
           ],
         },
-        "run-inconclusive",
+        "run-inconclusive-reject",
         executor,
       ),
     );
     assert.isTrue(Exit.isFailure(exit));
     assert.isTrue(state.inputs.every((input) => input.name.startsWith("phase/adversarial/")));
+    assert.strictEqual(state.attempt, 3);
+  }),
+);
+
+it.effect("never invokes interrogate with an empty reviewer list", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      gateAnswers: ["approve"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        { ...payload, baseRef: "feature/rate-limit", reviewers: [] },
+        "run-no-reviewers",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    // 空列表起不了子工作流（载荷要求至少一席），退回人工而不是让运行卡在失败的步骤上。
+    assert.isFalse(state.log.some((line) => line.startsWith("interrogate:")));
+    assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
   }),
 );
 
@@ -822,6 +891,27 @@ it.effect("hands the user task and the design result to arena candidates", () =>
     assert.include(task, "Clamp at 100 requests per second.");
   }),
 );
+
+it("verification gets a fresh non-author thread when the server stamped a project", () => {
+  const launch = verificationLaunch({
+    ...payload,
+    project: "project-1",
+    runtimeMode: "approval-required",
+    workspace: { type: "existing_worktree", worktreePath: "/work/trees/rate-limit" },
+    reviewers: [
+      { vendor: "anthropic", instanceId: "claude", model: "opus" },
+      { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+    ],
+  });
+  assert.deepStrictEqual(launch, {
+    project: "project-1",
+    runtimeMode: "approval-required",
+    workspace: { type: "existing_worktree", worktreePath: "/work/trees/rate-limit" },
+    model: { instanceId: "pi", model: "deepseek" },
+  });
+  // 没有项目信息的调用方只能续接原线程。
+  assert.isUndefined(verificationLaunch(payload));
+});
 
 it("tells a crash replay apart from a resumed pause", () => {
   // 首次到达：暂停。
