@@ -510,3 +510,45 @@ it.effect("says there was no arena winner instead of pretending one exists", () 
     assert.notInclude(brief, "cherry-pick");
   }),
 );
+
+it.effect(
+  "keeps one arena per phase across a correction so the candidate set is not paid twice",
+  () =>
+    Effect.gen(function* () {
+      const incomplete: PhaseAttempt = {
+        outcome: "done",
+        value: {} as PhaseSubmission,
+        thread: { threadId: "thread-1" },
+      };
+      const { executor, state } = fake({
+        attempts: [incomplete, verifiedAttempt()],
+        arena: {
+          verdict: "VERIFIED",
+          winner: { index: 0, vendor: "deepseek", commit: "abc123" },
+          candidates: [{ index: 0, vendor: "deepseek", outcome: "completed", score: 1 }],
+        },
+      });
+      const exit = yield* Effect.exit(
+        runProcess(
+          spec([phase("implement", [{ kind: "schema" }])]),
+          {
+            ...payload,
+            ultracode: true,
+            project: "project-1",
+            baseRef: "feature/rate-limit",
+            reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+          },
+          "run-arena-correction",
+          executor,
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+      assert.deepStrictEqual(
+        state.log.filter((line) => line.startsWith("arena:")).map((line) => line.slice(6)),
+        // 同名 invoke 由 workflow 引擎缓存；第二次纠正直接取第一次的结果。
+        ["arena/arena", "arena/arena"],
+      );
+      assert.strictEqual(state.inputs.length, 2);
+      assert.include(state.inputs[1]?.brief ?? "", "git cherry-pick abc123");
+    }),
+);
