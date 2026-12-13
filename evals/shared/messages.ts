@@ -6,7 +6,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 const ANTHROPIC_API_HOST = ["api", "anthropic", "com"].join(".");
 const ANTHROPIC_KEY_PREFIX = ["sk", "ant", ""].join("-");
@@ -210,7 +210,12 @@ export const postMessagesModel = Effect.fn("evals.postMessagesModel")(function* 
       ...options.headers,
     }),
     HttpClientRequest.bodyJson(options.body),
-    Effect.flatMap(client.execute),
+    Effect.flatMap((request) =>
+      client.execute(request).pipe(
+        // A redirect could carry the key to another origin.
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      ),
+    ),
   );
   if (response.status !== 200) {
     const rawError = yield* response.text;
