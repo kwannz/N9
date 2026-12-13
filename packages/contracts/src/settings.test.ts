@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
@@ -36,6 +37,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+const encodeClaudeSettings = Schema.encodeSync(ClaudeSettings);
 
 describe("dynamic workflow permission settings", () => {
   it("defaults the keyword on and the scale suggestion to medium", () => {
@@ -53,6 +55,48 @@ describe("dynamic workflow permission settings", () => {
       });
     }
     expect(() => decodeServerSettingsPatch({ dynamicWorkflowScaleSuggestion: "huge" })).toThrow();
+  });
+});
+
+describe("harness switch defaults", () => {
+  const switches = [
+    "t4HarnessEnabled",
+    "workflowsEnabled",
+    "dynamicWorkflowKeywordEnabled",
+  ] as const;
+
+  it("turns every harness switch on when the stored settings omit it", () => {
+    const settings = decodeServerSettings({});
+    for (const key of switches) {
+      expect(settings[key]).toBe(true);
+      expect(DEFAULT_SERVER_SETTINGS[key]).toBe(true);
+    }
+  });
+
+  it("keeps an explicit false so each switch can still be turned off", () => {
+    for (const key of switches) {
+      const settings = decodeServerSettings({ [key]: false });
+      expect(settings[key]).toBe(false);
+      expect(encodeServerSettings(settings)[key]).toBe(false);
+      expect(decodeServerSettingsPatch({ [key]: false })).toEqual({ [key]: false });
+    }
+  });
+
+  it("round-trips every stored boolean and defaults an omitted switch on", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...switches), fc.boolean(), (key, value) => {
+        const decoded = decodeServerSettings({ [key]: value });
+        expect(decoded[key]).toBe(value);
+        expect(decodeServerSettings(encodeServerSettings(decoded))[key]).toBe(value);
+        expect(decodeServerSettingsPatch({ [key]: value })).toEqual({ [key]: value });
+      }),
+    );
+    fc.assert(
+      fc.property(fc.constantFrom(...switches), (key) => {
+        expect(decodeServerSettings({})[key]).toBe(true);
+        expect(DEFAULT_SERVER_SETTINGS[key]).toBe(true);
+      }),
+    );
   });
 });
 
@@ -175,6 +219,16 @@ describe("custom model settings", () => {
     expect(decoded.customModels).toEqual([
       "bare-slug",
       { slug: "named", name: "Named", capabilities },
+    ]);
+  });
+
+  it("carries a per-model context window through the instance settings", () => {
+    const decoded = decodeClaudeSettings({
+      customModels: [{ slug: "named", contextWindow: 32_000 }],
+    });
+    expect(decoded.customModels).toEqual([{ slug: "named", contextWindow: 32_000 }]);
+    expect(encodeClaudeSettings(decoded).customModels).toEqual([
+      { slug: "named", contextWindow: 32_000 },
     ]);
   });
 });
