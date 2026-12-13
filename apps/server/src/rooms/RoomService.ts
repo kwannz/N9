@@ -372,6 +372,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<string>();
+  const serviceScope = yield* Effect.scope;
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
   const countTellCorrection = (key: string): number => {
@@ -726,6 +727,47 @@ const make = Effect.gen(function* () {
       const handoff = roomMarkerOf(message.context)?.handoff;
       if (handoff !== undefined) handoffs.set(message.id, handoff);
     }
+    const ringUtteranceNumbers = new Set(
+      loaded.state.humanUtterances.map((utterance) => utterance.utteranceNumber),
+    );
+    // A bot delivery source can have one copy per member; a cursor window must know which
+    // sources were already emitted at or below its boundary or it repeats the later copy.
+    const seenBotSourceIds = new Set<string>();
+    if (afterSequence !== undefined) {
+      const candidates = [
+        ...new Set(
+          decoded.flatMap(({ message }) => {
+            if (message.role === "assistant") return [];
+            const marker = roomMarkerOf(message.context);
+            if (
+              marker === null ||
+              marker.roomId !== loaded.room.id ||
+              marker.kind === "human" ||
+              marker.sourceMessageId === undefined
+            ) {
+              return [];
+            }
+            return [marker.sourceMessageId];
+          }),
+        ),
+      ];
+      if (candidates.length > 0) {
+        const priorSources = yield* sql<{ readonly source_message_id: string }>`
+          SELECT DISTINCT json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id
+          FROM room_timeline_messages i
+          JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+          , json_each(m.payload_json, '$.context.records') AS record
+          WHERE i.room_id = ${loaded.room.id}
+            AND i.event_sequence <= ${afterSequence}
+            AND i.role <> 'assistant'
+            AND json_extract(record.value, '$.kind') = 't4-room'
+            AND json_extract(record.value, '$.payload.sourceMessageId') IN ${sql.in(candidates)}
+        `.pipe(Effect.mapError(toRoomError("read prior bot delivery sources")));
+        for (const prior of priorSources) {
+          if (prior.source_message_id !== null) seenBotSourceIds.add(prior.source_message_id);
+        }
+      }
+    }
     // A cursor response carries only utterances above the cursor; the full read keeps the ring.
     const state =
       afterSequence === undefined
@@ -747,6 +789,8 @@ const make = Effect.gen(function* () {
       state,
       rows: decoded,
       runIds,
+      ringUtteranceNumbers,
+      seenBotSourceIds,
     });
     return {
       items,
@@ -856,31 +900,36 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // One in-flight rebuild per room; daemon fibers are bounded by this set and release on failure.
-  const summaryRebuilds = new Set<string>();
+  // One in-flight rebuild per room; scope-bound fibers release this slot on completion/failure.
+  const inFlightSummaryRebuilds = new Set<string>();
   const scheduleSummaryRebuild = Effect.fn("RoomService.scheduleSummaryRebuild")(function* (
     roomId: RoomId,
   ) {
-    const shouldStart = yield* Effect.sync(() => claimSummaryRebuild(summaryRebuilds, roomId));
+    const shouldStart = yield* Effect.sync(() =>
+      claimSummaryRebuild(inFlightSummaryRebuilds, roomId),
+    );
     if (!shouldStart) return;
-    yield* Effect.forkDetach(
-      lockRoom(
-        roomId,
-        Effect.gen(function* () {
-          const current = yield* loadRoom(roomId).pipe(Effect.option);
-          if (Option.isNone(current)) return;
-          const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
-            Effect.mapError(toRoomError("read room pins")),
-            Effect.orElseSucceed(() => []),
-          );
-          yield* refreshSummaryForRoom(
-            current.value,
-            pins,
-            deriveWorkLedger(current.value.state),
-          ).pipe(Effect.ignore);
-        }),
-      ).pipe(Effect.ensuring(Effect.sync(() => summaryRebuilds.delete(roomId))), Effect.ignore),
-    ).pipe(Effect.asVoid);
+    yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const current = yield* loadRoom(roomId).pipe(Effect.option);
+        if (Option.isNone(current)) return;
+        const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom(
+          current.value,
+          pins,
+          deriveWorkLedger(current.value.state),
+        ).pipe(Effect.ignore);
+      }),
+    ).pipe(
+      Effect.ensuring(Effect.sync(() => inFlightSummaryRebuilds.delete(roomId))),
+      Effect.ignore,
+      Effect.forkIn(serviceScope),
+      Effect.asVoid,
+    );
   });
 
   /** Mutations and tool calls prepare the summary before draining; delivery only reuses it. */

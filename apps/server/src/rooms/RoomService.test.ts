@@ -16,6 +16,7 @@ import {
   type RoomError,
   type RoomOpenTell,
   type RoomPendingDelivery,
+  type RoomTimelineItem,
   type RuntimeMode,
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +37,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { roomDeliveryId } from "./roomRouter.ts";
 import { claimSummaryRebuild } from "./roomSummary.ts";
 import {
   isCausalAnswer,
@@ -290,6 +292,43 @@ const insertAssistantProjection = (
       message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
     ) VALUES (
       ${input.id}, ${input.threadId}, ${input.runId}, NULL, 'assistant', 0,
+      ${input.createdAt}, ${input.createdAt}, ${JSON.stringify(payload)}
+    )
+    ON CONFLICT(message_id) DO UPDATE SET payload_json = excluded.payload_json
+  `;
+};
+
+const insertMarkedUserProjection = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly id: string;
+    readonly threadId: ThreadId;
+    readonly runId: string | null;
+    readonly text: string;
+    readonly context: unknown;
+    readonly createdAt: string;
+  },
+) => {
+  const payload = {
+    id: input.id,
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: null,
+    role: "user",
+    text: input.text,
+    context: input.context,
+    createdBy: "user",
+    creationSource: "server",
+    attachments: [],
+    streaming: false,
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+  };
+  return sql`
+    INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES (
+      ${input.id}, ${input.threadId}, ${input.runId}, NULL, 'user', 0,
       ${input.createdAt}, ${input.createdAt}, ${JSON.stringify(payload)}
     )
     ON CONFLICT(message_id) DO UPDATE SET payload_json = excluded.payload_json
@@ -2187,6 +2226,178 @@ it.effect("property: the real cursor read is the strict suffix of the full timel
               assert.strictEqual(reads.get(0)!.ids.length, sequences.length);
             },
           ),
+          { numRuns: 100 },
+        );
+      }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("property: cursor windows concatenate exactly to the full message history", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        const { roomId, red, blue } = yield* seed(harness.rooms, 10, "mentions");
+        const sql = yield* SqlClient.SqlClient;
+        for (let index = 0; index < 5; index += 1) {
+          yield* sql`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+              command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+              metadata_json, application_event_version
+            ) VALUES (
+              ${`event:cursor-base:${index}`}, 'thread', 'thread:noise', ${index},
+              'message.updated', '2026-12-13T00:00:05.000Z', NULL, NULL, NULL, 'server',
+              '{}', '{}', 1
+            )
+          `;
+        }
+        yield* harness.rooms.postHumanMessage({ roomId, text: "hello" });
+        const room = yield* harness.rooms.getRoom(roomId);
+        const utterance = room.state.humanUtterances[0]!;
+        assert.strictEqual(utterance.eventSequence, 5);
+        const redMemberId = RoomMemberId.make(`bot:${red.id}`);
+        const humanCopyId = roomDeliveryId(roomId, "human:1", redMemberId);
+        yield* insertMarkedUserProjection(sql, {
+          id: humanCopyId,
+          threadId: redThread,
+          runId: null,
+          text: "[Room daily] User: hello",
+          context: {
+            version: 1,
+            records: [
+              roomMarkerRecord(
+                {
+                  roomId: RoomId.make(roomId),
+                  epoch: 0,
+                  kind: "human",
+                  utteranceNumber: 1,
+                  author: { kind: "human", name: "User" },
+                  sourceMessageId: utterance.messageId,
+                },
+                "daily",
+              ),
+            ],
+          },
+          createdAt: "2026-12-13T00:00:06.000Z",
+        });
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: humanCopyId,
+          threadId: redThread,
+          runId: null,
+          role: "user",
+          eventSequence: 6,
+          createdAt: "2026-12-13T00:00:06.000Z",
+        });
+        const sharedSource = MessageId.make("source:shared-bot");
+        yield* insertMarkedUserProjection(sql, {
+          id: "room:bot-copy-red",
+          threadId: redThread,
+          runId: null,
+          text: "shared bot update",
+          context: {
+            version: 1,
+            records: [
+              roomMarkerRecord(
+                {
+                  roomId: RoomId.make(roomId),
+                  epoch: 0,
+                  kind: "ask",
+                  author: { kind: "bot", botId: blue.id, name: "blue" },
+                  sourceMessageId: sharedSource,
+                },
+                "daily",
+              ),
+            ],
+          },
+          createdAt: "2026-12-13T00:00:07.000Z",
+        });
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: "room:bot-copy-red",
+          threadId: redThread,
+          runId: null,
+          role: "user",
+          eventSequence: 7,
+          createdAt: "2026-12-13T00:00:07.000Z",
+        });
+        yield* insertMarkedUserProjection(sql, {
+          id: "room:bot-copy-blue",
+          threadId: blueThread,
+          runId: null,
+          text: "shared bot update",
+          context: {
+            version: 1,
+            records: [
+              roomMarkerRecord(
+                {
+                  roomId: RoomId.make(roomId),
+                  epoch: 0,
+                  kind: "ask",
+                  author: { kind: "bot", botId: red.id, name: "red" },
+                  sourceMessageId: sharedSource,
+                },
+                "daily",
+              ),
+            ],
+          },
+          createdAt: "2026-12-13T00:00:08.000Z",
+        });
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: "room:bot-copy-blue",
+          threadId: blueThread,
+          runId: null,
+          role: "user",
+          eventSequence: 8,
+          createdAt: "2026-12-13T00:00:08.000Z",
+        });
+
+        const messageItems = (items: ReadonlyArray<RoomTimelineItem>) =>
+          items.filter(
+            (item): item is Extract<RoomTimelineItem, { readonly type: "message" }> =>
+              item.type === "message",
+          );
+        const full = yield* harness.rooms.timeline({ roomId });
+        const fullMessages = messageItems(full.items);
+        assert.deepStrictEqual(
+          fullMessages.map((item) => item.messageId),
+          [utterance.messageId, "room:bot-copy-red"],
+        );
+
+        // The given counterexample: utterance at 5 and its lagging copy at 6. The copy is
+        // still inside the 200-item ring, so afterSequence=5 must not render it again.
+        const afterFive = yield* harness.rooms.timeline({ roomId, afterSequence: 5 });
+        assert.deepStrictEqual(
+          messageItems(afterFive.items).map((item) => item.messageId),
+          ["room:bot-copy-red"],
+        );
+
+        const windows = new Map<
+          number,
+          ReadonlyArray<Extract<RoomTimelineItem, { readonly type: "message" }>>
+        >();
+        for (let cursor = 0; cursor <= 10; cursor += 1) {
+          const window = yield* harness.rooms.timeline({ roomId, afterSequence: cursor });
+          windows.set(cursor, messageItems(window.items));
+        }
+        fc.assert(
+          fc.property(fc.array(fc.integer({ min: 0, max: 10 }), { maxLength: 6 }), (rawSplits) => {
+            const splits = [...new Set([0, ...rawSplits, 10])].sort((left, right) => left - right);
+            const concatenated = splits
+              .slice(1)
+              .flatMap((upper, index) =>
+                windows
+                  .get(splits[index]!)!
+                  .filter(
+                    (item) => (item as { readonly eventSequence: number }).eventSequence <= upper,
+                  ),
+              );
+            assert.deepStrictEqual(concatenated, fullMessages);
+          }),
           { numRuns: 100 },
         );
       }),
