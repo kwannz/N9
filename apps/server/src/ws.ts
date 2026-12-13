@@ -46,9 +46,13 @@ import {
   t4HarnessEndpointIdentity,
 } from "@t4tools/provider-t4/server";
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
+import { runT4HarnessInstanceConformance } from "./provider/t4HarnessConformance.ts";
+import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
+  T4HarnessConformanceError,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -2358,6 +2362,9 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const admissionRevision = yield* Effect.serviceOption(
+        DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
+      );
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -3740,6 +3747,28 @@ export const layerWsRpc = (
               scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
             }),
           };
+        }),
+        [WS_METHODS.t4HarnessConformanceRun]: Effect.fnUntraced(function* (input) {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError(
+              (error) =>
+                new T4HarnessConformanceError({
+                  reason: "probe_failed",
+                  message: error instanceof Error ? error.message : String(error),
+                }),
+            ),
+          );
+          return yield* runT4HarnessInstanceConformance({
+            settings,
+            instanceId: input.instanceId,
+            model: input.model,
+            ...(input.probes === undefined ? {} : { probes: input.probes }),
+            providerStatusCacheDir: config.providerStatusCacheDir,
+            runner: productionT4HarnessProbeRunner,
+            ...(Option.isSome(admissionRevision)
+              ? { onAdmissionWritten: admissionRevision.value.bump }
+              : {}),
+          });
         }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),

@@ -23514,5 +23514,28 @@
   "00dc6c25d399e444": "No se pudo detener el agente",
   "7a9ba4559abdf05c": "No se pudo reiniciar el agente",
   "68345d34395a9e95": "Reiniciar agente",
-  "6e1cf7870eb5af9c": "En pausa"
+  "6e1cf7870eb5af9c": "En pausa",
+  "c8fcc52cf1be7056": ["Falló la creación de workflows (C11): ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " pruebas · unos ",
+    ["estimated"],
+    " tokens estimados · ",
+    ["used"],
+    " usados · ",
+    ["seconds"],
+    " s"
+  ],
+  "8c65ed9a7bc6f793": "Admisión de modelos",
+  "39a9be2680429a49": "Modelo a comprobar",
+  "7dbc81597c00e009": "No hay modelos configurados",
+  "6c74e7c4a69b3c47": ["Ejecutando ", ["count"], " pruebas…"],
+  "60d6c43d61381e4e": "Comprobación de creación de workflows",
+  "0bf42fa09de4668d": ["Nivel ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "Todas las pruebas comprobadas pasaron.",
+  "047942c16684ae08": "Creación de workflows (C11): superada.",
+  "c1860a865ef20efb": "Ejecuta las pruebas de conformidad contra el endpoint de esta instancia y registra el resultado. Las pruebas gastan tokens de la clave de API guardada para esta instancia.",
+  "3896b864216832a4": "Comprobar este modelo",
+  "1fda4895f595ba09": "Comprobar creación de workflows (C11)",
+  "73fdd2643eb66d4b": "Añade un modelo a esta instancia antes de ejecutar las pruebas de admisión."
 }

@@ -23569,5 +23569,28 @@
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
   "7a9ba4559abdf05c": "Agent konnte nicht neu gestartet werden",
   "68345d34395a9e95": "Agent neu starten",
-  "6e1cf7870eb5af9c": "Pausiert"
+  "6e1cf7870eb5af9c": "Pausiert",
+  "c8fcc52cf1be7056": ["Prüfung der Workflow-Erstellung (C11) fehlgeschlagen: ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " Prüfungen · etwa ",
+    ["estimated"],
+    " Tokens geschätzt · ",
+    ["used"],
+    " verbraucht · ",
+    ["seconds"],
+    " s"
+  ],
+  "8c65ed9a7bc6f793": "Modellzulassung",
+  "39a9be2680429a49": "Zu prüfendes Modell",
+  "7dbc81597c00e009": "Keine Modelle konfiguriert",
+  "6c74e7c4a69b3c47": [["count"], " Prüfungen werden ausgeführt…"],
+  "60d6c43d61381e4e": "Prüfung der Workflow-Erstellung",
+  "0bf42fa09de4668d": ["Stufe ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "Alle geprüften Prüfungen bestanden.",
+  "047942c16684ae08": "Workflow-Erstellung (C11): bestanden.",
+  "c1860a865ef20efb": "Führt die Konformitätsprüfungen gegen den Endpunkt dieser Instanz aus und zeichnet das Ergebnis auf. Die Prüfungen verbrauchen Tokens des für diese Instanz gespeicherten API-Schlüssels.",
+  "3896b864216832a4": "Dieses Modell prüfen",
+  "1fda4895f595ba09": "Workflow-Erstellung prüfen (C11)",
+  "73fdd2643eb66d4b": "Füge dieser Instanz ein Modell hinzu, bevor du Zulassungsprüfungen ausführst."
 }

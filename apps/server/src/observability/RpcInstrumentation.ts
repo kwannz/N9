@@ -141,6 +141,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dynamicWorkflowList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSavedList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSave]: "dynamicWorkflow",
+  [WS_METHODS.t4HarnessConformanceRun]: "t4Harness",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

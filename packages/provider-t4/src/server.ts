@@ -5,10 +5,17 @@ export { T4HarnessDriver, type T4HarnessDriverEnv } from "./server/driver.ts";
 export {
   buildT4HarnessModelsConfig,
   encodeT4HarnessModelsConfig,
+  modelsConfigApiKey,
   writeT4HarnessModelsConfig,
 } from "./server/modelsConfig.ts";
 export {
   readT4HarnessConformanceReport,
+  runT4HarnessConformance,
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
+  writeT4HarnessConformanceReport,
 } from "./server/conformance.ts";
+export {
+  makeT4HarnessEndpointTransport,
+  requestT4HarnessModelText,
+} from "./server/endpointTransport.ts";

@@ -23613,5 +23613,28 @@
   "00dc6c25d399e444": "Impossible d'arrêter l'agent",
   "7a9ba4559abdf05c": "Impossible de redémarrer l'agent",
   "68345d34395a9e95": "Redémarrer l'agent",
-  "6e1cf7870eb5af9c": "En pause"
+  "6e1cf7870eb5af9c": "En pause",
+  "c8fcc52cf1be7056": ["Échec de la création de workflows (C11) : ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " sondes · environ ",
+    ["estimated"],
+    " jetons estimés · ",
+    ["used"],
+    " utilisés · ",
+    ["seconds"],
+    " s"
+  ],
+  "8c65ed9a7bc6f793": "Admission des modèles",
+  "39a9be2680429a49": "Modèle à vérifier",
+  "7dbc81597c00e009": "Aucun modèle configuré",
+  "6c74e7c4a69b3c47": ["Exécution de ", ["count"], " sondes…"],
+  "60d6c43d61381e4e": "Vérification de la création de workflows",
+  "0bf42fa09de4668d": ["Niveau ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "Toutes les sondes vérifiées ont réussi.",
+  "047942c16684ae08": "Création de workflows (C11) : réussie.",
+  "c1860a865ef20efb": "Exécute les sondes de conformité contre le point de terminaison de cette instance et enregistre le résultat. Les sondes consomment des jetons de la clé API enregistrée pour cette instance.",
+  "3896b864216832a4": "Vérifier ce modèle",
+  "1fda4895f595ba09": "Vérifier la création de workflows (C11)",
+  "73fdd2643eb66d4b": "Ajoutez un modèle à cette instance avant de lancer les tests d'admission."
 }

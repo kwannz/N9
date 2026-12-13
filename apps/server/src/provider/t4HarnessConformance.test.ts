@@ -1,0 +1,354 @@
+// 职责：T4 Harness 准入生产写入方的测试：校验、单飞、报告合并与 C11 工具门禁缓存。
+// 边界：不触网络；runner 注入脚本化结果，缓存写进 Effect 临时目录。
+// 不变量：非 T4 Harness 驱动被拒；子集运行不抬高既有档位；C11 结论写门禁读取的同一份文件。
+
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerSettings,
+  type T4HarnessConformanceProbeId,
+} from "@t4tools/contracts";
+import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import {
+  readT4HarnessConformanceReport,
+  t4HarnessConformanceCachePath,
+  t4HarnessEndpointIdentity,
+} from "@t4tools/provider-t4/server";
+import {
+  dynamicWorkflowAdmissionCachePath,
+  dynamicWorkflowEndpointIdentity,
+  dynamicWorkflowGate,
+  readDynamicWorkflowAdmission,
+} from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ProbeResult } from "@t4tools/harness-core/conformance/probes";
+
+import {
+  type T4HarnessProbeRunOutput,
+  type T4HarnessProbeRunner,
+  resetT4HarnessConformanceActiveRunsForTest,
+  runT4HarnessInstanceConformance,
+} from "./t4HarnessConformance.ts";
+
+const INSTANCE_ID = ProviderInstanceId.make("instance-harness");
+const MODEL = "deepseek-flash";
+const CHECKED_AT = "2026-12-13T00:00:00.000Z";
+
+const harnessConfig = {
+  enabled: true,
+  baseUrl: "https://api.deepseek.com",
+  protocol: "openai-chat",
+  apiKey: "secret-key",
+  customModels: [MODEL],
+} as const;
+
+const settingsFor = (input: {
+  readonly driver?: ProviderDriverKind;
+  readonly config?: unknown;
+  readonly t4HarnessEnabled?: boolean;
+}): Pick<ServerSettings, "t4HarnessEnabled" | "providerInstances"> => ({
+  t4HarnessEnabled: input.t4HarnessEnabled ?? true,
+  providerInstances: {
+    [INSTANCE_ID]: {
+      driver: input.driver ?? T4_HARNESS_DRIVER_KIND,
+      enabled: true,
+      config: input.config ?? harnessConfig,
+    },
+  },
+});
+
+const result = (probe: ProbeResult["probe"], verdict: ProbeResult["verdict"]): ProbeResult => ({
+  probe,
+  verdict,
+  reason: verdict === "pass" ? "ok" : `${probe} failed`,
+  durationMs: 10,
+  tokens: 5,
+});
+
+const passing = (probes: ReadonlyArray<ProbeResult["probe"]>): T4HarnessProbeRunOutput => ({
+  results: probes.map((probe) => result(probe, "pass")),
+});
+
+const runnerReturning =
+  (output: T4HarnessProbeRunOutput): T4HarnessProbeRunner =>
+  () =>
+    Effect.succeed(output);
+
+const run = (input: {
+  readonly settings: Pick<ServerSettings, "t4HarnessEnabled" | "providerInstances">;
+  readonly cacheDir: string;
+  readonly runner: T4HarnessProbeRunner;
+  readonly probes?: ReadonlyArray<T4HarnessConformanceProbeId>;
+  readonly onAdmissionWritten?: Effect.Effect<void>;
+}) =>
+  runT4HarnessInstanceConformance({
+    settings: input.settings,
+    instanceId: INSTANCE_ID,
+    model: MODEL,
+    providerStatusCacheDir: input.cacheDir,
+    runner: input.runner,
+    checkedAt: CHECKED_AT,
+    ...(input.probes === undefined ? {} : { probes: input.probes }),
+    ...(input.onAdmissionWritten === undefined
+      ? {}
+      : { onAdmissionWritten: input.onAdmissionWritten }),
+  });
+
+describe("T4 Harness conformance writer", () => {
+  it.effect("rejects a non-Harness driver before running any probe", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      let called = false;
+      const error = yield* run({
+        settings: settingsFor({ driver: ProviderDriverKind.make("claudeAgent") }),
+        cacheDir,
+        runner: () => {
+          called = true;
+          return Effect.succeed(passing(["C1"]));
+        },
+      }).pipe(Effect.flip);
+      assert.equal(error._tag, "T4HarnessConformanceError");
+      assert.equal(error.reason, "wrong_driver");
+      assert.include(error.message, "T4 Harness instances");
+      assert.isFalse(called);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects an unknown model and a missing endpoint", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const missingModel = yield* runT4HarnessInstanceConformance({
+        settings: settingsFor({}),
+        instanceId: INSTANCE_ID,
+        model: "not-configured",
+        providerStatusCacheDir: cacheDir,
+        runner: runnerReturning(passing(["C1"])),
+      }).pipe(Effect.flip);
+      assert.equal(missingModel.reason, "missing_model");
+
+      const missingEndpoint = yield* run({
+        settings: settingsFor({ config: { ...harnessConfig, baseUrl: "" } }),
+        cacheDir,
+        runner: runnerReturning(passing(["C1"])),
+      }).pipe(Effect.flip);
+      assert.equal(missingEndpoint.reason, "missing_endpoint");
+
+      const labsOff = yield* run({
+        settings: settingsFor({ t4HarnessEnabled: false }),
+        cacheDir,
+        runner: runnerReturning(passing(["C1"])),
+      }).pipe(Effect.flip);
+      assert.equal(labsOff.reason, "disabled");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("persists the merged report in the shape the readers expect", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning(passing(["C1", "C2", "C3"])),
+        probes: ["C1", "C2", "C3"],
+      });
+      // A later subset cannot erase the probes it did not run, nor raise the tier.
+      const second = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning({ results: [result("C5", "fail")] }),
+        probes: ["C5"],
+      });
+      assert.equal(second.tier, "B");
+      assert.deepEqual(
+        second.results.map((entry) => entry.probe),
+        ["C1", "C2", "C3", "C5"],
+      );
+      assert.deepEqual(
+        second.failedProbes.map((entry) => entry.probe),
+        ["C5"],
+      );
+
+      const filePath = yield* t4HarnessConformanceCachePath({
+        providerStatusCacheDir: cacheDir,
+        instanceId: INSTANCE_ID,
+      });
+      const raw = JSON.parse(yield* fs.readFileString(filePath)) as {
+        readonly version: number;
+        readonly instanceId: string;
+        readonly models: Record<
+          string,
+          { readonly endpoint: string; readonly report: { readonly tier: string } }
+        >;
+      };
+      assert.equal(raw.version, 1);
+      assert.equal(raw.instanceId, INSTANCE_ID);
+      assert.equal(raw.models[MODEL]?.report.tier, "B");
+
+      const endpoint = t4HarnessEndpointIdentity({
+        baseUrl: harnessConfig.baseUrl,
+        protocol: harnessConfig.protocol,
+        model: MODEL,
+      });
+      const stored = yield* readT4HarnessConformanceReport({
+        filePath,
+        instanceId: INSTANCE_ID,
+        endpoint,
+        model: MODEL,
+      });
+      assert.equal(stored?.tier, "B");
+      assert.equal(stored?.results.length, 4);
+      assert.equal(stored?.checkedAt, CHECKED_AT);
+      assert.equal(stored?.tokens, 20);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("runs C11 through the same admission cache the tool gate reads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const bumps = yield* Ref.make(0);
+      const outcome = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        probes: ["C11"],
+        runner: runnerReturning({
+          results: [],
+          c11: { verdict: "pass", reason: "Script ran.", durationMs: 12, tokens: 34 },
+        }),
+        onAdmissionWritten: Ref.update(bumps, (value) => value + 1),
+      });
+      assert.equal(outcome.tier, null);
+      assert.deepEqual(outcome.c11?.verdict, "pass");
+      assert.equal(outcome.probeCount, 1);
+      assert.isAtLeast(outcome.estimatedTokens, 1);
+      assert.equal(yield* Ref.get(bumps), 1);
+
+      const filePath = yield* dynamicWorkflowAdmissionCachePath({
+        providerStatusCacheDir: cacheDir,
+        instanceId: INSTANCE_ID,
+      });
+      const endpoint = dynamicWorkflowEndpointIdentity({
+        baseUrl: harnessConfig.baseUrl,
+        protocol: harnessConfig.protocol,
+        model: MODEL,
+      });
+      const entry = yield* readDynamicWorkflowAdmission({
+        filePath,
+        instanceId: INSTANCE_ID,
+        endpoint,
+        model: MODEL,
+      });
+      assert.equal(entry?.verdict, "pass");
+      assert.equal(
+        dynamicWorkflowGate({
+          workflowsEnabled: true,
+          driver: T4_HARNESS_DRIVER_KIND,
+          verdict: entry?.verdict,
+        }).admitted,
+        true,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("writes a failed C11 verdict so the gate stays closed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        probes: ["C11"],
+        runner: runnerReturning({
+          results: [],
+          c11: { verdict: "fail", reason: "Preflight rejected.", durationMs: 1, tokens: 2 },
+        }),
+      });
+      const filePath = yield* dynamicWorkflowAdmissionCachePath({
+        providerStatusCacheDir: cacheDir,
+        instanceId: INSTANCE_ID,
+      });
+      const endpoint = dynamicWorkflowEndpointIdentity({
+        baseUrl: harnessConfig.baseUrl,
+        protocol: harnessConfig.protocol,
+        model: MODEL,
+      });
+      const entry = yield* readDynamicWorkflowAdmission({
+        filePath,
+        instanceId: INSTANCE_ID,
+        endpoint,
+        model: MODEL,
+      });
+      assert.equal(entry?.verdict, "fail");
+      assert.isFalse(
+        dynamicWorkflowGate({
+          workflowsEnabled: true,
+          driver: T4_HARNESS_DRIVER_KIND,
+          verdict: entry?.verdict,
+        }).admitted,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects a concurrent run for the same instance and frees the lock afterwards", () =>
+    Effect.gen(function* () {
+      resetT4HarnessConformanceActiveRunsForTest();
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const slowRunner: T4HarnessProbeRunner = () =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          return passing(["C1", "C2", "C3"]);
+        });
+      const first = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: slowRunner,
+        probes: ["C1", "C2", "C3"],
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const busy = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning(passing(["C1"])),
+      }).pipe(Effect.flip);
+      assert.equal(busy.reason, "busy");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      const after = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning(passing(["C1", "C2", "C3"])),
+        probes: ["C1", "C2", "C3"],
+      });
+      assert.equal(after.tier, "B");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("fills a missing requested probe result as a failure", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const outcome = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning({ results: [result("C1", "pass")] }),
+        probes: ["C1", "C5"],
+      });
+      const missing = outcome.results.find((entry) => entry.probe === "C5");
+      assert.equal(missing?.verdict, "fail");
+      assert.include(missing?.reason ?? "", "no result");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

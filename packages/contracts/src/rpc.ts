@@ -244,6 +244,11 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
+  T4HarnessConformanceError,
+  T4HarnessConformanceRunInput,
+  T4HarnessConformanceRunResult,
+} from "./t4HarnessConformance.ts";
+import {
   IssueCandidates,
   IssueCandidatesInput,
   IssueCommentInput,
@@ -619,6 +624,7 @@ export const WS_METHODS = {
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
+  t4HarnessConformanceRun: "provider.t4Harness.conformanceRun",
 
   vcsPull: "vcs.pull",
   vcsRefreshStatus: "vcs.refreshStatus",
@@ -955,6 +961,12 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
   success: ServerProviderUpdatedPayload,
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
+});
+
+const WsT4HarnessConformanceRunRpc = Rpc.make(WS_METHODS.t4HarnessConformanceRun, {
+  payload: T4HarnessConformanceRunInput,
+  success: T4HarnessConformanceRunResult,
+  error: Schema.Union([T4HarnessConformanceError, EnvironmentAuthorizationError]),
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
@@ -3182,6 +3194,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
+  WsT4HarnessConformanceRunRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,

@@ -206,18 +206,19 @@ const transportFailure = (probe: ProbeId, error: ConformanceTransportError): Pro
 });
 
 /**
- * 顺序跑完十个探针。单个探针的请求失败记为失败而不是中止整轮，
- * 这样界面仍能显示其余探针与档位。
+ * 顺序跑完选中的探针（默认十个）。单个探针的请求失败记为失败而不是中止整轮，
+ * 这样界面仍能显示其余探针与档位。子集运行只把选中探针的结论交给调用方合并。
  */
 export const runT4HarnessConformance = Effect.fn("runT4HarnessConformance")(function* (input: {
   readonly model: string;
   readonly transport: ConformanceTransport;
+  readonly probes?: ReadonlyArray<ProbeId> | undefined;
   readonly checkedAt?: string | undefined;
 }): Effect.fn.Return<ConformanceReport> {
   const results: Array<ProbeResult> = [];
   let durationMs = 0;
   let tokens = 0;
-  for (const probe of PROBE_IDS) {
+  for (const probe of input.probes ?? PROBE_IDS) {
     const definition = PROBES[probe];
     const result = yield* input.transport
       .observe({

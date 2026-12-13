@@ -79,6 +79,8 @@ import {
   settleCustomModelSave,
 } from "./customModelSaves.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
+import { T4HarnessConformanceSection } from "./T4HarnessConformanceSection";
+import { showsT4HarnessConformance } from "./T4HarnessConformanceSection.logic";
 import {
   getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
@@ -1436,6 +1438,14 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
+        {showsT4HarnessConformance(instance) ? (
+          <T4HarnessConformanceSection
+            instanceId={instanceId}
+            config={instance.config}
+            environmentId={environmentId}
+            readOnly={readOnly}
+          />
+        ) : null}
         <SettingsRow
           title={gt`Display name`}
           control={

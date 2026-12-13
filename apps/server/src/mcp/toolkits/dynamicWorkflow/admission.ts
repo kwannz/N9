@@ -8,9 +8,12 @@ import {
   type DynamicWorkflowProbeVerdict,
 } from "@t4tools/harness-core/conformance/dynamicWorkflow";
 import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
@@ -200,3 +203,26 @@ export interface DynamicWorkflowThreadRef {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
 }
+
+/**
+ * 准入结论的版本号。MCP 中间件按线程缓存工具可见性一分钟；写完成 C11 结论后 bump 一次，
+ * 缓存键随之变化，下一次 /mcp 请求立刻读到新结论，不需要重启服务。
+ */
+export class DynamicWorkflowAdmissionRevision extends Context.Service<
+  DynamicWorkflowAdmissionRevision,
+  {
+    readonly current: Effect.Effect<number>;
+    readonly bump: Effect.Effect<void>;
+  }
+>()("t4/mcp/toolkits/dynamicWorkflow/admission/DynamicWorkflowAdmissionRevision") {}
+
+export const layerDynamicWorkflowAdmissionRevision = Layer.effect(
+  DynamicWorkflowAdmissionRevision,
+  Effect.gen(function* () {
+    const revision = yield* Ref.make(0);
+    return {
+      current: Ref.get(revision),
+      bump: Ref.update(revision, (value) => value + 1),
+    };
+  }),
+);

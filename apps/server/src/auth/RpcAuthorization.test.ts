@@ -57,6 +57,12 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("keeps admission probes, which spend the instance's endpoint key, behind operate scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.t4HarnessConformanceRun)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

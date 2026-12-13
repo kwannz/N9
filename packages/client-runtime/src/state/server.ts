@@ -2131,6 +2131,16 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:install-remove",
       tag: WS_METHODS.providerInstallRemove,
     }),
+    // Admission probes for one T4 Harness model; two clicks on the same selection share a run.
+    runT4HarnessConformance: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:t4-harness-conformance",
+      tag: WS_METHODS.t4HarnessConformanceRun,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.model, input.probes ?? "all"]),
+      },
+    }),
     // Short-lived so opening a mode picker shows a setting changed a moment ago.
     providerRuntimeModeLimits: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:provider-runtime-mode-limits",

@@ -23365,5 +23365,28 @@
   "00dc6c25d399e444": "Det gick inte att stoppa agenten",
   "7a9ba4559abdf05c": "Det gick inte att starta om agenten",
   "68345d34395a9e95": "Starta om agent",
-  "6e1cf7870eb5af9c": "Pausad"
+  "6e1cf7870eb5af9c": "Pausad",
+  "c8fcc52cf1be7056": ["Det gick inte att skapa workflow (C11): ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " prober · cirka ",
+    ["estimated"],
+    " tokenar uppskattade · ",
+    ["used"],
+    " använda · ",
+    ["seconds"],
+    " s"
+  ],
+  "8c65ed9a7bc6f793": "Modellgodkännande",
+  "39a9be2680429a49": "Modell att kontrollera",
+  "7dbc81597c00e009": "Inga modeller konfigurerade",
+  "6c74e7c4a69b3c47": ["Kör ", ["count"], " prober…"],
+  "60d6c43d61381e4e": "Kontroll av workflow-skapande",
+  "0bf42fa09de4668d": ["Nivå ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "Alla kontrollerade prober godkändes.",
+  "047942c16684ae08": "Workflow-skapande (C11): godkänt.",
+  "c1860a865ef20efb": "Kör konformitetsproberna mot den här instansens slutpunkt och sparar resultatet. Proberna förbrukar tokenar från API-nyckeln som sparats för instansen.",
+  "3896b864216832a4": "Kontrollera den här modellen",
+  "1fda4895f595ba09": "Kontrollera workflow-skapande (C11)",
+  "73fdd2643eb66d4b": "Lägg till en modell i instansen innan du kör godkännandetester."
 }

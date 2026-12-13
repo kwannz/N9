@@ -25158,5 +25158,28 @@
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "7a9ba4559abdf05c": "Nie udało się uruchomić agenta ponownie",
   "68345d34395a9e95": "Uruchom agenta ponownie",
-  "6e1cf7870eb5af9c": "Wstrzymano"
+  "6e1cf7870eb5af9c": "Wstrzymano",
+  "c8fcc52cf1be7056": ["Tworzenie workflow (C11) nie powiodło się: ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " prób · szacunkowo ",
+    ["estimated"],
+    " tokenów · użyto ",
+    ["used"],
+    " · ",
+    ["seconds"],
+    " s"
+  ],
+  "8c65ed9a7bc6f793": "Dopuszczenie modelu",
+  "39a9be2680429a49": "Model do sprawdzenia",
+  "7dbc81597c00e009": "Nie skonfigurowano modeli",
+  "6c74e7c4a69b3c47": ["Uruchamianie ", ["count"], " prób…"],
+  "60d6c43d61381e4e": "Sprawdzenie tworzenia workflow",
+  "0bf42fa09de4668d": ["Poziom ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "Wszystkie sprawdzone próby przeszły.",
+  "047942c16684ae08": "Tworzenie workflow (C11): zaliczone.",
+  "c1860a865ef20efb": "Uruchamia próby zgodności względem punktu końcowego tej instancji i zapisuje wynik. Próby zużywają tokeny klucza API zapisanego dla tej instancji.",
+  "3896b864216832a4": "Sprawdź ten model",
+  "1fda4895f595ba09": "Sprawdź tworzenie workflow (C11)",
+  "73fdd2643eb66d4b": "Dodaj model do tej instancji przed uruchomieniem testów dopuszczenia."
 }

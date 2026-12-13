@@ -23230,5 +23230,28 @@
   "00dc6c25d399e444": "Could not stop agent",
   "7a9ba4559abdf05c": "Could not restart agent",
   "68345d34395a9e95": "Restart agent",
-  "6e1cf7870eb5af9c": "Paused"
+  "6e1cf7870eb5af9c": "Paused",
+  "c8fcc52cf1be7056": ["Workflow authoring (C11) failed: ", ["reason"]],
+  "f46dcc8436dbf772": [
+    ["probes"],
+    " probes · about ",
+    ["estimated"],
+    " tokens estimated · ",
+    ["used"],
+    " used · ",
+    ["seconds"],
+    "s"
+  ],
+  "8c65ed9a7bc6f793": "Model admission",
+  "39a9be2680429a49": "Model to check",
+  "7dbc81597c00e009": "No models configured",
+  "6c74e7c4a69b3c47": ["Running ", ["count"], " probes…"],
+  "60d6c43d61381e4e": "Workflow authoring check",
+  "0bf42fa09de4668d": ["Tier ", { "i": 1, "v": "v" }],
+  "084764a1894b3f9a": "All checked probes passed.",
+  "047942c16684ae08": "Workflow authoring (C11): passed.",
+  "c1860a865ef20efb": "Runs the conformance probes against this instance's endpoint and records the result. The probes spend tokens on the API key saved for this instance.",
+  "3896b864216832a4": "Check this model",
+  "1fda4895f595ba09": "Check workflow authoring (C11)",
+  "73fdd2643eb66d4b": "Add a model to this instance before running admission tests."
 }

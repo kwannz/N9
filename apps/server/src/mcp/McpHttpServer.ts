@@ -457,11 +457,22 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       verdict,
     }).admitted;
   });
+  // 键带上准入版本：写完成 C11 结论后 bump 一次，旧线程缓存立刻失效。
+  const admissionRevision = yield* Effect.serviceOption(
+    DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
+  );
+  const currentAdmissionRevision = Option.isSome(admissionRevision)
+    ? admissionRevision.value.current
+    : Effect.succeed(0);
+  const dynamicWorkflowCacheKey = (threadId: ThreadId, revision: number) =>
+    `${threadId}\u0000${revision}`;
   const dynamicWorkflowAllowed = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId) =>
-      dynamicWorkflowAllowedFor(threadId).pipe(Effect.orElseSucceed(() => false)),
+    lookup: (key: string) =>
+      dynamicWorkflowAllowedFor(ThreadId.make(key.slice(0, key.indexOf("\u0000")))).pipe(
+        Effect.orElseSucceed(() => false),
+      ),
   });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -517,10 +528,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? false
         : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
+    const callingThread = limited.thread;
     const dynamicWorkflows =
-      limited.thread === undefined
+      callingThread === undefined
         ? false
-        : yield* Cache.get(dynamicWorkflowAllowed, limited.thread.threadId);
+        : yield* currentAdmissionRevision.pipe(
+            Effect.flatMap((revision) =>
+              Cache.get(
+                dynamicWorkflowAllowed,
+                dynamicWorkflowCacheKey(callingThread.threadId, revision),
+              ),
+            ),
+          );
     return {
       ...limited,
       roomMember,
