@@ -128,7 +128,7 @@ const schemaOf = (options: AgentOptions): Readonly<Record<string, Schema.Json>> 
     ? undefined
     : (options.schema as unknown as Readonly<Record<string, Schema.Json>>);
 
-const correctionPrompt = (misfit: string): string =>
+export const correctionPrompt = (misfit: string): string =>
   misfit.length === 0
     ? "Your turn ended without an accepted result. Do not redo the work: call `t4_submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`t4_submit_output\` again with a corrected result.`;

@@ -44,6 +44,8 @@ import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
+import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
+import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
 import { renderRoomContextBlock } from "../rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../rooms/roomSummary.ts";
@@ -447,7 +449,9 @@ export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
+  readonly "dynamic-workflow-correction-prompt": string;
   readonly "dynamic-workflow-guide": string;
+  readonly "dynamic-workflow-result-envelope": string;
   readonly "harness-conformance-probes": string;
   readonly "mcp-tool-list-json": string;
   readonly "mcp-tool-list-with-dynamic-workflow-json": string;
@@ -485,7 +489,17 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "claude-system-append": claudeSystemAppendText(),
     "codex-additional-context": codexAdditionalContextText(),
     "compaction-summary-prompt": compactionPrompt,
+    "dynamic-workflow-correction-prompt": [
+      correctionPrompt(""),
+      correctionPrompt("missing field: ok"),
+    ].join("\n---\n"),
     "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
+    "dynamic-workflow-result-envelope": resultEnvelope({
+      runId: "run-sample",
+      name: "sample",
+      status: "completed",
+      result: { ok: true },
+    }).text,
     "harness-conformance-probes": PROBE_IDS.map(
       (id) => `${PROBES[id].title}\n${PROBES[id].prompt}`,
     ).join("\n\n"),
