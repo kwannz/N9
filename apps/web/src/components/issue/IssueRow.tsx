@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t4tools/client-runtime/issue-list";
-import { MessageSquareIcon } from "lucide-react";
+import { CheckCircle2Icon, CircleDashedIcon, MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
@@ -79,6 +79,14 @@ function IssueRowImpl({
           title={entry.title}
           status={
             <>
+              {entry.ready === true ? (
+                <CheckCircle2Icon aria-hidden className="size-3 text-muted-foreground" />
+              ) : (entry.blockedBy?.length ?? 0) > 0 ? (
+                <span className="inline-flex items-center gap-0.5 tabular-nums text-muted-foreground">
+                  <CircleDashedIcon aria-hidden className="size-3" />
+                  {entry.blockedBy!.length}
+                </span>
+              ) : null}
               {entry.assignees.length > 0 ? (
                 <span className="flex items-center -space-x-1">
                   {entry.assignees.slice(0, 3).map((assignee) => (

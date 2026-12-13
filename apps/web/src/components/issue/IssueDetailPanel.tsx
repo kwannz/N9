@@ -30,8 +30,10 @@ import type {
   ScopedThreadRef,
 } from "@t4tools/contracts";
 import {
+  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
+  CircleDashedIcon,
   ExternalLinkIcon,
   TagIcon,
   UserPlusIcon,
@@ -705,6 +707,14 @@ export function IssueDetailPanel({
               <ExternalLinkIcon aria-hidden className="size-2.5" />
             </InlineButton>
             <span className="flex-1" />
+            {detail.ready === true ? (
+              <CheckCircle2Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (detail.blockedBy?.length ?? 0) > 0 ? (
+              <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-muted-foreground">
+                <CircleDashedIcon aria-hidden className="size-3.5" />
+                {detail.blockedBy!.length}
+              </span>
+            ) : null}
             {stateControl}
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}
