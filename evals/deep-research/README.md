@@ -54,17 +54,18 @@ live HTTP reachability.
 
 ## Baseline (D16)
 
-`deepseek-flash` is the only required model (D16). No baseline has been recorded yet: this unit
-built the suite and its CI grader tests, and the task explicitly did not run paid evals. Record one
-before comparing future changes:
+`deepseek-flash` is the only required model (D16). Baseline recorded on 2026-12-13: three cases ×
+three samples, 7/9 samples passed, all three cases pass by the at-least-half rule (australia-capital
+2/3, saturn-moons 2/3, t4-server 3/3); 388,434 tokens, about $0.145. Store later runs' `summary.json`
+and pass it back with `--baseline`:
 
 ```sh
 cd evals
-node --env-file-if-exists=../.env deep-research/run.ts --out runs/deep-research-baseline --samples 3
+node --env-file-if-exists=../.env deep-research/run.ts --out runs/deep-research --samples 3 \
+  --baseline runs/deep-research-baseline/summary.json
 ```
 
-Then pass `--baseline runs/deep-research-baseline/summary.json` to later runs. Until a baseline
-exists, the `baseline` column is empty and the verdict is a same-run pass/fail only. On
+On
 `deepseek-flash` the model has no web-search tool, so this suite measures the verifier prompt and
 the script's merge rules against a fixed corpus, not browsing itself; it does not make the product
 command visible for that provider (the capability gate does).
