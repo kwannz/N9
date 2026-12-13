@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import {
   CommandId,
   ContextTransferId,
@@ -67,6 +68,7 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -4276,6 +4278,8 @@ describe("OrchestratorMcpService provider resolution", () => {
     /** Runs one local delegation and returns the command it committed plus the tool result. */
     const runDelegation = (options: {
       readonly processMode: boolean;
+      /** The thread is the subject of an open process run, without a stamped `workflowRun`. */
+      readonly activeProcessRun?: boolean | undefined;
       readonly role?: DelegateRole | undefined;
       readonly roleModels?: string | undefined;
       readonly providers: ReadonlyArray<ServerProvider>;
@@ -4343,6 +4347,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         );
+        // The handler runs in the server's own context, where the workflow runtime is in scope;
+        // the reachable layer above hides its dependencies, so provide it here like the server.
+        const workflows =
+          options.activeProcessRun === true
+            ? Layer.mock(Workflows.Workflows)({
+                about: () =>
+                  Effect.succeed({
+                    runs: [{ workflow: "process-bug-fix", endedAt: null }],
+                    questions: [],
+                  } as never),
+              })
+            : Layer.empty;
         return yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const result = yield* service.delegateTask(scope, {
@@ -4355,7 +4371,11 @@ describe("OrchestratorMcpService provider resolution", () => {
             result,
             request: commands[0] as unknown as DelegatedRequest,
           };
-        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+        }).pipe(
+          Effect.provide(
+            Layer.merge(layerOrchestratorService.pipe(Layer.provide(dependencies)), workflows),
+          ),
+        );
       });
 
     it.effect("inlines the worker contract at the head of a process-mode delegation", () =>
@@ -4368,6 +4388,34 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.include(request.task, "Trace the flaky reconnect test.");
         assert.equal(request.modelSelection.model, "gpt-5.4");
         assert.equal(result.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+      }),
+    );
+
+    it.effect("treats the subject thread of an open process run as process mode", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runDelegation({
+          processMode: false,
+          activeProcessRun: true,
+          role: "implementation",
+          roleModels: "feature, refactoring: gpt-5.5\n",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.5"])],
+        });
+        // The playbook runs on the person's thread, which carries no workflowRun; the open
+        // process run on its subject is what makes the contract and role mapping apply.
+        assert.isTrue(request.task.startsWith(WORKER_CONTRACT.text));
+        assert.equal(request.modelSelection.model, "gpt-5.5");
+        assert.equal(result.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+      }),
+    );
+
+    it.effect("stays out of process mode once the run on the thread has ended", () =>
+      Effect.gen(function* () {
+        const { request } = yield* runDelegation({
+          processMode: false,
+          activeProcessRun: false,
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+        });
+        assert.equal(request.task, "Trace the flaky reconnect test.");
       }),
     );
 
@@ -4493,36 +4541,37 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
-    // I8: a derived thread's runtime mode is never broader than the initiator's. The seeded
-    // generator keeps a failure reproducible; every success either equals or narrows the parent.
+    // I8: a derived thread's runtime mode is never broader than the initiator's. fast-check
+    // (plan 6.7) draws any parent, request and provider mode list; every success either equals
+    // or narrows the parent. The samples are drawn with fc.sample because the effects must run
+    // through @effect/vitest, not a manual runtime.
     it.effect("I8: never returns a mode broader than the parent", () =>
       Effect.gen(function* () {
         const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
-        let state = 0x9e37_79b9;
-        const next = () => {
-          state = (state * 1_664_525 + 1_013_904_223) >>> 0;
-          return state / 2 ** 32;
-        };
-        for (let index = 0; index < 250; index += 1) {
-          const parent = modes[Math.floor(next() * modes.length)]!;
-          const requested =
-            index % 3 === 0
-              ? undefined
-              : index % 3 === 1
-                ? ("inherit" as const)
-                : modes[Math.floor(next() * modes.length)]!;
-          const supported = index % 4 === 0 ? undefined : modes.filter(() => next() < 0.6);
-          const target =
-            supported === undefined
-              ? undefined
-              : {
-                  modelSelection: {
-                    instanceId: ProviderInstanceId.make("probe"),
-                    model: "probe-model",
+        const cases = fc.sample(
+          fc.record({
+            parent: fc.constantFrom(...modes),
+            requested: fc.oneof(fc.constant("inherit" as const), fc.constantFrom(...modes)),
+            supported: fc.option(fc.array(fc.constantFrom(...modes)), { nil: undefined }),
+          }),
+          { numRuns: 250, seed: 0x9e37_79b9 },
+        );
+        for (const { parent, requested, supported } of cases) {
+          const outcome = yield* Effect.result(
+            resolveRuntimeMode(
+              parent,
+              requested,
+              supported === undefined
+                ? undefined
+                : {
+                    modelSelection: {
+                      instanceId: ProviderInstanceId.make("probe"),
+                      model: "probe-model",
+                    },
+                    supportedRuntimeModes: supported,
                   },
-                  supportedRuntimeModes: supported,
-                };
-          const outcome = yield* Effect.result(resolveRuntimeMode(parent, requested, target));
+            ),
+          );
           if (Result.isSuccess(outcome)) {
             assert.isAtMost(runtimeModeRank(outcome.success), runtimeModeRank(parent));
           }

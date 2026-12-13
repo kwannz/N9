@@ -21,8 +21,7 @@ export type RoleModelRejectionReason =
   | "duplicate-role"
   | "malformed-line"
   | "empty-value"
-  | "invalid-value"
-  | "single-role-list";
+  | "invalid-value";
 
 export interface RoleModelRejection {
   /** 1-based line number in the input. */
@@ -42,12 +41,6 @@ export interface RoleModelTable {
   readonly roles: ReadonlyArray<RoleModelEntry>;
   readonly rejected: ReadonlyArray<RoleModelRejection>;
 }
-
-const PANEL_ROLES: ReadonlySet<RoleLabel> = new Set([
-  "arena runners",
-  "arena cross-judge pool",
-  "interrogate reviewers",
-]);
 
 const EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high", "xhigh"]);
 const MODEL_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
@@ -127,12 +120,11 @@ export function parseRoleModels(text: string): RoleModelTable {
       rejected.push({ line: index + 1, text: line, reason: "empty-value" });
       continue;
     }
-    if (!models.every(isModelValue) || new Set(models).size !== models.length) {
+    // A panel list counts every entry as a seat, aliases and repeats included; a work role's
+    // ordered list is also meaningful (P31's escalation ladder). Only malformed values are
+    // rejected here, never an order or a repeat the caller wrote on purpose.
+    if (!models.every(isModelValue)) {
       rejected.push({ line: index + 1, text: line, reason: "invalid-value" });
-      continue;
-    }
-    if (!PANEL_ROLES.has(role) && models.length !== 1) {
-      rejected.push({ line: index + 1, text: line, reason: "single-role-list" });
       continue;
     }
     seen.add(role);

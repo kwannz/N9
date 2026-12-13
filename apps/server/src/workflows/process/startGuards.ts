@@ -1,7 +1,7 @@
 // 职责：流程启动的唯一服务端富化/准入管线；WebSocket、MCP 与 CLI 都走这一条路。
 // 边界：依赖线程壳、项目壳、实例快照、设置与 conformance 缓存；不执行流程。
-// 核心不变量：process-* 读不到线程壳即 fail-closed；客户端字段一律覆盖或删除；
-// 准入为 C 档时拒绝启动。
+// 核心不变量：process-* 读不到线程壳或设置即 fail-closed；客户端字段一律覆盖或删除；
+// 发起模型与升级模型都只有通过准入才进入流程。
 
 import { type ModelCapabilities, ProjectId, ThreadId } from "@t4tools/contracts";
 import {
@@ -22,6 +22,7 @@ import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegist
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import { dynamicWorkflowModelKey } from "../../mcp/toolkits/dynamicWorkflow/admission.ts";
 import { admitProcessModel, type ProcessModeTier } from "./router.ts";
 import {
   type ProcessStartInput,
@@ -29,6 +30,7 @@ import {
   type ProcessStartProject,
   type ProcessStartShell,
   withProcessStartFields,
+  withResolvedStrongerModel,
   withServerReviewers,
   withServerUltracode,
 } from "./startContext.ts";
@@ -94,18 +96,110 @@ const quietly = <A, E, R>(
     Effect.catchDefect(() => Effect.succeed(fallback)),
   );
 
+/**
+ * 评审席位的厂商按模型端点提供的模型族判定，不看驱动类型（D17）：同一 DeepSeek 端点上的
+ * Pi 与 T4 Harness 席位必须是同一个厂商，否则两个驱动名会被当成“跨厂商”而漏掉标注。
+ * 认不出的模型回退到驱动名：方向保守，宁可标注缺失多样性，也不虚报多样性。
+ */
+const VENDOR_BY_MODEL: ReadonlyArray<readonly [RegExp, string]> = [
+  [/deepseek/u, "deepseek"],
+  [/claude|anthropic/u, "anthropic"],
+  [/gpt|openai/u, "openai"],
+  [/gemini|antigravity|google/u, "google"],
+  [/grok|xai/u, "xai"],
+  [/llama|meta/u, "meta"],
+  [/mistral|mixtral|devstral/u, "mistral"],
+  [/qwen|alibaba/u, "alibaba"],
+  [/kimi|moonshot/u, "moonshot"],
+  [/glm|zhipu/u, "zhipu"],
+];
+
+const reviewerVendor = (driver: string, model: string): string => {
+  const normalized = model.toLowerCase();
+  return VENDOR_BY_MODEL.find(([pattern]) => pattern.test(normalized))?.[1] ?? driver;
+};
+
 const reviewersFor = (
   selection: ProcessStartModelSelection | undefined,
-  settings: ProcessStartSettings | null,
+  settings: ProcessStartSettings,
 ): Array<{ vendor: string; instanceId: string; model: string }> => {
-  if (selection === undefined || settings === null) return [];
+  if (selection === undefined) return [];
   const own = settings.providerInstances[selection.instanceId];
   if (own === undefined) return [];
-  const reviewers: Array<{ vendor: string; instanceId: string; model: string }> = [
-    { vendor: own.driver, instanceId: selection.instanceId, model: selection.model },
+  return [
+    {
+      vendor: reviewerVendor(own.driver, selection.model),
+      instanceId: selection.instanceId,
+      model: selection.model,
+    },
   ];
-  return reviewers;
 };
+
+/**
+ * 一次（实例，模型）的准入档位。缓存以配置里的裸 slug 为键，线程拿的是 provider 可见的
+ * `t4-harness/<slug>`，所以这里统一去前缀；协议用解码后的默认值，与探针写入方一致。
+ */
+const conformanceTierOf = (
+  lookup: ProcessStartLookup,
+  instanceId: string,
+  config: ProcessStartInstance,
+  model: string,
+): Effect.Effect<ProcessModeTier | undefined> => {
+  // Protocol 下拉未持久化时 config 里没有 protocol；读取原始 config 会得到空串而永远不命中。
+  const decoded = decodeHarnessSettings(config.config);
+  const raw = config.config as
+    | { readonly baseUrl?: unknown; readonly protocol?: unknown }
+    | undefined;
+  const baseUrl = Option.isSome(decoded) ? decoded.value.baseUrl.trim() : readerOf(raw?.baseUrl);
+  const protocol = Option.isSome(decoded) ? decoded.value.protocol : readerOf(raw?.protocol);
+  return lookup.conformanceTier({
+    instanceId,
+    model: dynamicWorkflowModelKey(model),
+    baseUrl,
+    protocol,
+  });
+};
+
+/** 角色表盖出的升级目标；形状不对就当没有，不能把伪造值送进线程启动。 */
+const stampedStrongerModel = (payload: unknown): ProcessStartModelSelection | undefined => {
+  const value = (payload as { readonly strongerModel?: unknown } | null)?.strongerModel;
+  if (typeof value !== "object" || value === null) return undefined;
+  const { instanceId, model } = value as {
+    readonly instanceId?: unknown;
+    readonly model?: unknown;
+  };
+  return typeof instanceId === "string" && typeof model === "string"
+    ? { instanceId, model }
+    : undefined;
+};
+
+/**
+ * 把升级模型落到真正广告它的启用实例上（自己所在实例优先）。找不到就返回 undefined：
+ * 把模型钉在错误的实例上只会白耗纠正次数，转人工更诚实。
+ */
+const escalationTarget = Effect.fnUntraced(function* (
+  model: string,
+  ownInstanceId: string,
+  ownSnapshot: ProcessStartProvider | null,
+  settings: ProcessStartSettings,
+  lookup: ProcessStartLookup,
+) {
+  const wanted = dynamicWorkflowModelKey(model);
+  const instances = Object.entries(settings.providerInstances)
+    .filter(([, config]) => config.enabled !== false)
+    .toSorted(
+      ([left], [right]) => Number(right === ownInstanceId) - Number(left === ownInstanceId),
+    );
+  for (const [instanceId] of instances) {
+    const snapshot =
+      instanceId === ownInstanceId ? ownSnapshot : yield* lookup.providerSnapshot(instanceId);
+    const advertised = snapshot?.models.find(
+      (candidate) => candidate.slug === model || dynamicWorkflowModelKey(candidate.slug) === wanted,
+    );
+    if (advertised !== undefined) return { instanceId, model: advertised.slug };
+  }
+  return undefined;
+});
 
 /** Ultracode 画像是否活跃；路由的 avoidDirect 与启动载荷的 ultracode 必须用同一判定。 */
 export const ultracodeActive = (input: {
@@ -147,6 +241,13 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     });
   }
   const settings = yield* lookup.settings;
+  // 设置读不到时实例、评审者与准入都无从判断，跳过准入就是 fail-open：流程必须不启动。
+  if (settings === null) {
+    return yield* new ProcessStartRefused({
+      reason:
+        "The server settings could not be read, so this process cannot be checked and does not start. Try again.",
+    });
+  }
   const project = yield* lookup.projectShell(shell.projectId);
   const task =
     options?.task === undefined
@@ -154,7 +255,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
       : options.task;
   let enriched = withProcessStartFields(input, shell, project, {
     ...(task === undefined ? {} : { task }),
-    ...(settings === null ? {} : { roleModels: settings.roleModels }),
+    roleModels: settings.roleModels,
   });
   const selection = shell.modelSelection;
   const snapshot =
@@ -165,17 +266,46 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     ultracodeActive({
       capabilities: model?.capabilities,
       options: selection?.options,
-      workflowsEnabled: settings?.workflowsEnabled ?? false,
+      workflowsEnabled: settings.workflowsEnabled,
     }),
   );
+
+  // 升级阶梯也只把通过准入的模型送进流程：C 档或不属于任何启用实例的模型不盖章，转人工。
+  const stamped = stampedStrongerModel(enriched.payload);
+  if (stamped !== undefined) {
+    const target = yield* escalationTarget(
+      stamped.model,
+      selection?.instanceId ?? "",
+      snapshot,
+      settings,
+      lookup,
+    );
+    const targetConfig =
+      target === undefined ? undefined : settings.providerInstances[target.instanceId];
+    let admitted: ProcessStartModelSelection | undefined;
+    if (target !== undefined && targetConfig !== undefined) {
+      if (targetConfig.driver !== T4_HARNESS_DRIVER_KIND) {
+        admitted = target;
+      } else {
+        const tier = yield* conformanceTierOf(
+          lookup,
+          target.instanceId,
+          targetConfig,
+          target.model,
+        );
+        if (admitProcessModel(tier).admitted) admitted = target;
+      }
+    }
+    enriched = withResolvedStrongerModel(enriched, admitted);
+  }
 
   const reviewers = reviewersFor(selection, settings);
   // 8.3 要求每次评审至少两个新起的非作者席位；单驱动部署也要能凑出第二席，
   // 否则 interrogate 永远停在 INCONCLUSIVE。优先跨驱动，其次同驱动的其它实例，
   // 最后退回同一实例的另一个模型（同型号时 D17 会标注未建立跨厂商多样性）。
   if (selection !== undefined) {
-    const ownDriver = settings?.providerInstances[selection.instanceId]?.driver;
-    const others = Object.entries(settings?.providerInstances ?? {}).filter(
+    const ownDriver = settings.providerInstances[selection.instanceId]?.driver;
+    const others = Object.entries(settings.providerInstances).filter(
       ([instanceId, config]) => instanceId !== selection.instanceId && config.enabled !== false,
     );
     const seats: typeof reviewers = [];
@@ -184,7 +314,11 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
       const other = yield* lookup.providerSnapshot(instanceId);
       const candidate = other?.models[0];
       if (candidate === undefined) continue;
-      seats.push({ vendor: config.driver, instanceId, model: candidate.slug });
+      seats.push({
+        vendor: reviewerVendor(config.driver, candidate.slug),
+        instanceId,
+        model: candidate.slug,
+      });
       break;
     }
     if (seats.length === 0) {
@@ -193,14 +327,18 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
         const candidate =
           other?.models.find((model) => model.slug !== selection.model) ?? other?.models[0];
         if (candidate === undefined) continue;
-        seats.push({ vendor: config.driver, instanceId, model: candidate.slug });
+        seats.push({
+          vendor: reviewerVendor(config.driver, candidate.slug),
+          instanceId,
+          model: candidate.slug,
+        });
         break;
       }
     }
     if (seats.length === 0) {
       const sibling = snapshot?.models.find((model) => model.slug !== selection.model);
       seats.push({
-        vendor: ownDriver ?? "t4",
+        vendor: reviewerVendor(ownDriver ?? "t4", sibling?.slug ?? selection.model),
         instanceId: selection.instanceId,
         model: sibling?.slug ?? selection.model,
       });
@@ -210,22 +348,9 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   enriched = withServerReviewers(enriched, reviewers);
 
   const own =
-    selection === undefined ? undefined : settings?.providerInstances[selection.instanceId];
+    selection === undefined ? undefined : settings.providerInstances[selection.instanceId];
   if (selection !== undefined && own?.driver === T4_HARNESS_DRIVER_KIND) {
-    // 与探针写入方共用解码后的默认值：Protocol 下拉未持久化时 config 里没有 protocol，
-    // 读取原始 config 会得到空串，身份与缓存永不匹配而 fail-open。
-    const decoded = decodeHarnessSettings(own.config);
-    const raw = own.config as
-      | { readonly baseUrl?: unknown; readonly protocol?: unknown }
-      | undefined;
-    const baseUrl = Option.isSome(decoded) ? decoded.value.baseUrl.trim() : readerOf(raw?.baseUrl);
-    const protocol = Option.isSome(decoded) ? decoded.value.protocol : readerOf(raw?.protocol);
-    const tier = yield* lookup.conformanceTier({
-      instanceId: selection.instanceId,
-      model: selection.model,
-      baseUrl,
-      protocol,
-    });
+    const tier = yield* conformanceTierOf(lookup, selection.instanceId, own, selection.model);
     const admission = admitProcessModel(tier);
     if (!admission.admitted) {
       return yield* new ProcessStartRefused({ reason: admission.reason });

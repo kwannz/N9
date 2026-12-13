@@ -45,6 +45,7 @@ interrogate reviewers: auto
 `);
     expect(table.roles.map((role) => role.role)).toEqual([
       "bug-fix",
+      "feature, refactoring",
       "arena runners",
       "swarm workers",
       "interrogate reviewers",
@@ -54,7 +55,6 @@ interrogate reviewers: auto
       [4, "duplicate-role"],
       [5, "malformed-line"],
       [6, "empty-value"],
-      [7, "single-role-list"],
       [8, "invalid-value"],
     ]);
   });
@@ -73,12 +73,33 @@ arena runners: fable high, opus high, gemini-4-neon-xhigh
     expect(rebuilt).toContain("# budget: large (xhigh)");
     expect(rebuilt).toContain("bug-fix: opus xhigh");
     expect(rebuilt).not.toContain("hardest tasks");
-    expect(rebuilt).not.toContain("opus low");
+    // A non-panel role's ordered list is the escalation ladder; rebuild keeps every step.
+    expect(rebuilt).toContain("feature, refactoring: opus xhigh, opus low");
     expect(rebuilt).not.toContain("perf-issue:");
     const order = ROLE_LABELS.filter((label) => rebuilt.includes(`${label}:`));
-    expect(order).toEqual(["bug-fix", "arena runners", "swarm workers"]);
+    expect(order).toEqual(["feature, refactoring", "bug-fix", "arena runners", "swarm workers"]);
     expect(rebuildRoleModels(rebuilt)).toBe(rebuilt);
     expect(parseRoleModels(rebuilt).rejected).toEqual([]);
+  });
+
+  it("keeps repeated panel seats and a non-panel ladder through a rebuild", () => {
+    const text = `feature, refactoring: work-a, work-b high
+arena runners: inherit-parent, inherit-parent, inherit-parent
+interrogate reviewers: inherit-parent, inherit-parent
+bug-fix: work-a, work-b high
+`;
+    const table = parseRoleModels(text);
+    expect(table.rejected).toEqual([]);
+    expect(table.roles.find((role) => role.role === "arena runners")?.models).toEqual([
+      "inherit-parent",
+      "inherit-parent",
+      "inherit-parent",
+    ]);
+    const rebuilt = rebuildRoleModels(text);
+    expect(rebuilt).toContain("arena runners: inherit-parent, inherit-parent, inherit-parent");
+    expect(rebuilt).toContain("interrogate reviewers: inherit-parent, inherit-parent");
+    expect(rebuilt).toContain("feature, refactoring: work-a, work-b high");
+    expect(rebuildRoleModels(rebuilt)).toBe(rebuilt);
   });
 
   it("tolerates frontmatter and retired comments", () => {

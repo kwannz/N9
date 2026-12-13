@@ -538,7 +538,19 @@ const holdUntilDone = (id: string) =>
   );
 /** Opened by the test to let a run's cleanup finish. */
 const cleanupGate = { open: Effect.void as Effect.Effect<void> };
+/** A child whose concurrency pool has the same name and a limit of one. */
+const sharedKid = workflow(
+  "shared",
+  { version: 1, payload: Schema.Struct({}), returns: Schema.String, concurrency: 1 },
+  () => Effect.succeed("kid"),
+);
 const pooled = [
+  /** Holds the pool `shared`, then invokes a child that needs a place in it. */
+  workflow("invokeLock", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+    Effect.map(within("shared", { limit: 1 }, invoke("kid", sharedKid, {})), (result) =>
+      result.outcome === "failed" ? result.reason : result.outcome,
+    ),
+  ),
   workflow("pooled", { version: 1, payload: Schema.Struct({ id: Schema.String }) }, (payload) =>
     within("p", { limit: 2 }, holdUntilDone(payload.id)),
   ),
@@ -3766,6 +3778,22 @@ it.effect("a workflow with a concurrency runs that many at once and queues the r
         yield* workflows.signal({ runId: first.runId, wait: "done" }, null, { id: "done-a" });
         yield* workflows.waitFor(second.runId, (run) => run.detail === "done");
         assert.deepStrictEqual(entered, ["a", "b"]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an invoke that would wait on a pool place its run holds fails as data", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("invokeLock", {}, { idempotencyKey: "lock/1" });
+        const ended = yield* workflows.waitFor(run.runId, status("completed"));
+        // The refused invoke starts nothing and ends the run instead of deadlocking it.
+        assert.include(String(ended.result), "could never start");
+        assert.deepEqual((yield* workflows.get(run.runId)).children ?? [], []);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

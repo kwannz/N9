@@ -88,7 +88,9 @@ const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
   value !== null &&
   typeof (value as WorkflowDefinition).name === "string" &&
-  typeof (value as WorkflowDefinition).version === "number" &&
+  // A run stores its version in an INTEGER column and resolves by the highest one; NaN,
+  // Infinity and fractions are not versions and must not register.
+  Number.isInteger((value as WorkflowDefinition).version) &&
   typeof (value as WorkflowDefinition).body === "function" &&
   // The engine walks these at start, and a file can export an object that only looks like one.
   Array.isArray((value as WorkflowDefinition).triggers) &&
@@ -303,6 +305,22 @@ const definitionProblems = (
       where.set(engineTag(definition), [...(where.get(engineTag(definition)) ?? []), file.name]);
     }
   }
+  // A built-in's name is reserved at every version: a name-only start resolves the newest
+  // version, so a same-named file would otherwise take the built-in's place (I11). Only the
+  // tag is a clash within user files, where a higher version is how a workflow is replaced.
+  const shippedNames = new Set<string>();
+  for (const file of files) {
+    if (file.name !== BUILTIN_FILE) continue;
+    for (const definition of file.definitions) shippedNames.add(definition.name);
+  }
+  const redefined = new Map<string, Array<string>>();
+  for (const file of files) {
+    if (file.name === BUILTIN_FILE) continue;
+    for (const definition of file.definitions) {
+      if (!shippedNames.has(definition.name)) continue;
+      redefined.set(definition.name, [...(redefined.get(definition.name) ?? []), file.name]);
+    }
+  }
   const waiting = new Map<string, number>();
   for (const run of unfinished) {
     const tag = engineTag({ name: run.workflow, version: run.version });
@@ -318,6 +336,13 @@ const definitionProblems = (
         files: [...new Set(names)],
         clash: true,
       })),
+    ...[...redefined].map(([workflowName, names]) => ({
+      problem: {
+        message: `${workflowName} is a built-in workflow name; a file may not define it at any version. Rename the workflow.`,
+      },
+      files: [BUILTIN_FILE, ...new Set(names)],
+      clash: true,
+    })),
     ...[...waiting].map(([tag, runs]) => ({
       problem: {
         message: `${tag} is no longer defined, and ${runs} of its runs ${runs === 1 ? "has" : "have"} not ended. Keep that version until they end, or cancel them first.`,

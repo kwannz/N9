@@ -165,7 +165,10 @@ describe("process start context", () => {
       { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
     ];
     expect(withServerReviewers(forged, reviewers).payload).toMatchObject({ reviewers });
-    expect(withServerReviewers(forged, []).payload).toMatchObject({ reviewers: [] });
+    // No seats means no interrogation: the field is absent so the gate falls back to a person,
+    // instead of an empty list that the interrogate payload refuses.
+    const empty = withServerReviewers(forged, []);
+    expect(empty.payload).not.toHaveProperty("reviewers");
   });
 });
 
@@ -190,7 +193,8 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
   latestUserTask: () => Effect.succeed("Fix the rate-limit bug."),
   providerSnapshot: (instanceId) =>
     Effect.succeed({
-      models: [{ slug: instanceId === "claude" ? "work-a" : "deepseek" }],
+      models:
+        instanceId === "claude" ? [{ slug: "work-a" }, { slug: "work-b" }] : [{ slug: "deepseek" }],
     }),
   conformanceTier: () => Effect.undefined,
   ...overrides,
@@ -288,11 +292,171 @@ describe("process start guards", () => {
         );
         expect(enriched.payload).toMatchObject({
           reviewers: [
-            { vendor: "t4", instanceId: "deepseek", model: "deepseek-flash" },
-            { vendor: "t4", instanceId: "deepseek", model: "deepseek-flash" },
+            { vendor: "deepseek", instanceId: "deepseek", model: "deepseek-flash" },
+            { vendor: "deepseek", instanceId: "deepseek", model: "deepseek-flash" },
           ],
         });
       }),
+  );
+
+  effectIt.effect("labels reviewers on one endpoint as one vendor, whatever their drivers", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          threadShell: () =>
+            Effect.succeed({
+              projectId: "project-1",
+              runtimeMode: "approval-required",
+              branch: "fix/rate-limit",
+              worktreePath: null,
+              modelSelection: { instanceId: "pi", model: "deepseek-flash" },
+            }),
+          settings: Effect.succeed({
+            roleModels: "",
+            workflowsEnabled: true,
+            providerInstances: {
+              pi: { driver: "pi" },
+              harness: { driver: "t4" },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed({
+              models: [{ slug: instanceId === "pi" ? "deepseek-flash" : "deepseek-flash" }],
+            }),
+        }),
+      );
+      expect(enriched.payload).toMatchObject({
+        reviewers: [
+          { vendor: "deepseek", instanceId: "pi", model: "deepseek-flash" },
+          { vendor: "deepseek", instanceId: "harness", model: "deepseek-flash" },
+        ],
+      });
+    }),
+  );
+
+  effectIt.effect(
+    "reads the conformance cache under the bare model slug a harness thread carries",
+    () =>
+      Effect.gen(function* () {
+        let asked: string | undefined;
+        const failure = yield* Effect.flip(
+          enrichProcessStart(
+            input(),
+            lookup({
+              threadShell: () =>
+                Effect.succeed({
+                  projectId: "project-1",
+                  runtimeMode: "approval-required",
+                  branch: "fix/rate-limit",
+                  worktreePath: null,
+                  modelSelection: { instanceId: "claude", model: "t4-harness/deepseek-flash" },
+                }),
+              settings: Effect.succeed({
+                roleModels: "",
+                workflowsEnabled: true,
+                providerInstances: {
+                  claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+                },
+              }),
+              conformanceTier: (question) => {
+                asked = question.model;
+                return Effect.succeed(question.model === "deepseek-flash" ? "C" : undefined);
+              },
+            }),
+          ),
+        );
+        expect(asked).toBe("deepseek-flash");
+        expect(failure).toBeInstanceOf(ProcessStartRefused);
+        expect(failure.message).toContain("tier C");
+      }),
+  );
+
+  effectIt.effect("fails closed when the settings cannot be read", () =>
+    Effect.gen(function* () {
+      // The production lookup turns a failed read into null; enrichment must not skip the gate.
+      const failure = yield* Effect.flip(
+        enrichProcessStart(input(), lookup({ settings: Effect.succeed(null) })),
+      );
+      expect(failure).toBeInstanceOf(ProcessStartRefused);
+      expect(failure.message).toContain("settings could not be read");
+    }),
+  );
+
+  effectIt.effect("drops an escalation model no enabled instance advertises", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "bug-fix: work-a, work-c high",
+            workflowsEnabled: true,
+            providerInstances: {
+              claude: { driver: "anthropic" },
+              pi: { driver: "deepseek" },
+            },
+          }),
+        }),
+      );
+      expect(enriched.payload).not.toHaveProperty("strongerModel");
+    }),
+  );
+
+  effectIt.effect("drops an escalation model the conformance report rates C", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "bug-fix: work-a, deepseek-pro",
+            workflowsEnabled: true,
+            providerInstances: {
+              claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+              pi: { driver: "deepseek" },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed({
+              models:
+                instanceId === "claude"
+                  ? [{ slug: "work-a" }, { slug: "t4-harness/deepseek-pro" }]
+                  : [{ slug: "deepseek" }],
+            }),
+          conformanceTier: (question) =>
+            Effect.succeed(question.model === "deepseek-pro" ? "C" : undefined),
+        }),
+      );
+      expect(enriched.payload).not.toHaveProperty("strongerModel");
+    }),
+  );
+
+  effectIt.effect("resolves a cross-instance escalation model to the instance advertising it", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "bug-fix: work-a, t4-harness/deepseek-pro",
+            workflowsEnabled: true,
+            providerInstances: {
+              claude: { driver: "anthropic" },
+              harness: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed({
+              models:
+                instanceId === "claude"
+                  ? [{ slug: "work-a" }]
+                  : [{ slug: "t4-harness/deepseek-pro" }],
+            }),
+          conformanceTier: () => Effect.undefined,
+        }),
+      );
+      expect(enriched.payload).toMatchObject({
+        strongerModel: { instanceId: "harness", model: "t4-harness/deepseek-pro" },
+      });
+    }),
   );
 
   effectIt.effect("uses the server-supplied task when the message is not in the thread yet", () =>

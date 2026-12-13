@@ -154,7 +154,10 @@ export const withServerUltracode = <I extends ProcessStartInput>(input: I, activ
   return { ...input, payload: active ? { ...rest, ultracode: true } : rest } as I;
 };
 
-/** 评审者席位由服务端按不同驱动挑选；客户端给的列表一律覆盖（空列表也算）。 */
+/**
+ * 评审者席位由服务端挑选；客户端给的列表一律覆盖。没有席位时不写字段：runner 把
+ * `reviewers` 缺席当作“没有评审、该门禁落到人工”，空数组却会以非法载荷启动 interrogate。
+ */
 export const withServerReviewers = <I extends ProcessStartInput>(
   input: I,
   reviewers: ReadonlyArray<ProcessStartModelSelection & { readonly vendor: string }>,
@@ -163,5 +166,27 @@ export const withServerReviewers = <I extends ProcessStartInput>(
   const payload = input.payload as Record<string, unknown> | null;
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return input;
   const { reviewers: _clientReviewers, ...rest } = payload;
-  return { ...input, payload: { ...rest, reviewers } } as I;
+  return {
+    ...input,
+    payload: reviewers.length === 0 ? rest : { ...rest, reviewers },
+  } as I;
+};
+
+/**
+ * 用服务端解析并准入后的升级目标改写载荷。`undefined` 表示角色表里的下一条不能进入
+ * 流程（找不到它所在的实例，或该实例的准入结论是 C 档），必须删掉角色表推出的章，
+ * 让纠正用尽后落到人工，而不是把 C 档模型送进流程。
+ */
+export const withResolvedStrongerModel = <I extends ProcessStartInput>(
+  input: I,
+  strongerModel: ProcessStartModelSelection | undefined,
+): I => {
+  if (!input.workflow.startsWith("process-")) return input;
+  const payload = input.payload as Record<string, unknown> | null;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return input;
+  const { strongerModel: _stamped, ...rest } = payload;
+  return {
+    ...input,
+    payload: strongerModel === undefined ? rest : { ...rest, strongerModel },
+  } as I;
 };

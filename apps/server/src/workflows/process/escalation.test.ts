@@ -35,6 +35,18 @@ describe("role model table", () => {
     expect(modelIdOf("judge-a high")).toBe("judge-a");
     expect(CORRECTION_LIMIT).toBe(2);
   });
+
+  it("reads the same validated table the delegation path reads", () => {
+    // An empty entry makes the whole row invalid for P30; the process path must not use it.
+    const strict = parseRoleModels("judgment and prose: model-a,,model-b");
+    expect(strict.has("judgment and prose")).toBe(false);
+    expect(judgmentModel(strict)).toBeUndefined();
+    // A non-panel ladder is legal for both parsers.
+    expect(parseRoleModels("bug-fix: work-a, work-b high").get("bug-fix")).toEqual([
+      "work-a",
+      "work-b high",
+    ]);
+  });
 });
 
 describe("stronger model", () => {
@@ -46,5 +58,14 @@ describe("stronger model", () => {
   it("never invents a stronger model from a single-model role", () => {
     expect(strongerModelFor(table, "feature, refactoring", "work-a")).toBeUndefined();
     expect(strongerModelFor(table, "missing role", "work-a")).toBe("judge-a high");
+  });
+
+  it("compares model ids, so an effort suffix on the first entry is not a stronger model", () => {
+    const ladder = parseRoleModels("bug-fix: deepseek-flash high, deepseek-pro");
+    expect(strongerModelFor(ladder, "bug-fix", "deepseek-flash")).toBe("deepseek-pro");
+    expect(strongerModelFor(ladder, "bug-fix", "deepseek-pro")).toBeUndefined();
+    // A later entry with its own suffix is still found by model id.
+    const suffix = parseRoleModels("bug-fix: work-a, work-b high, work-c");
+    expect(strongerModelFor(suffix, "bug-fix", "work-b")).toBe("work-c");
   });
 });

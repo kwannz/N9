@@ -1,6 +1,9 @@
 // 职责：纠正预算与升级阶梯：同模型纠正 2 次后按角色表换更强模型，用尽则转人工。
-// 边界：纯逻辑；角色表来自设置文本，模型探测与真正切换由调用方完成。
-// 核心不变量：阶梯只上升不下降；只有一个模型时没有更强的可选，必须转人工。
+// 边界：纯逻辑；角色表文本的校验/重建由 pstack 的解析器负责，本文件只按角色取顺序与模型 id。
+// 核心不变量：阶梯只上升不下降；只有一个模型时没有更强的可选，必须转人工；
+// 同一份设置文本在委派（P30）与升级（P31）两条路径上的文法必须一致。
+
+import { parseRoleModels as parseValidatedRoleModels } from "@t4tools/pstack/roleModels";
 
 /** 与 workflowAgent 的 CORRECTIONS 保持一致：同模型最多纠正 2 次。 */
 export const CORRECTION_LIMIT = 2;
@@ -18,24 +21,13 @@ const normalizeRole = (role: string): string =>
 
 /**
  * 解析 pstack 角色表：每角色一行，`role: model[, model...]`。
- * 未知、重复、空值与缺冒号的行被忽略；角色名大小写与逗号空格归一化。
+ * 与 P30 的 `@t4tools/pstack/roleModels` 共用同一校验：未知、重复、空值与非法模型值的行
+ * 整行不进入结果，因此流程路由不会采用委派路径判为非法的行。
  */
 export function parseRoleModels(text: string): RoleModelTable {
   const table = new Map<string, ReadonlyArray<string>>();
-  for (const line of text.replace(/\r\n?/gu, "\n").split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) continue;
-    const separator = trimmed.indexOf(":");
-    if (separator === -1) continue;
-    const role = normalizeRole(trimmed.slice(0, separator));
-    if (role === "" || table.has(role)) continue;
-    const models = trimmed
-      .slice(separator + 1)
-      .split(",")
-      .map((model) => model.trim())
-      .filter((model) => model !== "");
-    if (models.length === 0) continue;
-    table.set(role, [...new Set(models)]);
+  for (const entry of parseValidatedRoleModels(text).roles) {
+    table.set(entry.role, entry.models);
   }
   return table;
 }
@@ -60,7 +52,8 @@ export const modelIdOf = (value: string): string => value.trim().split(/\s+/u)[0
 
 /**
  * 下一个更强的模型：按角色表里该角色的顺序取下一条。
- * 只有一个模型或当前已是最后一条时没有可换的模型，调用方必须转人工。
+ * 比较的是模型 id（去掉 `model high` 这类档位后缀），所以首项带档位时不会把自己当成
+ * 更强的模型；只有一个模型或当前已是最后一条时没有可换的模型，调用方必须转人工。
  */
 export const strongerModelFor = (
   table: RoleModelTable,
@@ -70,7 +63,8 @@ export const strongerModelFor = (
   const models = modelsFor(table, role);
   if (models.length === 0) return undefined;
   if (current === undefined) return models[0];
-  const at = models.indexOf(current);
-  if (at === -1) return models.find((model) => model !== current);
+  const wanted = modelIdOf(current);
+  const at = models.findIndex((model) => modelIdOf(model) === wanted);
+  if (at === -1) return models.find((model) => modelIdOf(model) !== wanted);
   return models[at + 1];
 };

@@ -693,11 +693,10 @@ export const wait = <A, I>(
   return Effect.orDie(waitAs("wait", name, options));
 };
 
-/** The pools the code running here holds a place in, and what took each. */
-const PoolsHeld = Context.Reference<ReadonlyMap<string, "within" | "concurrency">>(
-  "t4/workflows/workflow/PoolsHeld",
-  { defaultValue: () => new Map() },
-);
+/** The pools the code running here holds a place in, what took each, and its limit there. */
+const PoolsHeld = Context.Reference<
+  ReadonlyMap<string, { readonly taken: "within" | "concurrency"; readonly limit: number }>
+>("t4/workflows/workflow/PoolsHeld", { defaultValue: () => new Map() });
 
 const checkLimit = (what: string, limit: unknown) => {
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) {
@@ -719,7 +718,7 @@ const holding = Effect.fn("workflow.within")(function* <A, E, R>(
   // Waiting for a place in a pool while holding one in it is a run that can wait for itself.
   const around = yield* PoolsHeld;
   if (around.has(pool)) {
-    const outer = around.get(pool) === "concurrency";
+    const outer = around.get(pool)?.taken === "concurrency";
     const workflowName = (yield* RunContext).workflow;
     return yield* Effect.die(
       new Error(
@@ -739,7 +738,7 @@ const holding = Effect.fn("workflow.within")(function* <A, E, R>(
   const inside = Effect.provideService(
     body,
     PoolsHeld,
-    new Map(around).set(pool, untilRunEnds ? "concurrency" : "within"),
+    new Map(around).set(pool, { taken: untilRunEnds ? "concurrency" : "within", limit }),
   );
   if (untilRunEnds) return yield* inside;
   // A run that pauses or ends inside gives its place back there; this is the body finishing,
@@ -980,6 +979,21 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
       reason: `invoke("${name}") would nest runs deeper than ${MAX_INVOKE_DEPTH}.`,
     };
   }
+  // The child's concurrency pool is its workflow name. A place this run holds there with a
+  // limit of one (or a child limit of one) is never granted to the child while this run waits,
+  // and `holding`'s self-wait guard cannot see the child's fiber. Pools taken inside its body
+  // are unknowable here; this much fails as data instead of waiting forever.
+  const held = (yield* PoolsHeld).get(workflow.name);
+  if (
+    workflow.concurrency !== undefined &&
+    held !== undefined &&
+    (held.limit === 1 || workflow.concurrency === 1)
+  ) {
+    return {
+      outcome: "failed" as const,
+      reason: `invoke("${name}") would wait for a place in pool "${workflow.name}" that this run already holds; the child could never start while this run waits for it. Take the invoke out of the pool, or give the child another pool.`,
+    };
+  }
   yield* step(
     `${name}/start`,
     { returns: Schema.String },
@@ -1064,6 +1078,9 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "concurrency",
     "onEnd",
   ]);
+  if (!Number.isInteger(options.version)) {
+    throw new Error(`workflow("${name}")'s version must be a whole number, as in { version: 1 }.`);
+  }
   // Checked here, as a codec that is missing fails the whole engine, not just this file.
   if (!Schema.isSchema(options.payload)) {
     throw new Error(

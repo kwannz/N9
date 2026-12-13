@@ -778,6 +778,10 @@ it.effect(
           tried.problems.map((problem) => problem.message).join("\n"),
           "continue-thread@1 is defined twice",
         );
+        assert.include(
+          tried.problems.map((problem) => problem.message).join("\n"),
+          "continue-thread is a built-in workflow name",
+        );
         assert.isFalse(yield* fileSystem.exists(at("mine.ts")));
       }).pipe(
         Effect.provide(runtime),
@@ -819,9 +823,106 @@ it.effect("a file that appears with a built-in's name and version is held and sa
           ["mine.ts", false, 1],
         ],
       );
+      // The tag clash is reported first; the same file also redefines a built-in name, which
+      // the save path below checks.
       assert.include(
         read.files.find((file) => file.name === "mine.ts")?.problems[0]?.message ?? "",
         "continue-thread@1 is defined twice",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a higher version of a built-in's name is refused, and the built-in keeps the name", () =>
+  Effect.gen(function* () {
+    // Capture what the engine is built from, so the test can see which bodies run.
+    const registered: Array<ReadonlyArray<WorkflowDefinition>> = [];
+    const { fileSystem, at, runtime } = yield* setup(
+      (fileSystem) => ({ ...fileSystem, watch: () => Stream.empty }),
+      (definitions) => {
+        registered.push(definitions);
+        return Layer.succeed(Workflows.Workflows, Workflows.disabled);
+      },
+      undefined,
+      undefined,
+      builtinDefinitions,
+    );
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      // Same name, version 2: the highest version would win every name-only start.
+      const tried = yield* definitions.save(
+        "mine.ts",
+        'T4.workflow("continue-thread", { version: 2, payload: Schema.Struct({}) }, () => Effect.void);\n',
+      );
+      assert.isFalse(tried.changed);
+      assert.include(
+        tried.problems.map((problem) => problem.message).join("\n"),
+        "continue-thread is a built-in workflow name",
+      );
+      assert.isFalse(yield* fileSystem.exists(at("mine.ts")));
+
+      // A file that appears without the app is held for the same reason, not registered.
+      yield* fileSystem.writeFileString(
+        at("mine.ts"),
+        'T4.workflow("continue-thread", { version: 2, payload: Schema.Struct({}) }, () => Effect.void);\n',
+      );
+      yield* definitions.save("hold.ts", hold);
+      const read = yield* definitions.read;
+      const mine = read.files.find((file) => file.name === "mine.ts");
+      assert.deepStrictEqual(mine?.workflows, []);
+      assert.include(
+        mine?.problems.map((problem) => problem.message).join("\n") ?? "",
+        "continue-thread is a built-in workflow name",
+      );
+      // What the engine got is the built-in's version only: no name-only start can reach v2.
+      const shipped = registered.at(-1) ?? [];
+      assert.deepEqual(
+        shipped
+          .filter((definition) => definition.name === "continue-thread")
+          .map((definition) => definition.version),
+        [1],
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a version that is not a whole number does not define a workflow", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const attempted = yield* definitions.save(
+        "nan.ts",
+        'T4.workflow("nan-version", { version: Number.NaN, payload: Schema.Struct({}) }, () => Effect.void);\n',
+      );
+      assert.isFalse(attempted.changed);
+      assert.include(
+        attempted.problems.map((problem) => problem.message).join("\n"),
+        "whole number",
+      );
+
+      // An exported object that only looks like a definition is rejected by the same check.
+      yield* fileSystem.writeFileString(
+        at("shaped.ts"),
+        'export default [{ name: "shaped", version: Number.POSITIVE_INFINITY, body: () => Effect.void, triggers: [], resumeAfter: [], asks: {} }];\n',
+      );
+      yield* definitions.save("hold.ts", hold);
+      const shaped = (yield* definitions.read).files.find((file) => file.name === "shaped.ts");
+      assert.include(
+        shaped?.problems.map((problem) => problem.message).join("\n") ?? "",
+        "is not a workflow",
       );
     }).pipe(
       Effect.provide(runtime),

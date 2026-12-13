@@ -129,6 +129,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -622,11 +623,35 @@ const PROCESS_PLAYBOOK_WORKFLOWS: ReadonlySet<string> = new Set([
   "process-figure-it-out",
 ]);
 
-/** A thread that is an agent step of a built-in process run is in process mode. */
-const threadInProcessMode = (thread: {
-  readonly workflowRun?: { readonly workflow: string } | undefined;
-}): boolean =>
-  thread.workflowRun !== undefined && PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow);
+/**
+ * A thread is in process mode when it is a step of a built-in process run, or when it is the
+ * run's subject thread and that process run is still open. The primary path runs the playbook
+ * on the person's own thread and never stamps `workflowRun` there, so the subject lookup is
+ * what makes the worker contract and role mapping apply where the run really executes.
+ */
+const threadInProcessMode = Effect.fn("OrchestratorMcpService.threadInProcessMode")(
+  function* (thread: {
+    readonly id: ThreadId;
+    readonly workflowRun?: { readonly workflow: string } | undefined;
+  }) {
+    if (
+      thread.workflowRun !== undefined &&
+      PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow)
+    ) {
+      return true;
+    }
+    const workflows = yield* Effect.serviceOption(Workflows.Workflows);
+    if (Option.isNone(workflows)) return false;
+    const about = yield* workflows.value
+      .about({ subject: thread.id })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    return (
+      about?.runs.some(
+        (run) => run.endedAt === null && PROCESS_PLAYBOOK_WORKFLOWS.has(run.workflow),
+      ) ?? false
+    );
+  },
+);
 
 /** `model` or `model effort`; effort is one of pstack's reasoning levels. */
 const splitRoleModelValue = (value: string): { model: string; effort: string | undefined } => {
@@ -3477,7 +3502,7 @@ const make = Effect.gen(function* () {
         // A linked environment builds its own child prompt, so the worker contract must
         // travel in the task text; role-to-target mapping stays a local-process concern.
         const remoteCaller = yield* loadThreadCaller(callerScope, "delegate_task");
-        const remoteProcessMode = threadInProcessMode(remoteCaller.parent.thread);
+        const remoteProcessMode = yield* threadInProcessMode(remoteCaller.parent.thread);
         const remoteInput = remoteProcessMode
           ? {
               ...input,
@@ -3527,7 +3552,7 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       // Process mode reaches local children only: a linked environment builds its own child prompt.
-      const processMode = threadInProcessMode(parent.thread);
+      const processMode = yield* threadInProcessMode(parent.thread);
       const roleResolution = processMode
         ? yield* roleModelTarget({
             parent,
