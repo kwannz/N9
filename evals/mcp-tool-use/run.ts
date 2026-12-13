@@ -3468,7 +3468,7 @@ const string = { type: "string" } as const;
 const main = Effect.gen(function* () {
   const { values } = NodeUtil.parseArgs({
     options: {
-      model: { ...string, default: "claude-sonnet-5-5" },
+      model: { ...string, default: "deepseek-flash" },
       template: string,
       cases: { ...string, multiple: true },
       out: string,
@@ -3481,7 +3481,7 @@ const main = Effect.gen(function* () {
       // Unset: 6 for Claude, 10 for Codex, whose code-mode cells take more steps.
       "max-steps": string,
       effort: string,
-      "shell-model": { ...string, default: "claude-haiku-5-5" },
+      "shell-model": { ...string, default: "deepseek-flash" },
       // T4's text must work for every user, so the captured CLAUDE.md is dropped by default.
       "user-instructions": { ...string, default: "drop" },
       // `raw` runs without T4's PR, CI and issue tools, to compare against the CLIs.

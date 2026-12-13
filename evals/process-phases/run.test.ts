@@ -52,9 +52,7 @@ describe("process-phases grader", () => {
     );
   });
 
-  it("defaults to one model per vendor family", () => {
-    expect(DEFAULT_MODELS.some((model) => model.startsWith("claude-"))).toBe(true);
-    expect(DEFAULT_MODELS.some((model) => model.startsWith("gpt-"))).toBe(true);
-    expect(DEFAULT_MODELS.some((model) => model.startsWith("deepseek-"))).toBe(true);
+  it("defaults to the single D16 test model", () => {
+    expect(DEFAULT_MODELS).toEqual(["deepseek-flash"]);
   });
 });
