@@ -44,8 +44,14 @@ const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
 interface AgentState {
   readonly starts: Array<AgentStartInput>;
   readonly interrupts: Array<string>;
+  /** 已被单代理停止/整运行停止的线程；结果查询据此返回 stopped。 */
+  readonly interruptedThreads: Set<string>;
+  /** 正在 hold 的结果对应的中断信号；interrupt 到达时只放行这一个线程。 */
+  readonly interruptSignals: Map<string, Deferred.Deferred<void>>;
   readonly turnInputs: Map<string, AgentStartInput>;
   readonly projections: Array<OrchestrationV2Subagent>;
+  /** 每次投影也进队列，测试等里程碑时不用猜时间。 */
+  readonly projectionQueue: Queue.Queue<OrchestrationV2Subagent>;
   readonly sends: Array<{ readonly threadId: ThreadId; readonly text: string }>;
   readonly runtimeModes: Array<RuntimeMode | undefined>;
   readonly startQueue: Queue.Queue<AgentStartInput>;
@@ -120,11 +126,15 @@ const withHarness = <A, E>(
     const held = yield* Deferred.make<void>();
     const startQueue = yield* Queue.unbounded<AgentStartInput>();
     const terminalQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
+    const projectionQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
     const state: AgentState = {
       starts: [],
       interrupts: [],
+      interruptedThreads: new Set(),
+      interruptSignals: new Map(),
       turnInputs: new Map(),
       projections: [],
+      projectionQueue,
       sends: [],
       runtimeModes: [],
       startQueue,
@@ -153,7 +163,24 @@ const withHarness = <A, E>(
       },
       result: (turn: AgentTurn) =>
         Effect.gen(function* () {
-          if (state.resultMode === "hold") yield* Deferred.await(held);
+          if (state.resultMode === "hold") {
+            const signal = yield* Deferred.make<void>();
+            state.interruptSignals.set(turn.threadId, signal);
+            const interrupted = yield* Effect.raceFirst(
+              Deferred.await(held).pipe(Effect.as(false)),
+              Deferred.await(signal).pipe(Effect.as(true)),
+            );
+            state.interruptSignals.delete(turn.threadId);
+            if (interrupted) state.interruptedThreads.add(turn.threadId);
+          }
+          if (state.interruptedThreads.has(turn.threadId)) {
+            return {
+              ending: "stopped",
+              detail: "stopped by test",
+              reply: "",
+              usage: { turns: 1, inputTokens: 1, outputTokens: 1 },
+            } as never;
+          }
           const input = state.turnInputs.get(turn.threadId);
           const reply = input?.prompt ?? "";
           const wrongSchema = state.schemaFailures > 0 && input?.outputSchema !== undefined;
@@ -168,10 +195,14 @@ const withHarness = <A, E>(
             usage: { turns: 1, inputTokens: 2, outputTokens: 3 },
           } as never;
         }),
-      interrupt: (target: AgentTarget) => {
-        state.interrupts.push(target.threadId);
-        return Effect.succeed("stopped" as const);
-      },
+      interrupt: (target: AgentTarget) =>
+        Effect.gen(function* () {
+          state.interrupts.push(target.threadId);
+          state.interruptedThreads.add(target.threadId);
+          const signal = state.interruptSignals.get(target.threadId);
+          if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
+          return "stopped" as const;
+        }),
       report: () => Effect.succeed({}),
     } as never);
     const layer = dynamicWorkflowLayer.pipe(
@@ -227,6 +258,7 @@ const withHarness = <A, E>(
               write: (subagent: OrchestrationV2Subagent) =>
                 Effect.gen(function* () {
                   state.projections.push(subagent);
+                  yield* Queue.offer(projectionQueue, subagent);
                   if (
                     subagent.status === "completed" ||
                     subagent.status === "failed" ||
@@ -303,6 +335,36 @@ const awaitTerminal = (h: Harness, runId: string): Effect.Effect<void> =>
     }
   });
 
+/** 从投影流里等到一个里程碑；不 sleep，也不轮询。 */
+const awaitProjection = (
+  h: Harness,
+  predicate: (projection: OrchestrationV2Subagent) => boolean,
+): Effect.Effect<OrchestrationV2Subagent> =>
+  Effect.gen(function* () {
+    while (true) {
+      const projection = yield* Queue.take(h.state.projectionQueue);
+      if (predicate(projection)) return projection;
+    }
+  });
+
+const awaitPhase = (h: Harness, title: string): Effect.Effect<void> =>
+  awaitProjection(h, (projection) =>
+    (projection.workflow?.phases ?? []).some((phase) => phase.title === title),
+  ).pipe(Effect.asVoid);
+
+const awaitRunAgentStatus = (
+  h: Harness,
+  runId: string,
+  agentIndex: number,
+  status: NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number]["state"],
+): Effect.Effect<void> =>
+  awaitProjection(
+    h,
+    (projection) =>
+      projection.workflow?.runHandles?.runId === runId &&
+      projection.workflow.agents[agentIndex]?.state === status,
+  ).pipe(Effect.asVoid);
+
 const startInline = (service: Service, source: string, threadId = "parent-1") =>
   service.start({ parentThreadId: ThreadId.make(threadId), script: source });
 
@@ -371,6 +433,145 @@ it.live("stops a run that is stopped before its first agent starts", () =>
       assert.strictEqual(stopped.status, "stopped");
       assert.strictEqual(h.state.starts.length, 0);
       assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.status, "stopped");
+    }),
+  ),
+);
+
+it.live("pauses queued agents in place and resumes them on the same run", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const a = await agent("one");`,
+        `phase("second");`,
+        `const b = await agent("two");`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      const paused = yield* h.service.pause({ runId: started.runId });
+      assert.strictEqual(paused.runId, started.runId);
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.paused, true);
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      // The script moved past the first agent and queued the second; a paused scheduler starts none.
+      yield* awaitPhase(h, "second");
+      assert.strictEqual(h.state.starts.length, 1);
+
+      yield* h.service.resumePaused({ runId: started.runId });
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.paused, undefined);
+      const second = yield* Queue.take(h.state.startQueue);
+      assert.strictEqual(second.prompt, "two");
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.agents.length, 2);
+    }),
+  ),
+);
+
+it.live("stops one agent without interrupting its sibling", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      const stopped = yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      assert.strictEqual(stopped.status, "running");
+      assert.deepStrictEqual(h.state.interrupts, ["child-1"]);
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.agents[0]?.status, "stopped");
+      assert.strictEqual(detail.run.agents[1]?.status, "completed");
+    }),
+  ),
+);
+
+it.live("restarts a stopped agent from the same prompt and keeps the run alive", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+
+      h.state.resultMode = "immediate";
+      const restarted = yield* h.service.restartAgent({ runId: started.runId, agentIndex: 0 });
+      assert.strictEqual(restarted.status, "running");
+      const restartStart = yield* Queue.take(h.state.startQueue);
+      assert.strictEqual(restartStart.prompt, "one");
+      yield* awaitRunAgentStatus(h, started.runId, 0, "completed");
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.agents[0]?.status, "completed");
+      assert.strictEqual(detail.run.agents[1]?.status, "completed");
+    }),
+  ),
+);
+
+it.live("fails closed for unknown runs and agents on the in-place controls", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Queue.take(h.state.startQueue);
+      const unknownRun = yield* Effect.result(h.service.pause({ runId: "missing" }));
+      assert.strictEqual(unknownRun._tag, "Failure");
+      if (unknownRun._tag === "Failure") {
+        assert.strictEqual((unknownRun.failure as DynamicWorkflowFailure).reason, "not-found");
+      }
+      const unknownAgent = yield* Effect.result(
+        h.service.stopAgent({ runId: started.runId, agentIndex: 99 }),
+      );
+      assert.strictEqual(unknownAgent._tag, "Failure");
+      if (unknownAgent._tag === "Failure") {
+        assert.strictEqual(
+          (unknownAgent.failure as DynamicWorkflowFailure).reason,
+          "unknown-agent",
+        );
+      }
+      const wrongState = yield* Effect.result(
+        h.service.restartAgent({ runId: started.runId, agentIndex: 0 }),
+      );
+      assert.strictEqual(wrongState._tag, "Failure");
+      if (wrongState._tag === "Failure") {
+        assert.strictEqual((wrongState.failure as DynamicWorkflowFailure).reason, "agent-state");
+      }
+      yield* h.service.stop({ runId: started.runId });
+      const afterStop = yield* Effect.result(h.service.pause({ runId: started.runId }));
+      assert.strictEqual(afterStop._tag, "Success");
+    }),
+  ),
+);
+
+it.live("refuses in-place pause once the owning process has no live runtime", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "immediate";
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+      const paused = yield* Effect.result(h.service.pause({ runId: started.runId }));
+      assert.strictEqual(paused._tag, "Success");
+      if (paused._tag === "Success") assert.strictEqual(paused.success.status, "completed");
     }),
   ),
 );

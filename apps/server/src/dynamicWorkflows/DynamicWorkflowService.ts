@@ -12,6 +12,7 @@ import * as NodePath from "node:path";
 import {
   CommandId,
   DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS,
+  type DynamicWorkflowAgentControlInput,
   type DynamicWorkflowApproval,
   type DynamicWorkflowJournalEntry,
   type DynamicWorkflowListResult,
@@ -35,7 +36,7 @@ import {
   type RunId,
   ThreadId,
 } from "@t4tools/contracts";
-import type { JsonValue } from "@t4tools/dynamic-workflow/hooks";
+import type { AgentOutcome, AgentRequest, JsonValue } from "@t4tools/dynamic-workflow/hooks";
 import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
 import { preflight } from "@t4tools/dynamic-workflow/preflight";
 import {
@@ -97,6 +98,7 @@ import {
   registerActiveRun,
   subagentIdForRun,
   unregisterActiveRun,
+  type AgentControlOutcome,
   type DynamicWorkflowRunRow,
 } from "./runStore.ts";
 
@@ -115,6 +117,9 @@ export class DynamicWorkflowFailure extends Schema.TaggedError<DynamicWorkflowFa
       "nothing-to-resume",
       "already-running",
       "approval-not-pending",
+      "not-running",
+      "unknown-agent",
+      "agent-state",
       "unsupported",
     ]),
     detail: Schema.optional(Schema.String),
@@ -435,6 +440,20 @@ export interface DynamicWorkflowServiceShape {
   readonly stop: (input: {
     readonly runId: string;
   }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  /** 原位暂停：不重启运行，只挡住排队中的代理。 */
+  readonly pause: (input: {
+    readonly runId: string;
+  }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  /** 原位继续：只放行被暂停挡住的代理。 */
+  readonly resumePaused: (input: {
+    readonly runId: string;
+  }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly stopAgent: (
+    input: DynamicWorkflowAgentControlInput,
+  ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly restartAgent: (
+    input: DynamicWorkflowAgentControlInput,
+  ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
   readonly resume: (
     input: DynamicWorkflowResumeInput,
   ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
@@ -489,6 +508,7 @@ export const make = Effect.gen(function* () {
   ): DynamicWorkflowRun => {
     const snapshot = liveProjectors.get(row.runId)?.snapshot();
     const waitingForResetAt = waitingForResets.get(row.runId);
+    const paused = activeRunOf(row.runId)?.isPaused() === true;
     return {
       runId: row.runId,
       parentThreadId: row.parentThreadId as ThreadId,
@@ -510,6 +530,7 @@ export const make = Effect.gen(function* () {
       ...(row.result === undefined ? {} : { result: row.result as never }),
       ...(row.error === undefined ? {} : { error: row.error }),
       ...(row.resumeOfRunId === undefined ? {} : { resumeOfRunId: row.resumeOfRunId }),
+      ...(paused ? { paused: true } : {}),
       subagentId: subagentIdForRun(row.runId),
     };
   };
@@ -751,6 +772,26 @@ export const make = Effect.gen(function* () {
     // runtime starting still reaches it instead of being recorded against a run nobody stops.
     let stopRequested = false;
     let stopRuntime: (() => void) | undefined;
+    // User pause is separate from the usage-limit gate's own pause: only the former is offered
+    // back to clients as "Resume", and only it sets the projection's paused flag.
+    let userPaused = false;
+    const runtimeRef: { current?: RuntimeRun } = {};
+    const restartAborts = new Set<AbortController>();
+    // 重跑结果按日志 seq 记账，等运行时写完最终日志后再落库，避免被原来的 stopped 覆盖。
+    const restartOutcomes = new Map<number, AgentOutcome>();
+    const controlRef: {
+      current?: {
+        stopAgent: (input: DynamicWorkflowAgentControlInput) => Effect.Effect<AgentControlOutcome>;
+        restartAgent: (
+          input: DynamicWorkflowAgentControlInput,
+        ) => Effect.Effect<AgentControlOutcome>;
+      };
+    } = {};
+    const noLiveControl = (detail: string): AgentControlOutcome => ({
+      ok: false,
+      reason: "not-running",
+      detail,
+    });
     registerActiveRun({
       runId: row.runId,
       parentThreadId: row.parentThreadId,
@@ -759,7 +800,28 @@ export const make = Effect.gen(function* () {
       stop: () => {
         stopRequested = true;
         stopRuntime?.();
+        for (const controller of restartAborts) controller.abort();
+        restartAborts.clear();
+        userPaused = false;
+        projector.setPaused(false);
       },
+      pause: () => {
+        userPaused = true;
+        runtimeRef.current?.pause();
+        projector.setPaused(true);
+      },
+      resume: () => {
+        userPaused = false;
+        runtimeRef.current?.resume();
+        projector.setPaused(false);
+      },
+      isPaused: () => userPaused,
+      stopAgent: (input) =>
+        controlRef.current?.stopAgent(input) ??
+        Effect.succeed(noLiveControl(`Run ${row.runId} has no live runtime.`)),
+      restartAgent: (input) =>
+        controlRef.current?.restartAgent(input) ??
+        Effect.succeed(noLiveControl(`Run ${row.runId} has no live runtime.`)),
       stopped: Deferred.await(stopped),
     });
     const latest = yield* db(store.readRun(row.runId));
@@ -801,7 +863,6 @@ export const make = Effect.gen(function* () {
     const driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
     const stagger = new StaggerGate({ enabled: driverSupportsPromptCache(driver) });
     let usagePaused = false;
-    const runtimeRef: { current?: RuntimeRun } = {};
     const usageLimitGate = new UsageLimitGate({
       onWait: (resetAtMs) => {
         waitingForResets.set(row.runId, resetAtMs);
@@ -819,6 +880,11 @@ export const make = Effect.gen(function* () {
         if (usagePaused) {
           usagePaused = false;
           runtimeRef.current?.resume();
+          // A person's pause outlives the automatic usage-limit pause.
+          if (userPaused) {
+            runtimeRef.current?.pause();
+            projector.setPaused(true);
+          }
         }
       },
     });
@@ -865,7 +931,20 @@ export const make = Effect.gen(function* () {
         resetAt: childShell.usageLimitResetAt ?? null,
       } satisfies UsageLimitFailure;
     });
-    const agentPort = makeAgentPort({
+    const persistChildThreads = () => {
+      void runFork(
+        store.updateRun({ runId: row.runId, childThreads: [...childThreads] }).pipe(Effect.ignore),
+      );
+    };
+    const childStarted = (threadId: string) => {
+      childThreads.add(threadId);
+      persistChildThreads();
+    };
+    const childEnded = (threadId: string) => {
+      childThreads.delete(threadId);
+      persistChildThreads();
+    };
+    const basePortOptions = {
       agents,
       runId: row.runId,
       runName: row.name,
@@ -883,25 +962,158 @@ export const make = Effect.gen(function* () {
       stall: { probe: stallProbe },
       usageLimit: { gate: usageLimitGate, detect: usageLimitDetect },
       hooks: {
-        childStarted: (threadId) => {
-          childThreads.add(threadId);
-          void runFork(
-            store
-              .updateRun({ runId: row.runId, childThreads: [...childThreads] })
-              .pipe(Effect.ignore),
+        childStarted: (threadId: string, turnId: string, request: AgentRequest) => {
+          childStarted(threadId);
+          projector.attachThread(
+            { prompt: request.prompt, options: request.options },
+            ThreadId.make(threadId),
+            turnId,
           );
         },
-        childEnded: (threadId) => {
-          childThreads.delete(threadId);
-          void runFork(
-            store
-              .updateRun({ runId: row.runId, childThreads: [...childThreads] })
-              .pipe(Effect.ignore),
-          );
-        },
-        note: (message) => projector.note(message),
+        childEnded: (threadId: string) => childEnded(threadId),
+        note: (message: string) => projector.note(message),
       },
+    };
+    const agentPort = makeAgentPort(basePortOptions);
+    // 单代理控制只作用于本进程里活着的运行；未知下标/线程一律失败关闭。
+    const controlIndex = (input: DynamicWorkflowAgentControlInput): number | undefined => {
+      const byIndex = input.agentIndex;
+      const byThread =
+        input.childThreadId === undefined
+          ? undefined
+          : projector.agentIndexByThreadId(ThreadId.make(input.childThreadId));
+      if (byIndex !== undefined && byThread !== undefined && byIndex !== byThread) return undefined;
+      return byIndex ?? byThread;
+    };
+    const stopAgentControl = Effect.fn("DynamicWorkflowService.stopAgentControl")(function* (
+      input: DynamicWorkflowAgentControlInput,
+    ) {
+      const index = controlIndex(input);
+      if (index === undefined) {
+        return {
+          ok: false as const,
+          reason: "unknown-agent" as const,
+          detail: "No agent of this run matches that index or child thread.",
+        };
+      }
+      const agent = projector.agentControlAt(index);
+      if (agent === undefined) {
+        return {
+          ok: false as const,
+          reason: "unknown-agent" as const,
+          detail: `Run ${row.runId} has no agent at index ${index}.`,
+        };
+      }
+      if (agent.status !== "running") {
+        return {
+          ok: false as const,
+          reason: "agent-state" as const,
+          detail: `Agent ${index} is ${agent.status}; only a running agent can be stopped.`,
+        };
+      }
+      if (agent.threadId === undefined) {
+        return {
+          ok: false as const,
+          reason: "not-running" as const,
+          detail: `Agent ${index} has no live child thread yet.`,
+        };
+      }
+      const ending = yield* agents
+        .interrupt({
+          threadId: String(agent.threadId),
+          ...(agent.turnId === undefined ? {} : { turnId: agent.turnId }),
+        })
+        .pipe(
+          Effect.retry({ times: 2 }),
+          Effect.orElseSucceed(() => "ended" as const),
+        );
+      if (ending === "stopped") {
+        projector.note(`Agent ${agent.label} was stopped by request.`);
+      }
+      return { ok: true as const };
     });
+    const restartAgentControl = (
+      input: DynamicWorkflowAgentControlInput,
+    ): Effect.Effect<AgentControlOutcome> =>
+      Effect.sync(() => {
+        const index = controlIndex(input);
+        if (index === undefined) {
+          return {
+            ok: false as const,
+            reason: "unknown-agent" as const,
+            detail: "No agent of this run matches that index or child thread.",
+          };
+        }
+        const agent = projector.agentControlAt(index);
+        if (agent === undefined) {
+          return {
+            ok: false as const,
+            reason: "unknown-agent" as const,
+            detail: `Run ${row.runId} has no agent at index ${index}.`,
+          };
+        }
+        if (agent.status !== "failed" && agent.status !== "stopped") {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Agent ${index} is ${agent.status}; only a failed or stopped agent can be restarted.`,
+          };
+        }
+        if (!projector.restartAgentAt(index)) {
+          return {
+            ok: false as const,
+            reason: "unknown-agent" as const,
+            detail: `Run ${row.runId} has no agent at index ${index}.`,
+          };
+        }
+        projector.note(`Agent ${agent.label} was restarted by request.`);
+        const controller = new AbortController();
+        restartAborts.add(controller);
+        // 用同一份提示词与选项重跑成新的子线程；脚本此前收到的 null 无法改写（运行时语义冻结）。
+        const restartPort = makeAgentPort({
+          ...basePortOptions,
+          hooks: {
+            ...basePortOptions.hooks,
+            childStarted: (threadId: string, turnId: string) => {
+              childStarted(threadId);
+              projector.attachThreadAt(index, ThreadId.make(threadId), turnId);
+            },
+            childEnded: (threadId: string) => childEnded(threadId),
+          },
+        });
+        const request: AgentRequest = {
+          prompt: agent.prompt,
+          options: agent.options,
+          line: agent.line,
+          signal: controller.signal,
+        };
+        void runFork(
+          Effect.result(
+            Effect.tryPromise({
+              try: () => restartPort.agent(request),
+              catch: (error) => explain(error),
+            }),
+          ).pipe(
+            Effect.flatMap((settled) =>
+              Effect.sync(() => {
+                const outcome: AgentOutcome = Result.isSuccess(settled)
+                  ? settled.success
+                  : { status: "error", message: settled.failure };
+                projector.finishAgentAt(index, outcome);
+                const seq = projector.agentJournalSeqAt(index);
+                if (seq !== undefined) restartOutcomes.set(seq, outcome);
+              }),
+            ),
+            Effect.ensuring(Effect.sync(() => restartAborts.delete(controller))),
+            Effect.ignore,
+          ),
+        );
+        return { ok: true as const };
+      });
+    controlRef.current = {
+      stopAgent: (input) => stopAgentControl(input),
+      restartAgent: (input) => restartAgentControl(input),
+    };
     const started = yield* Effect.try({
       try: () =>
         startWorkflow({
@@ -917,10 +1129,11 @@ export const make = Effect.gen(function* () {
             onLog: (event) => projector.note(event.message),
             onAgentStart: (event) => projector.agentStart(event),
             onAgentEnd: (event) => projector.agentEnd(event),
-            onJournal: (entry) =>
-              void runFork(
-                store.upsertJournalEntry(row.runId, toJournalContract(entry)).pipe(Effect.ignore),
-              ),
+            onJournal: (entry) => {
+              const contract = toJournalContract(entry);
+              projector.recordAgentJournal(contract);
+              void runFork(store.upsertJournalEntry(row.runId, contract).pipe(Effect.ignore));
+            },
             onLifecycle: (state) => {
               const status = lifecycleStatus(state);
               if (status !== undefined) projector.setStatus(status);
@@ -951,7 +1164,9 @@ export const make = Effect.gen(function* () {
     const run = started.success;
     runtimeRef.current = run;
     stopRuntime = () => run.stop();
+    if (userPaused) run.pause();
     if (stopRequested) run.stop();
+    projector.setPaused(userPaused);
     yield* Effect.gen(function* () {
       const result = yield* Effect.tryPromise({
         try: () => run.result,
@@ -973,6 +1188,28 @@ export const make = Effect.gen(function* () {
         store
           .upsertJournalEntry(row.runId, toJournalContract(entry))
           .pipe(Effect.orDie, Effect.ignore),
+      );
+      // A person's restart replaces the original stopped/failed call in the archive.
+      yield* Effect.forEach(
+        [...restartOutcomes],
+        ([seq, outcome]) =>
+          store
+            .updateJournalOutcome({
+              runId: row.runId,
+              seq,
+              ...(outcome.status === "ok"
+                ? { status: "completed" as const, outcome: "ok" as const, result: outcome.value }
+                : outcome.status === "null"
+                  ? {
+                      status: "completed" as const,
+                      outcome: "null" as const,
+                      ...(outcome.reason === undefined ? {} : { nullReason: outcome.reason }),
+                    }
+                  : { status: "failed" as const, error: outcome.message }),
+              ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
+            })
+            .pipe(Effect.orDie),
+        { discard: true },
       );
       const status: DynamicWorkflowRunStatus =
         result.status === "completed"
@@ -1041,6 +1278,8 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.ensuring(
         Effect.gen(function* () {
+          for (const controller of restartAborts) controller.abort();
+          restartAborts.clear();
           unregisterActiveRun(row.runId);
           liveProjectors.delete(row.runId);
           pendingReplays.delete(row.runId);
@@ -1182,17 +1421,15 @@ export const make = Effect.gen(function* () {
     return { runId: input.runId, status: "denied" as const, scriptPath: row.value.scriptPath };
   });
 
+  const isTerminalRunStatus = (status: DynamicWorkflowRunStatus): boolean =>
+    status === "completed" || status === "failed" || status === "stopped" || status === "denied";
+
   const stop = Effect.fn("DynamicWorkflowService.stop")(function* (input: {
     readonly runId: string;
   }) {
     const row = yield* db(store.readRun(input.runId));
     if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
-    if (
-      row.value.status === "completed" ||
-      row.value.status === "failed" ||
-      row.value.status === "stopped" ||
-      row.value.status === "denied"
-    ) {
+    if (isTerminalRunStatus(row.value.status)) {
       return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
     }
     if (row.value.status === "awaiting_approval") {
@@ -1222,6 +1459,84 @@ export const make = Effect.gen(function* () {
       status: Option.isSome(after) ? after.value.status : ("stopped" as const),
       scriptPath: row.value.scriptPath,
     };
+  });
+
+  /** 原位暂停：保留同一个运行与同一批子线程；终止态按停止的语义直接返回现状。 */
+  const pause = Effect.fn("DynamicWorkflowService.pause")(function* (input: {
+    readonly runId: string;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    if (isTerminalRunStatus(row.value.status)) {
+      return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
+    }
+    const active = activeRunOf(input.runId);
+    if (active === undefined) {
+      return yield* failure(
+        "not-running",
+        `Run ${input.runId} has no live runtime to pause.`,
+        input.runId,
+      );
+    }
+    active.pause();
+    return { runId: input.runId, status: "running" as const, scriptPath: row.value.scriptPath };
+  });
+
+  const resumePaused = Effect.fn("DynamicWorkflowService.resumePaused")(function* (input: {
+    readonly runId: string;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    if (isTerminalRunStatus(row.value.status)) {
+      return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
+    }
+    const active = activeRunOf(input.runId);
+    if (active === undefined) {
+      return yield* failure(
+        "not-running",
+        `Run ${input.runId} has no live runtime to resume.`,
+        input.runId,
+      );
+    }
+    active.resume();
+    return { runId: input.runId, status: "running" as const, scriptPath: row.value.scriptPath };
+  });
+
+  const stopAgent = Effect.fn("DynamicWorkflowService.stopAgent")(function* (
+    input: DynamicWorkflowAgentControlInput,
+  ) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    const active = activeRunOf(input.runId);
+    if (active === undefined) {
+      return yield* failure(
+        "not-running",
+        `Run ${input.runId} has no live runtime to control.`,
+        input.runId,
+      );
+    }
+    const outcome = yield* active.stopAgent(input);
+    if (!outcome.ok) return yield* failure(outcome.reason, outcome.detail, input.runId);
+    return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
+  });
+
+  /** 重跑一个已停止或失败的代理；只修复进度与结果，不回滚脚本已经看到的结果。 */
+  const restartAgent = Effect.fn("DynamicWorkflowService.restartAgent")(function* (
+    input: DynamicWorkflowAgentControlInput,
+  ) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    const active = activeRunOf(input.runId);
+    if (active === undefined) {
+      return yield* failure(
+        "not-running",
+        `Run ${input.runId} has no live runtime to control.`,
+        input.runId,
+      );
+    }
+    const outcome = yield* active.restartAgent(input);
+    if (!outcome.ok) return yield* failure(outcome.reason, outcome.detail, input.runId);
+    return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
   });
 
   const resume = Effect.fn("DynamicWorkflowService.resume")(function* (
@@ -1409,6 +1724,10 @@ export const make = Effect.gen(function* () {
     approve,
     deny,
     stop,
+    pause,
+    resumePaused,
+    stopAgent,
+    restartAgent,
     resume,
     get,
     list,

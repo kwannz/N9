@@ -9062,7 +9062,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       // lastProgressAt (completedAt) is the last tick, often before Stop for a blocked tool.
                       previous?.status !== "failed"
                     ? "cancelled"
-                    : member.state;
+                    : member.state === "stopped"
+                      ? // A single-agent stop is T4's control; Claude's native task has no such state.
+                        "cancelled"
+                      : member.state;
             const settled = status !== "pending" && status !== "running";
             if (input.runningMembersOnly === true && status !== "running") continue;
             const prompt = member.prompt ?? member.label;

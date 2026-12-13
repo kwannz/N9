@@ -1,5 +1,5 @@
 /**
- * 职责：线程详情里的关系与 workflow 行：停止、继续、打开子线程与阶段进度。
+ * 职责：线程详情里的关系与 workflow 行：暂停/继续、停止、续跑、打开子线程与阶段进度。
  * 边界：只读线程图与投影；运行控制通过 orchestration 命令，只读或 guest 连接下隐藏。
  * 不变量：app_owned 与 provider_native 的运行走同一套呈现，但只有 app_owned 能按存档继续。
  */
@@ -568,7 +568,10 @@ export function ThreadRelationshipsPanel(props: {
   const [busyAction, setBusyAction] = useState<"merge" | "detach" | null>(null);
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
+  const pauseWorkflowCommand = useAtomCommand(orchestrationEnvironment.pauseWorkflow);
+  const resumePausedWorkflowCommand = useAtomCommand(orchestrationEnvironment.resumePausedWorkflow);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [pausingId, setPausingId] = useState<string | null>(null);
   const { resumingId, resume } = useWorkflowRunResume(props.environmentId);
   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
   const threadScopeKey = scopedThreadKey(ref);
@@ -872,6 +875,21 @@ export function ThreadRelationshipsPanel(props: {
     }
   };
 
+  const toggleWorkflowPause = async (runId: string, paused: boolean) => {
+    if (pausingId !== null) return;
+    setPausingId(runId);
+    const result = await (paused
+      ? resumePausedWorkflowCommand({ environmentId: props.environmentId, input: { runId } })
+      : pauseWorkflowCommand({ environmentId: props.environmentId, input: { runId } }));
+    setPausingId(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: paused ? gt`Could not resume workflow` : gt`Could not pause workflow`,
+      });
+    }
+  };
+
   const parentTitle =
     mergeTargetThreadId === null
       ? null
@@ -939,7 +957,7 @@ export function ThreadRelationshipsPanel(props: {
     const providerDriver = provider?.driver ?? agent?.driver;
     const canStopWorkflow =
       canOperateWorkflow &&
-      workflowGroup?.workflow.status === "running" &&
+      (workflowGroup?.workflow.status === "running" || workflowGroup?.workflow.paused === true) &&
       (agent?.origin === "app_owned" ||
         (agent?.origin === "provider_native" &&
           projectedAgent !== undefined &&
@@ -1060,9 +1078,27 @@ export function ThreadRelationshipsPanel(props: {
           onContinue={
             canContinueWorkflow && workflowRunId !== null ? () => resume(workflowRunId) : undefined
           }
+          onPause={
+            canOperateWorkflow &&
+            agent.origin === "app_owned" &&
+            workflowRunId !== null &&
+            workflowGroup.workflow.paused !== true &&
+            workflowGroup.workflow.status === "running"
+              ? () => void toggleWorkflowPause(workflowRunId, false)
+              : undefined
+          }
+          onResumePaused={
+            canOperateWorkflow &&
+            agent.origin === "app_owned" &&
+            workflowRunId !== null &&
+            workflowGroup.workflow.paused === true
+              ? () => void toggleWorkflowPause(workflowRunId, true)
+              : undefined
+          }
           stopping={stoppingId === agent.id}
           continuing={workflowRunId !== null && resumingId === workflowRunId}
-          stopDisabled={stoppingId !== null}
+          pausing={workflowRunId !== null && pausingId === workflowRunId}
+          stopDisabled={stoppingId !== null || pausingId !== null}
           ultracodeEnabled={isUltracodeEnabled(currentThread?.modelSelection)}
           header={relationshipLink}
         />

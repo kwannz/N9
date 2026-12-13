@@ -1,10 +1,14 @@
 /**
- * 职责：本线程的 workflow 运行列表：进度、用量，以及继续/停止入口。
- * 边界：只读线程投影；写操作只走 dynamicWorkflow.resume 与 orchestration.stopWorkflow。
+ * 职责：本线程的 workflow 运行列表：进度、用量，以及暂停/继续、续跑与停止入口。
+ * 边界：只读线程投影；写操作只走 dynamicWorkflow 的 pause/resumePaused/resume 与 orchestration.stopWorkflow。
  * 不变量：列表按启动时间排序；只读连接与 guest 链接下 permissionAtom 为假，控制不出现。
  */
 import { createEnvironmentRpcCommand } from "@t4tools/client-runtime/state/runtime";
-import type { WorkflowRunSummary } from "@t4tools/client-runtime/state/subagentRuntime";
+import {
+  workflowRunControls,
+  type WorkflowRunControls,
+  type WorkflowRunSummary,
+} from "@t4tools/client-runtime/state/subagentRuntime";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
   type DynamicWorkflowSavedScope,
@@ -12,8 +16,8 @@ import {
   type OrchestrationV2Subagent,
 } from "@t4tools/contracts";
 import { formatTokens } from "@t4tools/shared/usageFormat";
-import { part, plural, useGT, useMessages } from "gt-react";
-import { BookmarkPlusIcon, PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
+import { BookmarkPlusIcon, PauseIcon, PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
@@ -31,18 +35,64 @@ const resumeDynamicWorkflow = createEnvironmentRpcCommand(connectionAtomRuntime,
   tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResume,
 });
 
+const pauseDynamicWorkflow = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:dynamic-workflow:pause",
+  tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowPause,
+});
+
+const resumePausedDynamicWorkflow = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:dynamic-workflow:resume-paused",
+  tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResumePaused,
+});
+
 /** Continue replays the archive, so it only makes sense for an app-owned run that stopped. */
 export function canContinueWorkflowRun(entry: {
   readonly origin: OrchestrationV2Subagent["origin"];
   readonly runId: string | null;
   readonly summary: Pick<WorkflowRunSummary, "workflow">;
 }): boolean {
-  return (
-    entry.origin === "app_owned" &&
-    entry.runId !== null &&
-    entry.runId.length > 0 &&
-    (entry.summary.workflow.status === "failed" || entry.summary.workflow.status === "interrupted")
-  );
+  return workflowRunControls({
+    origin: entry.origin,
+    runId: entry.runId,
+    status: entry.summary.workflow.status,
+    paused: entry.summary.workflow.paused,
+  }).canContinue;
+}
+
+/** In-place pause/resume for the live run; distinct from replayed Continue. */
+export function useWorkflowRunPauseResume(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const pauseCommand = useAtomCommand(pauseDynamicWorkflow);
+  const resumeCommand = useAtomCommand(resumePausedDynamicWorkflow);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const run = async (runId: string, paused: boolean) => {
+    if (pendingId !== null) return;
+    setPendingId(runId);
+    const result = await (paused
+      ? resumeCommand({ environmentId, input: { runId } })
+      : pauseCommand({ environmentId, input: { runId } }));
+    setPendingId(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: paused ? gt`Could not resume workflow` : gt`Could not pause workflow`,
+      });
+    }
+  };
+  return {
+    pendingId,
+    toggle: (runId: string, paused: boolean) => void run(runId, paused),
+  };
+}
+
+/** Run-level control state for one projected run, ignoring permissions. */
+export function workflowRunControlsForEntry(entry: ThreadWorkflowRunEntry): WorkflowRunControls {
+  return workflowRunControls({
+    origin: entry.origin,
+    runId: entry.runId,
+    status: entry.summary.workflow.status,
+    paused: entry.summary.workflow.paused,
+  });
 }
 
 /** 把一次运行的脚本保存为项目级或个人级命令；成功后递增命令列表版本。 */
@@ -110,6 +160,7 @@ export function ThreadWorkflowRuns(props: {
   const gt = useGT();
   const m = useMessages();
   const { savingKey, save } = useWorkflowRunSave(props.environmentId);
+  const { pendingId, toggle } = useWorkflowRunPauseResume(props.environmentId);
   if (props.entries.length === 0) return null;
   return (
     <section
@@ -125,11 +176,16 @@ export function ThreadWorkflowRuns(props: {
           const workflow = summary.workflow;
           const runId = entry.runId;
           const name = workflow.workflowName ?? workflow.title;
-          const running = workflow.status === "running";
+          const controls = workflowRunControlsForEntry(entry);
           const stopping = props.stoppingId === workflow.id;
           const resuming = runId !== null && props.resumingId === runId;
-          const canContinue = props.canOperateWorkflow && canContinueWorkflowRun(entry);
-          const canStop = props.canOperateWorkflow && running;
+          const paused = workflow.paused === true;
+          const toggling = runId !== null && pendingId === runId;
+          const canContinue = props.canOperateWorkflow && controls.canContinue;
+          const canStop = props.canOperateWorkflow && controls.canStop;
+          const canPause = props.canOperateWorkflow && controls.canPause && runId !== null;
+          const canResumePaused =
+            props.canOperateWorkflow && controls.canResumePaused && runId !== null;
           const canSave =
             props.canOperateWorkflow && entry.origin === "app_owned" && runId !== null;
           const saving = runId !== null && savingKey?.startsWith(`${runId}:`) === true;
@@ -143,7 +199,9 @@ export function ThreadWorkflowRuns(props: {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-foreground">{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-2xs text-muted-foreground tabular-nums">
-                  <span>{threadRelationshipStatusLabel(workflow.status, m)}</span>
+                  <span>
+                    {paused ? <T>Paused</T> : threadRelationshipStatusLabel(workflow.status, m)}
+                  </span>
                   {summary.phaseCount === 0 ? null : (
                     <>
                       <span aria-hidden>·</span>
@@ -177,6 +235,32 @@ export function ThreadWorkflowRuns(props: {
                   </span>
                 )}
               </span>
+              {runId !== null && (canPause || canResumePaused) ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-micro"
+                      variant="ghost"
+                      aria-label={
+                        paused
+                          ? gt`Resume workflow ${{ label: name }}`
+                          : gt`Pause workflow ${{ label: name }}`
+                      }
+                      disabled={pendingId !== null}
+                      onClick={() => toggle(runId, paused)}
+                    >
+                      {toggling ? (
+                        <Spinner size="xs" />
+                      ) : paused ? (
+                        <PlayIcon aria-hidden className="size-3 fill-current" />
+                      ) : (
+                        <PauseIcon aria-hidden className="size-3 fill-current" />
+                      )}
+                    </Button>
+                  }
+                  label={paused ? <T>Resume workflow</T> : <T>Pause workflow</T>}
+                />
+              ) : null}
               {canContinue && runId !== null ? (
                 <SharedTooltipTrigger
                   render={

@@ -4,21 +4,26 @@
  * 不变量：筛选只改变可见行，不改变汇总；规模提醒严格大于 25 个代理或 150 万 token，
  *          且 Ultracode 开启时永不显示。
  */
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   WORKFLOW_LARGE_RUN_AGENT_THRESHOLD,
   WORKFLOW_LARGE_RUN_TOKEN_THRESHOLD,
   WORKFLOW_MEMBER_PAGE_SIZE,
+  canRestartWorkflowAgent,
+  canStopWorkflowAgent,
   countWorkflowAgents,
   deriveWorkflowRunSummaries,
   estimateWorkflowTokens,
   filterWorkflowGroup,
   isUltracodeEnabled,
+  projectedSubagentsToRuntime,
   summarizeWorkflowGroup,
   workflowAgentFilterGroup,
   workflowLargeRunNotice,
   workflowMemberWindow,
+  workflowRunControls,
   type RuntimeSubagent,
   type RuntimeSubagentStatus,
   type SubagentWorkflowGroup,
@@ -337,5 +342,114 @@ describe("deriveWorkflowRunSummaries", () => {
       ["wf-newer", 1],
     ]);
     expect(summaries[1]?.counts.total).toBe(1);
+  });
+});
+
+describe("workflowRunControls", () => {
+  it("offers pause, resume, stop and continue exactly when each applies", () => {
+    const base = { origin: "app_owned" as const, runId: "run-1" };
+    expect(workflowRunControls({ ...base, status: "running" })).toEqual({
+      canPause: true,
+      canResumePaused: false,
+      canStop: true,
+      canContinue: false,
+    });
+    // A paused run projects as waiting; it is still live and resumable.
+    expect(workflowRunControls({ ...base, status: "waiting", paused: true })).toEqual({
+      canPause: false,
+      canResumePaused: true,
+      canStop: true,
+      canContinue: false,
+    });
+    // Approval-pending runs are stoppable but not pausable.
+    expect(workflowRunControls({ ...base, status: "waiting" })).toEqual({
+      canPause: false,
+      canResumePaused: false,
+      canStop: true,
+      canContinue: false,
+    });
+    expect(workflowRunControls({ ...base, status: "interrupted" })).toEqual({
+      canPause: false,
+      canResumePaused: false,
+      canStop: false,
+      canContinue: true,
+    });
+    expect(workflowRunControls({ ...base, runId: null, status: "running" }).canStop).toBe(false);
+    expect(
+      workflowRunControls({ origin: "provider_native", runId: "run-1", status: "running" })
+        .canPause,
+    ).toBe(false);
+  });
+
+  it("never offers controls for a run without its app-owned handle", () => {
+    expect(
+      workflowRunControls({
+        origin: "app_owned",
+        runId: "",
+        status: "waiting",
+        paused: true,
+      }),
+    ).toEqual({
+      canPause: false,
+      canResumePaused: false,
+      canStop: false,
+      canContinue: false,
+    });
+  });
+});
+
+describe("per-agent control states", () => {
+  it("stops started agents but not queued ones, and restarts only settled failures", () => {
+    expect(canStopWorkflowAgent("running")).toBe(true);
+    expect(canStopWorkflowAgent("waiting")).toBe(true);
+    expect(canStopWorkflowAgent("pending")).toBe(false);
+    expect(canStopWorkflowAgent("completed")).toBe(false);
+
+    expect(canRestartWorkflowAgent("failed")).toBe(true);
+    expect(canRestartWorkflowAgent("cancelled")).toBe(true);
+    expect(canRestartWorkflowAgent("interrupted")).toBe(true);
+    expect(canRestartWorkflowAgent("completed")).toBe(false);
+    expect(canRestartWorkflowAgent("running")).toBe(false);
+  });
+});
+
+describe("dynamic workflow projection", () => {
+  const at = DateTime.makeUnsafe("2026-08-01T10:00:00.000Z");
+  const [coordinator, stopped, running] = projectedSubagentsToRuntime([
+    {
+      id: "wf",
+      title: "probe",
+      prompt: "run the probe",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+      workflow: {
+        phases: [{ index: 0, title: "Find" }],
+        agents: [
+          { index: 0, label: "one", state: "stopped" },
+          { index: 1, label: "two", state: "running", phaseIndex: 0 },
+        ],
+        paused: true,
+        narration: ["phase Find", "waiting for a quota reset"],
+      },
+    },
+  ]);
+
+  it("maps a user-stopped agent to the stopped bucket instead of failed", () => {
+    expect(stopped?.status).toBe("cancelled");
+    expect(running?.status).toBe("running");
+  });
+
+  it("carries the paused flag and narration onto the coordinator only", () => {
+    expect(coordinator?.paused).toBe(true);
+    expect(coordinator?.recentActivity.map((line) => line.summary)).toEqual([
+      "phase Find",
+      "waiting for a quota reset",
+    ]);
+    expect(stopped?.paused).toBe(false);
+    expect(running?.paused).toBe(false);
   });
 });

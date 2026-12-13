@@ -1,5 +1,5 @@
 /**
- * 职责：右侧子代理面板：本线程的运行列表、workflow 阶段与代理行，以及停止/继续入口。
+ * 职责：右侧子代理面板：本线程的运行列表、workflow 阶段与代理行，以及暂停/继续、停止/重启与续跑入口。
  * 边界：只消费线程投影与 orchestration 命令；服务端仍是运行状态与权限的权威。
  * 不变量：控制只在 permissionAtom 为真时出现；筛选只裁剪可见行，不改变运行本身。
  */
@@ -19,6 +19,8 @@ import {
   summarizeSubagentStatuses,
 } from "@t4tools/client-runtime/state/subagent-display";
 import {
+  canRestartWorkflowAgent,
+  canStopWorkflowAgent,
   countWorkflowAgents,
   deriveWorkflowRunSummaries,
   estimateWorkflowTokens,
@@ -60,6 +62,9 @@ import {
   ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
@@ -145,6 +150,15 @@ interface PanelCtxValue {
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
+  /** 原位暂停/继续与单代理停止/重启；全部走 dynamicWorkflow 的受权限控制的 RPC。 */
+  readonly workflowRunAction: (
+    actionKey: string,
+    input: {
+      readonly runId: string;
+      readonly action: "pause" | "resume" | "stopAgent" | "restartAgent";
+      readonly agentIndex?: number | undefined;
+    },
+  ) => void;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -533,7 +547,7 @@ function SubagentRowItem(props: {
     }) ??
     (rawSubagent?.origin === "app_owned" &&
     rawSubagent.workflow !== undefined &&
-    status === "running" &&
+    (status === "running" || rawSubagent.workflow.paused === true) &&
     ctx.canOperateWorkflow
       ? {
           kind: "workflow" as const,
@@ -546,6 +560,15 @@ function SubagentRowItem(props: {
       : (childThreadId ?? subagent?.id ?? row.key);
   const workflowMembers = workflowGroup === null ? [] : workflowGroupMembers(workflowGroup);
   const workflowSummary = workflowGroup === null ? null : summarizeWorkflowGroup(workflowGroup);
+  const workflowRunId = workflowGroup?.workflow.runHandles?.runId ?? null;
+  const appOwnedWorkflow = rawSubagent?.origin === "app_owned";
+  const workflowPaused = workflowGroup?.workflow.paused === true;
+  const canToggleWorkflowPause =
+    ctx.canOperateWorkflow &&
+    appOwnedWorkflow &&
+    workflowRunId !== null &&
+    (workflowGroup?.workflow.status === "running" || workflowPaused);
+  const pauseKey = workflowRunId === null ? null : `${workflowRunId}:pause`;
   const workflowCounts = countWorkflowAgents(workflowMembers);
   const filteredWorkflow =
     workflowGroup === null ? null : filterWorkflowGroup(workflowGroup, agentFilter);
@@ -660,28 +683,81 @@ function SubagentRowItem(props: {
                       ) : null
                     }
                     actions={
-                      ctx.canOperate && memberThreadId !== null && memberActive ? (
-                        <RowActionButton
-                          label={gt`Stop agent ${{ title: member.title }}`}
-                          tooltip={<T>Stop agent</T>}
-                          disabled={ctx.stoppingId !== null}
-                          onClick={() =>
-                            ctx.stopTarget(memberStopKey, {
-                              kind: "thread",
-                              input: { threadId: memberThreadId },
-                            })
-                          }
-                        >
-                          {ctx.stoppingId === memberStopKey ? (
-                            <Spinner size="xs" />
-                          ) : (
-                            <SquareIcon
-                              aria-hidden
-                              className="size-3 fill-current text-destructive"
-                            />
-                          )}
-                        </RowActionButton>
-                      ) : null
+                      <>
+                        {ctx.canOperateWorkflow &&
+                        appOwnedWorkflow &&
+                        workflowRunId !== null &&
+                        member.agentIndex !== null &&
+                        memberThreadId !== null &&
+                        canStopWorkflowAgent(member.status) ? (
+                          <RowActionButton
+                            label={gt`Stop agent ${{ title: member.title }}`}
+                            tooltip={<T>Stop agent</T>}
+                            disabled={ctx.stoppingId !== null}
+                            onClick={() =>
+                              ctx.workflowRunAction(`member-stop:${member.id}`, {
+                                runId: workflowRunId,
+                                action: "stopAgent",
+                                agentIndex: member.agentIndex ?? undefined,
+                              })
+                            }
+                          >
+                            {ctx.stoppingId === `member-stop:${member.id}` ? (
+                              <Spinner size="xs" />
+                            ) : (
+                              <SquareIcon
+                                aria-hidden
+                                className="size-3 fill-current text-destructive"
+                              />
+                            )}
+                          </RowActionButton>
+                        ) : ctx.canOperate && memberThreadId !== null && memberActive ? (
+                          <RowActionButton
+                            label={gt`Stop agent ${{ title: member.title }}`}
+                            tooltip={<T>Stop agent</T>}
+                            disabled={ctx.stoppingId !== null}
+                            onClick={() =>
+                              ctx.stopTarget(memberStopKey, {
+                                kind: "thread",
+                                input: { threadId: memberThreadId },
+                              })
+                            }
+                          >
+                            {ctx.stoppingId === memberStopKey ? (
+                              <Spinner size="xs" />
+                            ) : (
+                              <SquareIcon
+                                aria-hidden
+                                className="size-3 fill-current text-destructive"
+                              />
+                            )}
+                          </RowActionButton>
+                        ) : null}
+                        {ctx.canOperateWorkflow &&
+                        appOwnedWorkflow &&
+                        workflowRunId !== null &&
+                        member.agentIndex !== null &&
+                        canRestartWorkflowAgent(member.status) ? (
+                          <RowActionButton
+                            label={gt`Restart agent ${{ title: member.title }}`}
+                            tooltip={<T>Restart agent</T>}
+                            disabled={ctx.stoppingId !== null}
+                            onClick={() =>
+                              ctx.workflowRunAction(`member-restart:${member.id}`, {
+                                runId: workflowRunId,
+                                action: "restartAgent",
+                                agentIndex: member.agentIndex ?? undefined,
+                              })
+                            }
+                          >
+                            {ctx.stoppingId === `member-restart:${member.id}` ? (
+                              <Spinner size="xs" />
+                            ) : (
+                              <RotateCcwIcon aria-hidden className="size-3" />
+                            )}
+                          </RowActionButton>
+                        ) : null}
+                      </>
                     }
                   />
                 </li>
@@ -860,8 +936,33 @@ function SubagentRowItem(props: {
           ) : null
         }
         actions={
-          stopTarget !== null || childThreadId !== null ? (
+          stopTarget !== null || childThreadId !== null || canToggleWorkflowPause ? (
             <>
+              {canToggleWorkflowPause && workflowRunId !== null && pauseKey !== null ? (
+                <RowActionButton
+                  label={
+                    workflowPaused
+                      ? gt`Resume workflow ${{ title }}`
+                      : gt`Pause workflow ${{ title }}`
+                  }
+                  tooltip={workflowPaused ? <T>Resume workflow</T> : <T>Pause workflow</T>}
+                  disabled={ctx.stoppingId !== null}
+                  onClick={() =>
+                    ctx.workflowRunAction(pauseKey, {
+                      runId: workflowRunId,
+                      action: workflowPaused ? "resume" : "pause",
+                    })
+                  }
+                >
+                  {ctx.stoppingId === pauseKey ? (
+                    <Spinner size="xs" />
+                  ) : workflowPaused ? (
+                    <PlayIcon aria-hidden className="size-3 fill-current" />
+                  ) : (
+                    <PauseIcon aria-hidden className="size-3 fill-current" />
+                  )}
+                </RowActionButton>
+              ) : null}
               {stopTarget !== null ? (
                 <RowActionButton
                   label={
@@ -912,6 +1013,11 @@ function SubagentRowItem(props: {
               </T>
             </p>
           ) : null}
+          {workflowGroup.workflow.recentActivity.length === 0 ? null : (
+            <p className="mx-1 my-1 whitespace-pre-line text-2xs text-muted-foreground/85">
+              {workflowGroup.workflow.recentActivity.map((line) => line.summary).join("\n")}
+            </p>
+          )}
           <WorkflowAgentFilterBar filter={agentFilter} onChange={setAgentFilter} />
           {phases.length === 0 && filteredWorkflow?.unphasedMembers.length === 0 ? (
             <p className="px-2 py-1 text-2xs text-muted-foreground">
@@ -985,6 +1091,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
+  const pauseWorkflowCommand = useAtomCommand(orchestrationEnvironment.pauseWorkflow);
+  const resumePausedWorkflowCommand = useAtomCommand(orchestrationEnvironment.resumePausedWorkflow);
+  const stopWorkflowAgentCommand = useAtomCommand(orchestrationEnvironment.stopWorkflowAgent);
+  const restartWorkflowAgentCommand = useAtomCommand(orchestrationEnvironment.restartWorkflowAgent);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
@@ -1041,6 +1151,57 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           target.kind === "workflow" ? gt`Could not stop workflow` : gt`Could not stop subagent`,
       });
     }
+  };
+  const workflowRunAction: PanelCtxValue["workflowRunAction"] = (actionKey, input) => {
+    if (stoppingId !== null) return;
+    const agentIndex = input.agentIndex;
+    if (
+      (input.action === "stopAgent" || input.action === "restartAgent") &&
+      agentIndex === undefined
+    ) {
+      return;
+    }
+    setStoppingId(actionKey);
+    const run = async () => {
+      try {
+        if (input.action === "pause") {
+          return await pauseWorkflowCommand({ environmentId, input: { runId: input.runId } });
+        }
+        if (input.action === "resume") {
+          return await resumePausedWorkflowCommand({
+            environmentId,
+            input: { runId: input.runId },
+          });
+        }
+        if (agentIndex === undefined) return undefined;
+        if (input.action === "stopAgent") {
+          return await stopWorkflowAgentCommand({
+            environmentId,
+            input: { runId: input.runId, agentIndex },
+          });
+        }
+        return await restartWorkflowAgentCommand({
+          environmentId,
+          input: { runId: input.runId, agentIndex },
+        });
+      } finally {
+        setStoppingId(null);
+      }
+    };
+    void run().then((result) => {
+      if (result === undefined || result._tag !== "Failure") return;
+      toastManager.add({
+        type: "error",
+        title:
+          input.action === "pause"
+            ? gt`Could not pause workflow`
+            : input.action === "resume"
+              ? gt`Could not resume workflow`
+              : input.action === "stopAgent"
+                ? gt`Could not stop agent`
+                : gt`Could not restart agent`,
+      });
+    });
   };
 
   if (overview.rows.length === 0) {
@@ -1114,6 +1275,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
+          workflowRunAction,
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">

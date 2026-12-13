@@ -13986,5 +13986,10 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "1500988cf8c26c86": "Det gick inte att återuppta workflow",
+  "1a5c2bbe7d725d7b": "Det gick inte att pausa workflow",
+  "988b64577568439d": "Uppdaterar workflow…",
+  "f216710c95f602cd": "Återuppta workflow",
+  "b7d3d415497d3ec0": "Pausa workflow"
 }

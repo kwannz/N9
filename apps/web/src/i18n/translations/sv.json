@@ -23352,5 +23352,18 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "f364c161078b794b": ["Återuppta workflow ", ["label"]],
+  "6531f60908d4e29e": ["Pausa workflow ", ["label"]],
+  "f25a17a81e71bec7": "Återuppta workflow",
+  "a95b0d3eb80aa03e": "Pausa workflow",
+  "1500988cf8c26c86": "Det gick inte att återuppta workflow",
+  "1a5c2bbe7d725d7b": "Det gick inte att pausa workflow",
+  "d088fc4cfe27790b": ["Starta om agent ", ["title"]],
+  "4e3f52166e7de2ef": ["Återuppta workflow ", ["title"]],
+  "2600fafa5e6ad3fd": ["Pausa workflow ", ["title"]],
+  "00dc6c25d399e444": "Det gick inte att stoppa agenten",
+  "7a9ba4559abdf05c": "Det gick inte att starta om agenten",
+  "68345d34395a9e95": "Starta om agent",
+  "6e1cf7870eb5af9c": "Pausad"
 }

@@ -6,13 +6,20 @@
  */
 import * as Schema from "effect/Schema";
 
-import { NodeId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { NodeId, NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 export const DYNAMIC_WORKFLOW_WS_METHODS = {
   dynamicWorkflowStart: "dynamicWorkflow.start",
   dynamicWorkflowApprove: "dynamicWorkflow.approve",
   dynamicWorkflowDeny: "dynamicWorkflow.deny",
   dynamicWorkflowStop: "dynamicWorkflow.stop",
+  /** 原位暂停：运行保留，子线程与脚本都不重启。 */
+  dynamicWorkflowPause: "dynamicWorkflow.pause",
+  dynamicWorkflowResumePaused: "dynamicWorkflow.resumePaused",
+  /** 停止单个代理：只中断它的子线程回合并让脚本收到 null。 */
+  dynamicWorkflowStopAgent: "dynamicWorkflow.stopAgent",
+  /** 用同一提示词重跑一个已停止或失败的代理。 */
+  dynamicWorkflowRestartAgent: "dynamicWorkflow.restartAgent",
   dynamicWorkflowResume: "dynamicWorkflow.resume",
   dynamicWorkflowGet: "dynamicWorkflow.get",
   dynamicWorkflowList: "dynamicWorkflow.list",
@@ -115,6 +122,8 @@ export const DynamicWorkflowRun = Schema.Struct({
   result: Schema.optional(Schema.Json),
   error: Schema.optional(Schema.String),
   resumeOfRunId: Schema.optional(Schema.String),
+  /** 原位暂停中：运行仍是 running，只是不再启动排队代理；进程重启后不保留。 */
+  paused: Schema.optional(Schema.Boolean),
   /** 投影在发起线程上的 app_owned 子代理记录。 */
   subagentId: Schema.optional(NodeId),
 });
@@ -179,6 +188,14 @@ export type DynamicWorkflowDenyInput = typeof DynamicWorkflowDenyInput.Type;
 
 export const DynamicWorkflowStopInput = Schema.Struct({ runId: Schema.String });
 export type DynamicWorkflowStopInput = typeof DynamicWorkflowStopInput.Type;
+
+/** 单代理控制：按运行内下标或子线程定位；两者都没有或互相矛盾时拒绝。 */
+export const DynamicWorkflowAgentControlInput = Schema.Struct({
+  runId: Schema.String,
+  agentIndex: Schema.optional(NonNegativeInt),
+  childThreadId: Schema.optional(ThreadId),
+});
+export type DynamicWorkflowAgentControlInput = typeof DynamicWorkflowAgentControlInput.Type;
 
 export const DynamicWorkflowResumeInput = Schema.Struct({
   runId: Schema.String,
@@ -257,6 +274,9 @@ export const DynamicWorkflowErrorReason = Schema.Literals([
   "nothing-to-resume",
   "already-running",
   "approval-not-pending",
+  "not-running",
+  "unknown-agent",
+  "agent-state",
   "unsupported",
 ]);
 export type DynamicWorkflowErrorReason = typeof DynamicWorkflowErrorReason.Type;

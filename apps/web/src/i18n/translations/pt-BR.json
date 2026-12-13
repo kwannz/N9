@@ -23500,5 +23500,18 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "f364c161078b794b": ["Retomar workflow ", ["label"]],
+  "6531f60908d4e29e": ["Pausar workflow ", ["label"]],
+  "f25a17a81e71bec7": "Retomar workflow",
+  "a95b0d3eb80aa03e": "Pausar workflow",
+  "1500988cf8c26c86": "Não foi possível retomar o workflow",
+  "1a5c2bbe7d725d7b": "Não foi possível pausar o workflow",
+  "d088fc4cfe27790b": ["Reiniciar agente ", ["title"]],
+  "4e3f52166e7de2ef": ["Retomar workflow ", ["title"]],
+  "2600fafa5e6ad3fd": ["Pausar workflow ", ["title"]],
+  "00dc6c25d399e444": "Não foi possível parar o agente",
+  "7a9ba4559abdf05c": "Não foi possível reiniciar o agente",
+  "68345d34395a9e95": "Reiniciar agente",
+  "6e1cf7870eb5af9c": "Pausado"
 }

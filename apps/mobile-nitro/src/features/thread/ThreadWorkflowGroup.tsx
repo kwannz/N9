@@ -1,10 +1,11 @@
 /**
- * 职责：Nitro 端 workflow 卡片：阶段轨道、代理计数、用量、旁白与停止入口。
- * 边界：只读线程投影；停止走 useSubagentStop，只读连接下不渲染。
+ * 职责：Nitro 端 workflow 卡片：阶段轨道、代理计数、用量、旁白、暂停/继续与停止入口。
+ * 边界：只读线程投影；停止走 useSubagentStop，暂停/继续走 dynamicWorkflow 命令，只读连接下不渲染。
  * 不变量：每个阶段一次只渲染一页代理；规模提醒在 Ultracode 开启时不出现。
  */
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
 import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
 import {
@@ -27,11 +28,14 @@ import { useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { TREE_TEXT_INSET, TreeCard, TreeRow, type TreeRowProps } from "../../ui/TreeRow.tsx";
+import { showAlert } from "../../ui/uikit.ts";
 import {
   MetaElapsed,
   MetaSeparator,
@@ -94,7 +98,8 @@ export function ThreadWorkflowGroup(props: {
   );
   const summary = summarizeWorkflowGroup(group);
   const stopTarget =
-    props.subagent.origin === "app_owned" && group.workflow.status === "running"
+    props.subagent.origin === "app_owned" &&
+    (group.workflow.status === "running" || group.workflow.paused === true)
       ? {
           kind: "workflow" as const,
           input: { threadId: props.subagent.threadId, subagentId: props.subagent.id },
@@ -105,6 +110,41 @@ export function ThreadWorkflowGroup(props: {
     subagent: props.subagent,
     stopTarget,
   });
+  const canOperateWorkflow = useAtomValue(
+    orchestrationEnvironment.pauseWorkflow.permissionAtom(props.environmentId),
+  );
+  const [pausing, setPausing] = useState(false);
+  const paused = group.workflow.paused === true;
+  const workflowRunId = group.workflow.runHandles?.runId;
+  const canPause =
+    canOperateWorkflow &&
+    props.subagent.origin === "app_owned" &&
+    workflowRunId !== undefined &&
+    paused === false &&
+    group.workflow.status === "running";
+  const canResumePaused = canOperateWorkflow && workflowRunId !== undefined && paused;
+  const shownStatusLabel = paused ? m(msg("Paused")) : statusLabel;
+  const togglePause = async () => {
+    if (pausing || workflowRunId === undefined) return;
+    setPausing(true);
+    const result = await (
+      paused
+        ? runAtomCommand(appAtomRegistry, orchestrationEnvironment.resumePausedWorkflow, {
+            environmentId: props.environmentId,
+            input: { runId: workflowRunId },
+          })
+        : runAtomCommand(appAtomRegistry, orchestrationEnvironment.pauseWorkflow, {
+            environmentId: props.environmentId,
+            input: { runId: workflowRunId },
+          })
+    ).finally(() => setPausing(false));
+    if (result._tag === "Failure") {
+      void showAlert(
+        m(paused ? msg("Could not resume workflow") : msg("Could not pause workflow")),
+        "",
+      );
+    }
+  };
   const showLargeRunNotice = workflowLargeRunNotice({
     agentCount: summary.counts.total,
     estimatedTokens: estimateWorkflowTokens({
@@ -123,7 +163,7 @@ export function ThreadWorkflowGroup(props: {
         meta={
           <>
             <MetaText medium color={toneColor(theme, tone)}>
-              {statusLabel}
+              {shownStatusLabel}
             </MetaText>
             <MetaElapsed timing={group.workflow} />
             {summary.phaseCount === 0 ? null : (
@@ -164,6 +204,36 @@ export function ThreadWorkflowGroup(props: {
           layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
         >
           {group.workflow.progress}
+        </Text>
+      )}
+      {canPause || canResumePaused ? (
+        <Pressable
+          onPress={() => void togglePause()}
+          layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
+        >
+          <Text fontSize={12} fontWeight="medium" color={theme.muted} iosRenderer="label">
+            {m(
+              pausing
+                ? msg("Updating workflow…")
+                : paused
+                  ? msg("Resume workflow")
+                  : msg("Pause workflow"),
+            )}
+          </Text>
+        </Pressable>
+      ) : null}
+      {group.workflow.recentActivity.length === 0 ? null : (
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={2}
+          iosRenderer="label"
+          layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 4 }}
+        >
+          {group.workflow.recentActivity
+            .slice(-2)
+            .map((line) => line.summary)
+            .join("\n")}
         </Text>
       )}
       {showLargeRunNotice ? (

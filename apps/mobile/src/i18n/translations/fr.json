@@ -14168,5 +14168,10 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "1500988cf8c26c86": "Impossible de reprendre le workflow",
+  "1a5c2bbe7d725d7b": "Impossible de mettre le workflow en pause",
+  "988b64577568439d": "Mise à jour du workflow…",
+  "f216710c95f602cd": "Reprendre le workflow",
+  "b7d3d415497d3ec0": "Mettre le workflow en pause"
 }

@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
+  DYNAMIC_WORKFLOW_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type ThreadId,
@@ -203,6 +204,23 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
+    }),
+    // 动态 workflow 的原位控制；停止整个运行仍走上面的 stopWorkflow。
+    pauseWorkflow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:dynamic-workflow:pause",
+      tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowPause,
+    }),
+    resumePausedWorkflow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:dynamic-workflow:resume-paused",
+      tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResumePaused,
+    }),
+    stopWorkflowAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:dynamic-workflow:stop-agent",
+      tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowStopAgent,
+    }),
+    restartWorkflowAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:dynamic-workflow:restart-agent",
+      tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowRestartAgent,
     }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",

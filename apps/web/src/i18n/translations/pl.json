@@ -25145,5 +25145,18 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "f364c161078b794b": ["Wznów workflow ", ["label"]],
+  "6531f60908d4e29e": ["Wstrzymaj workflow ", ["label"]],
+  "f25a17a81e71bec7": "Wznów workflow",
+  "a95b0d3eb80aa03e": "Wstrzymaj workflow",
+  "1500988cf8c26c86": "Nie udało się wznowić workflow",
+  "1a5c2bbe7d725d7b": "Nie udało się wstrzymać workflow",
+  "d088fc4cfe27790b": ["Uruchom agenta ponownie ", ["title"]],
+  "4e3f52166e7de2ef": ["Wznów workflow ", ["title"]],
+  "2600fafa5e6ad3fd": ["Wstrzymaj workflow ", ["title"]],
+  "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
+  "7a9ba4559abdf05c": "Nie udało się uruchomić agenta ponownie",
+  "68345d34395a9e95": "Uruchom agenta ponownie",
+  "6e1cf7870eb5af9c": "Wstrzymano"
 }

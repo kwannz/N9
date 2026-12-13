@@ -85,7 +85,7 @@ const printDetail = (detail: DynamicWorkflowRunDetail, json: boolean) => {
     yield* Console.log(
       [
         run.runId,
-        run.status,
+        run.paused === true ? `${run.status} (paused)` : run.status,
         run.name,
         `created ${DateTime.formatIso(DateTime.makeUnsafe(run.createdAt))}`,
         ...(run.endedAt === undefined
@@ -320,7 +320,12 @@ const listCommand = Command.make("list", {
             if (flags.json) return printJson(result);
             return Effect.forEach(result.runs, (run) =>
               Console.log(
-                [run.runId, run.status.padEnd(17), run.name, run.parentThreadId].join("  "),
+                [
+                  run.runId,
+                  (run.paused === true ? "paused" : run.status).padEnd(17),
+                  run.name,
+                  run.parentThreadId,
+                ].join("  "),
               ),
             ).pipe(Effect.asVoid);
           }),

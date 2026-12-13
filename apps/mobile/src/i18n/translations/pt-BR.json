@@ -14111,5 +14111,10 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "1500988cf8c26c86": "Não foi possível retomar o workflow",
+  "1a5c2bbe7d725d7b": "Não foi possível pausar o workflow",
+  "988b64577568439d": "Atualizando workflow…",
+  "f216710c95f602cd": "Retomar workflow",
+  "b7d3d415497d3ec0": "Pausar workflow"
 }

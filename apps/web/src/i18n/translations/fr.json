@@ -23600,5 +23600,18 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "f364c161078b794b": ["Reprendre le workflow ", ["label"]],
+  "6531f60908d4e29e": ["Mettre le workflow en pause ", ["label"]],
+  "f25a17a81e71bec7": "Reprendre le workflow",
+  "a95b0d3eb80aa03e": "Mettre le workflow en pause",
+  "1500988cf8c26c86": "Impossible de reprendre le workflow",
+  "1a5c2bbe7d725d7b": "Impossible de mettre le workflow en pause",
+  "d088fc4cfe27790b": ["Redémarrer l'agent ", ["title"]],
+  "4e3f52166e7de2ef": ["Reprendre le workflow ", ["title"]],
+  "2600fafa5e6ad3fd": ["Mettre le workflow en pause ", ["title"]],
+  "00dc6c25d399e444": "Impossible d'arrêter l'agent",
+  "7a9ba4559abdf05c": "Impossible de redémarrer l'agent",
+  "68345d34395a9e95": "Redémarrer l'agent",
+  "6e1cf7870eb5af9c": "En pause"
 }

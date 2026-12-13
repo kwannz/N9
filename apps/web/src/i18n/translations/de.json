@@ -23556,5 +23556,18 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "f364c161078b794b": ["Workflow fortsetzen ", ["label"]],
+  "6531f60908d4e29e": ["Workflow pausieren ", ["label"]],
+  "f25a17a81e71bec7": "Workflow fortsetzen",
+  "a95b0d3eb80aa03e": "Workflow pausieren",
+  "1500988cf8c26c86": "Workflow konnte nicht fortgesetzt werden",
+  "1a5c2bbe7d725d7b": "Workflow konnte nicht pausiert werden",
+  "d088fc4cfe27790b": ["Agent neu starten ", ["title"]],
+  "4e3f52166e7de2ef": ["Workflow fortsetzen ", ["title"]],
+  "2600fafa5e6ad3fd": ["Workflow pausieren ", ["title"]],
+  "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
+  "7a9ba4559abdf05c": "Agent konnte nicht neu gestartet werden",
+  "68345d34395a9e95": "Agent neu starten",
+  "6e1cf7870eb5af9c": "Pausiert"
 }

@@ -44,6 +44,19 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("keeps every dynamic workflow control behind orchestration operate scope", () => {
+    for (const method of [
+      WS_METHODS.dynamicWorkflowStop,
+      WS_METHODS.dynamicWorkflowPause,
+      WS_METHODS.dynamicWorkflowResumePaused,
+      WS_METHODS.dynamicWorkflowStopAgent,
+      WS_METHODS.dynamicWorkflowRestartAgent,
+      WS_METHODS.dynamicWorkflowResume,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

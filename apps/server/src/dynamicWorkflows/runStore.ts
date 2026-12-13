@@ -5,6 +5,7 @@
  */
 import { NodeId } from "@t4tools/contracts";
 import type {
+  DynamicWorkflowAgentControlInput,
   DynamicWorkflowApproval,
   DynamicWorkflowJournalEntry,
   DynamicWorkflowRunStatus,
@@ -142,6 +143,17 @@ export interface DynamicWorkflowStore {
   readonly readJournal: (
     runId: string,
   ) => Effect.Effect<ReadonlyArray<DynamicWorkflowJournalEntry>, SqlError.SqlError>;
+  /** 单代理重跑结束后改写存档里对应调用，让完成后的归档视图与在线投影一致。 */
+  readonly updateJournalOutcome: (input: {
+    readonly runId: string;
+    readonly seq: number;
+    readonly status: "completed" | "failed";
+    readonly outcome?: "ok" | "null";
+    readonly result?: unknown;
+    readonly nullReason?: string;
+    readonly error?: string;
+    readonly usage?: unknown;
+  }) => Effect.Effect<void, SqlError.SqlError>;
   readonly rememberApproval: (input: {
     readonly projectPath: string;
     readonly workflowName: string;
@@ -239,6 +251,18 @@ export const makeStore = (sql: SqlClient.SqlClient): DynamicWorkflowStore => ({
     `;
     },
   ),
+  updateJournalOutcome: Effect.fn("DynamicWorkflowStore.updateJournalOutcome")(function* (input) {
+    yield* sql`
+      UPDATE dynamic_workflow_journal SET
+        status = ${input.status},
+        outcome = ${input.outcome ?? null},
+        result_json = ${input.result === undefined ? null : encodeJson(input.result)},
+        null_reason = ${input.nullReason ?? null},
+        error = ${input.error ?? null},
+        usage_json = ${input.usage === undefined ? null : encodeJson(input.usage)}
+      WHERE run_id = ${input.runId} AND seq = ${input.seq}
+    `;
+  }),
   readJournal: Effect.fn("DynamicWorkflowStore.readJournal")(function* (runId) {
     const rows = yield* sql<JournalDbRow>`
       SELECT seq, group_id, kind, signature, status, prompt, options_json, ref, args_json, outcome,
@@ -289,6 +313,15 @@ export const makeStore = (sql: SqlClient.SqlClient): DynamicWorkflowStore => ({
 
 export const subagentIdForRun = (runId: string): NodeId => NodeId.make(`dynamic-workflow:${runId}`);
 
+/** 单代理控制的结果；失败原因带出来给 RPC 层映射成可读错误。 */
+export type AgentControlOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: "not-running" | "unknown-agent" | "agent-state";
+      readonly detail: string;
+    };
+
 /** What stopping an active run needs from the process that owns it. */
 export interface ActiveRun {
   readonly runId: string;
@@ -297,6 +330,15 @@ export interface ActiveRun {
   /** 已启动、尚未结束的子线程，停止时逐个中断。 */
   readonly childThreads: Set<string>;
   stop(reason: string): void;
+  /** 原位暂停（不再启动排队代理）；只由人触发，与用量上限的自动暂停分开记账。 */
+  pause(): void;
+  /** 原位继续；不重启脚本，也不重放日志。 */
+  resume(): void;
+  /** 用户是否按下了暂停；自动暂停（用量上限）不算。 */
+  isPaused(): boolean;
+  stopAgent(input: DynamicWorkflowAgentControlInput): Effect.Effect<AgentControlOutcome>;
+  /** 用同一提示词重跑一个已停止或失败的代理；脚本已经拿到的 null 不会被改写。 */
+  restartAgent(input: DynamicWorkflowAgentControlInput): Effect.Effect<AgentControlOutcome>;
   /** 等到运行落库为终态、所有子线程都已停下。 */
   readonly stopped: Effect.Effect<void>;
 }

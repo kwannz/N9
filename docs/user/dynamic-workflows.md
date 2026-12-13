@@ -43,13 +43,17 @@ With the CLI, answer the card in the same command with `--approve once` or `--ap
 
 The initiating thread shows one app-owned subagent record for the run. It carries the run's phases, each agent's status and child thread, and the total tokens. Opens are aggregated per phase and throttled, so a run with hundreds of agents does not flood the thread.
 
-The thread's Agents panel lists every workflow run on that thread with its phase progress, agent counts, and token usage. Expand a run to see its phases and agents, filter them by status, and read its latest narration line. A long phase renders one page at a time, so a run with a hundred agents stays responsive.
+The thread's Agents panel lists every workflow run on that thread with its phase progress, agent counts, and token usage. Expand a run to see its phases and agents, filter them by status, and read its recent narration lines (the last ten are kept). A long phase renders one page at a time, so a run with a hundred agents stays responsive.
 
 The run's child threads are ordinary T4 threads. Open one to see its prompt, tool calls, and result.
 
 ## Stopping and resuming
 
 `t4 dynamic-workflow stop <run-id>` stops the script and every child thread it started. The same stop is available from the run card and the thread's run list. Stopping one agent stops only that agent's turn; the script sees a stopped call and continues.
+
+**Pause** holds the live run in place: already-running agents finish, queued agents wait, and the same run, script, and child threads stay alive. **Resume** (distinct from Continue) releases those queued agents on the same run. Pausing does not record a checkpoint; if the server restarts while paused, use Continue on the archived run instead. Pause and Resume appear on the run card and in the thread's run list while the run is live.
+
+**Stop agent** on one row interrupts only that agent's turn. **Restart agent** re-runs a stopped or failed agent with the same prompt and options as a new child thread and replaces that row's status and result. The script already received a stopped (null) result for that call, so a restart repairs the progress and result you see; it does not rewind the script's control flow or re-run later agents.
 
 `t4 dynamic-workflow resume <run-id>` replays the archived run in start order. Agents whose prompt is unchanged and finished hit the log and start no thread; the first changed, failed, or unfinished call and everything after it runs again. Pass `--script` to resume with an edited script. Resuming is refused while the old run's agents are still running, and a run with no archive reports that there is nothing to resume. In the thread, a stopped or failed run offers **Continue workflow**, which starts a new run from the same archive.
 

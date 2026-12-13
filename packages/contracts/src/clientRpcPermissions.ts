@@ -119,6 +119,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.dynamicWorkflowApprove]: AuthOrchestrationOperateScope,
   [WS_METHODS.dynamicWorkflowDeny]: AuthOrchestrationOperateScope,
   [WS_METHODS.dynamicWorkflowStop]: AuthOrchestrationOperateScope,
+  // Pausing in place, resuming a paused run, and stopping or restarting one agent each
+  // decide what the run's agents do next.
+  [WS_METHODS.dynamicWorkflowPause]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowResumePaused]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowStopAgent]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowRestartAgent]: AuthOrchestrationOperateScope,
   [WS_METHODS.dynamicWorkflowResume]: AuthOrchestrationOperateScope,
   // Listing saved commands is a read; saving one writes a file into the project.
   [WS_METHODS.dynamicWorkflowSave]: AuthOrchestrationOperateScope,

@@ -1060,7 +1060,8 @@ export const OrchestrationV2WorkflowAgent = Schema.Struct({
   label: TrimmedNonEmptyString,
   agentId: Schema.optional(TrimmedNonEmptyString),
   childThreadId: Schema.optional(ThreadId),
-  state: Schema.Literals(["queued", "running", "completed", "failed"]),
+  /** `stopped` is a user-requested stop of one agent; it can be restarted from the same prompt. */
+  state: Schema.Literals(["queued", "running", "completed", "failed", "stopped"]),
   phaseIndex: Schema.optional(NonNegativeInt),
   phaseTitle: Schema.optional(TrimmedNonEmptyString),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -1093,6 +1094,10 @@ export const OrchestrationV2SubagentWorkflow = Schema.Struct({
   totalTokens: Schema.optional(NonNegativeInt),
   toolCalls: Schema.optional(NonNegativeInt),
   durationMs: Schema.optional(NonNegativeInt),
+  /** Paused in place: queued agents wait; running agents finish. Absent on provider-native runs. */
+  paused: Schema.optional(Schema.Boolean),
+  /** Recent narration lines (`log()` and recovery notes), oldest first; bounded by the producer. */
+  narration: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWorkflow.Type;
 

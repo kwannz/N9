@@ -84,6 +84,8 @@ export interface RuntimeSubagent {
   readonly runHandles: SubagentRunHandles | null;
   readonly childThreadId: string | null;
   readonly recentActivity: ReadonlyArray<SubagentActivityEntry>;
+  /** 原位暂停中的动态 workflow；运行时把排队代理停住，已运行的代理会跑完。 */
+  readonly paused?: boolean | undefined;
   readonly firstSeenAt: string;
   readonly startedAt: string | null;
   readonly completedAt: string | null;
@@ -180,6 +182,17 @@ function isoFromEpochMillis(value: number | undefined): string | null {
   return value === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(value));
 }
 
+/** 运行卡片只保留最近几条旁白；完整说明由运行详情 RPC 提供。 */
+export const WORKFLOW_NARRATION_LINES = 5;
+
+function workflowAgentStatus(
+  state: OrchestrationV2SubagentWorkflow["agents"][number]["state"],
+): RuntimeSubagentStatus {
+  if (state === "queued") return "pending";
+  if (state === "stopped") return "cancelled";
+  return state;
+}
+
 function workflowMembersToRuntime(
   coordinator: RuntimeSubagent,
   workflow: OrchestrationV2SubagentWorkflow,
@@ -189,9 +202,7 @@ function workflowMembersToRuntime(
       (agent.state === "queued" || agent.state === "running") &&
       isTerminalSubagentStatus(coordinator.status)
         ? coordinator.status
-        : agent.state === "queued"
-          ? "pending"
-          : agent.state;
+        : workflowAgentStatus(agent.state);
     const failed = status === "failed";
     const startedAt = isoFromEpochMillis(agent.startedAt);
     const completedAt = isTerminalSubagentStatus(status)
@@ -222,6 +233,7 @@ function workflowMembersToRuntime(
       phases: [],
       childThreadId: agent.childThreadId ?? null,
       recentActivity: [],
+      paused: false,
       firstSeenAt: isoFromEpochMillis(agent.queuedAt) ?? startedAt ?? coordinator.firstSeenAt,
       startedAt,
       completedAt,
@@ -302,7 +314,10 @@ export function projectedSubagentsToRuntime(
       phases: workflow?.phases ?? [],
       runHandles,
       childThreadId: subagent.childThreadId ?? null,
-      recentActivity: [],
+      recentActivity: (workflow?.narration ?? [])
+        .slice(-WORKFLOW_NARRATION_LINES)
+        .map((summary) => ({ at: updatedAt, summary })),
+      paused: workflow?.paused === true,
       firstSeenAt,
       startedAt,
       completedAt: subagent.completedAt === null ? null : DateTime.formatIso(subagent.completedAt),
@@ -532,6 +547,46 @@ export function summarizeWorkflowGroup(group: SubagentWorkflowGroup): WorkflowRu
     phasesDone: group.phases.filter((phase) => phase.state === "done").length,
     phaseCount: group.phases.length,
   };
+}
+
+export interface WorkflowRunControls {
+  /** Pause the live run in place; queued agents wait, running ones finish. */
+  readonly canPause: boolean;
+  /** Resume a run paused in place. */
+  readonly canResumePaused: boolean;
+  /** Stop the whole run, including a paused or approval-pending one. */
+  readonly canStop: boolean;
+  /** Replay the archive into a new run after a failure or interruption. */
+  readonly canContinue: boolean;
+}
+
+/** Which run-level controls apply to a projected run. Permission gating stays with the caller. */
+export function workflowRunControls(input: {
+  readonly origin: "provider_native" | "app_owned";
+  readonly runId: string | null;
+  readonly status: RuntimeSubagentStatus;
+  readonly paused?: boolean | undefined;
+}): WorkflowRunControls {
+  const owned = input.origin === "app_owned" && input.runId !== null && input.runId.length > 0;
+  const paused = input.paused === true;
+  // A paused run projects as "waiting" so that the coordinator stays active; it is still live.
+  const running = input.status === "running" || (paused && input.status === "waiting");
+  return {
+    canPause: owned && running && !paused,
+    canResumePaused: owned && running && paused,
+    canStop: owned && (running || input.status === "waiting"),
+    canContinue: owned && (input.status === "failed" || input.status === "interrupted"),
+  };
+}
+
+/** A started agent can be stopped; a queued one has no turn to interrupt yet. */
+export function canStopWorkflowAgent(status: RuntimeSubagentStatus): boolean {
+  return isActiveSubagentStatus(status) && status !== "pending";
+}
+
+/** A stopped or failed agent can be re-run from the same prompt. */
+export function canRestartWorkflowAgent(status: RuntimeSubagentStatus): boolean {
+  return status === "failed" || status === "cancelled" || status === "interrupted";
 }
 
 /** Every workflow run on a thread, oldest first, for the in-thread run list. */

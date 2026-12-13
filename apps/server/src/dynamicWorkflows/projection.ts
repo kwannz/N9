@@ -1,7 +1,8 @@
 /**
- * 职责：把动态 workflow 的阶段与代理进度聚合、节流后投影成发起线程上的一条 app_owned 子代理记录。
+ * 职责：把动态 workflow 的阶段、代理进度、旁白与暂停状态聚合后投影成发起线程上的一条 app_owned 子代理记录。
  * 边界：不直接写事件库；由注入的 transport 落到 EventSink，测试用替身断言写入次数。
- * 不变量：同一段 250ms 内最多一次写入；阶段切换与终态强制冲刷；代理按启动顺序聚合，不逐 token。
+ * 不变量：同一段 250ms 内最多一次写入；阶段切换与终态强制冲刷；代理按启动顺序聚合，不逐 token；
+ *           人触发的重跑行（external）不被运行时的结束事件匹配。
  */
 import {
   DYNAMIC_WORKFLOW_RESULT_INLINE_BYTES,
@@ -16,6 +17,7 @@ import {
   type ThreadId,
 } from "@t4tools/contracts";
 import type { AgentOptions, AgentOutcome } from "@t4tools/dynamic-workflow/hooks";
+import { agentSignature } from "@t4tools/dynamic-workflow/journal";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,6 +28,8 @@ import * as NodeCrypto from "node:crypto";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 
 export const PROJECTION_INTERVAL_MS = 250;
+/** 旁白行只保留最近几条：运行卡片的用途是说明当前状态，不是日志流。 */
+export const PROJECTION_NARRATION_LIMIT = 10;
 
 export interface ProjectionRunInfo {
   readonly runId: string;
@@ -61,6 +65,13 @@ interface MutableAgent {
   phase?: string;
   status: DynamicWorkflowRunAgent["status"];
   prompt?: string;
+  /** 重启用的原始选项；只留在服务端，不上投影。 */
+  options?: AgentOptions;
+  line: number;
+  attempt: number;
+  journalSeq?: number;
+  /** 由人在运行之外重跑的行；运行时的结束事件不得匹配到它。 */
+  external?: boolean;
   result?: string;
   error?: string;
   threadId?: ThreadId;
@@ -68,6 +79,18 @@ interface MutableAgent {
   tokens?: number;
   startedAt?: number;
   completedAt?: number;
+}
+
+/** 单代理控制需要的原始调用信息；id 是投影内的稳定下标。 */
+export interface ProjectedAgentControl {
+  readonly index: number;
+  readonly label: string;
+  readonly prompt: string;
+  readonly options: AgentOptions;
+  readonly line: number;
+  readonly status: DynamicWorkflowRunAgent["status"];
+  readonly threadId: ThreadId | undefined;
+  readonly turnId: string | undefined;
 }
 
 export class WorkflowProjector {
@@ -82,6 +105,11 @@ export class WorkflowProjector {
   private error: string | undefined;
   private totalTokens = 0;
   private noteText: string | undefined;
+  private readonly narration: string[] = [];
+  /** 已记录、尚未对上代理行的调用 seq，按签名分组；同签名的调用可以互换。 */
+  private readonly agentSeqs = new Map<string, number[]>();
+  private readonly recordedAgentSeqs = new Set<number>();
+  private paused = false;
   private lastFlush = -Infinity;
   private startedAt: number | undefined;
   private endedAt: number | undefined;
@@ -108,13 +136,28 @@ export class WorkflowProjector {
   }
 
   setStatus(status: DynamicWorkflowRunStatus): void {
+    if (status === "running") this.paused = false;
     if (this.status === status) return;
     const wasTerminal = this.isTerminal(this.status);
     this.status = status;
     if (status === "running" && this.startedAt === undefined) this.startedAt = this.now();
-    if (this.isTerminal(status)) this.endedAt = this.now();
+    if (this.isTerminal(status)) {
+      this.endedAt = this.now();
+      this.paused = false;
+    }
     // A rendered status change is not batching noise: it is what a person is waiting for.
     if (!wasTerminal) this.flush(true);
+  }
+
+  /** 原位暂停/继续；只改人的可见状态，不动脚本或子线程。 */
+  setPaused(paused: boolean): void {
+    if (this.status !== "running" || this.paused === paused) return;
+    this.paused = paused;
+    this.flush(true);
+  }
+
+  isPaused(): boolean {
+    return this.paused;
   }
 
   setResult(text: string | undefined, error: string | undefined): void {
@@ -127,6 +170,8 @@ export class WorkflowProjector {
     this.currentPhase = title;
     const phase = this.phases.find((candidate) => candidate.title === title);
     if (phase !== undefined) phase.status = "running";
+    // Runtime-discovered phases join the projection when they start (append-only).
+    else this.phases.push({ title, status: "running" });
     // A phase boundary is the aggregation unit P72 promises; write it at once.
     this.flush(true);
   }
@@ -134,7 +179,24 @@ export class WorkflowProjector {
   /** 旁白行（log 或模型回退说明）；随下一次节流写入，不单独推送。 */
   note(message: string): void {
     this.noteText = message;
+    this.narration.push(message);
+    if (this.narration.length > PROJECTION_NARRATION_LIMIT) {
+      this.narration.splice(0, this.narration.length - PROJECTION_NARRATION_LIMIT);
+    }
     this.flush(false);
+  }
+
+  /** 运行时的每个日志条目进入投影；同一 seq 的 begin/complete 只记一次。 */
+  recordAgentJournal(entry: {
+    readonly seq: number;
+    readonly kind: string;
+    readonly signature: string;
+  }): void {
+    if (entry.kind !== "agent" || this.recordedAgentSeqs.has(entry.seq)) return;
+    this.recordedAgentSeqs.add(entry.seq);
+    const list = this.agentSeqs.get(entry.signature);
+    if (list === undefined) this.agentSeqs.set(entry.signature, [entry.seq]);
+    else list.push(entry.seq);
   }
 
   agentStart(event: {
@@ -144,12 +206,18 @@ export class WorkflowProjector {
   }): void {
     this.agentCounter += 1;
     const phase = event.options.phase ?? this.currentPhase;
+    const signature = agentSignature(event.prompt, event.options);
+    const journalSeq = this.agentSeqs.get(signature)?.shift();
     this.agents.push({
       id: `agent-${this.agentCounter}-${event.line}`,
       ...(event.options.label === undefined ? {} : { label: event.options.label }),
       ...(phase === undefined ? {} : { phase }),
       status: "running",
       prompt: event.prompt,
+      options: event.options,
+      line: event.line,
+      attempt: 1,
+      ...(journalSeq === undefined ? {} : { journalSeq }),
       startedAt: this.now(),
     });
     this.flush(false);
@@ -162,41 +230,100 @@ export class WorkflowProjector {
     readonly outcome: AgentOutcome;
   }): void {
     // Events carry no id; the oldest matching running row is this call's row.
+    // Rows restarted by a person belong to nobody in the runtime, so skip them.
     const row = this.agents.find(
       (agent) =>
         agent.status === "running" &&
+        agent.external !== true &&
         agent.prompt === event.prompt &&
         agent.label === event.options.label &&
         agent.phase === (event.options.phase ?? this.currentPhase),
     );
-    const endedAt = this.now();
-    if (row !== undefined) {
-      row.status =
-        event.outcome.status === "ok"
-          ? "completed"
-          : event.outcome.status === "null"
-            ? "stopped"
-            : "failed";
-      if (event.outcome.status === "ok") {
-        row.result = summarize(event.outcome.value);
-      } else if (event.outcome.status === "null") {
-        if (event.outcome.reason !== undefined) row.error = event.outcome.reason;
-      } else {
-        row.error = event.outcome.message;
-      }
-      const usage = event.outcome.usage;
-      const tokens =
-        usage === undefined
-          ? undefined
-          : (usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0));
-      if (tokens !== undefined) {
-        row.tokens = tokens;
-        this.totalTokens += tokens;
-      }
-      row.completedAt = endedAt;
-      this.markPhaseProgress(row.phase);
-    }
+    if (row !== undefined) this.applyOutcome(row, event.outcome);
+    // A stopped or failed agent is what a person needs to see; completed ones batch normally.
+    this.flush(event.outcome.status !== "ok");
+  }
+
+  /** 单代理控制的行快照；未知下标返回 undefined，由调用方失败关闭。 */
+  agentControlAt(index: number): ProjectedAgentControl | undefined {
+    const row = this.agents[index];
+    if (row === undefined || row.prompt === undefined || row.options === undefined)
+      return undefined;
+    return {
+      index,
+      label: row.label ?? row.id,
+      prompt: row.prompt,
+      options: row.options,
+      line: row.line,
+      status: row.status,
+      threadId: row.threadId,
+      turnId: row.turnId,
+    };
+  }
+
+  agentIndexByThreadId(threadId: ThreadId): number | undefined {
+    const index = this.agents.findIndex((agent) => agent.threadId === threadId);
+    return index < 0 ? undefined : index;
+  }
+
+  agentJournalSeqAt(index: number): number | undefined {
+    return this.agents[index]?.journalSeq;
+  }
+
+  /** 人触发的重跑：立即显示为新的一次尝试；结果由 finishAgentAt 收口。 */
+  restartAgentAt(index: number): boolean {
+    const row = this.agents[index];
+    if (row === undefined) return false;
+    row.status = "running";
+    row.attempt += 1;
+    row.external = true;
+    row.startedAt = this.now();
+    delete row.result;
+    delete row.error;
+    delete row.completedAt;
+    delete row.threadId;
+    delete row.turnId;
+    this.flush(true);
+    return true;
+  }
+
+  finishAgentAt(index: number, outcome: AgentOutcome): void {
+    const row = this.agents[index];
+    if (row === undefined) return;
+    this.applyOutcome(row, outcome);
+    this.flush(true);
+  }
+
+  attachThreadAt(index: number, threadId: ThreadId, turnId: string): void {
+    const row = this.agents[index];
+    if (row === undefined) return;
+    row.threadId = threadId;
+    row.turnId = turnId;
     this.flush(false);
+  }
+
+  private applyOutcome(row: MutableAgent, outcome: AgentOutcome): void {
+    row.status =
+      outcome.status === "ok" ? "completed" : outcome.status === "null" ? "stopped" : "failed";
+    if (outcome.status === "ok") {
+      row.result = summarize(outcome.value);
+      delete row.error;
+    } else if (outcome.status === "null") {
+      if (outcome.reason !== undefined) row.error = outcome.reason;
+    } else {
+      row.error = outcome.message;
+    }
+    const usage = outcome.usage;
+    const tokens =
+      usage === undefined
+        ? undefined
+        : (usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0));
+    if (tokens !== undefined) {
+      row.tokens = tokens;
+      this.totalTokens += tokens;
+    }
+    row.completedAt = this.now();
+    this.markPhaseProgress(row.phase);
   }
 
   /** 把刚启动的子线程接到最早一条同提示词、同标签、尚未挂线程的代理行上。 */
@@ -208,6 +335,7 @@ export class WorkflowProjector {
     const row = this.agents.find(
       (agent) =>
         agent.threadId === undefined &&
+        agent.external !== true &&
         agent.prompt === event.prompt &&
         agent.label === event.options.label &&
         agent.phase === (event.options.phase ?? this.currentPhase),
@@ -226,7 +354,20 @@ export class WorkflowProjector {
   } {
     return {
       phases: this.phases.map((phase) => ({ ...phase })),
-      agents: this.agents.map((agent) => ({ ...agent })),
+      agents: this.agents.map((agent): DynamicWorkflowRunAgent => ({
+        id: agent.id,
+        status: agent.status,
+        ...(agent.label === undefined ? {} : { label: agent.label }),
+        ...(agent.phase === undefined ? {} : { phase: agent.phase }),
+        ...(agent.prompt === undefined ? {} : { prompt: agent.prompt }),
+        ...(agent.result === undefined ? {} : { result: agent.result }),
+        ...(agent.error === undefined ? {} : { error: agent.error }),
+        ...(agent.threadId === undefined ? {} : { threadId: agent.threadId }),
+        ...(agent.turnId === undefined ? {} : { turnId: agent.turnId }),
+        ...(agent.tokens === undefined ? {} : { tokens: agent.tokens }),
+        ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
+        ...(agent.completedAt === undefined ? {} : { completedAt: agent.completedAt }),
+      })),
       totalTokens: this.totalTokens,
     };
   }
@@ -263,7 +404,9 @@ export class WorkflowProjector {
       status === "awaiting_approval"
         ? "waiting"
         : status === "running"
-          ? "running"
+          ? this.paused
+            ? "waiting"
+            : "running"
           : status === "completed"
             ? "completed"
             : status === "failed"
@@ -301,14 +444,8 @@ export class WorkflowProjector {
         agents: this.agents.map((agent, index) => ({
           index,
           label: agent.label ?? agent.id,
-          state:
-            agent.status === "queued"
-              ? "queued"
-              : agent.status === "running"
-                ? "running"
-                : agent.status === "completed"
-                  ? "completed"
-                  : "failed",
+          state: agent.status,
+          ...(agent.attempt > 1 ? { attempt: agent.attempt } : {}),
           ...(agent.phase === undefined ? {} : { phaseTitle: agent.phase }),
           ...(agent.threadId === undefined ? {} : { childThreadId: agent.threadId }),
           ...(agent.tokens === undefined ? {} : { totalTokens: agent.tokens }),
@@ -318,6 +455,8 @@ export class WorkflowProjector {
           ...(agent.result === undefined ? {} : { result: agent.result }),
         })),
         ...(this.totalTokens === 0 ? {} : { totalTokens: this.totalTokens }),
+        ...(this.paused ? { paused: true } : {}),
+        ...(this.narration.length === 0 ? {} : { narration: [...this.narration] }),
         ...(this.startedAt === undefined || this.endedAt === undefined
           ? {}
           : { durationMs: this.endedAt - this.startedAt }),

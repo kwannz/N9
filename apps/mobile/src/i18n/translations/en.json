@@ -13918,5 +13918,10 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "1500988cf8c26c86": "Could not resume workflow",
+  "1a5c2bbe7d725d7b": "Could not pause workflow",
+  "988b64577568439d": "Updating workflow…",
+  "f216710c95f602cd": "Resume workflow",
+  "b7d3d415497d3ec0": "Pause workflow"
 }

@@ -1,8 +1,9 @@
 /**
- * 职责：移动端 workflow 卡片：阶段轨道、代理计数、用量、旁白与停止入口。
- * 边界：只读线程投影；停止走 useSubagentStop，只读连接下不渲染。
+ * 职责：移动端 workflow 卡片：阶段轨道、代理计数、用量、旁白、暂停/继续与停止入口。
+ * 边界：只读线程投影；停止走 useSubagentStop，暂停/继续走 dynamicWorkflow 命令，只读连接下不渲染。
  * 不变量：每个阶段一次只渲染一页代理；规模提醒在 Ultracode 开启时不出现。
  */
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
 import {
@@ -33,7 +34,10 @@ import { ListSection } from "../../components/ui/ListSection";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
+import * as Dialog from "../../components/ui/Dialog";
 import { useThreadShell } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
@@ -82,7 +86,8 @@ export function ThreadWorkflowGroup(props: {
   const threadShell = useThreadShell(scopeThreadRef(props.environmentId, props.subagent.threadId));
   const summary = summarizeWorkflowGroup(group);
   const stopTarget =
-    props.subagent.origin === "app_owned" && group.workflow.status === "running"
+    props.subagent.origin === "app_owned" &&
+    (group.workflow.status === "running" || group.workflow.paused === true)
       ? {
           kind: "workflow" as const,
           input: { threadId: props.subagent.threadId, subagentId: props.subagent.id },
@@ -93,6 +98,40 @@ export function ThreadWorkflowGroup(props: {
     subagent: props.subagent,
     stopTarget,
   });
+  const canOperateWorkflow = useAtomValue(
+    orchestrationEnvironment.pauseWorkflow.permissionAtom(props.environmentId),
+  );
+  const pauseWorkflow = useAtomCommand(orchestrationEnvironment.pauseWorkflow);
+  const resumePausedWorkflow = useAtomCommand(orchestrationEnvironment.resumePausedWorkflow);
+  const [pausing, setPausing] = useState(false);
+  const paused = group.workflow.paused === true;
+  const workflowRunId = group.workflow.runHandles?.runId;
+  const canPause =
+    canOperateWorkflow &&
+    props.subagent.origin === "app_owned" &&
+    workflowRunId !== undefined &&
+    paused === false &&
+    group.workflow.status === "running";
+  const canResumePaused = canOperateWorkflow && workflowRunId !== undefined && paused;
+  const shownStatusLabel = paused ? gt`Paused` : statusLabel;
+  const togglePause = async () => {
+    if (pausing || workflowRunId === undefined) return;
+    setPausing(true);
+    const result = await (
+      paused
+        ? resumePausedWorkflow({
+            environmentId: props.environmentId,
+            input: { runId: workflowRunId },
+          })
+        : pauseWorkflow({
+            environmentId: props.environmentId,
+            input: { runId: workflowRunId },
+          })
+    ).finally(() => setPausing(false));
+    if (result._tag === "Failure") {
+      Dialog.alert(paused ? gt`Could not resume workflow` : gt`Could not pause workflow`);
+    }
+  };
   const showLargeRunNotice = workflowLargeRunNotice({
     agentCount: summary.counts.total,
     estimatedTokens: estimateWorkflowTokens({
@@ -121,7 +160,7 @@ export function ThreadWorkflowGroup(props: {
               textRole="label"
               className={cn("shrink-0 font-t4-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
             >
-              {statusLabel}
+              {shownStatusLabel}
             </Text>
             <WorkflowElapsed timing={group.workflow} />
             {summary.phaseCount === 0 ? null : (
@@ -151,7 +190,7 @@ export function ThreadWorkflowGroup(props: {
         }
         disclosure={open ? "chevron.up" : "chevron.down"}
         accessibilityRole="button"
-        accessibilityLabel={gt`${{ label }} workflow, ${{ status: statusLabel }}`}
+        accessibilityLabel={gt`${{ label }} workflow, ${{ status: shownStatusLabel }}`}
         accessibilityHint={open ? gt`Collapses the workflow` : gt`Opens the current phase`}
         accessibilityState={{ expanded: open !== undefined }}
         stop={stop}
@@ -164,6 +203,31 @@ export function ThreadWorkflowGroup(props: {
           style={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
         >
           {group.workflow.progress}
+        </Text>
+      )}
+      {canPause || canResumePaused ? (
+        <Text
+          textRole="label"
+          accessibilityRole="button"
+          accessibilityState={{ disabled: pausing }}
+          onPress={() => void togglePause()}
+          className="text-foreground-muted"
+          style={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 6 }}
+        >
+          {pausing ? gt`Updating workflow…` : paused ? gt`Resume workflow` : gt`Pause workflow`}
+        </Text>
+      ) : null}
+      {group.workflow.recentActivity.length === 0 ? null : (
+        <Text
+          textRole="footnote"
+          numberOfLines={2}
+          className="text-foreground-muted"
+          style={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 4 }}
+        >
+          {group.workflow.recentActivity
+            .slice(-2)
+            .map((line) => line.summary)
+            .join("\n")}
         </Text>
       )}
       {showLargeRunNotice ? (

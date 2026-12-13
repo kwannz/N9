@@ -14153,5 +14153,10 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "1500988cf8c26c86": "Workflow konnte nicht fortgesetzt werden",
+  "1a5c2bbe7d725d7b": "Workflow konnte nicht pausiert werden",
+  "988b64577568439d": "Workflow wird aktualisiert…",
+  "f216710c95f602cd": "Workflow fortsetzen",
+  "b7d3d415497d3ec0": "Workflow pausieren"
 }

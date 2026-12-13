@@ -61,8 +61,8 @@ export interface AgentPortUsageLimitOptions {
 }
 
 export interface AgentPortHooks {
-  /** 子线程启动后登记，供停止时逐个中断。 */
-  readonly childStarted?: (threadId: string, turnId: string) => void;
+  /** 子线程启动后登记，供停止时逐个中断；请求让投影把子线程接到对应的代理行。 */
+  readonly childStarted?: (threadId: string, turnId: string, request: AgentRequest) => void;
   readonly childEnded?: (threadId: string) => void;
   /** 模型解析不到或代理重来时的旁白行。 */
   readonly note?: (message: string) => void;
@@ -384,7 +384,9 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
           probe: Effect.succeed({ activity: true, waitingOnTool: false }),
         };
       }
-      safeHook(() => options.hooks?.childStarted?.(started.turn.threadId, started.turn.turnId));
+      safeHook(() =>
+        options.hooks?.childStarted?.(started.turn.threadId, started.turn.turnId, input.request),
+      );
       return {
         run: waitForTurn(input.request, started.turn),
         probe:

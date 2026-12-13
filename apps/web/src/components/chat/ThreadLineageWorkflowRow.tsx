@@ -1,6 +1,6 @@
 /**
- * 职责：关系列表里的 workflow 行：阶段折叠、状态筛选、分段渲染与规模提醒。
- * 边界：只接收已解析的 group 与打开/停止回调；不发 RPC，也不缓存运行状态。
+ * 职责：关系列表里的 workflow 行：阶段折叠、状态筛选、旁白、分段渲染、暂停/继续与规模提醒。
+ * 边界：只接收已解析的 group 与控制回调；不发 RPC，也不缓存运行状态。
  * 不变量：每个阶段一次只渲染一页代理；筛选与分段都不改变 summary 里的总数。
  */
 import {
@@ -21,7 +21,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t4tools/contracts";
 import { formatTokens } from "@t4tools/shared/usageFormat";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { ChevronDownIcon, PlayIcon, SquareIcon } from "lucide-react";
+import { ChevronDownIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { AgentElapsed } from "./AgentElapsed";
@@ -209,8 +209,11 @@ export function ThreadLineageWorkflowRow({
   onOpenThread,
   onStop,
   onContinue,
+  onPause,
+  onResumePaused,
   stopping,
   continuing,
+  pausing = false,
   stopDisabled,
   ultracodeEnabled = false,
 }: {
@@ -224,8 +227,12 @@ export function ThreadLineageWorkflowRow({
   readonly onOpenThread: (threadId: string, intent: SideThreadOpenIntent) => void;
   readonly onStop?: (() => void) | undefined;
   readonly onContinue?: (() => void) | undefined;
+  /** 原位暂停；与停止整个运行不同，运行与子线程都保留。 */
+  readonly onPause?: (() => void) | undefined;
+  readonly onResumePaused?: (() => void) | undefined;
   readonly stopping: boolean;
   readonly continuing?: boolean | undefined;
+  readonly pausing?: boolean | undefined;
   readonly stopDisabled: boolean;
   readonly ultracodeEnabled?: boolean | undefined;
 }) {
@@ -236,6 +243,7 @@ export function ThreadLineageWorkflowRow({
   const [agentFilter, setAgentFilter] = useState<WorkflowAgentStatusFilter>("all");
   const [memberPages, setMemberPages] = useState<ReadonlyMap<number, number>>(() => new Map());
   const label = group.workflow.workflowName ?? group.workflow.title;
+  const paused = group.workflow.paused === true;
   const summary = summarizeWorkflowGroup(group);
   const filtered = filterWorkflowGroup(group, agentFilter);
   const phases = filtered.phases.filter((phase) => phase.members.length > 0);
@@ -255,8 +263,34 @@ export function ThreadLineageWorkflowRow({
     <li className="group" data-workflow-expanded={expanded ? "" : undefined}>
       <div className={cn("relative", THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS)}>
         {header}
-        {onStop || onContinue ? (
+        {onStop || onContinue || onPause || onResumePaused ? (
           <div className="pointer-events-none absolute right-9 top-1/2 flex -translate-y-1/2 items-center gap-1 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+            {onPause || onResumePaused ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    size="icon-xs"
+                    variant="ghost"
+                    part="icon"
+                    aria-label={
+                      paused ? gt`Resume workflow ${{ label }}` : gt`Pause workflow ${{ label }}`
+                    }
+                    disabled={pausing}
+                    onClick={paused ? onResumePaused : onPause}
+                  />
+                }
+                label={paused ? <T>Resume workflow</T> : <T>Pause workflow</T>}
+                side="left"
+              >
+                {pausing ? (
+                  <Spinner aria-hidden size="xs" />
+                ) : paused ? (
+                  <PlayIcon aria-hidden className="size-3 fill-current" />
+                ) : (
+                  <PauseIcon aria-hidden className="size-3 fill-current" />
+                )}
+              </SharedTooltipTrigger>
+            ) : null}
             {onContinue ? (
               <SharedTooltipTrigger
                 render={
@@ -367,6 +401,11 @@ export function ThreadLineageWorkflowRow({
               <span className="truncate">{group.workflow.progress}</span>
             )}
           </li>
+          {group.workflow.recentActivity.length === 0 ? null : (
+            <li className="min-w-0 whitespace-pre-line px-2 text-2xs text-muted-foreground/80">
+              {group.workflow.recentActivity.map((line) => line.summary).join("\n")}
+            </li>
+          )}
           <li>
             <WorkflowAgentFilterBar
               filter={agentFilter}

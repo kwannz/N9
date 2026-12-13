@@ -15219,5 +15219,10 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "1500988cf8c26c86": "Nie udało się wznowić workflow",
+  "1a5c2bbe7d725d7b": "Nie udało się wstrzymać workflow",
+  "988b64577568439d": "Aktualizowanie workflow…",
+  "f216710c95f602cd": "Wznów workflow",
+  "b7d3d415497d3ec0": "Wstrzymaj workflow"
 }

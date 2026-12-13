@@ -497,6 +497,7 @@ import {
 } from "./workflow.ts";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
+  DynamicWorkflowAgentControlInput,
   DynamicWorkflowApproveInput,
   DynamicWorkflowDenyInput,
   DynamicWorkflowGetInput,
@@ -741,6 +742,10 @@ export const WS_METHODS = {
   dynamicWorkflowApprove: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowApprove,
   dynamicWorkflowDeny: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowDeny,
   dynamicWorkflowStop: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowStop,
+  dynamicWorkflowPause: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowPause,
+  dynamicWorkflowResumePaused: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResumePaused,
+  dynamicWorkflowStopAgent: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowStopAgent,
+  dynamicWorkflowRestartAgent: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowRestartAgent,
   dynamicWorkflowResume: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResume,
   dynamicWorkflowGet: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowGet,
   dynamicWorkflowList: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowList,
@@ -2929,6 +2934,30 @@ const WsDynamicWorkflowResumeRpc = Rpc.make(WS_METHODS.dynamicWorkflowResume, {
   error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsDynamicWorkflowPauseRpc = Rpc.make(WS_METHODS.dynamicWorkflowPause, {
+  payload: DynamicWorkflowStopInput,
+  success: DynamicWorkflowStartResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDynamicWorkflowResumePausedRpc = Rpc.make(WS_METHODS.dynamicWorkflowResumePaused, {
+  payload: DynamicWorkflowStopInput,
+  success: DynamicWorkflowStartResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDynamicWorkflowStopAgentRpc = Rpc.make(WS_METHODS.dynamicWorkflowStopAgent, {
+  payload: DynamicWorkflowAgentControlInput,
+  success: DynamicWorkflowStartResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDynamicWorkflowRestartAgentRpc = Rpc.make(WS_METHODS.dynamicWorkflowRestartAgent, {
+  payload: DynamicWorkflowAgentControlInput,
+  success: DynamicWorkflowStartResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsDynamicWorkflowGetRpc = Rpc.make(WS_METHODS.dynamicWorkflowGet, {
   payload: DynamicWorkflowGetInput,
   success: DynamicWorkflowRunDetail,
@@ -3085,6 +3114,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsDynamicWorkflowApproveRpc,
   WsDynamicWorkflowDenyRpc,
   WsDynamicWorkflowStopRpc,
+  WsDynamicWorkflowPauseRpc,
+  WsDynamicWorkflowResumePausedRpc,
+  WsDynamicWorkflowStopAgentRpc,
+  WsDynamicWorkflowRestartAgentRpc,
   WsDynamicWorkflowResumeRpc,
   WsDynamicWorkflowGetRpc,
   WsDynamicWorkflowListRpc,
