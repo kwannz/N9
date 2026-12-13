@@ -10,6 +10,7 @@ import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type CheckpointId,
+  type DynamicWorkflowScaleSuggestion,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -44,16 +45,22 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../config.ts";
 import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+  ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
   workflowPermissionReminder,
 } from "../dynamicWorkflows/permissionReminder.ts";
+import { ULTRACODE_WORKFLOWS_OFF_NOTICE } from "../workflows/process/ultracode.ts";
+import {
+  continuationRunIds,
+  isHumanAuthoredMessage,
+  messageWorkflowPermission,
+  steerWorkflowPermissionCandidates,
+  ultracodeOptionSelected,
+} from "../dynamicWorkflows/permissionSource.ts";
+import type { WorkflowPermission } from "../dynamicWorkflows/permission.ts";
 import {
   dynamicWorkflowInstanceConfig,
   dynamicWorkflowThreadAdmission,
 } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
-import {
-  messageWorkflowPermission,
-  ultracodeOptionSelected,
-} from "../dynamicWorkflows/permissionSource.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -428,6 +435,46 @@ const startFailureMessage = (error: Error): string => {
         : error.message)
   );
 };
+
+/** 一轮 workflow appContext 的输入：许可已由来源过滤与 C11 准入定过。 */
+export interface WorkflowTurnAppContextInput {
+  readonly settings:
+    | {
+        readonly workflowsEnabled: boolean;
+        readonly dynamicWorkflowScaleSuggestion: DynamicWorkflowScaleSuggestion;
+      }
+    | undefined;
+  readonly permission: WorkflowPermission | undefined;
+  readonly ultracode: boolean;
+  readonly humanAuthor: boolean;
+}
+
+/**
+ * 入场 appContext：许可提醒只在准入通过时出现；Workflows 关闭时的降级说明只在人发起的
+ * Ultracode 回合出现，定时任务、guest、agent 与系统唤醒仍收不到。
+ */
+export function workflowTurnAppContext(
+  input: WorkflowTurnAppContextInput,
+): ReadonlyArray<{ readonly key: string; readonly text: string }> | undefined {
+  if (input.settings === undefined) return undefined;
+  const entries: Array<{ readonly key: string; readonly text: string }> = [];
+  if (input.permission !== undefined) {
+    entries.push({
+      key: DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+      text: workflowPermissionReminder({
+        source: input.permission.source,
+        scale: input.settings.dynamicWorkflowScaleSuggestion,
+      }),
+    });
+  }
+  if (input.settings.workflowsEnabled === false && input.ultracode && input.humanAuthor) {
+    entries.push({
+      key: ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
+      text: ULTRACODE_WORKFLOWS_OFF_NOTICE,
+    });
+  }
+  return entries.length === 0 ? undefined : entries;
+}
 
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
@@ -3302,15 +3349,37 @@ export const layer: Layer.Layer<
       const workflowSettings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );
+      const ultracode = ultracodeOptionSelected(run.modelSelection);
+      // 手动重试/续跑时真正投递给 provider 的是续跑来源消息；许可必须按同一条消息判定，
+      // 否则原消息的 `ultracode:` 会丢，或让 guest 身份的人工重试错误置位（P77-L02）。
+      const continuationIds = continuationRunIds(projection.runs, run);
+      const readsSteerChain =
+        workflowSettings !== undefined &&
+        (workflowSettings.workflowsEnabled || ultracode) &&
+        continuationIds.length > 0;
+      const chainTurnItems = readsSteerChain
+        ? (yield* projectionStore
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["user_message"],
+              turnItemRunIds: continuationIds,
+            })
+            .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })))).turnItems
+        : [];
+      // 当前回合的 steer 与续跑链上的 steer 同样由人输入；来源过滤仍逐条重跑（P77-1）。
+      const steer = steerWorkflowPermissionCandidates({
+        turnItems: [...projection.turnItems, ...chainTurnItems],
+        providerMessageId: providerMessage.id,
+      });
       const workflowPermissionGrant =
         workflowSettings === undefined
           ? undefined
           : messageWorkflowPermission({
-              message,
-              text: message.text,
+              message: providerMessage,
+              text: providerMessage.text,
+              steer,
               workflowsEnabled: workflowSettings.workflowsEnabled,
               keywordEnabled: workflowSettings.dynamicWorkflowKeywordEnabled,
-              ultracode: ultracodeOptionSelected(run.modelSelection),
+              ultracode,
             });
       // 内置默认实例（Claude/Codex/Pi）可能不在 settings.providerInstances 里；用解析后的实例，
       // 再以本次 provider 会话的驱动兜底，默认实例与自定义实例表现一致。
@@ -3334,18 +3403,14 @@ export const layer: Layer.Layer<
             );
       const workflowPermission =
         workflowAdmission?.admitted === true ? workflowPermissionGrant : undefined;
-      const workflowAppContext =
-        workflowSettings === undefined || workflowPermission === undefined
-          ? undefined
-          : [
-              {
-                key: DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
-                text: workflowPermissionReminder({
-                  source: workflowPermission.source,
-                  scale: workflowSettings.dynamicWorkflowScaleSuggestion,
-                }),
-              },
-            ];
+      const workflowAppContext = workflowTurnAppContext({
+        settings: workflowSettings,
+        permission: workflowPermission,
+        ultracode,
+        humanAuthor:
+          isHumanAuthoredMessage(providerMessage) ||
+          steer.some((candidate) => isHumanAuthoredMessage(candidate.message)),
+      });
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

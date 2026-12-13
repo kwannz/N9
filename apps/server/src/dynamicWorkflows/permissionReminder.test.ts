@@ -4,9 +4,16 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { DYNAMIC_WORKFLOW_SCALE_AGENTS, workflowPermissionReminder } from "./permissionReminder.ts";
+import {
+  DYNAMIC_WORKFLOW_SCALE_AGENTS,
+  ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
+  workflowPermissionReminder,
+} from "./permissionReminder.ts";
 
 describe("workflow permission reminder", () => {
+  it("keeps the Ultracode workflows-off notice under its own appContext key", () => {
+    expect(ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY).toBe("ultracode_workflows_off");
+  });
   it("maps small, medium and large to fewer than 5, about 10, and about 50 agents", () => {
     expect(DYNAMIC_WORKFLOW_SCALE_AGENTS).toEqual({ small: 5, medium: 10, large: 50 });
     expect(workflowPermissionReminder({ source: "keyword", scale: "small" })).toContain(

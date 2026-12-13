@@ -394,7 +394,8 @@ export async function listSavedWorkflows(
   const byName = new Map<string, SavedWorkflow>();
   const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
   for (const location of locations) {
-    const key = `${location.scope}\u0000${location.directory}`;
+    // 同一目录在不同 containRoot 下的可见条目不同，缓存键必须包含 containment 根。
+    const key = `${location.scope}\u0000${location.containRoot ?? ""}\u0000${location.directory}`;
     const cached = directoryCache.get(key);
     let workflows: ReadonlyArray<SavedWorkflow>;
     if (cached !== undefined && now - cached.at < SAVED_WORKFLOW_CACHE_TTL_MS) {

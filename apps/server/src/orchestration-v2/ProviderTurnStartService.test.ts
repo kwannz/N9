@@ -1,0 +1,1162 @@
+// 职责：P77 发起许可、续跑链与 P76 C11 准入、P53 Ultracode 降级提示的服务级测试。
+// 边界：真实调用 ProviderTurnStartServiceV2.start，只把周边服务换成内存替身，不改被测逻辑。
+// 核心不变量：只有人亲手输入的消息能置位许可；准入未通过的 t4 线程拿不到许可提醒；
+//             降级提示只出现在人发起的 Ultracode 回合。
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable t4code/no-mock-soup-in-tests -- start 需要一整份播种的投影与事件写入；逐服务替身是唯一能直接断言传给 startRootRun 的 workflowAppContext 的零网络方式。
+import { assert, it } from "@effect/vitest";
+import {
+  CheckpointScopeId,
+  GuestMessageId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+  type ModelSelection,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t4tools/contracts";
+import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as fc from "fast-check";
+import { describe, expect } from "vite-plus/test";
+
+import { ULTRACODE_WORKFLOWS_OFF_NOTICE } from "../workflows/process/ultracode.ts";
+import * as ServerConfig from "../config.ts";
+import {
+  DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+  ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
+} from "../dynamicWorkflows/permissionReminder.ts";
+import { writeDynamicWorkflowAdmission } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import { dynamicWorkflowEndpointIdentityFromConfig } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import { dynamicWorkflowAdmissionCachePath } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as EventSink from "./EventSink.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+import * as RunExecutionService from "./RunExecutionService.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+
+const now = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
+const threadId = ThreadId.make("thread:turn-start");
+const runId = RunId.make("run:turn-start");
+const attemptId = RunAttemptId.make("attempt:turn-start");
+const rootNodeId = NodeId.make("node:turn-start");
+const providerThreadId = ProviderThreadId.make("provider-thread:turn-start");
+const providerSessionId = ProviderSessionId.make("provider-session:turn-start");
+const projectId = ProjectId.make("project:turn-start");
+const scopeId = CheckpointScopeId.make("checkpoint-scope:turn-start");
+const codexInstanceId = ProviderInstanceId.make("codex");
+const t4InstanceId = ProviderInstanceId.make("t4-instance");
+
+type OptionSelections = NonNullable<ModelSelection["options"]>;
+
+const modelSelection = (
+  instanceId: ProviderInstanceId,
+  options: OptionSelections | undefined,
+): ModelSelection => ({
+  instanceId,
+  model: instanceId === t4InstanceId ? "deepseek-flash" : "gpt-5.4",
+  ...(options === undefined ? {} : { options }),
+});
+
+const thread = (
+  instanceId: ProviderInstanceId,
+  options: OptionSelections | undefined,
+): OrchestrationV2AppThread => ({
+  id: threadId,
+  projectId,
+  title: "Turn start",
+  providerInstanceId: instanceId,
+  modelSelection: modelSelection(instanceId, options),
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: providerThreadId,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+  forkedFrom: null,
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+});
+
+const providerThread = (
+  instanceId: ProviderInstanceId,
+  nativeThreadId: string | null,
+): OrchestrationV2ProviderThread => ({
+  id: providerThreadId,
+  driver:
+    instanceId === t4InstanceId ? ProviderDriverKind.make("t4") : ProviderDriverKind.make("codex"),
+  providerInstanceId: instanceId,
+  providerSessionId: providerSessionId,
+  appThreadId: threadId,
+  ownerNodeId: null,
+  nativeThreadRef:
+    nativeThreadId === null
+      ? null
+      : {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: nativeThreadId,
+          strength: "strong" as const,
+        },
+  nativeConversationHeadRef: null,
+  status: "idle",
+  firstRunOrdinal: 1,
+  lastRunOrdinal: 1,
+  handoffIds: [],
+  forkedFrom: null,
+  pendingBackgroundTasks: [],
+  contextUsage: null,
+  nativeMetadata: null,
+  goal: null,
+  createdAt: now,
+  updatedAt: now,
+});
+
+const providerSession: OrchestrationV2ProviderSession = {
+  id: providerSessionId,
+  driver: ProviderDriverKind.make("codex"),
+  providerInstanceId: codexInstanceId,
+  status: "ready",
+  cwd: "/tmp/turn-start",
+  model: "gpt-5.4",
+  capabilities: CodexProviderCapabilitiesV2,
+  extensionStatuses: [],
+  createdAt: now,
+  updatedAt: now,
+  lastError: null,
+};
+
+const message = (input: {
+  readonly id: string;
+  readonly runId: RunId | null;
+  readonly text: string;
+  readonly source?: TurnItemSource | undefined;
+}): OrchestrationV2ConversationMessage => {
+  const base = {
+    id: MessageId.make(input.id),
+    threadId,
+    runId: input.runId,
+    nodeId: null,
+    role: "user" as const,
+    text: input.text,
+    attachments: [],
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+  };
+  switch (input.source ?? "human") {
+    case "guest":
+      return { ...base, context: sourceGuestContext(input.text) };
+    case "agent":
+      return { ...base, createdBy: "agent", creationSource: "mcp" };
+    case "agent_thread":
+      return { ...base, createdBy: "agent", senderThreadId: ThreadId.make("thread:agent") };
+    case "scheduled":
+      return { ...base, scheduledTaskId: ScheduledTaskId.make("task:1") };
+    case "wake":
+      return { ...base, idleCompaction: "onReturn" };
+    case "server":
+      return { ...base, createdBy: "agent", creationSource: "server" };
+    case "human":
+      return base;
+  }
+};
+
+const userTurnItem = (input: {
+  readonly messageId: string;
+  readonly runId: string;
+  readonly text: string;
+  readonly inputIntent: "turn_start" | "queued_turn" | "steer" | "promoted_queued_to_steer";
+  readonly source?: TurnItemSource | undefined;
+  readonly ordinal?: number | undefined;
+}): OrchestrationV2TurnItem => {
+  const base = {
+    type: "user_message" as const,
+    id: TurnItemId.make(`turn-item:${input.messageId}`),
+    threadId,
+    runId: RunId.make(input.runId),
+    messageId: MessageId.make(input.messageId),
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    workflowScript: false,
+    freshContext: false,
+    inputIntent: input.inputIntent,
+    text: input.text,
+    attachments: [],
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.ordinal ?? 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: null,
+    completedAt: now,
+    updatedAt: now,
+  };
+  switch (input.source ?? "human") {
+    case "guest":
+      return {
+        ...base,
+        context: {
+          version: 1 as const,
+          records: [],
+          guest: {
+            guestMessageId: GuestMessageId.make("guest:1"),
+            name: "Guest",
+            text: input.text,
+          },
+        },
+      };
+    case "agent":
+      return { ...base, createdBy: "agent", creationSource: "mcp" };
+    case "agent_thread":
+      return { ...base, createdBy: "agent", senderThreadId: ThreadId.make("thread:agent") };
+    case "scheduled":
+      return { ...base, scheduledTaskId: ScheduledTaskId.make("task:1") };
+    case "wake":
+      return { ...base, notification: { source: { kind: "monitor" } } } as OrchestrationV2TurnItem;
+    case "server":
+      return { ...base, createdBy: "agent", creationSource: "server" };
+    case "human":
+      return base;
+  }
+};
+
+type TurnItemSource =
+  | "human"
+  | "guest"
+  | "agent"
+  | "agent_thread"
+  | "scheduled"
+  | "wake"
+  | "server";
+
+const sourceGuestContext = (
+  text: string,
+): NonNullable<OrchestrationV2ConversationMessage["context"]> => ({
+  version: 1,
+  records: [],
+  guest: { guestMessageId: GuestMessageId.make("guest:1"), name: "Guest", text },
+});
+
+interface SteerSpec {
+  readonly messageId: string;
+  readonly text: string;
+  readonly inputIntent: "steer" | "promoted_queued_to_steer";
+  readonly source: TurnItemSource;
+}
+
+interface StartFixture {
+  readonly workflowsEnabled?: boolean | undefined;
+  readonly keywordEnabled?: boolean | undefined;
+  /** 显式 `ultracode` 选项；`options` 优先于便捷的布尔开关。 */
+  readonly ultracode?: boolean | undefined;
+  /** 旧式线程只持有 `effort: "ultracode"`；显式 `ultracode` 选项优先（P74-L02）。 */
+  readonly options?: OptionSelections | undefined;
+  readonly driver?: "codex" | "t4" | undefined;
+  /** 当前 run 的触发消息；宿主手动重试时它可能没有人工身份或正文。 */
+  readonly trigger: {
+    readonly text: string;
+    readonly source?: TurnItemSource | undefined;
+  };
+  /** 手动续跑：先序 run 与它真正投递的原消息（P77-L02）。 */
+  readonly resume?: {
+    readonly original: {
+      readonly text: string;
+      readonly source?: TurnItemSource | undefined;
+    };
+  };
+  readonly currentSteers?: ReadonlyArray<SteerSpec> | undefined;
+  readonly chainSteers?: ReadonlyArray<SteerSpec> | undefined;
+}
+
+const projectedRun = (input: {
+  readonly id: string;
+  readonly ordinal: number;
+  readonly messageId: string;
+  readonly status: OrchestrationV2Run["status"];
+  readonly instanceId: ProviderInstanceId;
+  readonly options: OptionSelections | undefined;
+  readonly manualContinuationOfRunId?: string | undefined;
+}): OrchestrationV2Run => ({
+  id: RunId.make(input.id),
+  threadId,
+  ordinal: input.ordinal,
+  providerInstanceId: input.instanceId,
+  modelSelection: modelSelection(input.instanceId, input.options),
+  providerThreadId,
+  userMessageId: MessageId.make(input.messageId),
+  rootNodeId,
+  activeAttemptId:
+    input.ordinal === 1 && input.manualContinuationOfRunId !== undefined
+      ? RunAttemptId.make("attempt:prior")
+      : attemptId,
+  status: input.status,
+  requestedAt: now,
+  startedAt: now,
+  completedAt: input.status === "starting" ? null : now,
+  checkpointId: null,
+  contextHandoffId: null,
+  ...(input.manualContinuationOfRunId === undefined
+    ? {}
+    : { manualContinuationOfRunId: RunId.make(input.manualContinuationOfRunId) }),
+});
+
+const attempt: OrchestrationV2RunAttempt = {
+  id: attemptId,
+  runId,
+  attemptOrdinal: 1,
+  rootNodeId,
+  providerInstanceId: codexInstanceId,
+  providerThreadId,
+  providerTurnId: null,
+  reason: "initial",
+  status: "pending",
+  startedAt: null,
+  completedAt: null,
+};
+
+const rootNode: OrchestrationV2ExecutionNode = {
+  id: rootNodeId,
+  threadId,
+  runId,
+  parentNodeId: null,
+  rootNodeId,
+  kind: "root_turn",
+  status: "pending",
+  countsForRun: true,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  runtimeRequestId: null,
+  checkpointScopeId: scopeId,
+  startedAt: null,
+  completedAt: null,
+};
+
+const checkpointScope: OrchestrationV2CheckpointScope = {
+  id: scopeId,
+  threadId,
+  runId,
+  nodeId: rootNodeId,
+  parentScopeId: null,
+  providerThreadId: null,
+  kind: "root_run",
+  ordinalWithinParent: 0,
+  advancesAppRunCount: true,
+  cwd: "/tmp/turn-start",
+  createdAt: now,
+};
+
+const makeProjection = (
+  fixture: StartFixture,
+): {
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly chainTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+} => {
+  const instanceId = fixture.driver === "t4" ? t4InstanceId : codexInstanceId;
+  const options =
+    fixture.options ??
+    (fixture.ultracode === true ? [{ id: "ultracode", value: true }] : undefined);
+  const resume = fixture.resume;
+  const triggerId = "message:trigger";
+  const originalId = "message:original";
+  const messages: Array<OrchestrationV2ConversationMessage> = [];
+  if (resume !== undefined) {
+    messages.push(
+      message({
+        id: originalId,
+        runId: RunId.make("run:prior"),
+        text: resume.original.text,
+        source: resume.original.source,
+      }),
+    );
+  }
+  messages.push(
+    message({
+      id: triggerId,
+      runId: RunId.make(runId),
+      text: fixture.trigger.text,
+      source: fixture.trigger.source,
+    }),
+  );
+  const priorRun =
+    resume === undefined
+      ? undefined
+      : projectedRun({
+          id: "run:prior",
+          ordinal: 1,
+          messageId: originalId,
+          status: "failed",
+          instanceId,
+          options,
+        });
+  const currentRun = projectedRun({
+    id: runId,
+    ordinal: resume === undefined ? 1 : 2,
+    messageId: triggerId,
+    status: "starting",
+    instanceId,
+    options,
+    ...(resume === undefined ? {} : { manualContinuationOfRunId: "run:prior" }),
+  });
+  const currentSteers = (fixture.currentSteers ?? []).map((steer) =>
+    userTurnItem({ ...steer, runId, ordinal: 2 }),
+  );
+  const chainTurnItems = (fixture.chainSteers ?? []).map((steer) =>
+    userTurnItem({ ...steer, runId: "run:prior", ordinal: 3 }),
+  );
+  const projection: OrchestrationV2ThreadProjection = {
+    thread: thread(instanceId, options),
+    runs: priorRun === undefined ? [currentRun] : [priorRun, currentRun],
+    attempts:
+      priorRun === undefined
+        ? [attempt]
+        : [
+            {
+              ...attempt,
+              id: RunAttemptId.make("attempt:prior"),
+              runId: RunId.make("run:prior"),
+              status: "failed",
+              completedAt: now,
+            },
+            { ...attempt, providerInstanceId: instanceId },
+          ],
+    nodes: [rootNode],
+    subagents: [],
+    providerSessions: [providerSession],
+    providerThreads: [providerThread(instanceId, "native-thread")],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages,
+    plans: [],
+    turnItems: [
+      userTurnItem({
+        messageId: triggerId,
+        runId,
+        text: fixture.trigger.text,
+        inputIntent: "turn_start",
+        ordinal: 1,
+      }),
+      ...currentSteers,
+    ],
+    checkpointScopes: [checkpointScope],
+    checkpoints: [],
+    contextHandoffs: [],
+    contextTransfers: [],
+    visibleTurnItems: [],
+    updatedAt: now,
+  };
+  return { projection, chainTurnItems };
+};
+
+interface HarnessControl {
+  readonly fixture: StartFixture;
+  readonly started: Ref.Ref<boolean>;
+  readonly captured: Ref.Ref<
+    ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+  >;
+}
+
+const testLayer = (control: HarnessControl) => {
+  const { projection, chainTurnItems } = makeProjection(control.fixture);
+  const providerInstances =
+    control.fixture.driver === "t4"
+      ? {
+          [t4InstanceId]: {
+            driver: ProviderDriverKind.make("t4"),
+            enabled: true,
+            config: {
+              baseUrl: "https://api.deepseek.com/v1",
+              customModels: ["deepseek-flash"],
+            },
+          },
+        }
+      : {};
+  return ProviderTurnStartService.layer.pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-turn-start-" })),
+    Layer.provide(
+      Layer.mergeAll(
+        ServerSettings.layerTest({
+          workflowsEnabled: control.fixture.workflowsEnabled ?? true,
+          dynamicWorkflowKeywordEnabled: control.fixture.keywordEnabled ?? true,
+          providerInstances,
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: (_threadId, fields, filter) => {
+            const result: Record<string, unknown> = { thread: projection.thread };
+            for (const field of fields) {
+              result[field] =
+                field === "turnItems"
+                  ? chainTurnItems.filter(
+                      (item) =>
+                        filter?.turnItemRunIds === undefined ||
+                        filter.turnItemRunIds.includes(item.runId),
+                    )
+                  : [];
+            }
+            return Effect.succeed(result as never);
+          },
+          getTurnStartContext: () =>
+            Effect.succeed({
+              ...projection,
+              hasConversation: true,
+              routableSubagents: [],
+            } as never),
+          getRun: (_threadId, candidate) =>
+            Effect.map(Ref.get(control.started), (started) => {
+              const run = projection.runs.find((value) => value.id === candidate);
+              return run?.activeAttemptId === attemptId
+                ? { ...run, status: started ? "running" : "starting" }
+                : run;
+            }),
+          getInheritedBackgroundTurnItems: () => Effect.succeed([]),
+          getTurnStartHistory: () => Effect.succeed([]),
+          getTurnItem: () => Effect.succeed(null),
+        }),
+        Layer.mock(EventSink.EventSinkV2)({
+          writeIfRunCurrent: () =>
+            Effect.map(Ref.set(control.started, true), () => ({
+              committed: true,
+              storedEvents: [],
+            })),
+          write: () => Effect.succeed([]),
+        }),
+        Layer.mock(BackgroundCompactionService.BackgroundCompactions)({
+          ready: () => Effect.undefined,
+        }),
+        Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
+        IdAllocator.layer.pipe(Layer.provide(layerSecureRandom)),
+        NodeCrypto.layer,
+        Layer.mock(RunExecutionService.RunExecutionServiceV2)({
+          forkBaseline: () => Effect.succeed(Effect.void),
+          startRootRun: (input) =>
+            Effect.flatMap(
+              Ref.update(control.captured, (all) => [...all, input]),
+              () => Effect.void,
+            ),
+        }),
+        Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+          resolve: () =>
+            Effect.succeed({
+              runtimeMode: "full-access" as const,
+              interactionMode: "default" as const,
+              cwd: "/tmp/turn-start",
+            }),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          open: () => Effect.succeed(fakeSession(control.fixture)),
+          get: () => Effect.succeedNone,
+          isLive: () => Effect.succeed(false),
+          holdForTurnStart: (_input, effect) => effect,
+        }),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TaskFolders.TaskFolders)({}),
+        Layer.mock(ThreadWorktreeRestore)({
+          pendingSetup: () => Effect.undefined,
+          markSetupPending: () => Effect.void,
+        }),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () => Effect.succeedNone,
+        }),
+        Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+        Layer.mock(ProviderAuthService.ProviderAuthService)({}),
+      ),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+  );
+};
+
+const layerSecureRandom = Layer.succeed(
+  SecureRandom.SecureRandom,
+  SecureRandom.make((size) => new Uint8Array(size).fill(7)),
+);
+
+const fakeSession = (fixture: StartFixture): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
+  const instanceId = fixture.driver === "t4" ? t4InstanceId : codexInstanceId;
+  return {
+    instanceId,
+    driver:
+      instanceId === t4InstanceId
+        ? ProviderDriverKind.make("t4")
+        : ProviderDriverKind.make("codex"),
+    providerSessionId,
+    providerSession: { ...providerSession, providerInstanceId: instanceId },
+    events: Stream.empty,
+    ensureThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
+    resumeThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
+    startTurn: () => Effect.void,
+    steerTurn: () => Effect.void,
+    interruptTurn: () => Effect.void,
+    respondToRuntimeRequest: () => Effect.void,
+    readThreadSnapshot: () =>
+      Effect.succeed({
+        providerThread: providerThread(instanceId, "native-thread"),
+        messages: [],
+        runtimeRequests: [],
+      }),
+    rollbackThread: () =>
+      Effect.succeed({
+        providerThread: providerThread(instanceId, "native-thread"),
+        messages: [],
+        runtimeRequests: [],
+      }),
+    forkThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
+  };
+};
+
+const runStart = (
+  fixture: StartFixture,
+  body: (input: {
+    readonly captured: Ref.Ref<
+      ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+    >;
+  }) => Effect.Effect<void, never, never>,
+) =>
+  Effect.gen(function* () {
+    const captured = yield* Ref.make<
+      ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+    >([]);
+    const started = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+      yield* service.start({ threadId, runId });
+      yield* body({ captured });
+    }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+  });
+
+/** 每次 start 之前清空捕获，方便同一个替身里连续断言多条路径。 */
+const resetCaptured = (
+  captured: Ref.Ref<ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>>,
+) => Ref.set(captured, []);
+
+const latestContext = (
+  captured: Ref.Ref<ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>>,
+) => Effect.map(Ref.get(captured), (all) => all.at(-1)?.workflowAppContext);
+
+describe("workflowTurnAppContext", () => {
+  const settings = {
+    workflowsEnabled: true,
+    dynamicWorkflowScaleSuggestion: "medium" as const,
+  };
+
+  it("injects only the permission reminder when admission passed", () => {
+    expect(
+      ProviderTurnStartService.workflowTurnAppContext({
+        settings,
+        permission: { granted: true, source: "keyword" },
+        ultracode: false,
+        humanAuthor: true,
+      })?.map((entry) => entry.key),
+    ).toEqual([DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY]);
+  });
+
+  it("injects the workflows-off notice only for a human Ultracode turn", () => {
+    const off = { ...settings, workflowsEnabled: false };
+    const notice = ProviderTurnStartService.workflowTurnAppContext({
+      settings: off,
+      permission: undefined,
+      ultracode: true,
+      humanAuthor: true,
+    });
+    expect(notice).toEqual([
+      { key: ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY, text: ULTRACODE_WORKFLOWS_OFF_NOTICE },
+    ]);
+    expect(
+      ProviderTurnStartService.workflowTurnAppContext({
+        settings: off,
+        permission: undefined,
+        ultracode: true,
+        humanAuthor: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      ProviderTurnStartService.workflowTurnAppContext({
+        settings: off,
+        permission: undefined,
+        ultracode: false,
+        humanAuthor: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      ProviderTurnStartService.workflowTurnAppContext({
+        settings: undefined,
+        permission: undefined,
+        ultracode: true,
+        humanAuthor: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("∀ states: the notice appears exactly for a human Ultracode turn with Workflows off", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom("keyword", "ultracode", undefined),
+        (workflowsEnabled, ultracode, humanAuthor, source) => {
+          const entries = ProviderTurnStartService.workflowTurnAppContext({
+            settings: { ...settings, workflowsEnabled },
+            permission: source === undefined ? undefined : { granted: true, source },
+            ultracode,
+            humanAuthor,
+          });
+          const keys = entries?.map((entry) => entry.key) ?? [];
+          const offNotice = !workflowsEnabled && ultracode && humanAuthor;
+          expect(keys.includes(ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY)).toBe(offNotice);
+          expect(keys.includes(DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY)).toBe(
+            source !== undefined,
+          );
+          if (entries === undefined) {
+            expect(source === undefined && !offNotice).toBe(true);
+            return;
+          }
+          // 一个 key 只出现一次，且两种提示同时存在时许可提醒在前。
+          expect(new Set(keys).size).toBe(keys.length);
+          if (offNotice && source !== undefined) {
+            expect(keys).toEqual([
+              DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+              ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
+            ]);
+          }
+        },
+      ),
+      { numRuns: 150 },
+    );
+  });
+});
+
+describe("provider turn start workflow context", () => {
+  it.effect("grants for a human keyword steer and for a promoted queued message", () =>
+    runStart(
+      {
+        trigger: { text: "plain request" },
+        currentSteers: [
+          {
+            messageId: "message:steer",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "human",
+          },
+          {
+            messageId: "message:promoted",
+            text: "ultracode: promoted",
+            inputIntent: "promoted_queued_to_steer",
+            source: "human",
+          },
+        ],
+      },
+      ({ captured }) =>
+        Effect.gen(function* () {
+          const entries = yield* latestContext(captured);
+          assert.deepEqual(
+            entries?.map((entry) => entry.key),
+            [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+          );
+          const text = entries?.[0]?.text ?? "";
+          assert.include(text, "The person allowed dynamic workflows for this task.");
+          assert.include(text, "about 10 agents");
+        }),
+    ),
+  );
+
+  it.effect("never grants for a guest or agent steer, whatever its text", () =>
+    runStart(
+      {
+        trigger: { text: "plain request" },
+        currentSteers: [
+          {
+            messageId: "message:guest",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "guest",
+          },
+          {
+            messageId: "message:agent",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "agent",
+          },
+          {
+            messageId: "message:agent-thread",
+            text: "ultracode: audit",
+            inputIntent: "promoted_queued_to_steer",
+            source: "agent_thread",
+          },
+          {
+            messageId: "message:scheduled",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "scheduled",
+          },
+          {
+            messageId: "message:wake",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "wake",
+          },
+        ],
+      },
+      ({ captured }) => {
+        return Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries));
+      },
+    ),
+  );
+
+  it.effect("grants a steer on the manual continuation chain", () =>
+    runStart(
+      {
+        resume: { original: { text: "" } },
+        trigger: { text: "" },
+        chainSteers: [
+          {
+            messageId: "message:chain",
+            text: "ultracode: audit",
+            inputIntent: "steer",
+            source: "human",
+          },
+        ],
+      },
+      ({ captured }) =>
+        Effect.map(latestContext(captured), (entries) => {
+          assert.deepEqual(
+            entries?.map((entry) => entry.key),
+            [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+          );
+        }),
+    ),
+  );
+
+  // P77-L02：投递的是续跑来源消息，许可必须按它判定，而不是按空的触发消息。
+  it.effect("judges the resume source message, not the trigger message", () =>
+    runStart(
+      {
+        resume: { original: { text: "ultracode: audit" } },
+        trigger: { text: "" },
+      },
+      ({ captured }) =>
+        Effect.map(latestContext(captured), (entries) => {
+          assert.deepEqual(
+            entries?.map((entry) => entry.key),
+            [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+          );
+        }),
+    ),
+  );
+
+  it.effect("never borrows the trigger's human identity for a guest or agent original", () =>
+    Effect.gen(function* () {
+      for (const source of ["guest", "agent", "agent_thread", "scheduled", "server"] as const) {
+        yield* runStart(
+          {
+            resume: { original: { text: "ultracode: audit", source } },
+            // 触发消息本身是人工的，还带着同样的关键词：绝不能借给它置位。
+            trigger: { text: "ultracode: audit" },
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries)),
+        );
+      }
+    }),
+  );
+
+  it.effect("injects the workflows-off notice for a human Ultracode turn only", () =>
+    Effect.gen(function* () {
+      yield* runStart(
+        { workflowsEnabled: false, ultracode: true, trigger: { text: "audit this" } },
+        ({ captured }) =>
+          Effect.map(latestContext(captured), (entries) => {
+            assert.deepEqual(
+              entries?.map((entry) => entry.key),
+              [ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY],
+            );
+            assert.equal(entries?.[0]?.text, ULTRACODE_WORKFLOWS_OFF_NOTICE);
+          }),
+      );
+      for (const trigger of [
+        { text: "audit this", source: "scheduled" as const },
+        { text: "audit this", source: "agent" as const },
+      ]) {
+        yield* runStart({ workflowsEnabled: false, ultracode: true, trigger }, ({ captured }) =>
+          Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries)),
+        );
+      }
+    }),
+  );
+
+  it.effect(
+    "grants from a human Ultracode steer when Workflows are off only as the off notice",
+    () =>
+      runStart(
+        {
+          workflowsEnabled: false,
+          ultracode: true,
+          trigger: { text: "audit this", source: "agent" },
+          currentSteers: [
+            {
+              messageId: "message:steer",
+              text: "audit this",
+              inputIntent: "steer",
+              source: "human",
+            },
+            {
+              messageId: "message:guest",
+              text: "audit this",
+              inputIntent: "steer",
+              source: "guest",
+            },
+          ],
+        },
+        ({ captured }) =>
+          Effect.map(latestContext(captured), (entries) => {
+            assert.deepEqual(
+              entries?.map((entry) => entry.key),
+              [ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY],
+            );
+          }),
+      ),
+  );
+
+  it.effect("∀ turn starts: the injected keys follow the human-author and Labs rules", () =>
+    Effect.gen(function* () {
+      const source = fc.constantFrom<TurnItemSource>(
+        "human",
+        "guest",
+        "agent",
+        "agent_thread",
+        "scheduled",
+        "wake",
+        "server",
+      );
+      const text = fc.constantFrom("ultracode: audit", "plain request");
+      const steer = fc.record({
+        messageId: fc.constantFrom("message:s1", "message:s2", "message:s3"),
+        text,
+        inputIntent: fc.constantFrom("steer" as const, "promoted_queued_to_steer" as const),
+        source,
+      });
+      const scenario = fc.record({
+        workflowsEnabled: fc.boolean(),
+        keywordEnabled: fc.boolean(),
+        ultracode: fc.boolean(),
+        triggerSource: source,
+        triggerText: text,
+        steers: fc.uniqueArray(steer, { selector: (value) => value.messageId, maxLength: 3 }),
+      });
+      const cases = fc.sample(scenario, { numRuns: 24, seed: 0x77a1_2d3c });
+      for (const value of cases) {
+        const human = (candidate: TurnItemSource) => candidate === "human";
+        const humanParticipant =
+          human(value.triggerSource) || value.steers.some((candidate) => human(candidate.source));
+        const keywordHit =
+          value.keywordEnabled &&
+          ((human(value.triggerSource) && value.triggerText === "ultracode: audit") ||
+            value.steers.some(
+              (candidate) => human(candidate.source) && candidate.text === "ultracode: audit",
+            ));
+        const granted =
+          value.workflowsEnabled && humanParticipant && (value.ultracode || keywordHit);
+        const notice = !value.workflowsEnabled && value.ultracode && humanParticipant;
+        const expectedKeys = [
+          ...(granted ? [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY] : []),
+          ...(notice ? [ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY] : []),
+        ];
+        yield* runStart(
+          {
+            workflowsEnabled: value.workflowsEnabled,
+            keywordEnabled: value.keywordEnabled,
+            ultracode: value.ultracode,
+            trigger: { text: value.triggerText, source: value.triggerSource },
+            currentSteers: value.steers,
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => {
+              assert.deepEqual(entries?.map((entry) => entry.key) ?? [], expectedKeys);
+              const permission = entries?.find(
+                (entry) => entry.key === DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+              );
+              if (permission !== undefined) {
+                assert.include(permission.text, "The person allowed dynamic workflows");
+              }
+              const off = entries?.find(
+                (entry) => entry.key === ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
+              );
+              if (off !== undefined) assert.equal(off.text, ULTRACODE_WORKFLOWS_OFF_NOTICE);
+            }),
+        );
+      }
+    }),
+  );
+
+  // P74-L02：升级前的线程只存了 effort 档位；它必须和显式开关一样置位许可与降级提示。
+  it.effect(
+    "treats a legacy effort level as Ultracode unless an explicit toggle overrides it",
+    () =>
+      Effect.gen(function* () {
+        const legacyOptions = [{ id: "effort", value: "ultracode" }] as const;
+        yield* runStart(
+          { options: legacyOptions, trigger: { text: "audit this" } },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => {
+              assert.deepEqual(
+                entries?.map((entry) => entry.key),
+                [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+              );
+              // Ultracode 常设许可，而不是正文关键词。
+              assert.include(entries?.[0]?.text ?? "", "Ultracode is on for this thread");
+            }),
+        );
+        yield* runStart(
+          {
+            options: legacyOptions,
+            workflowsEnabled: false,
+            trigger: { text: "audit this" },
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => {
+              assert.deepEqual(
+                entries?.map((entry) => entry.key),
+                [ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY],
+              );
+              assert.equal(entries?.[0]?.text, ULTRACODE_WORKFLOWS_OFF_NOTICE);
+            }),
+        );
+        // 显式关闭覆盖旧档位：既没有常设许可，也没有降级提示。
+        yield* runStart(
+          {
+            options: [
+              { id: "effort", value: "ultracode" },
+              { id: "ultracode", value: false },
+            ],
+            trigger: { text: "audit this" },
+          },
+          ({ captured }) =>
+            Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries)),
+        );
+      }),
+  );
+
+  it.effect("keeps the permission reminder behind the t4 C11 admission", () =>
+    Effect.gen(function* () {
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        const config = yield* ServerConfig.ServerConfig;
+        const instanceConfig = {
+          baseUrl: "https://api.deepseek.com/v1",
+          customModels: ["deepseek-flash"],
+        };
+        const endpoint = dynamicWorkflowEndpointIdentityFromConfig({
+          config: instanceConfig,
+          model: "deepseek-flash",
+        });
+        const filePath = yield* dynamicWorkflowAdmissionCachePath({
+          providerStatusCacheDir: config.providerStatusCacheDir,
+          instanceId: t4InstanceId,
+        });
+        // 缓存缺失：没有结论，不许注入许可提醒。
+        yield* resetCaptured(captured);
+        yield* service.start({ threadId, runId });
+        assert.isUndefined((yield* Ref.get(captured)).at(-1)?.workflowAppContext);
+        // C11 结论为 fail：仍然没有。
+        yield* writeDynamicWorkflowAdmission({
+          filePath,
+          instanceId: t4InstanceId,
+          model: "deepseek-flash",
+          entry: {
+            endpoint: endpoint ?? "",
+            verdict: "fail",
+            reason: "script failed",
+            checkedAt: DateTime.formatIso(now),
+          },
+        });
+        yield* resetCaptured(captured);
+        yield* Ref.set(started, false);
+        yield* service.start({ threadId, runId });
+        assert.isUndefined((yield* Ref.get(captured)).at(-1)?.workflowAppContext);
+        // 显式 pass：准入通过，许可提醒才出现。
+        yield* writeDynamicWorkflowAdmission({
+          filePath,
+          instanceId: t4InstanceId,
+          model: "deepseek-flash",
+          entry: {
+            endpoint: endpoint ?? "",
+            verdict: "pass",
+            reason: "",
+            checkedAt: DateTime.formatIso(now),
+          },
+        });
+        yield* resetCaptured(captured);
+        yield* Ref.set(started, false);
+        yield* service.start({ threadId, runId });
+        assert.deepEqual(
+          (yield* Ref.get(captured)).at(-1)?.workflowAppContext?.map((entry) => entry.key),
+          [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
+        );
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            fixture: {
+              driver: "t4",
+              trigger: { text: "ultracode: audit" },
+            },
+            started,
+            captured,
+          }),
+        ),
+      );
+    }),
+  );
+});

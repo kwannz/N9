@@ -102,6 +102,7 @@ it.effect("exports every registered model-visible source deterministically", () 
       "text-generation-prompts",
       "turn-end-gate-continuation",
       "turn-end-gate-exhausted-notice",
+      "ultracode-workflows-off-notice",
       "workflow-builtin-briefs",
     ]);
     for (const entry of firstSnapshot.entries) {
@@ -120,6 +121,25 @@ const registeredText = (
   expect(value, `register "${id}" in collectModelVisibleTexts`).toBeTypeOf("string");
   return value ?? "";
 };
+
+// P53：Ultracode 降级提示与隐藏评分/交接简报同样是模型可见文本，必须随代码变化进快照。
+it.effect("registers the Ultracode workflows-off notice and every arena brief", () =>
+  Effect.gen(function* () {
+    const texts = yield* collectModelVisibleTexts;
+    const notice = registeredText(texts, "ultracode-workflows-off-notice");
+    expect(notice).toContain("Ultracode is on, but Workflows are off on this server");
+    expect(notice).toContain("Settings → Labs → Workflows");
+
+    const briefs = registeredText(texts, "workflow-builtin-briefs");
+    expect(briefs).toContain(
+      "The change is the smallest that meets the requirement; no speculative abstraction.",
+    );
+    expect(briefs).toContain(
+      "The Ultracode arena produced no winning commit. Implement this phase directly",
+    );
+    expect(briefs).toContain("git cherry-pick abc1234");
+  }).pipe(Effect.provide(layerModelVisibleSurface)),
+);
 
 // P04 attack line: a model-visible text change must show up as a snapshot difference. Each case
 // below pins one source that used to be invisible to collectModelVisibleTexts.

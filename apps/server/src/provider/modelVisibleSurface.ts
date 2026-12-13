@@ -117,6 +117,12 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { PROBES, PROBE_IDS } from "@t4tools/harness-core/conformance/probes";
 import { Workflows } from "../workflows/Workflows.ts";
 import { ROUTE_SYSTEM } from "../workflows/process/router.ts";
+import {
+  ARENA_NO_WINNER_BRIEF,
+  ULTRACODE_RUBRIC,
+  ULTRACODE_WORKFLOWS_OFF_NOTICE,
+  arenaHandoffBrief,
+} from "../workflows/process/ultracode.ts";
 import { VERIFICATION_BRIEF_PREFIX } from "../workflows/builtin/playbooks/runner.ts";
 import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
@@ -864,6 +870,7 @@ export interface ModelVisibleTexts {
   readonly "t4-harness-tool-contract": string;
   readonly "t4-harness-worker-contract": string;
   readonly "text-generation-prompts": string;
+  readonly "ultracode-workflows-off-notice": string;
   readonly "workflow-builtin-briefs": string;
   readonly "turn-end-gate-continuation": string;
   readonly "turn-end-gate-exhausted-notice": string;
@@ -966,6 +973,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "t4-harness-tool-contract": toolContractModelVisibleText(),
     "t4-harness-worker-contract": WORKER_CONTRACT.text,
     "text-generation-prompts": textGenerationPromptsText(),
+    "ultracode-workflows-off-notice": ULTRACODE_WORKFLOWS_OFF_NOTICE,
     "workflow-builtin-briefs": [
       CONTINUE_THREAD_BRIEF,
       PROCESS_MODEL_VISIBLE_TEXT,
@@ -980,11 +988,19 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
         },
       ]),
       candidateBrief("Make the thread list render 1,000 threads."),
-      judgeBrief(
-        "Make the thread list render 1,000 threads.",
-        ["keeps scrolling at 60fps"],
-        [{ id: "candidate-0", summary: "virtualized the list", commit: "abc1234" }],
-      ),
+      judgeBrief("Make the thread list render 1,000 threads.", ULTRACODE_RUBRIC, [
+        { id: "candidate-0", summary: "virtualized the list", commit: "abc1234" },
+      ]),
+      ULTRACODE_RUBRIC.join("\n"),
+      ARENA_NO_WINNER_BRIEF,
+      arenaHandoffBrief({
+        verdict: "winner",
+        winner: { index: 1, vendor: "anthropic", commit: "abc1234" },
+        candidates: [
+          { index: 0, vendor: "openai", outcome: "failed" },
+          { index: 1, vendor: "anthropic", outcome: "done" },
+        ],
+      }),
       workerBrief("Add dependency filtering.", {
         id: "filter",
         brief: "Only return issues whose blockers are closed.",
