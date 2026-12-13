@@ -448,3 +448,142 @@ it("does not list a saved file whose meta is not a pure literal", async () => {
     expect(listed.map((entry) => entry.name)).toEqual(["literal"]);
   });
 });
+
+it("never reports a save success for a name that resolves to another case variant", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "workflows");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const upper = `export const meta = { name: "Deploy", description: "upper" }\nreturn "upper"\n`;
+    const lower = `export const meta = { name: "deploy", description: "lower" }\nreturn "lower"\n`;
+    await NodeFSP.writeFile(NodePath.join(directory, "Deploy.js"), upper, "utf8");
+
+    let saved: Awaited<ReturnType<typeof saveWorkflowScript>> | undefined;
+    let refusal: unknown;
+    try {
+      saved = await saveWorkflowScript({
+        name: "deploy",
+        source: lower,
+        scope: "project",
+        directory,
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    if (saved === undefined) {
+      expect(refusal).toMatchObject({ reason: "invalid-name" });
+      await expect(
+        loadSavedWorkflow({
+          name: "deploy",
+          locations: [{ directory, scope: "project" }],
+        }),
+      ).rejects.toMatchObject({ reason: "not-found" });
+    } else {
+      // A case-sensitive file system may hold both; the saved name must load its own source.
+      expect(saved.path).toBe(NodePath.join(directory, "deploy.js"));
+      const loaded = await loadSavedWorkflow({
+        name: "deploy",
+        locations: [{ directory, scope: "project" }],
+      });
+      expect(loaded.source).toBe(lower);
+      expect(loaded.path).toBe(NodePath.join(directory, "deploy.js"));
+    }
+    // Either way the original command is untouched.
+    expect(await NodeFSP.readFile(NodePath.join(directory, "Deploy.js"), "utf8")).toBe(upper);
+  });
+});
+
+it("loads a listed in-directory symlink alias instead of another location's command", async () => {
+  await withTemp(async (root) => {
+    const project = NodePath.join(root, "project");
+    const personal = NodePath.join(root, "personal");
+    await NodeFSP.mkdir(project, { recursive: true });
+    await NodeFSP.mkdir(personal, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(project, "deploy.js"),
+      `export const meta = { name: "deploy", description: "target" }\nreturn "target"\n`,
+      "utf8",
+    );
+    await NodeFSP.symlink("deploy.js", NodePath.join(project, "ship.js"));
+    await NodeFSP.writeFile(
+      NodePath.join(personal, "ship.js"),
+      `export const meta = { name: "ship", description: "personal" }\nreturn "personal"\n`,
+      "utf8",
+    );
+    const locations: ReadonlyArray<SavedWorkflowLocation> = [
+      { directory: project, scope: "project" },
+      { directory: personal, scope: "personal" },
+    ];
+    const listed = await listSavedWorkflows(locations);
+    const ship = listed.find((entry) => entry.name === "ship");
+    expect(ship?.scope).toBe("project");
+    const loaded = await loadSavedWorkflow({ name: "ship", locations });
+    expect(loaded.scope).toBe("project");
+    expect(loaded.path).toBe(NodePath.join(project, "ship.js"));
+    expect(loaded.source).toContain('return "target"');
+  });
+});
+
+type LayoutEntry = {
+  readonly name: string;
+  readonly kind: "script" | "symlink" | "bad-meta";
+};
+
+it("∀ layouts: every listed command loads the same scope and real file", async () => {
+  const entry = fc.record({
+    name: fc.constantFrom("deploy", "Deploy", "ship", "audit", "Audit"),
+    kind: fc.constantFrom<LayoutEntry["kind"]>("script", "symlink", "bad-meta"),
+  });
+  await fc.assert(
+    fc.asyncProperty(
+      fc.uniqueArray(entry, { selector: (value) => value.name.toLowerCase(), maxLength: 5 }),
+      async (entries) => {
+        await withTemp(async (root) => {
+          const directory = NodePath.join(root, "workflows");
+          await NodeFSP.mkdir(directory, { recursive: true });
+          const target = NodePath.join(directory, "base.js");
+          await NodeFSP.writeFile(
+            target,
+            `export const meta = { name: "target", description: "target" }\nreturn "target"\n`,
+            "utf8",
+          );
+          for (const value of entries) {
+            const path = NodePath.join(directory, `${value.name}.js`);
+            if (value.kind === "symlink") {
+              await NodeFSP.symlink("base.js", path);
+            } else if (value.kind === "bad-meta") {
+              await NodeFSP.writeFile(
+                path,
+                `const NAME = "${value.name}";\nexport const meta = { name: NAME, description: "x" }\nreturn 1\n`,
+                "utf8",
+              );
+            } else {
+              await NodeFSP.writeFile(
+                path,
+                `export const meta = { name: "${value.name}", description: "${value.name} command" }\nreturn "${value.name}"\n`,
+                "utf8",
+              );
+            }
+          }
+          const locations: ReadonlyArray<SavedWorkflowLocation> = [{ directory, scope: "project" }];
+          const listed = await listSavedWorkflows(locations);
+          // Bad meta never enters the menu; every visible entry must be runnable.
+          expect(
+            listed.every(
+              (value) =>
+                value.name === "base" ||
+                entries.some(
+                  (entryValue) => entryValue.name === value.name && entryValue.kind !== "bad-meta",
+                ),
+            ),
+          ).toBe(true);
+          for (const value of listed) {
+            const loaded = await loadSavedWorkflow({ name: value.name, locations });
+            expect(loaded.scope).toBe(value.scope);
+            expect(await NodeFSP.realpath(loaded.path)).toBe(await NodeFSP.realpath(value.path));
+          }
+        });
+      },
+    ),
+    { numRuns: 30 },
+  );
+});

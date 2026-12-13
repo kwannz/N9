@@ -19,6 +19,7 @@ import type {
 } from "@t4tools/dynamic-workflow/hooks";
 import { validateJsonSchema } from "@t4tools/dynamic-workflow/schemaCheck";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -26,6 +27,7 @@ import type * as Schema from "effect/Schema";
 
 import type {
   AgentModel,
+  AgentReport,
   AgentResult,
   WorkflowAgents as WorkflowAgentsService,
 } from "../workflows/WorkflowAgents.ts";
@@ -141,6 +143,8 @@ export interface AgentPortOptions {
   readonly usageLimit?: AgentPortUsageLimitOptions;
   readonly stagger?: StaggerGate;
   readonly pause?: AgentPortPauseOptions;
+  /** 发送中断后等子回合终态的上限；缺省 10 s（测试可缩短，不改变生产语义）。 */
+  readonly interruptSettleMs?: number;
 }
 
 /** 运行模式封顶；导出给属性测试断言，也提醒调用方这里没有“更高”的入口。 */
@@ -299,7 +303,11 @@ type TurnSettlement =
 
 type FinalSettlement =
   | Exclude<TurnSettlement, { readonly kind: "usage-limit" }>
-  | { readonly kind: "stall-exhausted"; readonly attempts: number; readonly windowMs: number };
+  | ({
+      readonly kind: "stall-exhausted";
+      readonly attempts: number;
+      readonly windowMs: number;
+    } & UsageSettlement);
 
 /** 监督循环返回的结算：正常终态、停滞耗尽，或交给用量上限闸门的 usage-limit。 */
 type SupervisedSettlement =
@@ -328,12 +336,49 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     safeHook(() => options.hooks?.childEnded?.(turn.threadId));
   };
 
+  const INTERRUPT_SETTLE_MS = options.interruptSettleMs ?? 10_000;
+
+  /** `agents.report` 的 usage 是线程形态；换成脚本侧的三字段，缺失的字段不当作 0。 */
+  const usageOfReport = (report: AgentReport | undefined): AgentUsage | undefined => {
+    const usage = report?.usage;
+    if (usage === undefined) return undefined;
+    const inputTokens = usage.inputTokens;
+    const outputTokens = usage.outputTokens;
+    if (inputTokens === undefined && outputTokens === undefined) return undefined;
+    return {
+      ...(inputTokens === undefined ? {} : { inputTokens }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
+      totalTokens: (inputTokens ?? 0) + (outputTokens ?? 0),
+    };
+  };
+
+  /**
+   * 被看门狗/停止中断的回合也要记账：中断派发后先有界等 `result` 到终态，再从 `report` 读
+   * 该回合自开始以来的用量；读不到就当作没有上报，不虚构 0。
+   */
+  const readInterruptedUsage = (
+    turn: StartedTurn,
+    since: string,
+  ): Effect.Effect<AgentUsage | undefined> => {
+    const report = options.agents.report;
+    if (report === undefined) return Effect.undefined;
+    return report({ threadId: turn.threadId, since }).pipe(
+      Effect.map(usageOfReport),
+      Effect.orElseSucceed(() => undefined),
+    );
+  };
+
   const interruptTurn = Effect.fn("agentPort.interruptTurn")(function* (
     turn: StartedTurn,
   ): Effect.fn.Return<void> {
     yield* options.agents
       .interrupt({ threadId: turn.threadId, turnId: turn.turnId })
       .pipe(Effect.retry({ times: 2 }), Effect.ignore);
+    // 派发中断不等于回合结束：生产实现的 interrupt 立即返回，回合由 EffectWorker 异步收尾。
+    // 端口 Promise 必须等到终态，否则 Stop/resume 会在旧回合仍在跑时启动新一代（I31）。
+    yield* options.agents
+      .result(turn)
+      .pipe(Effect.timeoutOption(Duration.millis(INTERRUPT_SETTLE_MS)), Effect.ignore);
     yield* Effect.sync(() => endChild(turn));
   });
 
@@ -406,7 +451,11 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     };
   });
 
-  const waitForTurn = (request: AgentRequest, turn: StartedTurn): Effect.Effect<TurnSettlement> =>
+  const waitForTurn = (
+    request: AgentRequest,
+    turn: StartedTurn,
+    onInterrupted: (turn: StartedTurn) => Effect.Effect<void>,
+  ): Effect.Effect<TurnSettlement> =>
     Effect.raceFirst(
       options.agents.result(turn).pipe(
         Effect.flatMap((result) => classifyTurn(request, turn, result)),
@@ -418,7 +467,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
           }),
         ),
         Effect.ensuring(Effect.sync(() => endChild(turn))),
-        Effect.onInterrupt(() => interruptTurn(turn)),
+        Effect.onInterrupt(() => onInterrupted(turn)),
       ),
       waitForAbort(request.signal).pipe(Effect.map(() => ({ kind: "aborted" as const }))),
     );
@@ -546,6 +595,13 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
   }): Effect.Effect<FinalSettlement> => {
     let restarts = 0;
     let continuation = input.continuation;
+    // 被看门狗/停止中断的尝试已经花掉的 token；每次结算与最终值合并后清空，避免重复记账。
+    let interruptedUsage: AgentUsage | undefined;
+    const takeInterruptedUsage = (): AgentUsage | undefined => {
+      const usage = interruptedUsage;
+      interruptedUsage = undefined;
+      return usage;
+    };
 
     /**
      * 暂停期间不启动任何新回合：首次尝试、纠正、停滞重来与用量上限重试都要经过这里。
@@ -605,8 +661,17 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       safeHook(() =>
         options.hooks?.childStarted?.(started.turn.threadId, started.turn.turnId, input.request),
       );
+      const attemptStartedAt = DateTime.formatIso(
+        DateTime.makeUnsafe(yield* Clock.currentTimeMillis),
+      );
       return {
-        run: waitForTurn(input.request, started.turn),
+        run: waitForTurn(input.request, started.turn, (turn) =>
+          Effect.gen(function* () {
+            yield* interruptTurn(turn);
+            const usage = yield* readInterruptedUsage(turn, attemptStartedAt);
+            interruptedUsage = sumUsage(interruptedUsage, usage);
+          }).pipe(Effect.ignore),
+        ),
         probe:
           options.stall?.probe(started.turn) ??
           Effect.succeed({ activity: true, waitingOnTool: false }),
@@ -656,7 +721,8 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       function* (): Effect.fn.Return<SupervisedSettlement> {
         if (options.stall === undefined || windowMs === 0) {
           const started = yield* startAttempt(0);
-          return yield* started.run;
+          const settled = yield* started.run;
+          return { ...settled, ...usageFields(takeInterruptedUsage()) };
         }
         const supervised = yield* superviseStall({
           windowMs,
@@ -683,9 +749,15 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
             kind: "stall-exhausted" as const,
             attempts: supervised.attempts,
             windowMs,
+            ...usageFields(takeInterruptedUsage()),
           };
         }
-        return supervised.value;
+        const interrupted = takeInterruptedUsage();
+        if (supervised.value.kind === "aborted") return supervised.value;
+        return {
+          ...supervised.value,
+          ...usageFields(sumUsage(interrupted, supervised.value.usage)),
+        };
       },
     );
 
@@ -694,9 +766,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       while (true) {
         const settled = yield* supervise();
         if (settled.kind === "aborted") return settled;
-        if (settled.kind !== "stall-exhausted") {
-          usageTotal = sumUsage(usageTotal, settled.usage);
-        }
+        usageTotal = sumUsage(usageTotal, settled.usage);
         if (settled.kind !== "usage-limit") return { ...settled, ...usageFields(usageTotal) };
         const limited = yield* handleUsageLimit(settled);
         // A retry is still part of this agent() call: its spend must reach the run's budget.
@@ -771,9 +841,8 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         requestedModelName,
       });
       if (settled.kind === "aborted") return { status: "null", reason: "workflow run stopped" };
-      if (settled.kind !== "stall-exhausted") {
-        usageTotal = sumUsage(usageTotal, settled.usage);
-      }
+      // 停滞耗尽同样带回已上报的用量：被中断的尝试也是这次 agent() 的花费。
+      usageTotal = sumUsage(usageTotal, settled.usage);
       if (settled.kind === "stall-exhausted") {
         return {
           status: "error",

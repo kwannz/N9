@@ -53,7 +53,8 @@ class DynamicWorkflowUsageError extends Schema.TaggedError<DynamicWorkflowUsageE
 const report = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.tapError((error) => Console.error(messageOf(error))));
 
-const startResultLine = (result: DynamicWorkflowStartResult): string =>
+/** 审批卡的 CLI 摘要；有来源文件时追加 `source <path>`，同名命令才能分清跑的是哪一份。 */
+export const startResultLine = (result: DynamicWorkflowStartResult): string =>
   [
     result.runId,
     result.status,
@@ -61,6 +62,7 @@ const startResultLine = (result: DynamicWorkflowStartResult): string =>
     result.approval === undefined
       ? ""
       : `approval: ${result.approval.name} (${result.approval.phases.length} phases)`,
+    result.approval?.sourcePath === undefined ? "" : `source ${result.approval.sourcePath}`,
   ]
     .filter((part) => part.length > 0)
     .join("  ");

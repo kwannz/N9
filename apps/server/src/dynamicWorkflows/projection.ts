@@ -1,8 +1,8 @@
 /**
  * 职责：把动态 workflow 的阶段、代理进度、旁白与暂停状态聚合后投影成发起线程上的一条 app_owned 子代理记录。
  * 边界：不直接写事件库；由注入的 transport 落到 EventSink，测试用替身断言写入次数。
- * 不变量：同一段 250ms 内最多一次写入；阶段切换与终态强制冲刷；代理按启动顺序聚合，不逐 token；
- *           人触发的重跑行（external）不被运行时的结束事件匹配。
+ * 不变量：同一段 250ms 内最多一次写入；终态把阶段一次性结算完；代理按启动顺序聚合，不逐 token；
+ *           单条旁白与代理提示词按字素安全截断；人触发的重跑行（external）不被运行时的结束事件匹配。
  */
 import {
   DYNAMIC_WORKFLOW_RESULT_INLINE_BYTES,
@@ -18,6 +18,7 @@ import {
 } from "@t4tools/contracts";
 import type { AgentOptions, AgentOutcome } from "@t4tools/dynamic-workflow/hooks";
 import { agentSignature } from "@t4tools/dynamic-workflow/journal";
+import { graphemeCutIndex } from "@t4tools/shared/String";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,17 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 const PROJECTION_INTERVAL_MS = 250;
 /** 旁白行只保留最近几条：运行卡片的用途是说明当前状态，不是日志流。 */
 const PROJECTION_NARRATION_LIMIT = 10;
+/** 单条旁白与代理提示词的上限：脚本可以写入任意长文本，投影不能跟着涨。 */
+const NARRATION_LINE_LIMIT = 500;
+const PROMPT_LIMIT = 2000;
+
+/** 按字素截断，超长时补省略号；返回的前缀不会劈开代理项对、emoji 或组合字符。 */
+const cutGraphemes = (text: string, limit: number): string => {
+  const characters = [...text];
+  if (characters.length <= limit) return text;
+  const end = graphemeCutIndex(characters, limit);
+  return `${characters.slice(0, end).join("")}…`;
+};
 
 export interface ProjectionRunInfo {
   readonly runId: string;
@@ -163,6 +175,18 @@ export class WorkflowProjector {
     if (this.isTerminal(status)) {
       this.endedAt = this.now();
       this.paused = false;
+      // 终态把阶段一次性结算完：没有阶段会在运行结束后永远停在 running。
+      for (const phase of this.phases) {
+        const rows = this.agents.filter((agent) => agent.phase === phase.title);
+        if (
+          status === "completed" ||
+          (rows.length > 0 && rows.every((row) => row.status !== "running"))
+        ) {
+          phase.status = "completed";
+        } else {
+          phase.status = "pending";
+        }
+      }
     }
     // A rendered status change is not batching noise: it is what a person is waiting for.
     if (!wasTerminal) this.flush(true);
@@ -197,8 +221,9 @@ export class WorkflowProjector {
 
   /** 旁白行（log 或模型回退说明）；随下一次节流写入，不单独推送。 */
   note(message: string): void {
-    this.noteText = message;
-    this.narration.push(message);
+    const line = cutGraphemes(message, NARRATION_LINE_LIMIT);
+    this.noteText = line;
+    this.narration.push(line);
     if (this.narration.length > PROJECTION_NARRATION_LIMIT) {
       this.narration.splice(0, this.narration.length - PROJECTION_NARRATION_LIMIT);
     }
@@ -251,16 +276,21 @@ export class WorkflowProjector {
     readonly line: number;
     readonly outcome: AgentOutcome;
   }): void {
-    // Events carry no id; the oldest matching running row is this call's row.
+    // Events carry no id; the oldest matching running row is this call's row. Prefer the row in
+    // the event's phase, then fall back to any running row with the same prompt/label: an agent
+    // that ends after the script moved to the next phase must still settle its own row and cost.
     // Rows restarted by a person belong to nobody in the runtime, so skip them.
-    const row = this.agents.find(
-      (agent) =>
-        agent.status === "running" &&
-        agent.external !== true &&
-        agent.prompt === event.prompt &&
-        agent.label === event.options.label &&
-        agent.phase === (event.options.phase ?? this.currentPhase),
-    );
+    const matches = (agent: MutableAgent): boolean =>
+      agent.status === "running" &&
+      agent.external !== true &&
+      agent.prompt === event.prompt &&
+      agent.label === event.options.label;
+    const announcedPhase = event.options.phase ?? this.currentPhase;
+    const row =
+      (announcedPhase === undefined
+        ? undefined
+        : this.agents.find((agent) => matches(agent) && agent.phase === announcedPhase)) ??
+      this.agents.find(matches);
     if (row !== undefined) this.applyOutcome(row, event.outcome);
     // Batched like any other change: a burst of failures must not write one full card per agent.
     // A failed/stopped row schedules the trailing write, so it is still visible within one
@@ -430,11 +460,12 @@ export class WorkflowProjector {
     const phase = this.phases.find((candidate) => candidate.title === phaseTitle);
     if (phase === undefined) return;
     const rows = this.agents.filter((agent) => agent.phase === phaseTitle);
-    if (rows.length > 0 && rows.every((agent) => agent.status === "completed")) {
-      phase.status = "completed";
-    } else {
-      phase.status = "running";
-    }
+    // 与客户端 P74-1 的口径一致：还有 running 行就是 running，全部结算（含失败/停止）就是 done。
+    phase.status = rows.some((agent) => agent.status === "running")
+      ? "running"
+      : rows.length > 0
+        ? "completed"
+        : phase.status;
   }
 
   private isTerminal(status: DynamicWorkflowRunStatus): boolean {
@@ -504,7 +535,9 @@ export class WorkflowProjector {
             ...(agent.tokens === undefined ? {} : { totalTokens: agent.tokens }),
             ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
             ...(agent.completedAt === undefined ? {} : { completedAt: agent.completedAt }),
-            ...(agent.prompt === undefined ? {} : { prompt: agent.prompt }),
+            ...(agent.prompt === undefined
+              ? {}
+              : { prompt: cutGraphemes(agent.prompt, PROMPT_LIMIT) }),
             ...(agent.result === undefined ? {} : { result: agent.result }),
           };
         }),

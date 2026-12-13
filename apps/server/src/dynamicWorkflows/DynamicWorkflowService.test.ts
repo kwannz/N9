@@ -63,6 +63,8 @@ interface AgentState {
   readonly interruptQueue: Queue.Queue<string>;
   /** `holdInterrupts` 时 interrupt 在此闸门前挂起，用来证明 Stop 会等子回合收尾。 */
   readonly interruptGate: Deferred.Deferred<void>;
+  /** 中断后仍挂着的回合；测试用它证明 drainingRuns 会挡住 resume。 */
+  readonly afterInterrupt: Deferred.Deferred<void>;
   /** 当前 provider 驱动，可中途修改以模拟线程切换 provider。 */
   driver: string;
   resultMode: "immediate" | "hold";
@@ -114,6 +116,16 @@ interface HarnessOptions {
   readonly holdInterrupts?: boolean;
   /** 让替身代理以终端性 provider 错误结束（3.7：agent() 返回 null）。 */
   readonly failureClass?: "provider_error";
+  /** Provider instance settings the service reads for the driver and its Codex web_search config. */
+  readonly providerInstances?: Readonly<
+    Record<string, { readonly driver: string; readonly config?: unknown }>
+  >;
+  /** Written to `<codexHome>/config.toml`; the harness points the thread's instance at that home. */
+  readonly codexConfigToml?: string;
+  /** Codex launchArgs, which override config.toml for web_search. */
+  readonly codexLaunchArgs?: string;
+  /** Keep the post-interrupt result pending until `afterInterrupt`, to model a slow old turn. */
+  readonly holdAfterInterrupt?: boolean;
 }
 
 interface Harness {
@@ -122,6 +134,8 @@ interface Harness {
   readonly enabled: Ref.Ref<boolean>;
   readonly workspaceRoot: string;
   readonly stateDir: string;
+  /** Temp CODEX_HOME the harness writes config.toml into. */
+  readonly codexHome: string;
   /** 个人级保存目录：`<personalBase>/dynamic-workflows`（D13）。 */
   readonly personalRoot: string;
   readonly writeScript: (name: string, contents: string) => Effect.Effect<string>;
@@ -144,10 +158,33 @@ const withHarness = <A, E>(
       NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-personal-")),
     );
     const personalRoot = NodePath.join(personalBase, "dynamic-workflows");
+    const codexHome = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-codex-home-")),
+    );
+    if (options.codexConfigToml !== undefined) {
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(codexHome, "config.toml"), options.codexConfigToml ?? ""),
+      );
+    }
+    // 线程的 provider 实例跟随 state.driver，这样切驱动的用例仍然读到新的驱动；
+    // config 始终指向临时 CODEX_HOME，测试不依赖开发机的 ~/.codex。
+    const providerInstances = () =>
+      options.providerInstances ?? {
+        "claude-default": {
+          driver: state.driver,
+          config: {
+            homePath: codexHome,
+            ...(options.codexLaunchArgs === undefined
+              ? {}
+              : { launchArgs: options.codexLaunchArgs }),
+          },
+        },
+      };
     const dbPath = NodePath.join(stateDir, "state.sqlite");
     const enabled = yield* Ref.make(options.enabled ?? true);
     const held = yield* Deferred.make<void>();
     const interruptGate = yield* Deferred.make<void>();
+    const afterInterrupt = yield* Deferred.make<void>();
     const startQueue = yield* Queue.unbounded<AgentStartInput>();
     const terminalQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
     const projectionQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
@@ -166,6 +203,7 @@ const withHarness = <A, E>(
       terminalQueue,
       interruptQueue,
       interruptGate,
+      afterInterrupt,
       driver: options.providerDriver ?? "claude",
       resultMode: "immediate",
       schemaFailures: 0,
@@ -191,6 +229,16 @@ const withHarness = <A, E>(
       },
       result: (turn: AgentTurn) =>
         Effect.gen(function* () {
+          // 已中断的线程再查一次结果时直接收尾；生产实现按运行终态返回 stopped。
+          if (state.interruptedThreads.has(turn.threadId)) {
+            if (options.holdAfterInterrupt === true) yield* Deferred.await(state.afterInterrupt);
+            return {
+              ending: "stopped",
+              detail: "stopped by test",
+              reply: "",
+              usage: { turns: 1, inputTokens: 1, outputTokens: 1 },
+            } as never;
+          }
           if (state.resultMode === "hold") {
             const signal = yield* Deferred.make<void>();
             state.interruptSignals.set(turn.threadId, signal);
@@ -260,7 +308,14 @@ const withHarness = <A, E>(
             ServerSettings.ServerSettingsService,
             ServerSettings.ServerSettingsService.of({
               getSettings: Ref.get(enabled).pipe(
-                Effect.map((on) => ({ workflowsEnabled: on }) as never),
+                Effect.map(
+                  (on) =>
+                    ({
+                      workflowsEnabled: on,
+                      projectSettingsOverrides: {},
+                      providerInstances: providerInstances(),
+                    }) as never,
+                ),
               ),
             } as never),
           ),
@@ -329,6 +384,7 @@ const withHarness = <A, E>(
       workspaceRoot,
       stateDir,
       personalRoot,
+      codexHome,
       writeScript: (name, contents) =>
         Effect.promise(async () => {
           const path = NodePath.join(workspaceRoot, name);
@@ -861,6 +917,34 @@ it.live("replays the finished prefix on resume and reruns from the first changed
   ),
 );
 
+it.live("approves a resumed run by replaying resumeOfRunId's archive, not process memory", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const first = yield* startInline(h.service, script(["one", "two", "three"]));
+      yield* h.service.approve({ runId: first.runId });
+      yield* awaitTerminal(h, first.runId);
+      assert.strictEqual(h.state.starts.length, 3);
+
+      h.state.starts.length = 0;
+      const resumed = yield* h.service.resume({
+        runId: first.runId,
+        script: script(["one", "two changed", "three"]),
+      });
+      assert.strictEqual(resumed.status, "awaiting_approval");
+      assert.strictEqual(h.state.starts.length, 0, "resume asks before starting anything");
+
+      // approve must rebuild the finished prefix from the archived journal; only the changed
+      // call and the one after it may start.
+      yield* h.service.approve({ runId: resumed.runId });
+      yield* awaitTerminal(h, resumed.runId);
+      assert.deepStrictEqual(
+        h.state.starts.map((start) => start.prompt),
+        ["two changed", "three"],
+      );
+    }),
+  ),
+);
+
 it.live("refuses to resume a live run and reports a missing archive", () =>
   withHarness({}, (h) =>
     Effect.gen(function* () {
@@ -1281,6 +1365,97 @@ it.live("内置命令 | hides deep-research when Labs is off", () =>
   ),
 );
 
+it.live("内置命令 | offers deep-research on Claude threads after D14 was removed", () =>
+  withHarness({ providerDriver: "claudeAgent", runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      assert.isTrue(listed.workflows.some((entry) => entry.name === "deep-research"));
+
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "deep-research",
+        args: { question: "What is the capital of Australia?" },
+      });
+      assert.strictEqual(started.status, "awaiting_approval");
+      yield* h.service.deny({ runId: started.runId });
+    }),
+  ),
+);
+
+it.live("内置命令 | hides deep-research when Codex config.toml disables web_search", () =>
+  withHarness({ providerDriver: "codex", codexConfigToml: 'web_search = "disabled"\n' }, (h) =>
+    Effect.gen(function* () {
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      assert.isFalse(listed.workflows.some((entry) => entry.name === "deep-research"));
+
+      const started = yield* Effect.result(
+        h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "deep-research",
+        }),
+      );
+      assert.strictEqual(started._tag, "Failure");
+      if (started._tag === "Failure") {
+        assert.strictEqual((started.failure as DynamicWorkflowFailure).reason, "disabled");
+      }
+      assert.strictEqual(h.state.starts.length, 0);
+    }),
+  ),
+);
+
+it.live("内置命令 | hides deep-research when Codex launchArgs disables web_search", () =>
+  withHarness({ providerDriver: "codex", codexLaunchArgs: '-c web_search="disabled"' }, (h) =>
+    Effect.gen(function* () {
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      assert.isFalse(listed.workflows.some((entry) => entry.name === "deep-research"));
+    }),
+  ),
+);
+
+it.live("内置命令 | keeps deep-research when web_search is disabled inside a table", () =>
+  withHarness(
+    { providerDriver: "codex", codexConfigToml: '[features]\nweb_search = "disabled"\n' },
+    (h) =>
+      Effect.gen(function* () {
+        const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+        assert.isTrue(listed.workflows.some((entry) => entry.name === "deep-research"));
+      }),
+  ),
+);
+
+it.live("内置命令 | refuses a pending deep-research approval once Codex disables web_search", () =>
+  withHarness(
+    {
+      providerDriver: "codex",
+      runtimeMode: "approval-required",
+      codexConfigToml: 'web_search = "live"\n',
+    },
+    (h) =>
+      Effect.gen(function* () {
+        const started = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "deep-research",
+          args: { question: "What is the capital of Australia?" },
+        });
+        assert.strictEqual(started.status, "awaiting_approval");
+
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(h.codexHome, "config.toml"),
+            'web_search = "disabled"\n',
+            "utf8",
+          ),
+        );
+        const approved = yield* Effect.result(h.service.approve({ runId: started.runId }));
+        assert.strictEqual(approved._tag, "Failure");
+        if (approved._tag === "Failure") {
+          assert.strictEqual((approved.failure as DynamicWorkflowFailure).reason, "disabled");
+        }
+        assert.strictEqual(h.state.starts.length, 0);
+      }),
+  ),
+);
+
 it.live(
   "内置命令 | runs deep-research by name through the approval card with structured args",
   () =>
@@ -1557,6 +1732,49 @@ it.live("stop waits for the child turn to end before reporting stopped", () =>
       });
       assert.strictEqual(resumed.status, "running");
       yield* awaitTerminal(h, resumed.runId);
+    }),
+  ),
+);
+
+it.live("keeps a timed-out drain occupied so resume refuses the old generation", () =>
+  withHarness({ holdAfterInterrupt: true }, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+      // A person's restart runs outside the runtime scheduler; stopping the run does not await
+      // its port, so the bounded drain is what keeps the old generation from overlapping.
+      yield* h.service.restartAgent({ runId: started.runId, agentIndex: 0 });
+      yield* Queue.take(h.state.startQueue);
+
+      const stopped = yield* h.service.stop({ runId: started.runId });
+      assert.strictEqual(stopped.status, "stopped");
+
+      const refused = yield* Effect.result(
+        h.service.resume({ runId: started.runId, script: script(["one"]) }),
+      );
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.strictEqual((refused.failure as DynamicWorkflowFailure).reason, "already-running");
+      }
+
+      // Let the old turn exit so the test leaves no background fiber behind.
+      yield* Deferred.succeed(h.state.afterInterrupt, undefined);
+      yield* awaitProjection(
+        h,
+        (projection) =>
+          projection.workflow?.runHandles?.runId === started.runId &&
+          projection.workflow.agents[0]?.attempt === 2 &&
+          projection.workflow.agents[0]?.state === "stopped",
+      );
     }),
   ),
 );

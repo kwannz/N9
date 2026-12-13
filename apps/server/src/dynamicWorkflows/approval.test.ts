@@ -1,8 +1,19 @@
+// 职责：审批策略与真实存储属性测试：运行模式 × 已记住的（项目, 名称, 摘要）三元组。
+// 边界：只读 approval.ts 的策略与 runStore 的许可表；不启动运行、不接触线程服务。
+// 不变量：Full access 永不询问；只有 Auto 会被精确三元组的「始终」放行；其余模式每次都问。
+
 import { assert, it } from "@effect/vitest";
 import { isRuntimeModeAbove, RuntimeMode } from "@t4tools/contracts";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+import * as fc from "fast-check";
 
+import F005 from "../persistence/ForkMigrations/F005_DynamicWorkflows.ts";
 import { cappedRuntimeMode } from "./agentPort.ts";
 import { approvalPolicy, isLargeRun, largeRunReminder } from "./approval.ts";
+import { makeStore, type DynamicWorkflowStore } from "./runStore.ts";
 
 const MODES = RuntimeMode.literals;
 
@@ -113,3 +124,114 @@ it("Ultracode skips only Auto's first confirmation, never a supervised card", ()
     else assert.strictEqual(withUltracode, without, `${runtimeMode} is unchanged by Ultracode`);
   }
 });
+
+const PROJECTS = ["/repo/a", "/repo/b", "/repo/a/b"] as const;
+const NAMES = ["audit", "deploy", "A"] as const;
+const DIGESTS = ["digest-1", "digest-2", "digest-10"] as const;
+
+type ApprovalTriple = {
+  readonly projectPath: (typeof PROJECTS)[number];
+  readonly workflowName: (typeof NAMES)[number];
+  readonly scriptDigest: (typeof DIGESTS)[number];
+};
+
+const triples: ReadonlyArray<ApprovalTriple> = PROJECTS.flatMap((projectPath) =>
+  NAMES.flatMap((workflowName) =>
+    DIGESTS.map((scriptDigest) => ({ projectPath, workflowName, scriptDigest })),
+  ),
+);
+const tripleKey = (triple: ApprovalTriple): string =>
+  `${triple.projectPath}\u0000${triple.workflowName}\u0000${triple.scriptDigest}`;
+
+const approvalTuple = fc.record({
+  projectPath: fc.constantFrom(...PROJECTS),
+  workflowName: fc.constantFrom(...NAMES),
+  scriptDigest: fc.constantFrom(...DIGESTS),
+});
+
+/** 每次跑一个独立的 :memory: 数据库，走真实建表、写入与查询，不用替身记忆。 */
+const withStore = <A>(
+  body: (store: DynamicWorkflowStore) => Effect.Effect<A, SqlError.SqlError>,
+): Effect.Effect<A> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* F005;
+    return yield* body(makeStore(sql));
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })), Effect.orDie);
+
+it.effect(
+  "∀ (project, name, digest, mode): only the exact stored triple turns Auto's ask into an allow",
+  () =>
+    Effect.gen(function* () {
+      // 先把整个有限域的真实存储结果算出来，再让 fast-check 在域内任意抽样断言策略。
+      const rememberedMatrix = new Map<string, boolean>();
+      yield* Effect.forEach(
+        triples,
+        (stored) =>
+          withStore((store) =>
+            Effect.gen(function* () {
+              yield* store.rememberApproval(stored);
+              yield* Effect.forEach(
+                triples,
+                (asked) =>
+                  Effect.gen(function* () {
+                    const remembered = yield* store.isApprovalRemembered(asked);
+                    rememberedMatrix.set(`${tripleKey(stored)}|${tripleKey(asked)}`, remembered);
+                  }),
+                { discard: true },
+              );
+            }),
+          ),
+        { discard: true },
+      );
+      assert.strictEqual(rememberedMatrix.size, triples.length * triples.length);
+
+      fc.assert(
+        fc.property(
+          approvalTuple,
+          approvalTuple,
+          fc.constantFrom(...MODES),
+          (stored, asked, runtimeMode) => {
+            const key = `${tripleKey(stored)}|${tripleKey(asked)}`;
+            const remembered = rememberedMatrix.get(key);
+            assert.isDefined(remembered, `missing real storage result for ${key}`);
+            const exact = tripleKey(stored) === tripleKey(asked);
+            assert.strictEqual(remembered, exact, "只有精确三元组命中存储");
+
+            const decision = approvalPolicy({ runtimeMode, remembered, ultracode: false });
+            const expected =
+              runtimeMode === "full-access"
+                ? "allow"
+                : runtimeMode === "auto"
+                  ? exact
+                    ? "allow"
+                    : "ask"
+                  : "ask";
+            assert.strictEqual(
+              decision,
+              expected,
+              `${runtimeMode} with ${exact ? "exact" : "other"}`,
+            );
+          },
+        ),
+        { numRuns: 200 },
+      );
+    }),
+);
+
+it.effect("stores one licence per exact triple and keeps it across a second write", () =>
+  withStore((store) =>
+    Effect.gen(function* () {
+      const input = { projectPath: "/repo/a", workflowName: "audit", scriptDigest: "d1" };
+      yield* store.rememberApproval(input);
+      yield* store.rememberApproval(input);
+      const same = yield* store.isApprovalRemembered(input);
+      const otherCase = yield* store.isApprovalRemembered({ ...input, workflowName: "Audit" });
+      const otherDigest = yield* store.isApprovalRemembered({ ...input, scriptDigest: "d2" });
+      assert.deepStrictEqual(
+        { same, otherCase, otherDigest },
+        { same: true, otherCase: false, otherDigest: false },
+      );
+    }),
+  ),
+);
