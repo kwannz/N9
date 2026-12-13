@@ -462,13 +462,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const currentAdmissionRevision = Option.isSome(admissionRevision)
     ? admissionRevision.value.current
     : Effect.succeed(0);
-  const dynamicWorkflowCacheKey = (threadId: ThreadId, revision: number) =>
-    `${threadId}\u0000${revision}`;
+  // 键里带上线程当前模型：切到未过 C11 的模型时立刻重新判定，而不是等一分钟缓存过期。
+  const dynamicWorkflowCacheKey = (
+    threadId: ThreadId,
+    revision: number,
+    selection: { readonly instanceId: string; readonly model: string } | undefined,
+  ) =>
+    `${threadId}\u0000${revision}\u0000${selection?.instanceId ?? ""}\u0000${selection?.model ?? ""}`;
   const dynamicWorkflowAllowed = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
     lookup: (key: string) =>
-      dynamicWorkflowAllowedFor(ThreadId.make(key.slice(0, key.indexOf("\u0000")))).pipe(
+      dynamicWorkflowAllowedFor(ThreadId.make(key.split("\u0000")[0] ?? "")).pipe(
         Effect.orElseSucceed(() => false),
       ),
   });
@@ -527,6 +532,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? false
         : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
     const callingThread = limited.thread;
+    // 读取线程当前模型放进缓存键；投影读取很便宜，换取切模型后立即重新判定。
+    const dynamicWorkflowSelection =
+      callingThread === undefined || Option.isNone(projections)
+        ? undefined
+        : yield* projections.value.getThreadShell(callingThread.threadId).pipe(
+            Effect.map((shell) => shell?.modelSelection ?? undefined),
+            Effect.orElseSucceed(() => undefined),
+          );
     const dynamicWorkflows =
       callingThread === undefined
         ? false
@@ -534,7 +547,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.flatMap((revision) =>
               Cache.get(
                 dynamicWorkflowAllowed,
-                dynamicWorkflowCacheKey(callingThread.threadId, revision),
+                dynamicWorkflowCacheKey(callingThread.threadId, revision, dynamicWorkflowSelection),
               ),
             ),
           );
