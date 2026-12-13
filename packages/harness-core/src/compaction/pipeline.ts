@@ -25,6 +25,7 @@ import {
   buildSummaryRequest,
   deterministicSummary,
   extractKeyIdentifiers,
+  inheritedEntryQuota,
 } from "./summary.ts";
 import { type CompactionThresholds, thresholdsForWindow } from "./thresholds.ts";
 
@@ -217,15 +218,21 @@ export async function runCompactionPipeline(
       ...input.turnPrefixMessages,
       ...extraMessages,
     ];
-    // 上一次摘要里的标识符也是必须保留的事实：第二次压缩起不能把它们丢掉。
+    // 上一次摘要里的标识符也是必须保留的事实，但只继承配额内的最近条目：
+    // 每轮都读新文件时不封顶，摘要会随轮数线性膨胀，最后撑爆可用窗口。
     const previousIdentifiers =
       input.previousSummary === undefined || input.previousSummary.trim().length === 0
         ? []
         : extractKeyIdentifiers([
             { role: "user", content: [{ type: "text", text: input.previousSummary }] },
           ]);
+    const currentIdentifiers = extractKeyIdentifiers(summarizedMessages);
+    const currentSet = new Set(currentIdentifiers);
     const requiredIdentifiers = [
-      ...new Set([...extractKeyIdentifiers(summarizedMessages), ...previousIdentifiers]),
+      ...currentIdentifiers,
+      ...previousIdentifiers
+        .filter((identifier) => !currentSet.has(identifier))
+        .slice(0, inheritedEntryQuota(currentIdentifiers.length)),
     ];
     const budgeted = applyResultBudget(summarizedMessages, thresholds.resultBudgetTokens);
     const micro = microcompactMessages(

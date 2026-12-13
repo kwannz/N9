@@ -481,30 +481,41 @@ describe("P22: structural overhead and long compaction chains", () => {
     expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
   });
 
-  it("keeps estimatedTokensAfter within the usable window for 20 compaction rounds", async () => {
+  it("keeps 20 rounds with fresh files inside the usable window", async () => {
     const contextWindow = 8_000;
-    const reserveTokens = 2_000;
+    const reserveTokens = 3_500;
+    const tokensBefore = 1_500;
     let previousSummary: string | undefined;
+    const summaryTokens: Array<number> = [];
+
     for (let round = 1; round <= 20; round++) {
+      const label = String(round).padStart(2, "0");
+      const files = Array.from(
+        { length: 8 },
+        (_, index) => `src/routes/round-${label}/handler-${index}.ts`,
+      );
       const branch: ReadonlyArray<BranchEntryLike> = [
         entry(
-          `u${round}`,
+          `u${label}`,
           user(
-            `Round ${round}: keep \`src/http/client.ts\` and the \`Retry-After\` header working. ${"context ".repeat(300)}`,
+            `Round ${label}: audit ${files.map((file) => `\`${file}\``).join(", ")}; verify \`Retry-After\`.`,
           ),
         ),
         entry(
-          `a${round}`,
-          assistant("Reading the client.", [readCall(`c${round}`, "src/http/client.ts")]),
+          `a${label}`,
+          assistant(
+            "Reading the handlers.",
+            files.slice(0, 4).map((file, index) => readCall(`c${label}-${index}`, file)),
+          ),
         ),
-        entry(`r${round}`, toolResult(`c${round}`, "x".repeat(4_000))),
-        entry(`k${round}`, user(`Continue round ${round}.`)),
+        entry(`r${label}`, toolResult(`c${label}-0`, "x".repeat(2_000))),
+        entry(`k${label}`, user(`Continue round ${label}.`)),
       ];
       const outcome = await runCompactionPipeline({
         contextWindow,
         reserveTokens,
-        tokensBefore: 4_000,
-        firstKeptEntryId: `k${round}`,
+        tokensBefore,
+        firstKeptEntryId: `k${label}`,
         branchEntries: branch,
         messagesToSummarize: branch
           .slice(0, 3)
@@ -519,14 +530,18 @@ describe("P22: structural overhead and long compaction chains", () => {
         `round ${round}`,
       ).toBe(true);
       expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
-      expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(4_000);
-      // 前序摘要必须被拍平：多层嵌套信封会让摘要随轮数线性膨胀。
-      expect(estimateTokens(outcome.summary), `round ${round}`).toBeLessThanOrEqual(1_200);
+      expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(tokensBefore);
+      // 每轮都读新的 8 个路径：摘要令牌数必须在配额内封顶，而且从第二轮起不再增长。
+      summaryTokens.push(estimateTokens(outcome.summary));
+      expect(estimateTokens(outcome.summary), `round ${round}`).toBeLessThanOrEqual(600);
       expect(outcome.summary.match(/## Earlier summary/gu)?.length ?? 0).toBeLessThanOrEqual(1);
-      expect(outcome.attempts.at(-1)?.failure).toBeUndefined();
+      for (const file of files) expect(outcome.summary, `round ${round}`).toContain(file);
       previousSummary = outcome.summary;
     }
-    expect(previousSummary).toContain("src/http/client.ts");
+
+    // 前几轮把历史配额填满，之后每轮摘要逐字节稳定（旧实现这里会一直线性增长）。
+    const tail = summaryTokens.slice(4);
+    expect(new Set(tail).size, summaryTokens.join(",")).toBe(1);
     expect(previousSummary).toContain("Retry-After");
   });
 });

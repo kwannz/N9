@@ -30,6 +30,9 @@ const REQUIRED_SUMMARY_SECTIONS = [
 /** 标识符要求的上限，防止一次压缩要求摘要塞进整棵目录树。 */
 const MAX_REQUIRED_IDENTIFIERS = 200;
 
+/** 至少继承一轮的历史条目：当轮没提文件时，上一轮的文件仍是唯一上下文。 */
+const MIN_INHERITED_ENTRIES = 8;
+
 const MAX_CONSTRAINTS = 50;
 const BACKTICK_PATTERN = /`([^`\n]{2,120})`/g;
 const PATH_PATTERN =
@@ -326,13 +329,27 @@ function previousSummarySections(summary: string): PreviousSummarySections {
       continue;
     }
     if (!trimmed.startsWith("- ")) continue;
-    if (section === "files") files.push(trimmed.slice(2).trim());
-    else if (section === "constraints") constraints.push(trimmed.slice(2).trim());
+    // 空章节占位符不是文件也不是约束，带进下一轮只会越积越多。
+    const value = trimmed.slice(2).trim();
+    if (EMPTY_SECTION_VALUES.has(value)) continue;
+    if (section === "files") files.push(value);
+    else if (section === "constraints") constraints.push(value);
   }
   return { goal, files, constraints };
 }
 
+const EMPTY_SECTION_VALUES = new Set(["(none recorded)", "(not recorded)"]);
+
 const dedupe = (values: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(values)];
+
+/**
+ * 跨轮继承的历史条目配额：与当轮规模同阶（至少一轮余量），且不超过标识符硬上限的剩余额度。
+ * 历史只是提示，超出配额的部分重读就能拿回；否则每轮的新路径会永久并进摘要，体积随轮数线性膨胀。
+ */
+export function inheritedEntryQuota(currentCount: number): number {
+  const sameOrder = Math.max(currentCount, MIN_INHERITED_ENTRIES);
+  return Math.min(sameOrder, Math.max(0, MAX_REQUIRED_IDENTIFIERS - currentCount));
+}
 
 /**
  * 确定性摘要：不调用模型，按固定章节引用目标、进展、文件、约束与下一步。
@@ -341,7 +358,7 @@ const dedupe = (values: ReadonlyArray<string>): ReadonlyArray<string> => [...new
 export function deterministicSummary(input: {
   readonly messages: ReadonlyArray<AgentMessageLike>;
   readonly requiredIdentifiers: ReadonlyArray<string>;
-  /** 上一次的摘要；第二次压缩起必须把其中的目标、文件与约束带过来。 */
+  /** 上一次的摘要；配额内的目标、文件与约束会带过来，超出配额的历史丢弃（重读即可拿回）。 */
   readonly previousSummary?: string;
   /** 手工 /compact 的聚焦要求；兜底路径也要透传，否则用户的重点在摘要里消失。 */
   readonly customInstructions?: string;
@@ -382,24 +399,16 @@ export function deterministicSummary(input: {
       : [...carriedConstraints, focus];
 
   const prose = [goal, progress, nextStep, ...constraints].join("\n");
-  const files = dedupe([
-    ...input.requiredIdentifiers.filter(pathLike),
-    ...(previous?.files ?? []).filter(pathLike),
-  ]);
-  // 前序摘要只保留 Goal/Files/Constraints，并且只补当前章节没有的部分：同一内容不重复，嵌套不叠层。
+  // 本轮必需的路径必须全留；历史路径只在配额内补齐，配额用尽就丢（重读即可拿回）。
+  const requiredFiles = dedupe(input.requiredIdentifiers.filter(pathLike));
+  const inheritedFiles = dedupe(previous?.files ?? [])
+    .filter((file) => pathLike(file) && !requiredFiles.includes(file))
+    .slice(0, inheritedEntryQuota(requiredFiles.length));
+  const files = [...requiredFiles, ...inheritedFiles];
+  // 前序摘要只剩一行 Goal：Files/Constraints 已按配额合进主章节，再放一份就能绕开上限。
   const earlier: Array<string> = [];
   if (previous?.goal !== undefined && previous.goal !== goal)
     earlier.push(`Goal: ${previous.goal}`);
-  const earlierFiles = dedupe(previous?.files ?? [])
-    .filter((file) => !files.includes(file) && !prose.includes(file))
-    .slice(0, MAX_REQUIRED_IDENTIFIERS);
-  if (earlierFiles.length > 0) earlier.push("Files:", ...earlierFiles.map((file) => `- ${file}`));
-  const earlierConstraints = dedupe(previous?.constraints ?? [])
-    .filter((line) => !constraints.includes(line))
-    .slice(0, MAX_CONSTRAINTS);
-  if (earlierConstraints.length > 0) {
-    earlier.push("Constraints:", ...earlierConstraints.map((line) => `- ${line}`));
-  }
   const earlierText = earlier.join("\n");
   const missing = input.requiredIdentifiers.filter(
     (identifier) =>
