@@ -236,9 +236,6 @@ export function shouldRefreshRoomTimeline(previous: string | null, next: string)
   return previous === null || previous !== next;
 }
 
-const timelineTypeRank = (item: RoomTimelineItem): number =>
-  item.type === "message" ? 0 : item.type === "notice" ? 1 : 2;
-
 const timelineItemIdentity = (item: RoomTimelineItem): string =>
   item.type === "message"
     ? item.messageId
@@ -246,40 +243,72 @@ const timelineItemIdentity = (item: RoomTimelineItem): string =>
       ? item.delivery.deliveryId
       : `notice:${item.kind}`;
 
-/** Stable order: `order` is the server cursor, identity breaks the ties a window can carry. */
-const compareTimelineItems = (left: RoomTimelineItem, right: RoomTimelineItem): number =>
-  left.order - right.order ||
-  timelineTypeRank(left) - timelineTypeRank(right) ||
-  timelineItemIdentity(left).localeCompare(timelineItemIdentity(right));
+type RoomTimelineMessage = Extract<RoomTimelineItem, { type: "message" }>;
+type RoomTimelineTransient = Exclude<RoomTimelineItem, { type: "message" }>;
 
-/** The `afterSequence` value that asks for what follows the newest item held here. */
+/**
+ * The `afterSequence` cursor: the newest persisted message's `eventSequence`, or undefined when the
+ * window holds only transient items. The server gives a paused notice and each waiting proposal a
+ * synthetic `order` past the newest message (`maxMessageOrder + 1 …`), so reading `order` here would
+ * skip messages that land between the real cursor and those made-up numbers.
+ */
 export function roomTimelineAfterSequence(
   items: ReadonlyArray<RoomTimelineItem>,
 ): number | undefined {
   let latest: number | undefined;
   for (const item of items) {
-    if (latest === undefined || item.order > latest) latest = item.order;
+    if (item.type !== "message") continue;
+    if (latest === undefined || item.eventSequence > latest) latest = item.eventSequence;
   }
   return latest;
 }
 
+/** Server order for messages: `order`, then the sequence, then the id the projection ties by. */
+const compareMessages = (left: RoomTimelineMessage, right: RoomTimelineMessage): number =>
+  left.order - right.order ||
+  left.eventSequence - right.eventSequence ||
+  left.messageId.localeCompare(right.messageId);
+
+/** Re-ordering the active tail never invents fields: each item keeps everything but its order. */
+const placeTransient = (item: RoomTimelineTransient, order: number): RoomTimelineItem =>
+  item.type === "notice"
+    ? { type: "notice", order, kind: item.kind, handoffCount: item.handoffCount, text: item.text }
+    : { type: "proposal", order, delivery: item.delivery };
+
 /**
- * Merge an `afterSequence` window into the timeline already held: items keep one copy each, the
- * held copy wins so a refetch cannot rewrite a row, and the result stays sorted and cappable.
- * Merging the same window twice adds nothing, which keeps a retried fetch idempotent.
+ * Messages are the durable history: upserted by `messageId` (the window wins, so an edit lands),
+ * sorted, and trimmed from the old end. The paused notice and waiting proposals are transient: the
+ * held ones are dropped and the window's re-ordered past the newest message. Replaying a window is
+ * idempotent, and the active tail is never trimmed — a limit below its size returns it alone.
  */
 export function mergeRoomTimelineIncrement(
   existing: ReadonlyArray<RoomTimelineItem>,
   increment: ReadonlyArray<RoomTimelineItem>,
   limit = 300,
 ): ReadonlyArray<RoomTimelineItem> {
-  const merged = new Map<string, RoomTimelineItem>();
-  for (const item of existing) merged.set(timelineItemIdentity(item), item);
-  for (const item of increment) {
-    const identity = timelineItemIdentity(item);
-    if (!merged.has(identity)) merged.set(identity, item);
+  const history = new Map<string, RoomTimelineMessage>();
+  for (const item of existing) {
+    if (item.type === "message") history.set(item.messageId, item);
   }
-  const items = [...merged.values()].sort(compareTimelineItems);
+  for (const item of increment) {
+    if (item.type === "message") history.set(item.messageId, item);
+  }
+  const messages = [...history.values()].sort(compareMessages);
+
+  const tail: RoomTimelineTransient[] = [];
+  const seenTransient = new Set<string>();
+  for (const item of increment) {
+    if (item.type === "message") continue;
+    const identity = timelineItemIdentity(item);
+    if (seenTransient.has(identity)) continue;
+    seenTransient.add(identity);
+    tail.push(item);
+  }
+  // Same start as the server's `maxOrder`, so a tail on an empty room begins at order 1.
+  const maxMessageOrder = messages.reduce((max, item) => Math.max(max, item.order), 0);
+  const placedTail = tail.map((item, index) => placeTransient(item, maxMessageOrder + index + 1));
+
   const cap = Math.max(0, Math.floor(limit));
-  return items.length <= cap ? items : items.slice(items.length - cap);
+  const keepMessages = Math.max(0, cap - placedTail.length);
+  return [...messages.slice(Math.max(0, messages.length - keepMessages)), ...placedTail];
 }

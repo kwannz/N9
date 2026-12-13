@@ -210,29 +210,37 @@ describe("room timeline signature", () => {
   });
 });
 
-const messageItem = (order: number, id: string): RoomTimelineItem =>
+type MessageItem = Extract<RoomTimelineItem, { type: "message" }>;
+type TransientItem = Exclude<RoomTimelineItem, { type: "message" }>;
+
+const messageItem = (
+  eventSequence: number,
+  id: string,
+  options: { readonly order?: number; readonly text?: string } = {},
+): MessageItem =>
   ({
     type: "message",
-    order,
-    eventSequence: order,
+    order: options.order ?? eventSequence,
+    eventSequence,
     messageId: id,
     threadId: "thread-0",
     role: "assistant",
     author: { kind: "human", name: "host" },
-    text: `message ${id}`,
+    text: options.text ?? `message ${id}`,
     createdAt: "2026-01-01T00:00:00.000Z",
-  }) as unknown as RoomTimelineItem;
+  }) as unknown as MessageItem;
 
-const noticeItem = (order: number, kind: "stopped" | "handoff_limit"): RoomTimelineItem =>
+// 服务端给瞬态条目的合成 order：maxMessageOrder + 1 …；这里刻意用很大的值，证明它不被当游标。
+const noticeItem = (order: number, kind: "stopped" | "handoff_limit"): TransientItem =>
   ({
     type: "notice",
     order,
     kind,
     handoffCount: 0,
     text: kind,
-  }) as unknown as RoomTimelineItem;
+  }) as unknown as TransientItem;
 
-const proposalItem = (order: number, id: string): RoomTimelineItem =>
+const proposalItem = (order: number, id: string): TransientItem =>
   ({
     type: "proposal",
     order,
@@ -250,19 +258,7 @@ const proposalItem = (order: number, id: string): RoomTimelineItem =>
       epoch: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
     },
-  }) as unknown as RoomTimelineItem;
-
-const anyItem = fc.oneof(
-  fc
-    .tuple(fc.nat({ max: 12 }), fc.integer({ min: 0, max: 6 }))
-    .map(([order, id]) => messageItem(order, `message-${id}`)),
-  fc
-    .tuple(fc.nat({ max: 12 }), fc.constantFrom("stopped" as const, "handoff_limit" as const))
-    .map(([order, kind]) => noticeItem(order, kind)),
-  fc
-    .tuple(fc.nat({ max: 12 }), fc.integer({ min: 0, max: 6 }))
-    .map(([order, id]) => proposalItem(order, `delivery-${id}`)),
-);
+  }) as unknown as TransientItem;
 
 const identityOf = (item: RoomTimelineItem): string =>
   item.type === "message"
@@ -271,38 +267,55 @@ const identityOf = (item: RoomTimelineItem): string =>
       ? item.delivery.deliveryId
       : `notice:${item.kind}`;
 
-describe("room timeline increment merge", () => {
-  it("∀ windows: merged items are unique and ordered by the server cursor", () => {
-    fc.assert(
-      fc.property(
-        fc.array(anyItem, { maxLength: 12 }),
-        fc.array(anyItem, { maxLength: 12 }),
-        (existing, increment) => {
-          const merged = mergeRoomTimelineIncrement(existing, increment, 1_000);
-          const identities = merged.map(identityOf);
-          expect(new Set(identities).size).toBe(identities.length);
-          for (let index = 1; index < merged.length; index += 1) {
-            expect(merged[index - 1]!.order).toBeLessThanOrEqual(merged[index]!.order);
-          }
-          for (const item of existing) expect(identities).toContain(identityOf(item));
-        },
-      ),
-      { numRuns: 200 },
-    );
-  });
+const isTransient = (item: RoomTimelineItem): boolean => item.type !== "message";
 
-  it("∀ windows: replaying the same increment changes nothing", () => {
+const anyMessage: fc.Arbitrary<MessageItem> = fc
+  .tuple(fc.nat({ max: 12 }), fc.integer({ min: 0, max: 6 }))
+  .map(([sequence, id]) => messageItem(sequence, `message-${id}`));
+
+/** 任意旧时间线：持久化消息可能夹着上一轮的瞬态残留。 */
+const anyExistingItem: fc.Arbitrary<RoomTimelineItem> = fc.oneof(
+  anyMessage as fc.Arbitrary<RoomTimelineItem>,
+  fc
+    .tuple(fc.nat({ max: 40 }), fc.constantFrom("stopped" as const, "handoff_limit" as const))
+    .map(([order, kind]) => noticeItem(order, kind)),
+  fc
+    .tuple(fc.nat({ max: 40 }), fc.integer({ min: 0, max: 6 }))
+    .map(([order, id]) => proposalItem(order, `delivery-${id}`)),
+);
+
+/** 当前时刻的活跃尾部：至多一条暂停通知 + 若干待确认提议，顺序由服务端决定。 */
+const activeTail: fc.Arbitrary<ReadonlyArray<TransientItem>> = fc
+  .tuple(
+    fc.option(fc.constantFrom("stopped" as const, "handoff_limit" as const), { nil: undefined }),
+    fc.uniqueArray(fc.integer({ min: 0, max: 3 }), { maxLength: 2 }),
+    fc.nat({ max: 40 }),
+  )
+  .map(([kind, proposalIds, baseOrder]) => [
+    ...(kind === undefined ? [] : [noticeItem(baseOrder + 1, kind)]),
+    ...proposalIds.map((id, index) => proposalItem(baseOrder + 2 + index, `delivery-${id}`)),
+  ]);
+
+const incrementWindow = fc.record({
+  messages: fc.array(anyMessage, { maxLength: 8 }),
+  tail: activeTail,
+});
+
+describe("room timeline cursor", () => {
+  it("∀ window: the cursor is the newest message sequence, never a synthetic tail order", () => {
     fc.assert(
       fc.property(
-        fc.array(anyItem, { maxLength: 12 }),
-        fc.array(anyItem, { maxLength: 12 }),
-        (existing, increment) => {
-          const once = mergeRoomTimelineIncrement(existing, increment, 1_000);
-          expect(mergeRoomTimelineIncrement(once, increment, 1_000)).toEqual(once);
-          // 乱序重放同一窗口也一样：合并只看身份，不看到达顺序。
-          expect(mergeRoomTimelineIncrement(once, [...increment].reverse(), 1_000)).toEqual(once);
-          expect(mergeRoomTimelineIncrement(existing, [], 1_000)).toEqual(
-            mergeRoomTimelineIncrement(existing, [], 1_000),
+        fc.array(anyExistingItem, { maxLength: 10 }),
+        fc.array(activeTail, { maxLength: 1 }),
+        (items, tails) => {
+          // 尾部合成 order 一律高于所有消息，读 order 会得到错误游标。
+          const window = [...items, ...(tails[0] ?? [])];
+          const sequences = items.flatMap((item) =>
+            item.type === "message" ? [item.eventSequence] : [],
+          );
+          // 旧残留与本轮尾部的合成 order 都进不了游标：只有消息的 eventSequence 算数。
+          expect(roomTimelineAfterSequence(window)).toBe(
+            sequences.length === 0 ? undefined : Math.max(...sequences),
           );
         },
       ),
@@ -310,28 +323,243 @@ describe("room timeline increment merge", () => {
     );
   });
 
-  it("∀ windows: an empty increment keeps the timeline and the cursor is the newest order", () => {
+  it("∀ merge: the merged window's cursor only tracks its messages", () => {
     fc.assert(
-      fc.property(fc.array(anyItem, { maxLength: 12 }), (existing) => {
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(
+            existing,
+            [...increment.messages, ...increment.tail],
+            1_000,
+          );
+          const messages = merged.filter((item) => item.type === "message");
+          expect(roomTimelineAfterSequence(merged)).toBe(
+            messages.length === 0
+              ? undefined
+              : Math.max(...messages.map((item) => item.eventSequence)),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("reads only messages even when a message's order disagrees with its sequence", () => {
+    expect(
+      roomTimelineAfterSequence([
+        messageItem(3, "message-1", { order: 9 }),
+        messageItem(7, "message-2", { order: 2 }),
+        noticeItem(100, "stopped"),
+      ]),
+    ).toBe(7);
+    expect(roomTimelineAfterSequence([noticeItem(5, "stopped")])).toBeUndefined();
+    expect(roomTimelineAfterSequence([])).toBeUndefined();
+  });
+});
+
+describe("room timeline increment merge", () => {
+  const window = (increment: {
+    messages: ReadonlyArray<MessageItem>;
+    tail: ReadonlyArray<TransientItem>;
+  }) => [...increment.messages, ...increment.tail];
+
+  it("∀ window: messages stay unique, sorted by the server order, and the increment wins", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(existing, window(increment), 1_000);
+          const messages = merged.filter((item) => item.type === "message");
+          expect(new Set(messages.map((item) => item.messageId)).size).toBe(messages.length);
+          for (let index = 1; index < messages.length; index += 1) {
+            const previous = messages[index - 1]!;
+            const current = messages[index]!;
+            expect(
+              previous.order < current.order ||
+                (previous.order === current.order && previous.messageId <= current.messageId),
+            ).toBe(true);
+          }
+          // 同一 messageId 的新副本覆盖旧文本，而不是锁死第一份；重复 id 以最后一次为准。
+          const byId = new Map(messages.map((item) => [item.messageId, item]));
+          const expected = new Map(increment.messages.map((item) => [item.messageId, item]));
+          for (const [messageId, item] of expected) {
+            expect(byId.get(messageId)).toEqual(item);
+          }
+          // 旧消息仍在（上限允许时），丢失的只有旧瞬态残留。
+          for (const item of existing) {
+            if (item.type === "message") expect(byId.has(item.messageId)).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: the active tail ends the window, after every message and with larger orders", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const merged = mergeRoomTimelineIncrement(existing, window(increment), 1_000);
+          const lastMessage = merged.findLastIndex((item) => item.type === "message");
+          const tail = merged.filter(isTransient);
+          expect(merged.slice(lastMessage + 1)).toEqual(tail);
+          const maxMessageOrder = merged
+            .flatMap((item) => (item.type === "message" ? [item.order] : []))
+            .reduce((max, order) => Math.max(max, order), 0);
+          const expected = increment.tail.filter(
+            (item, index) =>
+              increment.tail.findIndex((other) => identityOf(other) === identityOf(item)) === index,
+          );
+          expect(tail.map(identityOf)).toEqual(expected.map(identityOf));
+          tail.forEach((item, index) => {
+            expect(item.order).toBe(maxMessageOrder + index + 1);
+            expect(item.order).toBeGreaterThan(maxMessageOrder);
+          });
+          // 相对顺序与内容都来自 increment，而不是上一轮残留的 order。
+          expect(tail).toEqual(
+            expected.map((item, index) => ({ ...item, order: maxMessageOrder + index + 1 })),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: replaying the same increment is idempotent, edited messages included", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyExistingItem, { maxLength: 8 }),
+        incrementWindow,
+        (existing, increment) => {
+          const items = window(increment);
+          const once = mergeRoomTimelineIncrement(existing, items, 100);
+          expect(mergeRoomTimelineIncrement(once, items, 100)).toEqual(once);
+          // 同一 messageId 的更新重放后仍是新文本。
+          const finalCopies = new Map(increment.messages.map((item) => [item.messageId, item]));
+          for (const item of once) {
+            if (item.type !== "message") continue;
+            const latest = finalCopies.get(item.messageId);
+            if (latest !== undefined) expect(item.text).toBe(latest.text);
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: a resumed room loses its notice and an accepted proposal disappears", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyMessage, { maxLength: 6 }),
+        fc.array(anyMessage, { maxLength: 4 }),
+        (held, fresh) => {
+          const paused = mergeRoomTimelineIncrement(
+            held,
+            [...fresh, noticeItem(99, "stopped"), proposalItem(100, "delivery-1")],
+            1_000,
+          );
+          expect(paused.filter(isTransient).map(identityOf)).toEqual([
+            "notice:stopped",
+            "delivery-1",
+          ]);
+          // 下一次响应：已 Resume 且提议已处理，活跃尾部为空 ⇒ 两个瞬态条目都消失。
+          const resumed = mergeRoomTimelineIncrement(paused, fresh, 1_000);
+          expect(resumed.filter(isTransient)).toEqual([]);
+          // 只有消息留下来，且重复合并不再复活它们。
+          expect(mergeRoomTimelineIncrement(resumed, [], 1_000)).toEqual(resumed);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ window: an empty increment keeps messages and drops the old transient tail", () => {
+    fc.assert(
+      fc.property(fc.array(anyExistingItem, { maxLength: 10 }), (existing) => {
         const merged = mergeRoomTimelineIncrement(existing, [], 1_000);
-        expect(new Set(merged.map(identityOf))).toEqual(new Set(existing.map(identityOf)));
+        expect(merged.every((item) => item.type === "message")).toBe(true);
+        expect(new Set(merged.map(identityOf))).toEqual(
+          new Set(existing.filter((item) => item.type === "message").map(identityOf)),
+        );
         expect(mergeRoomTimelineIncrement(merged, [], 1_000)).toEqual(merged);
-        const cursor = roomTimelineAfterSequence(merged);
-        expect(cursor).toBe(merged.length === 0 ? undefined : merged.at(-1)!.order);
       }),
       { numRuns: 200 },
     );
   });
 
-  it("keeps the held copy of an item and caps the window at its newest end", () => {
-    const held = messageItem(5, "message-1");
-    const refetched = { ...messageItem(5, "message-1"), text: "rewritten" } as RoomTimelineItem;
-    expect(mergeRoomTimelineIncrement([held], [refetched])).toEqual([held]);
-    const capped = mergeRoomTimelineIncrement(
+  it("∀ limit: trimming only drops older messages and never the active tail", () => {
+    fc.assert(
+      fc.property(
+        fc.array(anyMessage, { maxLength: 10 }),
+        fc.array(anyMessage, { maxLength: 6 }),
+        activeTail,
+        fc.nat({ max: 12 }),
+        (held, fresh, tail, limit) => {
+          const merged = mergeRoomTimelineIncrement(held, [...fresh, ...tail], limit);
+          const messages = merged.filter((item) => item.type === "message");
+          const keptTail = merged.filter(isTransient);
+          // 活跃尾部无论 limit 多小都完整保留，并且仍排在消息之后。
+          expect(keptTail.map(identityOf)).toEqual(
+            tail
+              .filter(
+                (item, index) =>
+                  tail.findIndex((other) => identityOf(other) === identityOf(item)) === index,
+              )
+              .map(identityOf),
+          );
+          const history = new Map(
+            held.filter((item) => item.type === "message").map((item) => [item.messageId, item]),
+          );
+          for (const item of fresh) history.set(item.messageId, item);
+          const ordered = [...history.values()].sort(
+            (left, right) =>
+              left.order - right.order ||
+              left.eventSequence - right.eventSequence ||
+              left.messageId.localeCompare(right.messageId),
+          );
+          if (limit >= keptTail.length) {
+            expect(messages).toEqual(
+              ordered.slice(Math.max(0, ordered.length - (limit - keptTail.length))),
+            );
+            expect(messages.length).toBe(Math.min(ordered.length, limit - keptTail.length));
+          } else {
+            // limit 小于尾部本身：只保留尾部，仍不截丢。
+            expect(messages).toEqual([]);
+          }
+          if (messages.length > 0) {
+            expect(messages.at(-1)!.order).toBeLessThan(
+              keptTail[0]?.order ?? Number.POSITIVE_INFINITY,
+            );
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("places a tail on an empty room at the server's first synthetic order", () => {
+    const tailOnly = mergeRoomTimelineIncrement(
+      [],
+      [noticeItem(7, "stopped"), proposalItem(9, "delivery-1")],
+    );
+    expect(tailOnly.map((item) => [identityOf(item), item.order])).toEqual([
+      ["notice:stopped", 1],
+      ["delivery-1", 2],
+    ]);
+  });
+
+  it("keeps the newest messages when the limit has no room for older ones", () => {
+    const merged = mergeRoomTimelineIncrement(
       [messageItem(1, "message-1"), messageItem(2, "message-2")],
-      [messageItem(3, "message-3")],
+      [messageItem(3, "message-3"), noticeItem(5, "stopped")],
       2,
     );
-    expect(capped.map(identityOf)).toEqual(["message-2", "message-3"]);
+    // limit 2 与活跃尾部 1 条：只留最新 1 条消息 + 尾部。
+    expect(merged.map(identityOf)).toEqual(["message-3", "notice:stopped"]);
   });
 });
