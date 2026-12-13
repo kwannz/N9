@@ -390,6 +390,14 @@ const family = [
         `${result.branch ?? "none"}:${result.usage?.turns ?? "none"}:${result.usage?.inputTokens ?? "none"}`,
     ),
   ),
+  /** As `reported`, then parks on a wait so a restart replays the body. */
+  workflow("reportedWait", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+    Effect.gen(function* () {
+      const result = yield* reportedAgent("look", { brief: "Look.", project: "p1" });
+      yield* wait("go", { returns: Schema.Null });
+      return `${result.branch ?? "none"}:${result.usage?.turns ?? "none"}`;
+    }),
+  ),
 ];
 
 const fix = workflow(
@@ -688,6 +696,9 @@ const fakeAgents = () => {
   }> = [];
   let threads = 0;
   let refusals = 0;
+  // What the stand-in report says now, and how often a step read it.
+  let reportPrefix = "branch";
+  let reports = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
@@ -737,11 +748,13 @@ const fakeAgents = () => {
         return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
       },
       // What a definitions file's agent step adds to its result: the thread's branch and usage.
-      report: (thread) =>
-        Effect.succeed({
-          branch: `branch-${thread.threadId}`,
+      report: (thread) => {
+        reports += 1;
+        return Effect.succeed({
+          branch: `${reportPrefix}-${thread.threadId}`,
           usage: { turns: 2, inputTokens: 30 },
-        }),
+        });
+      },
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -758,6 +771,12 @@ const fakeAgents = () => {
         }),
     }),
     interrupted,
+    /** What the stand-in report says its branch is from now on. */
+    reportBranch: (prefix: string) => {
+      reportPrefix = prefix;
+    },
+    /** How often a step read the stand-in report. */
+    reportReads: () => reports,
     /** The next read of a turn with this key fails. */
     unreadableResult: (key: string) => {
       unreadable.add(key);
@@ -2171,6 +2190,37 @@ it.effect("an agent step's result carries the branch and usage a definitions fil
         assert.equal(ended.result, "branch-thread-1:2:30");
       }),
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an agent step's report is journaled: a replay keeps its branch and reads it once", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "reportedWait",
+          {},
+          { idempotencyKey: "reported-wait" },
+        );
+        yield* agents.started(runId, "look/0");
+        yield* agents.end(runId, "look/0", { reply: "Looked." });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "go");
+        return runId;
+      }),
+    );
+    // The thread's branch changes while the run is parked; a live read on replay would follow it.
+    agents.reportBranch("changed");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.signal({ runId, wait: "go" }, null, { id: "go" });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "branch-thread-1:2");
+      }),
+    );
+    assert.equal(agents.reportReads(), 1);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

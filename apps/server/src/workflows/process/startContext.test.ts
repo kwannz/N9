@@ -13,6 +13,7 @@ import {
   withServerReviewers,
   withServerUltracode,
 } from "./startContext.ts";
+import { ULTRACODE_WORKFLOWS_OFF_NOTICE } from "./ultracode.ts";
 
 const input = (workflow = "process-bug-fix", threadId: unknown = "thread-1") => ({
   workflow,
@@ -380,6 +381,52 @@ describe("process start guards", () => {
       );
       expect(failure).toBeInstanceOf(ProcessStartRefused);
       expect(failure.message).toContain("settings could not be read");
+    }),
+  );
+
+  effectIt.effect("surfaces the Ultracode degradation notice when Workflows are off", () =>
+    Effect.gen(function* () {
+      // The saved toggle survives Labs → Workflows being switched off, so the profile is
+      // degraded. A process start must say why instead of dropping the notice on the floor.
+      const failure = yield* Effect.flip(
+        enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: {
+                  instanceId: "claude",
+                  model: "claude-opus",
+                  options: [{ id: "ultracode", value: true }],
+                },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: false,
+              providerInstances: { claude: { driver: "claudeAgent" } },
+            }),
+            providerSnapshot: () =>
+              Effect.succeed({
+                models: [
+                  {
+                    slug: "claude-opus",
+                    capabilities: {
+                      optionDescriptors: [
+                        { id: "ultracode", label: "Ultracode", type: "boolean" as const },
+                      ],
+                    },
+                  },
+                ],
+              }),
+          }),
+        ),
+      );
+      expect(failure).toBeInstanceOf(ProcessStartRefused);
+      expect(failure.message).toBe(ULTRACODE_WORKFLOWS_OFF_NOTICE);
     }),
   );
 

@@ -261,14 +261,17 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   const snapshot =
     selection === undefined ? null : yield* lookup.providerSnapshot(selection.instanceId);
   const model = snapshot?.models.find((candidate) => candidate.slug === selection?.model);
-  enriched = withServerUltracode(
-    enriched,
-    ultracodeActive({
-      capabilities: model?.capabilities,
-      options: selection?.options,
-      workflowsEnabled: settings.workflowsEnabled,
-    }),
-  );
+  const profile = ultracodeProfile({
+    capabilities: model?.capabilities,
+    options: selection?.options as never,
+    workflowsEnabled: settings.workflowsEnabled,
+  });
+  // Workflows off cannot run the profile; the process would be refused anyway, and this reason
+  // says why Ultracode degraded instead of dropping the notice and leaving a vanished toggle.
+  if (profile.kind === "degraded") {
+    return yield* new ProcessStartRefused({ reason: profile.notice });
+  }
+  enriched = withServerUltracode(enriched, profile.kind === "active");
 
   // 升级阶梯也只把通过准入的模型送进流程：C 档或不属于任何启用实例的模型不盖章，转人工。
   const stamped = stampedStrongerModel(enriched.payload);

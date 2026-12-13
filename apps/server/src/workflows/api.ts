@@ -8,10 +8,13 @@ export * as Schedule from "effect/Schedule";
 export * as Schema from "effect/Schema";
 
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SchemaModule from "effect/Schema";
+import { Activity } from "effect/workflow";
 
 import { type InRun, RunContext } from "./workflow.ts";
-import { type AgentReport, WorkflowAgents } from "./WorkflowAgents.ts";
+import { AgentReport, WorkflowAgents } from "./WorkflowAgents.ts";
 import { type AgentOptions, type AgentThread, agent as plainAgent } from "./workflowAgent.ts";
 
 export { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
@@ -37,13 +40,16 @@ export { ask } from "./workflowAgent.ts";
 /**
  * What the step `name` worked on and spent, read from the run's own record of it. A workflow
  * definition gets it on the agent step's result, so a caller can price a branch or merge it.
+ * `since` is the window's journaled start, so a retried step keeps the usage of every round.
+ * The services are captured before the activity, which runs without the body's context.
  */
 const reportOf = Effect.fn("api.reportOf")(function* (
+  agents: WorkflowAgents["Service"],
+  run: RunContext["Service"],
   name: string,
-): Effect.fn.Return<AgentReport, never, RunContext | WorkflowAgents> {
-  const agents = yield* WorkflowAgents;
+  since: string,
+): Effect.fn.Return<AgentReport> {
   if (agents.report === undefined) return {};
-  const run = yield* RunContext;
   const step = (yield* run.store.steps(run.runId)).find(
     (row) => row.name === name && row.thread_id !== null,
   );
@@ -53,7 +59,7 @@ const reportOf = Effect.fn("api.reportOf")(function* (
       .report({
         threadId: step.thread_id,
         ...(step.environment_id === null ? {} : { environment: step.environment_id }),
-        since: step.started_at,
+        since,
         ...(step.ended_at === null ? {} : { until: step.ended_at }),
       })
       // What a step spent is never worth failing it over, but a cancellation is not swallowed.
@@ -68,15 +74,44 @@ const reportOf = Effect.fn("api.reportOf")(function* (
 });
 
 /**
- * The step's own result with its report added, read after the step ended so it covers exactly
- * that step's turns. Runs in order: the report may not be read before the step settles.
+ * When the step's first round began, journaled. The step row's own `started_at` is rewritten on
+ * every retry, so it cannot bound the turns of the earlier rounds.
+ */
+const reportWindow = (name: string) =>
+  Activity.make({
+    name: `agent-report/${name}/window`,
+    success: SchemaModule.String,
+    execute: Effect.map(DateTime.now, DateTime.formatIso),
+  });
+
+/** The report itself, journaled: replay returns what the first execution read, not what a
+ * deleted thread or a switched branch would say now. */
+const reportActivity = (
+  agents: WorkflowAgents["Service"],
+  run: RunContext["Service"],
+  name: string,
+  since: string,
+) =>
+  Activity.make({
+    name: `agent-report/${name}`,
+    success: AgentReport,
+    execute: reportOf(agents, run, name, since),
+  });
+
+/**
+ * The step's own result with its report added, read once after the step ended so it covers
+ * exactly that step's turns. Both the window and the report are activities: a replay reuses
+ * them instead of re-reading a thread that may have changed or gone.
  */
 const withReport = Effect.fn("api.withReport")(function* <T extends object>(
   name: string,
   step: Effect.Effect<T, never, InRun>,
 ): Effect.fn.Return<T & AgentReport, never, InRun> {
+  const agents = yield* WorkflowAgents;
+  const run = yield* RunContext;
+  const since = yield* reportWindow(name);
   const result = yield* step;
-  const report = yield* reportOf(name);
+  const report = yield* reportActivity(agents, run, name, since);
   return { ...result, ...report };
 });
 
