@@ -147,3 +147,52 @@ it("allows stop and failure from paused, but never leaves a terminal state", () 
   expect(failed.state).toBe("failed");
   expect(failed.complete()).toBe(false);
 });
+
+it("stamps doneSeq in completion order, independently of the issue order", () => {
+  const journal = new JournalRecorder();
+  const first = journal.begin({ group: 0, kind: "agent", signature: "first" });
+  const second = journal.begin({ group: 0, kind: "agent", signature: "second" });
+  journal.complete(second, { outcome: "ok" });
+  journal.complete(first, { outcome: "ok" });
+  expect(second.seq).toBe(1);
+  expect(first.seq).toBe(0);
+  expect(second.doneSeq).toBe(0);
+  expect(first.doneSeq).toBe(1);
+  // 重放日志快照必须带上完成序，否则续跑只能按发起序猜。
+  expect(journal.snapshot().map((entry) => entry.doneSeq)).toEqual([1, 0]);
+});
+
+it("assigns every completion a distinct monotonic doneSeq, whatever the order", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 1, max: 8 }),
+      fc.integer({ min: 0, max: 2_000 }),
+      (count, seed) => {
+        const journal = new JournalRecorder();
+        const entries = Array.from({ length: count }, (_, index) =>
+          journal.begin({ group: index, kind: "agent", signature: `call${index}` }),
+        );
+        const order = [...entries.keys()].sort(
+          (left, right) => ((left * 7919 + seed) % 101) - ((right * 7919 + seed) % 101),
+        );
+        for (const index of order) {
+          const entry = entries[index];
+          if (entry === undefined) continue;
+          if (index % 3 === 0) journal.fail(entry, "boom");
+          else journal.complete(entry, { outcome: "ok" });
+        }
+        // 完成序编号恰好是 0..count-1，且和上面的完成顺序一一对应。
+        expect(order.map((index) => entries[index]?.doneSeq)).toEqual(
+          Array.from({ length: count }, (_, step) => step),
+        );
+        // 对同一条目重复结算不得改写已经发出的完成序。
+        const revisited = entries[order[0] ?? 0];
+        if (revisited !== undefined) {
+          const stamped = revisited.doneSeq;
+          journal.complete(revisited, { outcome: "ok" });
+          expect(revisited.doneSeq).toBe(stamped);
+        }
+      },
+    ),
+  );
+});

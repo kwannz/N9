@@ -13,6 +13,7 @@ export type JournalStatus = (typeof JOURNAL_STATUSES)[number];
 
 export interface JournalEntry {
   readonly seq: number;
+  doneSeq?: number;
   readonly group: number;
   readonly kind: JournalKind;
   readonly signature: string;
@@ -123,6 +124,8 @@ export function unitSignature(kind: "parallel" | "pipeline", count: number, stag
 
 export class JournalRecorder {
   private readonly recorded: JournalEntry[] = [];
+  /** 完成序时钟：与 issue 序（seq）无关，重放靠它决定缓存结果的释放顺序。 */
+  private doneCount = 0;
 
   get entries(): readonly JournalEntry[] {
     return this.recorded;
@@ -150,6 +153,7 @@ export class JournalRecorder {
   }
 
   complete(entry: JournalEntry, completion: JournalCompletion): void {
+    this.markDone(entry);
     entry.status = "completed";
     entry.outcome = completion.outcome;
     if (completion.result !== undefined) entry.result = completion.result;
@@ -160,10 +164,17 @@ export class JournalRecorder {
 
   /** 失败的条目也保留已消耗用量：重试与报错不能让预算账少记。 */
   fail(entry: JournalEntry, message: string, usage?: AgentUsage): void {
+    this.markDone(entry);
     entry.status = "failed";
     entry.error = message;
     const merged = mergeUsage(entry.usage, usage);
     if (merged !== undefined) entry.usage = merged;
+  }
+
+  private markDone(entry: JournalEntry): void {
+    if (entry.doneSeq !== undefined) return;
+    entry.doneSeq = this.doneCount;
+    this.doneCount += 1;
   }
 }
 

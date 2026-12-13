@@ -300,3 +300,56 @@ it("never serves a call recorded as failed or unfinished, whatever follows it", 
     ),
   );
 });
+
+it("returns the nested entries it consumes so their usage can be replayed", () => {
+  const cursor = new ReplayCursor([
+    entry(0, 0, "workflow", "w"),
+    entry(1, nestedGroupFor(0, 0), "agent", "inner"),
+    entry(2, nestedGroupFor(0, 1), "agent", "inner-2"),
+    entry(3, 0, "agent", "sibling"),
+  ]);
+  const hit = cursor.claim("workflow", "w");
+  expect(hit.hit).toBe(true);
+  if (!hit.hit) return;
+  const nested = cursor.consumeNested(hit.entry.seq);
+  expect(nested.map((candidate) => candidate.seq)).toEqual([1, 2]);
+  // 同一段子日志只能被消费一次，否则用量会被记两遍。
+  expect(cursor.consumeNested(hit.entry.seq)).toEqual([]);
+  expect(cursor.claim("agent", "sibling").hit).toBe(true);
+});
+
+it("consumes exactly the unconsumed entries of one nested range", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 1, max: 4 }),
+      fc.array(fc.boolean(), { minLength: 1, maxLength: 6 }),
+      (workflowSeq, pattern) => {
+        const journal: JournalEntry[] = [entry(workflowSeq, 0, "workflow", `wf${workflowSeq}`)];
+        const nestedSeqs: number[] = [];
+        pattern.forEach((nested, index) => {
+          const seq = workflowSeq + index + 1;
+          if (nested) nestedSeqs.push(seq);
+          // 非嵌套条目留在父脚本自己的分组里：它们不能被当成本次子运行的条目。
+          const group = nested ? nestedGroupFor(workflowSeq, index) : 0;
+          journal.push(entry(seq, group, "agent", `n${index}`));
+        });
+        // 同一 seq 上再放一个其他 workflow 的子条目：区间必须互不干扰。
+        journal.push(
+          entry(
+            workflowSeq + pattern.length + 1,
+            nestedGroupFor(workflowSeq + 99, 0),
+            "agent",
+            "other",
+          ),
+        );
+        const cursor = new ReplayCursor(journal);
+        const hit = cursor.claim("workflow", `wf${workflowSeq}`);
+        expect(hit.hit).toBe(true);
+        if (!hit.hit) return;
+        const consumed = cursor.consumeNested(hit.entry.seq).map((candidate) => candidate.seq);
+        expect(consumed).toEqual(nestedSeqs);
+        expect(cursor.consumeNested(hit.entry.seq)).toEqual([]);
+      },
+    ),
+  );
+});

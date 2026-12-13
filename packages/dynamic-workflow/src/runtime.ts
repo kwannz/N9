@@ -659,6 +659,17 @@ interface AgentJobState {
   readonly request: AgentRequest;
 }
 
+interface PendingReplay {
+  /** 首轮完成序；旧日志没有 doneSeq 时回退到 issue 序。 */
+  readonly order: number;
+  readonly deferred: QuickJSDeferredPromise;
+  /** 本轮运行的分组（用于 wave 记账）。 */
+  readonly group: number;
+  /** 旧日志里该条目的分组（用于「同组仍在飞」判定）。 */
+  readonly journalGroup: number;
+  readonly payload: string;
+}
+
 class GuestSession {
   private readonly context: QuickJSContext;
   private readonly runtime: QuickJSRuntime;
@@ -675,6 +686,8 @@ class GuestSession {
   private unitBatchGroup: number | null = null;
   /** 本会话里仍未结算的调用所在批次：新调用与它们并发，必须落进同一批次。 */
   private readonly wave = new Map<number, number>();
+  /** 已命中但按首轮完成序排队待释放的缓存结果。 */
+  private readonly pendingReplay: PendingReplay[] = [];
 
   private constructor(
     context: QuickJSContext,
@@ -703,6 +716,12 @@ class GuestSession {
   }
 
   dispose(): void {
+    // 未释放的缓存结果直接丢掉：它们没有结果句柄，只占用一个宿主 promise。
+    for (const pending of this.pendingReplay) {
+      pending.deferred.dispose();
+      this.shared.replay.noteReleased(pending.journalGroup);
+    }
+    this.pendingReplay.length = 0;
     if (this.collector !== null) {
       this.collector.dispose();
       this.collector = null;
@@ -760,7 +779,8 @@ class GuestSession {
   }
 
   collectUnhandled(): readonly string[] {
-    if (this.collector === null) return [];
+    // 中断锁存后访客函数不能再调：否则会往已中断的 VM 里再执行一段访客代码。
+    if (this.collector === null || this.shared.progress.interrupted) return [];
     const result = this.context.callFunction(this.collector, this.context.undefined);
     if (isFail(result)) {
       result.error.dispose();
@@ -842,15 +862,22 @@ class GuestSession {
     try {
       const resultPromise = this.context.resolvePromise(promiseHandle);
       let settled = false;
+      /** 置真后结算回调不再把句柄交给任何人，而是就地释放：句柄只能被消费一次。 */
+      let consumed = false;
       let resolved: Awaited<ReturnType<QuickJSContext["resolvePromise"]>> | undefined;
       let rejected: unknown;
       void resultPromise.then(
         (result) => {
           settled = true;
+          if (consumed) {
+            result.dispose();
+            return;
+          }
           resolved = result;
         },
         (error: unknown) => {
           settled = true;
+          if (consumed) return;
           rejected = error;
         },
       );
@@ -885,6 +912,10 @@ class GuestSession {
           await yieldToEventLoop();
           continue;
         }
+        if (jobs.value === 0 && !isRunStopped(this.shared) && this.releaseNextReplay()) {
+          // 只放行一项就回到泵：它的微任务链会发起下一批调用，按首轮完成序继续排队。
+          continue;
+        }
         await Promise.resolve();
         if (settled) break;
         if (isRunStopped(this.shared)) {
@@ -899,6 +930,17 @@ class GuestSession {
           break;
         }
         await this.shared.notifier.wait(generation, this.hostWaitTimeoutMs(monotonicNow()));
+      }
+
+      // 循环可能被中断/报错提前打破：先把已入队的结算回调排空，再关掉消费窗口。
+      // 晚到的结算句柄若不就地释放，会在 context dispose 之后被写进已无人消费的局部变量，
+      // 让 runtime.dispose() 在 JS_FreeRuntime 上断言。
+      for (let drain = 0; drain < 2; drain += 1) await Promise.resolve();
+      consumed = true;
+      if (resolved !== undefined && (jobError !== undefined || this.shared.progress.interrupted)) {
+        resolved.dispose();
+        resolved = undefined;
+        jobError = jobError ?? INTERRUPTED_ERROR;
       }
 
       let outcome: GuestOutcome;
@@ -1013,11 +1055,42 @@ class GuestSession {
     if (this.wave.has(group)) this.leaveWave(group);
   }
 
-  /** 命中在同一次宿主回调里同步结算：批次留到本轮微任务跑完，同轮的后续调用才被视为并发。 */
-  private settleWaveSoon(group: number, inUnit: boolean): void {
-    if (inUnit) return;
-    this.enterWave(group);
-    void Promise.resolve().then(() => this.leaveWave(group));
+  /** 命中的结果不立即结算：排进待释放队列，由主循环按首轮完成序逐个放行。 */
+  private enqueueReplay(group: number, inUnit: boolean, cached: JournalEntry): QuickJSHandle {
+    const deferred = this.context.newPromise();
+    if (!inUnit) this.enterWave(group);
+    this.shared.replay.noteInFlight(cached);
+    this.pendingReplay.push({
+      order: cached.doneSeq ?? cached.seq,
+      deferred,
+      group,
+      journalGroup: cached.group,
+      payload: replayEnvelope(cached),
+    });
+    return deferred.handle;
+  }
+
+  /**
+   * 按首轮完成序释放一个缓存结果：只释放当前最小 doneSeq 的那一项，
+   * 让访客的微任务链按首轮顺序重新发起后续调用，而不是被同步结算的反转打乱。
+   */
+  private releaseNextReplay(): boolean {
+    let bestIndex = -1;
+    let bestOrder = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < this.pendingReplay.length; index += 1) {
+      const item = this.pendingReplay[index];
+      if (item !== undefined && item.order < bestOrder) {
+        bestIndex = index;
+        bestOrder = item.order;
+      }
+    }
+    if (bestIndex < 0) return false;
+    const [item] = this.pendingReplay.splice(bestIndex, 1);
+    if (item === undefined) return false;
+    this.resolveDeferred(item.deferred, item.payload);
+    this.shared.replay.noteReleased(item.journalGroup);
+    this.leaveWaveIfTracked(item.group);
+    return true;
   }
 
   private takeAgentCall(line: number): void {
@@ -1075,12 +1148,7 @@ class GuestSession {
       // A resumed run keeps spending the tokens its replayed calls already spent (I36).
       this.addUsage(cached.usage);
       this.emitJournal(entry);
-      const deferred = this.context.newPromise();
-      const value = this.context.newString(replayEnvelope(cached));
-      deferred.resolve(value);
-      value.dispose();
-      this.settleWaveSoon(group, inUnit);
-      return deferred.handle;
+      return this.enqueueReplay(group, inUnit, cached);
     }
 
     // 被预算拒绝的调用不占用 1000 次调用配额，保持与脚本 prelude 守卫时代一致的计数语义。
@@ -1262,26 +1330,28 @@ class GuestSession {
       ...(claim.hit ? { replayed: true } : {}),
     });
     this.emitJournal(entry);
-    const deferred = this.context.newPromise();
 
     if (claim.hit) {
       const cached = claim.entry;
       // 嵌套脚本不会重跑：旧日志里属于这次子运行的条目整体消费掉，父脚本后续调用才不会错位。
-      this.shared.replay.consumeNested(cached.seq);
+      const nested = this.shared.replay.consumeNested(cached.seq);
       this.shared.journal.complete(entry, {
         outcome: "ok",
         ...(cached.result === undefined ? {} : { result: cached.result }),
         ...(cached.usage === undefined ? {} : { usage: cached.usage }),
       });
-      this.addUsage(cached.usage);
+      // 逐条回放子代理的上报语义：0 个代理的纯计算子运行不能被当成一次「未上报用量」。
+      const nestedAgents = nested.filter((candidate) => candidate.kind === "agent");
+      if (nestedAgents.length > 0) {
+        for (const nestedAgent of nestedAgents) this.addUsage(nestedAgent.usage);
+      } else if (cached.usage !== undefined) {
+        this.addUsage(cached.usage);
+      }
       this.emitJournal(entry);
-      const value = this.context.newString(replayEnvelope(cached));
-      deferred.resolve(value);
-      value.dispose();
-      this.settleWaveSoon(group, inUnit);
-      return deferred.handle;
+      return this.enqueueReplay(group, inUnit, cached);
     }
 
+    const deferred = this.context.newPromise();
     let settled = false;
     const task: CancelableTask = {
       cancel: (reason: string) => {
@@ -1974,7 +2044,12 @@ async function executeRun(
   } finally {
     if (runtime !== undefined) {
       await shared.hostTasks.drain();
-      runtime.dispose();
+      try {
+        runtime.dispose();
+      } catch {
+        // 释放失败说明 WASM 堆已不可信：丢掉模块单例，下一轮重新加载而不是继续复用。
+        quickjsModulePromise = undefined;
+      }
     }
   }
 }
