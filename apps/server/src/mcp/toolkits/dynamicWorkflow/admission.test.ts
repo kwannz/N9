@@ -46,6 +46,34 @@ describe("dynamic workflow gate", () => {
     expect(gate.reason).toContain("Claude Code's native workflows");
   });
 
+  it("is closed for Claude Code connected through the ACP registry (D14)", () => {
+    const gate = dynamicWorkflowGate({
+      workflowsEnabled: true,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      verdict: undefined,
+      config: { source: "registry", agentId: "claude-acp" },
+    });
+    expect(gate.admitted).toBe(false);
+    const local = dynamicWorkflowGate({
+      workflowsEnabled: true,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      verdict: undefined,
+      config: { source: "local", commandPath: "/opt/bin/claude-agent-acp" },
+    });
+    expect(local.admitted).toBe(false);
+  });
+
+  it("admits a non-Claude ACP agent", () => {
+    expect(
+      dynamicWorkflowGate({
+        workflowsEnabled: true,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        verdict: undefined,
+        config: { source: "registry", agentId: "devin" },
+      }).admitted,
+    ).toBe(true);
+  });
+
   it("admits other CLI drivers without a probe", () => {
     expect(
       dynamicWorkflowGate({ workflowsEnabled: true, driver: CODEX, verdict: undefined }).admitted,

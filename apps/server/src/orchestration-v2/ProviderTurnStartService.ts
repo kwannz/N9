@@ -46,6 +46,7 @@ import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
   workflowPermissionReminder,
 } from "../dynamicWorkflows/permissionReminder.ts";
+import { isClaudeDrivenThread } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import {
   messageWorkflowPermission,
   ultracodeOptionSelected,
@@ -3296,8 +3297,11 @@ export const layer: Layer.Layer<
       const workflowSettings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );
+      const workflowInstanceConfig =
+        workflowSettings?.providerInstances[run.modelSelection.instanceId];
       const workflowPermission =
-        workflowSettings === undefined || session.driver === CLAUDE_PROVIDER
+        workflowSettings === undefined ||
+        isClaudeDrivenThread(session.driver, workflowInstanceConfig?.config)
           ? undefined
           : messageWorkflowPermission({
               message,

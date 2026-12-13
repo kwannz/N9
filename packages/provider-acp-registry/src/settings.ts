@@ -68,3 +68,15 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+/** Claude Code 的 ACP 封装：registry 的 claude-acp，或本地 claude-agent-acp 可执行文件。 */
+export function isClaudeAcpConfig(config: unknown): boolean {
+  if (typeof config !== "object" || config === null) return false;
+  const record = config as Record<string, unknown>;
+  const source = record.source;
+  if (source === "local") {
+    const commandPath = typeof record.commandPath === "string" ? record.commandPath : "";
+    return /^claude-agent-acp(?:\.exe|\.cmd)?$/iu.test(commandPath.split(/[\\/]/u).pop() ?? "");
+  }
+  return record.agentId === "claude-acp";
+}

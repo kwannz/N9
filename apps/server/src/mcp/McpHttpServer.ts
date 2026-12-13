@@ -452,6 +452,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflowsEnabled: settings.workflowsEnabled,
       driver,
       verdict,
+      config: instanceConfig.config,
     }).admitted;
   });
   // 键带上准入版本：写完成 C11 结论后 bump 一次，旧线程缓存立刻失效。

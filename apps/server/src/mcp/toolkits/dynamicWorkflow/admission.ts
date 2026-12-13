@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import { isClaudeAcpConfig } from "@t4tools/provider-acp-registry/settings";
 import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
@@ -193,6 +194,8 @@ export interface DynamicWorkflowGateInput {
   readonly driver: ProviderDriverKind | undefined;
   /** T4 Harness 模型的 C11 结论；非 T4 Harness 驱动忽略。 */
   readonly verdict: DynamicWorkflowProbeVerdict | undefined;
+  /** 驱动实例的原始配置；ACP 接入的 Claude Code（acpRegistry）也按 Claude 处理（D14）。 */
+  readonly config?: unknown;
 }
 
 export interface DynamicWorkflowGate {
@@ -205,6 +208,14 @@ export interface DynamicWorkflowGate {
  * 准入规则：Labs 关闭拒绝；Claude 驱动拒绝（D14）；非 T4 Harness 的 CLI 驱动没有探针，
  * 直接准入；T4 Harness 驱动只认显式 pass。
  */
+/** Claude 驱动的线程沿用 Claude Code 原生 workflow（D14）；ACP 接入的 Claude Code 也算。 */
+export const isClaudeDrivenThread = (
+  driver: ProviderDriverKind | undefined,
+  config?: unknown,
+): boolean =>
+  driver === CLAUDE_DRIVER_KIND ||
+  (driver === ProviderDriverKind.make("acpRegistry") && isClaudeAcpConfig(config));
+
 export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWorkflowGate {
   if (!input.workflowsEnabled) {
     return {
@@ -216,7 +227,7 @@ export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWor
   if (input.driver === undefined) {
     return { admitted: false, reason: "The calling thread's provider is unknown." };
   }
-  if (input.driver === CLAUDE_DRIVER_KIND) {
+  if (isClaudeDrivenThread(input.driver, input.config)) {
     return {
       admitted: false,
       reason:
