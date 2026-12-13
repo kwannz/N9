@@ -258,6 +258,43 @@ describe("process start guards", () => {
     }),
   );
 
+  effectIt.effect(
+    "adds a second seat from the same driver when no cross-driver instance exists",
+    () =>
+      Effect.gen(function* () {
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "deepseek", model: "deepseek-flash" },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              providerInstances: {
+                deepseek: {
+                  driver: "t4",
+                  config: { baseUrl: "https://api.deepseek.com", protocol: "openai" },
+                },
+              },
+            }),
+            providerSnapshot: () => Effect.succeed({ models: [{ slug: "deepseek-flash" }] }),
+          }),
+        );
+        expect(enriched.payload).toMatchObject({
+          reviewers: [
+            { vendor: "t4", instanceId: "deepseek", model: "deepseek-flash" },
+            { vendor: "t4", instanceId: "deepseek", model: "deepseek-flash" },
+          ],
+        });
+      }),
+  );
+
   effectIt.effect("uses the server-supplied task when the message is not in the thread yet", () =>
     Effect.gen(function* () {
       const enriched = yield* enrichProcessStart(

@@ -170,18 +170,42 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   );
 
   const reviewers = reviewersFor(selection, settings);
-  // 第二席必须来自不同驱动；找不到时只有一席，interrogate 门禁会判 INCONCLUSIVE 并落到人工。
+  // 8.3 要求每次评审至少两个新起的非作者席位；单驱动部署也要能凑出第二席，
+  // 否则 interrogate 永远停在 INCONCLUSIVE。优先跨驱动，其次同驱动的其它实例，
+  // 最后退回同一实例的另一个模型（同型号时 D17 会标注未建立跨厂商多样性）。
   if (selection !== undefined) {
-    for (const [instanceId, config] of Object.entries(settings?.providerInstances ?? {})) {
-      if (instanceId === selection.instanceId) continue;
-      if (config.driver === settings?.providerInstances[selection.instanceId]?.driver) continue;
-      if (config.enabled === false) continue;
+    const ownDriver = settings?.providerInstances[selection.instanceId]?.driver;
+    const others = Object.entries(settings?.providerInstances ?? {}).filter(
+      ([instanceId, config]) => instanceId !== selection.instanceId && config.enabled !== false,
+    );
+    const seats: typeof reviewers = [];
+    for (const [instanceId, config] of others) {
+      if (config.driver === ownDriver) continue;
       const other = yield* lookup.providerSnapshot(instanceId);
       const candidate = other?.models[0];
       if (candidate === undefined) continue;
-      reviewers.push({ vendor: config.driver, instanceId, model: candidate.slug });
+      seats.push({ vendor: config.driver, instanceId, model: candidate.slug });
       break;
     }
+    if (seats.length === 0) {
+      for (const [instanceId, config] of others) {
+        const other = yield* lookup.providerSnapshot(instanceId);
+        const candidate =
+          other?.models.find((model) => model.slug !== selection.model) ?? other?.models[0];
+        if (candidate === undefined) continue;
+        seats.push({ vendor: config.driver, instanceId, model: candidate.slug });
+        break;
+      }
+    }
+    if (seats.length === 0) {
+      const sibling = snapshot?.models.find((model) => model.slug !== selection.model);
+      seats.push({
+        vendor: ownDriver ?? "t4",
+        instanceId: selection.instanceId,
+        model: sibling?.slug ?? selection.model,
+      });
+    }
+    reviewers.push(...seats);
   }
   enriched = withServerReviewers(enriched, reviewers);
 
