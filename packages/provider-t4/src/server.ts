@@ -7,3 +7,8 @@ export {
   encodeT4HarnessModelsConfig,
   writeT4HarnessModelsConfig,
 } from "./server/modelsConfig.ts";
+export {
+  readT4HarnessConformanceReport,
+  t4HarnessConformanceCachePath,
+  t4HarnessEndpointIdentity,
+} from "./server/conformance.ts";
