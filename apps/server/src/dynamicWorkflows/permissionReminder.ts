@@ -17,6 +17,9 @@ export const DYNAMIC_WORKFLOW_SCALE_AGENTS: Readonly<
 
 export const DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY = "dynamic_workflow_permission";
 
+/** Ultracode 选中但 Workflows 关闭时的每轮降级提示；与人工资格共用同一份 appContext。 */
+export const ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY = "ultracode_workflows_off";
+
 const scaleLine = (scale: DynamicWorkflowScaleSuggestion): string => {
   switch (scale) {
     case "small":

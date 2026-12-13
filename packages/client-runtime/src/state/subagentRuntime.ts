@@ -535,10 +535,10 @@ export function workflowLargeRunNotice(input: {
 export function isUltracodeEnabled(
   selection: Pick<ModelSelection, "options"> | null | undefined,
 ): boolean {
-  return (
-    selection?.options?.some((option) => option.id === "ultracode" && option.value === true) ??
-    false
-  );
+  const options = selection?.options;
+  const explicit = options?.find((option) => option.id === "ultracode");
+  if (explicit !== undefined) return explicit.value === true;
+  return options?.some((option) => option.id === "effort" && option.value === "ultracode") ?? false;
 }
 
 export interface WorkflowRunSummary {

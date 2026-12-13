@@ -7,6 +7,8 @@ import type {
   ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t4tools/contracts";
 
 import type { WorkflowPermission } from "./permission.ts";
@@ -133,4 +135,59 @@ export function messageWorkflowPermission(input: {
     keywordEnabled: input.keywordEnabled,
     ultracode: input.ultracode,
   });
+}
+
+/** 回合中追加的人工输入意图；`turn_start` 与 `queued_turn` 是发起消息，不算 steer。 */
+const STEER_INPUT_INTENTS: ReadonlySet<string> = new Set(["steer", "promoted_queued_to_steer"]);
+
+/**
+ * 从一轮的 turn item 里挑出 steer 候选：只认两种人工追加意图，按 messageId 去重，
+ * 并排除本次真正投递的发起消息（它已单独参与判定，重复只会放宽来源过滤）。
+ */
+export function steerWorkflowPermissionCandidates(input: {
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly providerMessageId: string;
+}): ReadonlyArray<WorkflowPermissionCandidate> {
+  const seen = new Set<string>();
+  const candidates: Array<WorkflowPermissionCandidate> = [];
+  for (const item of input.turnItems) {
+    if (item.type !== "user_message") continue;
+    if (!STEER_INPUT_INTENTS.has(item.inputIntent)) continue;
+    if (item.messageId === input.providerMessageId) continue;
+    if (seen.has(item.messageId)) continue;
+    seen.add(item.messageId);
+    candidates.push({ message: item, text: item.text });
+  }
+  return candidates;
+}
+
+const priorContinuationRunId = (
+  run: Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "restartContinuationOfRunId">,
+): string | undefined => run.manualContinuationOfRunId ?? run.restartContinuationOfRunId;
+
+export type ContinuationRunFields = Pick<
+  OrchestrationV2Run,
+  "id" | "manualContinuationOfRunId" | "restartContinuationOfRunId"
+>;
+
+/**
+ * 沿手动/重启续跑链向上追溯先序 run，供读取同一请求链上的人工 steer。
+ * 防环，缺链或表中查不到时停止；返回顺序由近到远。
+ */
+export function continuationRunIds(
+  runs: ReadonlyArray<ContinuationRunFields>,
+  current: ContinuationRunFields,
+): ReadonlyArray<OrchestrationV2Run["id"]> {
+  const byId = new Map(runs.map((run) => [run.id as string, run]));
+  const visited = new Set<string>([current.id]);
+  const chain: Array<OrchestrationV2Run["id"]> = [];
+  let next = priorContinuationRunId(current);
+  while (next !== undefined && !visited.has(next)) {
+    visited.add(next);
+    const run = byId.get(next);
+    if (run === undefined) break;
+    chain.push(run.id);
+    next = priorContinuationRunId(run);
+  }
+  return chain;
 }

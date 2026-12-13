@@ -587,3 +587,216 @@ it("∀ layouts: every listed command loads the same scope and real file", async
     { numRuns: 30 },
   );
 });
+
+it("does not reuse a directory listing across containment roots", async () => {
+  await withTemp(async (root) => {
+    const project = NodePath.join(root, "project");
+    const workflows = NodePath.join(project, ".claude", "workflows");
+    await NodeFSP.mkdir(workflows, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(workflows, "deploy.js"),
+      `export const meta = { name: "deploy", description: "deploy" }\nreturn 1\n`,
+      "utf8",
+    );
+    const contained: SavedWorkflowLocation = {
+      directory: workflows,
+      scope: "project",
+      containRoot: project,
+    };
+    // 首次调用把「目录在根内」的结果写入缓存。
+    expect((await listSavedWorkflows([contained])).map((entry) => entry.name)).toEqual(["deploy"]);
+    // 同一目录换成一个不包含它的根（例如另一个工作树），必须重新判定而不是复用缓存。
+    const escaped: SavedWorkflowLocation = {
+      directory: workflows,
+      scope: "project",
+      containRoot: NodePath.join(root, "elsewhere"),
+    };
+    await NodeFSP.mkdir(escaped.containRoot!, { recursive: true });
+    expect(await listSavedWorkflows([escaped])).toEqual([]);
+    await expect(loadSavedWorkflow({ name: "deploy", locations: [escaped] })).rejects.toMatchObject(
+      { reason: "not-found" },
+    );
+  });
+});
+
+type EntryKind =
+  | "absent"
+  | "script"
+  | "alias"
+  | "escape"
+  | "broken"
+  | "dir"
+  | "bad-meta"
+  | "bad-meta-alias"
+  | "oversized"
+  | "oversized-alias";
+
+const ENTRY_KINDS: ReadonlyArray<EntryKind> = [
+  "absent",
+  "script",
+  "alias",
+  "escape",
+  "broken",
+  "dir",
+  "bad-meta",
+  "bad-meta-alias",
+  "oversized",
+  "oversized-alias",
+];
+const VALID_ENTRY_KINDS: ReadonlySet<EntryKind> = new Set(["script", "alias"]);
+
+const validScript = (location: "project" | "personal") =>
+  `export const meta = { name: "valid", description: "${location} command" }\nreturn "${location}"\n`;
+const badMetaScript = `const NAME = "computed";\nexport const meta = { name: NAME, description: "computed" }\nreturn 1\n`;
+/** 超过 524288 字节上限的最小文件；只写入一次，各用例用硬链接复用。 */
+const OVERSIZED_BYTES = 524_289;
+
+async function placeEntry(input: {
+  readonly directory: string;
+  readonly name: string;
+  readonly kind: EntryKind;
+  readonly scope: "project" | "personal";
+  readonly outsideFile: string;
+}): Promise<void> {
+  if (input.kind === "absent") return;
+  const path = NodePath.join(input.directory, `${input.name}.js`);
+  switch (input.kind) {
+    case "script":
+      await NodeFSP.writeFile(path, validScript(input.scope), "utf8");
+      return;
+    case "alias":
+      await NodeFSP.symlink("base.js", path);
+      return;
+    case "escape":
+      await NodeFSP.symlink(input.outsideFile, path);
+      return;
+    case "broken":
+      await NodeFSP.symlink("missing.js", path);
+      return;
+    case "dir":
+      await NodeFSP.symlink("nested", path);
+      return;
+    case "bad-meta":
+      await NodeFSP.writeFile(path, badMetaScript, "utf8");
+      return;
+    case "bad-meta-alias":
+      await NodeFSP.symlink("bad-base.js", path);
+      return;
+    case "oversized":
+      await NodeFSP.link(NodePath.join(input.directory, "oversized-base.js"), path);
+      return;
+    case "oversized-alias":
+      await NodeFSP.symlink("oversized-base.js", path);
+      return;
+  }
+}
+
+it("∀ project/personal layouts: listed commands load the same scope and real file, and invalid project entries never shadow a personal command", async () => {
+  await withTemp(async (root) => {
+    const outsideFile = NodePath.join(root, "outside.js");
+    await NodeFSP.writeFile(
+      outsideFile,
+      `export const meta = { name: "outside", description: "outside" }\nreturn "outside"\n`,
+      "utf8",
+    );
+    const oversizedSource = NodePath.join(root, "oversized-source.js");
+    await NodeFSP.writeFile(oversizedSource, "x".repeat(OVERSIZED_BYTES), "utf8");
+    const nestedDir = NodePath.join(root, "nested-target");
+    await NodeFSP.mkdir(nestedDir, { recursive: true });
+
+    const layout = fc.record({
+      name: fc.constantFrom("deploy", "ship", "audit"),
+      project: fc.constantFrom<EntryKind>(...ENTRY_KINDS),
+      personal: fc.constantFrom<EntryKind>(...ENTRY_KINDS),
+    });
+
+    let caseIndex = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(layout, { selector: (value) => value.name, minLength: 1 }),
+        async (entries) => {
+          caseIndex += 1;
+          const caseRoot = NodePath.join(root, "cases", String(caseIndex));
+          const projectRoot = NodePath.join(caseRoot, "project");
+          const projectDirectory = NodePath.join(projectRoot, ".claude", "workflows");
+          const personalDirectory = NodePath.join(caseRoot, "personal", "dynamic-workflows");
+          try {
+            for (const directory of [projectDirectory, personalDirectory]) {
+              await NodeFSP.mkdir(directory, { recursive: true });
+              await NodeFSP.mkdir(NodePath.join(directory, "nested"), { recursive: true });
+              await NodeFSP.writeFile(
+                NodePath.join(directory, "base.js"),
+                `export const meta = { name: "base", description: "base" }\nreturn "${directory === projectDirectory ? "project" : "personal"}-base"\n`,
+                "utf8",
+              );
+              await NodeFSP.writeFile(
+                NodePath.join(directory, "bad-base.js"),
+                badMetaScript,
+                "utf8",
+              );
+              await NodeFSP.link(oversizedSource, NodePath.join(directory, "oversized-base.js"));
+            }
+            for (const entry of entries) {
+              await placeEntry({
+                directory: projectDirectory,
+                name: entry.name,
+                kind: entry.project,
+                scope: "project",
+                outsideFile,
+              });
+              await placeEntry({
+                directory: personalDirectory,
+                name: entry.name,
+                kind: entry.personal,
+                scope: "personal",
+                outsideFile,
+              });
+            }
+            const locations: ReadonlyArray<SavedWorkflowLocation> = [
+              { directory: projectDirectory, scope: "project", containRoot: projectRoot },
+              { directory: personalDirectory, scope: "personal" },
+            ];
+            const listed = await listSavedWorkflows(locations);
+            const byName = new Map(listed.map((entry) => [entry.name, entry]));
+
+            // 不变量一：列表里的每一项都能按同一个 scope 与同一个真实文件加载。
+            for (const entry of listed) {
+              const loaded = await loadSavedWorkflow({ name: entry.name, locations });
+              expect(loaded.scope).toBe(entry.scope);
+              expect(await NodeFSP.realpath(loaded.path)).toBe(await NodeFSP.realpath(entry.path));
+            }
+
+            for (const entry of entries) {
+              const projectValid = VALID_ENTRY_KINDS.has(entry.project);
+              const personalValid = VALID_ENTRY_KINDS.has(entry.personal);
+              if (projectValid) {
+                // 合法项目条目（包括目录内别名）优先于个人同名脚本。
+                expect(byName.get(entry.name)?.scope).toBe("project");
+                const loaded = await loadSavedWorkflow({ name: entry.name, locations });
+                expect(loaded.scope).toBe("project");
+                expect(loaded.source).toContain("project");
+                continue;
+              }
+              if (personalValid) {
+                // 无效项目条目（越界/断链/目录/坏 meta/超限）绝不遮蔽个人同名脚本。
+                expect(byName.get(entry.name)?.scope).toBe("personal");
+                const loaded = await loadSavedWorkflow({ name: entry.name, locations });
+                expect(loaded.scope).toBe("personal");
+                expect(loaded.source).toContain("personal");
+                continue;
+              }
+              // 两边都不可用：列表不展示，按名加载也不会假装成功。
+              expect(byName.has(entry.name)).toBe(false);
+              await expect(
+                loadSavedWorkflow({ name: entry.name, locations }),
+              ).rejects.toMatchObject({ name: "SavedWorkflowError" });
+            }
+          } finally {
+            await NodeFSP.rm(caseRoot, { recursive: true, force: true });
+          }
+        },
+      ),
+      { numRuns: 24 },
+    );
+  });
+});

@@ -274,6 +274,58 @@ describe("isUltracodeEnabled", () => {
     expect(isUltracodeEnabled({ options: [{ id: "fastMode", value: true }] })).toBe(false);
     expect(isUltracodeEnabled(null)).toBe(false);
   });
+
+  // P74-L02：升级前的 Claude 线程只有 effort 档位，不得丢掉已选的 Ultracode。
+  it("accepts the legacy effort level, but an explicit toggle wins", () => {
+    expect(isUltracodeEnabled({ options: [{ id: "effort", value: "ultracode" }] })).toBe(true);
+    expect(isUltracodeEnabled({ options: [{ id: "effort", value: "xhigh" }] })).toBe(false);
+    expect(
+      isUltracodeEnabled({
+        options: [
+          { id: "effort", value: "ultracode" },
+          { id: "ultracode", value: false },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isUltracodeEnabled({
+        options: [
+          { id: "effort", value: "high" },
+          { id: "ultracode", value: true },
+        ],
+      }),
+    ).toBe(true);
+    expect(isUltracodeEnabled({ options: [{ id: "ultracode", value: "true" }] })).toBe(false);
+  });
+
+  it("enables exactly when the toggle is true or only the legacy effort level is selected", () => {
+    const option = fc.oneof(
+      fc.record({
+        id: fc.constant("ultracode"),
+        value: fc.oneof(fc.boolean(), fc.constant("true")),
+      }),
+      fc.record({
+        id: fc.constant("effort"),
+        value: fc.constantFrom("low", "medium", "high", "xhigh", "ultracode", "true"),
+      }),
+      fc.record({
+        id: fc.constantFrom("fastMode", "speed", "model"),
+        value: fc.oneof(fc.boolean(), fc.constant("ultracode")),
+      }),
+    );
+    fc.assert(
+      fc.property(fc.array(option, { maxLength: 8 }), (options) => {
+        const explicit = options.find((value) => value.id === "ultracode");
+        const legacyEffort =
+          options.some((value) => value.id === "effort" && value.value === "ultracode") &&
+          explicit === undefined;
+        expect(isUltracodeEnabled({ options })).toBe(
+          explicit === undefined ? legacyEffort : explicit.value === true,
+        );
+      }),
+      { numRuns: 200 },
+    );
+  });
 });
 
 describe("workflowMemberWindow", () => {
