@@ -111,32 +111,75 @@ export const medianOf = (values: ReadonlyArray<number>): number | undefined => {
   return sorted.length % 2 === 1 ? upper : lower === undefined ? undefined : (lower + upper) / 2;
 };
 
-/**
- * 噪声底裁决：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r) 时返回停到人工的
- * 说明；差值更大才允许继续。读不到数值、离散度或噪声底也按缺口处理。
- */
-export const measurementGap = (baseline: unknown, remeasure: unknown): string | undefined => {
+/** 两份合法测量的比较量；校验与比较只做一次，调用方无需重算中位数。 */
+export interface MeasurementComparison {
+  readonly baselineMedian: number;
+  readonly remeasureMedian: number;
+  readonly noiseFloor: number;
+}
+
+/** 测量校验结果：结构/数值非法是缺口，合法时才给出可比较的量。 */
+export type MeasurementCheck =
+  | { readonly kind: "gap"; readonly reason: string }
+  | { readonly kind: "comparison"; readonly comparison: MeasurementComparison };
+
+/** 先校验结构与数值；缺失、空数组、非有限值、负离散度/噪声底都返回缺口。 */
+export const measurementCheck = (baseline: unknown, remeasure: unknown): MeasurementCheck => {
   const before = measurementClaimOf(baseline);
   const after = measurementClaimOf(remeasure);
   if (before === undefined || after === undefined) {
-    return "The baseline and re-measurement do not both report values, a spread, and a noise floor, so the difference cannot be judged.";
+    return {
+      kind: "gap",
+      reason:
+        "The baseline and re-measurement do not both report values, a spread, and a noise floor, so the difference cannot be judged.",
+    };
   }
   const beforeMedian = medianOf(before.values);
   const afterMedian = medianOf(after.values);
   if (beforeMedian === undefined || afterMedian === undefined) {
-    return "The baseline or re-measurement values are empty or not finite, so the difference cannot be judged.";
+    return {
+      kind: "gap",
+      reason:
+        "The baseline or re-measurement values are empty or not finite, so the difference cannot be judged.",
+    };
   }
   const valid = [before.noiseFloor, after.noiseFloor, before.spread, after.spread].every(
     (value) => Number.isFinite(value) && value >= 0,
   );
   if (!valid) {
-    return "The reported spread or noise floor is not a finite non-negative number, so the difference cannot be judged.";
+    return {
+      kind: "gap",
+      reason:
+        "The reported spread or noise floor is not a finite non-negative number, so the difference cannot be judged.",
+    };
   }
-  const delta = Math.abs(afterMedian - beforeMedian);
-  const floor = Math.max(before.noiseFloor, after.noiseFloor);
-  return delta <= floor
-    ? `The re-measured median ${afterMedian} is within the noise floor ${floor} of the baseline median ${beforeMedian}; the result is INCONCLUSIVE.`
+  return {
+    kind: "comparison",
+    comparison: {
+      baselineMedian: beforeMedian,
+      remeasureMedian: afterMedian,
+      noiseFloor: Math.max(before.noiseFloor, after.noiseFloor),
+    },
+  };
+};
+
+/** 合法测量是否落在噪声底内：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r)。 */
+export const withinNoiseFloor = (comparison: MeasurementComparison): boolean =>
+  Math.abs(comparison.remeasureMedian - comparison.baselineMedian) <= comparison.noiseFloor;
+
+/** 只有合法测量落在噪声底内时才返回停到人工的说明。 */
+export const noiseFloorGap = (comparison: MeasurementComparison): string | undefined =>
+  withinNoiseFloor(comparison)
+    ? `The re-measured median ${comparison.remeasureMedian} is within the noise floor ${comparison.noiseFloor} of the baseline median ${comparison.baselineMedian}; the result is INCONCLUSIVE.`
     : undefined;
+
+/**
+ * 噪声底裁决：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r) 时返回停到人工的
+ * 说明；差值更大才允许继续。读不到数值、离散度或噪声底也按缺口处理。
+ */
+export const measurementGap = (baseline: unknown, remeasure: unknown): string | undefined => {
+  const checked = measurementCheck(baseline, remeasure);
+  return checked.kind === "gap" ? checked.reason : noiseFloorGap(checked.comparison);
 };
 
 /** 一个阶段定义。returns 是交给 t4_submit_output 校验的 schema。 */

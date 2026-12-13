@@ -146,7 +146,7 @@ Spec ==
   Init
   /\ [][Next]_vars
   /\ SF_vars(FairSubmission)
-  /\ WF_vars(Resume)  /\ WF_vars(Resume)
+  /\ WF_vars(Resume)
 
 TypeOK ==
   /\ phase \in 0..MaxPhases

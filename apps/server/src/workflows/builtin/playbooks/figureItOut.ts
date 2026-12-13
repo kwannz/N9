@@ -4,7 +4,7 @@
 
 import * as Schema from "effect/Schema";
 
-import { measurementGap, type PhaseDefinition } from "../../process/phase.ts";
+import { measurementCheck, noiseFloorGap, type PhaseDefinition } from "../../process/phase.ts";
 import {
   FIGURE_DESIGN_BRIEF,
   FIGURE_FRAME_BRIEF,
@@ -80,10 +80,17 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     onExhausted: "escalate-model",
     inconclusiveWhen: (submitted) =>
       (submitted as unknown as { decision?: string }).decision === "inconclusive",
-    // 模型提交 keep 但前后中位数落在噪声底内时，引擎仍把这一轮判成缺口。
+    // 非法测量对任何 decision 都是缺口；合法测量下只有 keep 不能越过噪声底，
+    // revert 是对“改善不可分辨”的诚实结论，必须放行。
     inconclusiveAgainst: (_submissions, current) => {
-      const claim = current as unknown as { baseline?: unknown; remeasure?: unknown };
-      return measurementGap(claim.baseline, claim.remeasure);
+      const claim = current as unknown as {
+        readonly baseline?: unknown;
+        readonly remeasure?: unknown;
+        readonly decision?: unknown;
+      };
+      const checked = measurementCheck(claim.baseline, claim.remeasure);
+      if (checked.kind === "gap") return checked.reason;
+      return claim.decision === "keep" ? noiseFloorGap(checked.comparison) : undefined;
     },
   },
   {

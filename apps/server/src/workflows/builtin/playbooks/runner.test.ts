@@ -1284,3 +1284,128 @@ it.effect("ignores a keep decision whose remeasure stays inside the noise floor 
     assert.isTrue(state.log.some((line) => line.startsWith("human:human/loop")));
   }),
 );
+
+const figureLoop = (): PhaseDefinition => {
+  const loop = figureItOut.phases.find((candidate) => candidate.id === "loop");
+  if (loop === undefined) throw new Error("figure-it-out has no loop phase");
+  return loop;
+};
+
+const figureLoopCheck = (): NonNullable<PhaseDefinition["inconclusiveAgainst"]> => {
+  const check = figureLoop().inconclusiveAgainst;
+  if (check === undefined) throw new Error("figure-it-out loop has no measurement check");
+  return check;
+};
+
+it("blocks keep inside the noise floor but lets any valid revert through (P31-b11)", () => {
+  const check = figureLoopCheck();
+  const measurement = (values: ReadonlyArray<number>, noiseFloor: number) => ({
+    values,
+    runs: values.length,
+    spread: 1,
+    noiseFloor,
+  });
+  fc.assert(
+    fc.property(
+      fc.array(fc.integer({ min: -1000, max: 1000 }), { minLength: 1, maxLength: 9 }),
+      fc.array(fc.integer({ min: -1000, max: 1000 }), { minLength: 1, maxLength: 9 }),
+      fc.integer({ min: 0, max: 100 }),
+      fc.integer({ min: 0, max: 100 }),
+      (baselineValues, remeasureValues, baselineNoise, remeasureNoise) => {
+        const inside =
+          Math.abs(medianOfSorted(remeasureValues) - medianOfSorted(baselineValues)) <=
+          Math.max(baselineNoise, remeasureNoise);
+        const submission = (decision: "keep" | "revert") =>
+          ({
+            summary: "Loop.",
+            baseline: measurement(baselineValues, baselineNoise),
+            remeasure: measurement(remeasureValues, remeasureNoise),
+            decision,
+          }) as PhaseSubmission;
+        assert.strictEqual(check(new Map(), submission("keep")) !== undefined, inside);
+        // revert 是噪声底内唯一诚实的结论，任何合法数值下都不能被拦截。
+        assert.isUndefined(check(new Map(), submission("revert")));
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+it("blocks a structurally invalid figure measurement for any decision (P31-b11)", () => {
+  const check = figureLoopCheck();
+  const invalid = [
+    undefined,
+    {},
+    { values: [], runs: 0, spread: 1, noiseFloor: 1 },
+    { values: [1, Number.NaN], runs: 2, spread: 1, noiseFloor: 1 },
+    { values: [1], runs: 1, spread: -1, noiseFloor: 1 },
+    { values: [1], runs: 1, spread: 1, noiseFloor: -1 },
+    { values: [1], runs: 1, spread: Number.POSITIVE_INFINITY, noiseFloor: 1 },
+  ];
+  for (const decision of ["keep", "revert", "inconclusive"] as const) {
+    for (const measurement of invalid) {
+      const submission = {
+        summary: "Loop.",
+        baseline: measurement,
+        remeasure: measurement,
+        decision,
+      } as PhaseSubmission;
+      assert.isDefined(check(new Map(), submission), `${decision}/${JSON.stringify(measurement)}`);
+    }
+  }
+});
+
+it.effect("allows a revert whose remeasure stays inside the noise floor (P31-b11)", () =>
+  Effect.gen(function* () {
+    const attempt: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Tried a cache, then reverted it.",
+        hypothesis: "Caching removes the repeat.",
+        baseline: { values: [200, 200, 200], runs: 3, spread: 4, noiseFloor: 5 },
+        remeasure: { values: [203, 203, 203], runs: 3, spread: 4, noiseFloor: 5 },
+        decision: "revert",
+        commands: [{ name: "measure", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [attempt],
+      verifications: [{ reruns: [{ command: "pnpm bench", exitCode: 0 }] }],
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(spec([figureLoop()]), payload, "run-figure-revert", executor),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.isFalse(state.log.some((line) => line.startsWith("human:")));
+  }),
+);
+
+it.effect("blocks a revert whose measurements are invalid (P31-b11)", () =>
+  Effect.gen(function* () {
+    const attempt: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Tried a cache, then reverted it.",
+        hypothesis: "Caching removes the repeat.",
+        // 缺失 noiseFloor：格式非法，revert 也不能被当成可判定的结论。
+        baseline: { values: [200, 200, 200], runs: 3, spread: 4 },
+        remeasure: { values: [203, 203, 203], runs: 3, spread: 4, noiseFloor: 5 },
+        decision: "revert",
+        commands: [{ name: "measure", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [attempt],
+      verifications: [{ reruns: [{ command: "pnpm bench", exitCode: 0 }] }],
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(spec([figureLoop()]), payload, "run-figure-invalid-revert", executor),
+    );
+    assert.isTrue(Exit.isFailure(exit));
+    assert.isTrue(state.log.some((line) => line.startsWith("human:human/loop")));
+  }),
+);
