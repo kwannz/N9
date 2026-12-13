@@ -73,6 +73,7 @@ type Rows = {
   loading: Record<string, never>;
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
+  blockedBy: { readonly detail: IssueDetail; readonly access: IssueAccess | null };
   linkedThreads: { readonly detail: IssueDetail };
   workflowRuns: { readonly detail: IssueDetail };
   heading: { readonly title: string };
@@ -457,6 +458,55 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
   );
 }
 
+/** Another issue in the same project must close first; the tracker refuses cycles. */
+function BlockedBy(props: Rows["blockedBy"]) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = useIssueContext();
+  const { detail, access } = props;
+  const blockers = detail.blockedBy ?? [];
+  const canEdit = access?.edit === true && detail.capabilities.dependencies === true;
+  return (
+    <View layout={{ gap: 8, paddingBottom: 20 }}>
+      <SectionHeading title={m(msg("Blocked by"))} />
+      {blockers.length === 0 ? (
+        <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+          {m(msg("Nothing blocks this issue."))}
+        </Text>
+      ) : (
+        blockers.map((blocker) => (
+          <LinkCard
+            key={blocker.key}
+            icon="link"
+            iconColor={theme.iconMuted}
+            title={blocker.title}
+            subtitle={`${blocker.displayKey} · ${blocker.state.name}`}
+            onPress={() =>
+              navigation.push("Issue", {
+                environmentId: params.environmentId,
+                projectId: params.projectId,
+                tracker: params.tracker,
+                ...(params.host ? { host: params.host } : {}),
+                scope: params.scope,
+                issueKey: blocker.key,
+                title: blocker.title,
+              })
+            }
+          />
+        ))
+      )}
+      {canEdit ? (
+        <SmallChip
+          label={blockers.length === 0 ? m(msg("Add blockers")) : m(msg("Edit"))}
+          icon="link"
+          onPress={() => navigation.push("IssueEdit", { ...params, field: "blockedBy" })}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: Rows["linkedThreads"]) {
   const m = useMessages();
@@ -685,6 +735,7 @@ const renderers: ListRenderers<Rows> = {
     <Description detail={item.data.detail} canReact={item.data.canReact} />
   ),
   linkedPullRequests: ({ item }) => <LinkedPullRequests detail={item.data.detail} />,
+  blockedBy: ({ item }) => <BlockedBy detail={item.data.detail} access={item.data.access} />,
   linkedThreads: ({ item }) => <LinkedThreadsRow detail={item.data.detail} />,
   workflowRuns: ({ item }) => <WorkflowRunsRow detail={item.data.detail} />,
   heading: ({ item }) => <Heading title={item.data.title} />,
@@ -731,6 +782,10 @@ function IssueDetailsInspectorPane(props: {
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
           <Identity detail={detail} access={props.access} busy={props.busy} nowMs={props.nowMs} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
+          {detail.blockedBy !== undefined &&
+          (detail.blockedBy.length > 0 || detail.capabilities.dependencies === true) ? (
+            <BlockedBy detail={detail} access={props.access} />
+          ) : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
       </View>
@@ -833,6 +888,10 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       { type: "description", key: "description", data: { detail, canReact } },
       ...(detail.linkedPullRequests.length > 0
         ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]
+        : []),
+      ...(detail.blockedBy !== undefined &&
+      (detail.blockedBy.length > 0 || detail.capabilities.dependencies === true)
+        ? [{ type: "blockedBy" as const, key: "blocked-by", data: { detail, access } }]
         : []),
       { type: "linkedThreads", key: "linked-threads", data: { detail } },
       { type: "workflowRuns", key: "workflow-runs", data: { detail } },

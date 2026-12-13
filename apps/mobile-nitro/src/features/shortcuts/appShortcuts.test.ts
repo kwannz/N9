@@ -32,7 +32,8 @@ describe("appShortcuts", () => {
     list = withRecentThreadShortcut(list, thread("e1", "t2", "Second"));
     list = withRecentThreadShortcut(list, thread("e1", "t4", "Third"));
     list = withRecentThreadShortcut(list, thread("e1", "t4", "Fourth"));
-    expect(list.map((t) => t.threadId)).toEqual(["t4", "t4", "t2"]);
+    // Reopening a thread moves it to the front instead of adding a duplicate.
+    expect(list.map((t) => t.threadId)).toEqual(["t4", "t2", "t1"]);
 
     list = withRecentThreadShortcut(list, thread("e1", "t2", ""));
     expect(list[0]).toEqual(thread("e1", "t2", "Second"));

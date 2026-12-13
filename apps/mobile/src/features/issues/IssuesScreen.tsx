@@ -14,9 +14,9 @@ import {
 } from "@t4tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t4tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type {
+import {
   EnvironmentId,
-  IssueInvolvement,
+  type IssueInvolvement,
   IssueListCursors,
   IssueListInput,
   IssueListSort,
@@ -163,6 +163,13 @@ export function IssuesScreen(
       configs.get(environment.environmentId)?.environment.capabilities.issues === true,
   );
   const connected = capable.filter((environment) => environment.connectionState === "connected");
+  // One resolved environment gates the entry; the create sheet re-checks the environment it lands on.
+  const createEnvironmentId =
+    project === null
+      ? (connected[0]?.environmentId ?? null)
+      : (connected.find((environment) => environment.environmentId === project.environmentId)
+          ?.environmentId ?? null);
+  const canCreate = useAtomValue(issueEnvironment.create.permissionAtom(createEnvironmentId));
   const scopedCapable =
     project === null
       ? capable
@@ -491,6 +498,19 @@ export function IssuesScreen(
                   scrollToTop();
                 }}
               />
+              {canCreate && createEnvironmentId !== null ? (
+                <Chip
+                  label={gt`New issue`}
+                  icon="plus"
+                  accessibilityLabel={gt`New local issue`}
+                  onPress={() =>
+                    navigation.navigate("IssueCreate", {
+                      environmentId: String(createEnvironmentId),
+                      ...(project === null ? {} : { projectId: String(project.projectId) }),
+                    })
+                  }
+                />
+              ) : null}
               <ListFilterMenu
                 label={messages(STATES[state])}
                 active={state !== "open"}

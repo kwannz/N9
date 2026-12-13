@@ -1,26 +1,55 @@
-// 职责：移动端的房间页面：选环境与房间，只读展示合流时间线，并以人类身份发言。
-// 边界：第一版不做成员管理、建群或审批；这些留在网页端。只调用 rooms.list / rooms.timeline / rooms.postMessage。
-// 不变量：时间线经 mergeRoomTimeline 去重排序；发送成功后重读时间线；移除的成员不会出现在任何列表。
+/**
+ * 职责：移动端的房间页面：选环境与房间，零轮询展示合流时间线，发言、审批提议、停房与撤回。
+ * 边界：写操作全走 client-runtime 的 rooms 命令并受 permissionAtom 门控；只读连接绝不发写 RPC。
+ * 核心不变量：无变化不发请求（只有签名/聚焦触发）；乐观发言在真实条目到达后消失；4s 撤回前无副作用。
+ */
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import type { EnvironmentId, RoomId, RoomSummary } from "@t4tools/contracts";
+import {
+  mergeRoomTimelineIncrement,
+  roomTimelineAfterSequence,
+  roomTimelineSignature,
+  shouldRefreshRoomTimeline,
+} from "@t4tools/client-runtime/state/rooms";
+import {
+  MessageId,
+  type EnvironmentId,
+  type RoomId,
+  type RoomSummary,
+  type RoomTellHandoff,
+  type RoomTimelineItem,
+} from "@t4tools/contracts";
+import { useIsFocused } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
 import { useEnvironments } from "../../state/environments";
+import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { RoomContextReadOnly } from "./RoomContextReadOnly";
-import { roomContextEnvironment, roomEnvironment } from "./roomAtoms";
-import { mergeRoomTimeline } from "./roomTimeline.logic";
-
-const ROOM_REFRESH_INTERVAL_MS = 4_000;
+import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms";
+import {
+  ROOM_TIMELINE_RENDER_LIMIT,
+  handoffFoldSummary,
+  handoffLines,
+  mergeRoomTimeline,
+  parseHandoffText,
+  restoreFailedRoomDraft,
+  withOptimisticRoomMessages,
+  type ParsedHandoff,
+  type RoomOptimisticMessage,
+} from "./roomTimeline.logic";
+import { useRoomUndo } from "./useRoomUndo";
 
 export function RoomsRouteScreen() {
   const { environments, isReady } = useEnvironments();
@@ -77,19 +106,24 @@ function RoomBrowser(props: {
   const selected =
     roomId === null ? null : (rooms.find((summary) => summary.room.id === roomId) ?? null);
   const refreshList = useAtomRefresh(listAtom);
+  const focused = useIsFocused();
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the room list in step with rooms created on the web while the screen is open
+  // 只在进入列表页或从房间返回时读一次；没有计时器，也就没有盲轮询。
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 列表在聚焦时与服务端对齐，离开房间返回也算一次
   useEffect(() => {
-    const timer = setInterval(refreshList, ROOM_REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [refreshList]);
+    if (!focused) return;
+    refreshList();
+  }, [focused, refreshList]);
 
   if (selected !== null) {
     return (
       <RoomTimelineScreen
         environmentId={props.environmentId}
         summary={selected}
-        onBack={() => setRoomId(null)}
+        onBack={() => {
+          setRoomId(null);
+          refreshList();
+        }}
         bottomInset={props.bottomInset}
       />
     );
@@ -175,61 +209,194 @@ function RoomTimelineScreen(props: {
   readonly bottomInset: number;
 }) {
   const m = useMessages();
+  const gt = useGT();
+  const roomId = props.summary.room.id;
+  const openDetail = useSelectWorkspaceDetail();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [pendingMessages, setPendingMessages] = useState<ReadonlyArray<RoomOptimisticMessage>>([]);
+  const [increments, setIncrements] = useState<ReadonlyArray<RoomTimelineItem>>([]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const timelineAtom = roomEnvironment.timeline({
-    environmentId: props.environmentId,
-    input: { roomId: props.summary.room.id },
-  });
-  const timelineResult = useAtomValue(timelineAtom);
-  const timeline = AsyncResult.getOrElse(timelineResult, () => null);
-  const contextAtom = roomContextEnvironment.context({
-    environmentId: props.environmentId,
-    input: { roomId: props.summary.room.id },
-  });
-  const contextResult = useAtomValue(contextAtom);
-  const context = AsyncResult.getOrElse(contextResult, () => null);
+
+  const timelineQuery = useEnvironmentQuery(
+    roomEnvironment.timeline({ environmentId: props.environmentId, input: { roomId } }),
+  );
+  const contextQuery = useEnvironmentQuery(
+    roomContextEnvironment.context({ environmentId: props.environmentId, input: { roomId } }),
+  );
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
+  const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
+  const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
+  const fetchIncrement = useAtomCommand(roomTimelineIncrement, { reportFailure: false });
+  // 房间的所有写操作共用一个作用域；只读客户端看得到界面，但按钮与输入框全部关闭。
+  const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canEditPins = useAtomValue(
+    roomContextEnvironment.removePin.permissionAtom(props.environmentId),
+  );
+  const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
+  const focused = useIsFocused();
+
+  const timeline = timelineQuery.data;
   const members = timeline?.members ?? props.summary.members;
-  const items = mergeRoomTimeline({ members, items: timeline?.items ?? [] });
   const state = timeline?.state ?? props.summary.state;
   const room = timeline?.room ?? props.summary.room;
-  const refreshTimeline = useAtomRefresh(timelineAtom);
-  const refreshContext = useAtomRefresh(contextAtom);
-  const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
+  const committed =
+    increments.length === 0
+      ? (timeline?.items ?? [])
+      : mergeRoomTimelineIncrement(timeline?.items ?? [], increments, ROOM_TIMELINE_RENDER_LIMIT);
+  const items = withOptimisticRoomMessages(
+    mergeRoomTimeline({ members, items: committed, epoch: state.epoch }),
+    pendingMessages,
+  );
+  const unconfirmed = new Set(
+    pendingMessages
+      .filter((entry) => entry.utteranceNumber === undefined)
+      .map((entry) => `room:optimistic:${entry.commandId}`),
+  );
+  const cursor = roomTimelineAfterSequence(committed);
+  const signature = roomTimelineSignature(snapshot, members);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the open room and its context in step with member threads while the screen is mounted
+  const refreshTimeline = timelineQuery.refresh;
+  const refreshContext = contextQuery.refresh;
+
+  // 只在成员线程活动签名变化、首次加载或重新聚焦时读取；签名没动就一次 RPC 都不发。
+  const loadedSignature = useRef<string | null>(null);
+  const wasFocused = useRef(false);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 把房间时间线与摘要保持在成员线程最新状态，替代旧的 4s 盲轮询
   useEffect(() => {
-    const timer = setInterval(() => {
-      refreshTimeline();
+    if (!focused) {
+      wasFocused.current = false;
+      return;
+    }
+    const refocused = !wasFocused.current;
+    wasFocused.current = true;
+    if (!refocused && !shouldRefreshRoomTimeline(loadedSignature.current, signature)) return;
+    loadedSignature.current = signature;
+    void (async () => {
+      if (cursor === undefined) {
+        refreshTimeline();
+        refreshContext();
+        return;
+      }
+      const result = await fetchIncrement({
+        environmentId: props.environmentId,
+        input: { roomId, afterSequence: cursor },
+      });
+      if (result._tag === "Failure") {
+        // 增量失败就退回一次完整读，界面不会停在半截时间线上。
+        refreshTimeline();
+        return;
+      }
+      if (result.value.items.length > 0) {
+        setIncrements((current) =>
+          mergeRoomTimelineIncrement(current, result.value.items, ROOM_TIMELINE_RENDER_LIMIT),
+        );
+      }
       refreshContext();
-    }, ROOM_REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [refreshContext, refreshTimeline]);
+    })();
+  }, [
+    cursor,
+    fetchIncrement,
+    focused,
+    props.environmentId,
+    refreshContext,
+    refreshTimeline,
+    roomId,
+    signature,
+  ]);
+
+  const report = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
+    if (result._tag !== "Failure") return;
+    setError(
+      errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("The room request failed.")),
+    );
+  };
 
   const send = async () => {
     const text = draft.trim();
-    if (text.length === 0 || sending) return;
+    if (text.length === 0 || sending || !canOperate) return;
+    const commandId = uuidv4();
+    const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
+    // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
+    setDraft("");
+    setPendingMessages((current) => [
+      ...current,
+      {
+        commandId,
+        text,
+        authorName: human?.name ?? room.name,
+        threadId: human?.threadId ?? room.hostThreadId,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     const result = await postMessage({
       environmentId: props.environmentId,
-      input: { roomId: props.summary.room.id, text },
+      input: { roomId, text, commandId },
     });
     setSending(false);
     if (result._tag === "Failure") {
-      setError(
-        errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("The room request failed.")),
-      );
+      setPendingMessages((current) => current.filter((entry) => entry.commandId !== commandId));
+      setDraft((current) => restoreFailedRoomDraft(current, text));
+      report(result);
       return;
     }
-    setDraft("");
+    setPendingMessages((current) =>
+      current.map((entry) =>
+        entry.commandId === commandId
+          ? { ...entry, utteranceNumber: result.value.utteranceNumber }
+          : entry,
+      ),
+    );
     refreshTimeline();
+    refreshContext();
   };
 
-  const status = state.paused ? m(msg("Stopped")) : m(msg("Active"));
+  const accept = async (deliveryId: MessageId) => {
+    if (!canOperate) return;
+    setError(null);
+    const result = await acceptPending({
+      environmentId: props.environmentId,
+      input: { roomId, deliveryId },
+    });
+    report(result);
+  };
+
+  const resumeRoom = async () => {
+    if (!canOperate) return;
+    setError(null);
+    const result = await resume({ environmentId: props.environmentId, input: { roomId } });
+    report(result);
+  };
+
+  const openThread = (threadId: string) => {
+    openDetail({
+      name: "Thread",
+      params: {
+        environmentId: String(props.environmentId),
+        threadId,
+      },
+    });
+  };
+
+  const pendingRemoveMemberId = undo.action?.kind === "removeMember" ? undo.action.id : null;
+  const pendingRemovePinIds =
+    undo.action?.kind === "removePin" ? new Set([undo.action.id]) : new Set<string>();
+  const stopping = undo.action?.kind === "stop";
+  const paused = state.paused || stopping;
+  const status = paused ? m(msg("Stopped")) : m(msg("Active"));
   const meta = `${status} · ${members.length} ${m(msg("members"))} · ${m(msg("Handoffs"))} ${state.handoffCount}/${state.handoffLimit}`;
-  const canSend = !sending && draft.trim().length > 0;
+  const canSend = canOperate && !sending && draft.trim().length > 0;
+  const toggle = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   return (
     <View className="flex-1">
@@ -244,11 +411,93 @@ function RoomTimelineScreen(props: {
         <View className="gap-1">
           <Text className="text-xl font-t4-semibold text-foreground">{room.name}</Text>
           <Text className="text-xs text-foreground-muted">{meta}</Text>
-          <Text className="text-xs text-foreground-secondary">
-            {members.map((member) => member.name).join(", ")}
-          </Text>
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            {members.map((member) => (
+              <View
+                key={member.memberId}
+                className={cn(
+                  "flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2 py-0.5",
+                  member.memberId === pendingRemoveMemberId && "opacity-40",
+                )}
+              >
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
+                  onPress={() => openThread(member.threadId)}
+                  className="active:opacity-60"
+                >
+                  <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
+                </Pressable>
+                {member.kind === "bot" && canOperate ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Remove ${{ name: member.name }}`}
+                    onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}
+                    className="active:opacity-60"
+                  >
+                    <Text className="text-xs text-danger-foreground">×</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </View>
+          <View className="flex-row items-center gap-3 pt-1">
+            {paused ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!canOperate || stopping}
+                onPress={() => void resumeRoom()}
+                className={cn("rounded-full bg-primary px-3 py-1.5", !canOperate && "opacity-50")}
+              >
+                <Text className="text-xs font-t4-medium text-primary-foreground">
+                  {m(msg("Resume"))}
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!canOperate}
+                onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
+                className={cn("rounded-full bg-subtle px-3 py-1.5", !canOperate && "opacity-50")}
+              >
+                <Text className="text-xs font-t4-medium text-foreground">{m(msg("Stop"))}</Text>
+              </Pressable>
+            )}
+          </View>
+          {canOperate ? null : (
+            <Text className="text-xs text-foreground-muted">
+              {m(msg("Read-only connection: this room cannot be changed from here."))}
+            </Text>
+          )}
         </View>
-        <RoomContextReadOnly overview={context} members={members} />
+        {undo.action === null ? null : (
+          <View className="flex-row items-center gap-3 rounded-2xl bg-subtle px-3 py-2">
+            <Text className="min-w-0 flex-1 text-xs text-foreground-secondary">
+              {undo.action.kind === "removeMember"
+                ? gt`Member removed. It stays until the 4s undo window closes.`
+                : undo.action.kind === "removePin"
+                  ? gt`Pin removed. It stays until the 4s undo window closes.`
+                  : gt`Room stopping. It stops when the 4s undo window closes.`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={m(msg("Undo"))}
+              onPress={undo.undo}
+              className="active:opacity-60"
+            >
+              <Text className="text-xs font-t4-medium text-primary-text">{m(msg("Undo"))}</Text>
+            </Pressable>
+          </View>
+        )}
+        <RoomContextReadOnly
+          overview={contextQuery.data}
+          members={members}
+          items={items}
+          onOpenThread={openThread}
+          canEdit={canOperate && canEditPins}
+          onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
+          pendingRemovedPinIds={pendingRemovePinIds}
+        />
         {items.length === 0 ? (
           <Text className="py-6 text-center text-sm text-foreground-muted">
             {m(msg("No messages yet. Type @ to wake a member."))}
@@ -268,31 +517,84 @@ function RoomTimelineScreen(props: {
               );
             }
             if (item.type === "proposal") {
+              const key = `proposal:${item.delivery.deliveryId}`;
+              const handoff = item.delivery.handoff ?? parseHandoffText(item.delivery.text);
+              const fresh = item.delivery.epoch === state.epoch;
               return (
                 <View
-                  key={`proposal:${item.delivery.deliveryId}`}
-                  className="gap-1 rounded-2xl border border-warning-border bg-warning p-3"
+                  key={key}
+                  className="gap-1.5 rounded-2xl border border-warning-border bg-warning p-3"
                 >
                   <Text className="font-t4-medium text-xs text-warning-foreground">
                     {m(msg("Pending proposal"))}
                   </Text>
-                  <Text className="text-sm text-foreground" selectable>
-                    {item.delivery.text}
-                  </Text>
-                  <Text className="text-xs text-warning-foreground">
-                    {m(msg("Approve it from T4 on the web."))}
-                  </Text>
+                  {handoff === null ? (
+                    <Text className="text-sm text-foreground" selectable>
+                      {item.delivery.text}
+                    </Text>
+                  ) : (
+                    <HandoffBody
+                      handoff={handoff}
+                      expanded={expanded.has(key)}
+                      onToggle={() => toggle(key)}
+                    />
+                  )}
+                  <View className="flex-row items-center gap-3">
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={!canOperate || !fresh}
+                      onPress={() => void accept(item.delivery.deliveryId)}
+                      className={cn(
+                        "rounded-full bg-primary px-3 py-1.5",
+                        (!canOperate || !fresh) && "opacity-50",
+                      )}
+                    >
+                      <Text className="text-xs font-t4-medium text-primary-foreground">
+                        {m(msg("Accept"))}
+                      </Text>
+                    </Pressable>
+                    {fresh ? null : (
+                      <Text className="text-xs text-warning-foreground">
+                        {m(msg("This proposal expired when the room restarted."))}
+                      </Text>
+                    )}
+                  </View>
                 </View>
               );
             }
+            const key = `message:${item.messageId}`;
+            const handoff = parseHandoffText(item.text);
             return (
-              <View key={`message:${item.messageId}`} className="gap-0.5">
-                <Text className="font-t4-medium text-xs text-foreground-muted" numberOfLines={1}>
-                  {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
-                </Text>
-                <Text className="text-sm text-foreground" selectable>
-                  {item.text}
-                </Text>
+              <View key={key} className="gap-0.5">
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={gt`Open ${{ name: item.author.name }}'s thread`}
+                    onPress={() => openThread(item.threadId)}
+                    className="active:opacity-60"
+                  >
+                    <Text
+                      className="font-t4-medium text-xs text-foreground-muted"
+                      numberOfLines={1}
+                    >
+                      {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
+                    </Text>
+                  </Pressable>
+                  {unconfirmed.has(item.messageId) ? (
+                    <Text className="text-xs text-foreground-muted">{m(msg("Sending…"))}</Text>
+                  ) : null}
+                </View>
+                {handoff === null ? (
+                  <Text className="text-sm text-foreground" selectable>
+                    {item.text}
+                  </Text>
+                ) : (
+                  <HandoffBody
+                    handoff={handoff}
+                    expanded={expanded.has(key)}
+                    onToggle={() => toggle(key)}
+                  />
+                )}
               </View>
             );
           })
@@ -307,10 +609,17 @@ function RoomTimelineScreen(props: {
           className="min-h-20"
           value={draft}
           onChangeText={setDraft}
-          placeholder={m(msg("Message the room. @ a member to wake it."))}
+          editable={canOperate}
+          placeholder={
+            canOperate
+              ? m(msg("Message the room. @ a member to wake it."))
+              : m(msg("Read-only connection: sending is disabled."))
+          }
           multiline
         />
         <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canSend }}
           onPress={() => void send()}
           disabled={!canSend}
           className={cn(
@@ -321,6 +630,41 @@ function RoomTimelineScreen(props: {
           <Text className="font-t4-medium text-sm text-primary-foreground">{m(msg("Send"))}</Text>
         </Pressable>
       </View>
+    </View>
+  );
+}
+
+/** A folded handoff: one headline plus counts, expanding to the full worth of the transfer. */
+function HandoffBody(props: {
+  readonly handoff: RoomTellHandoff | ParsedHandoff;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const summary = handoffFoldSummary(props.handoff);
+  const lines = handoffLines(props.handoff);
+  return (
+    <View className="gap-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        onPress={props.onToggle}
+        className="gap-1 active:opacity-70"
+      >
+        <Text className="text-sm text-foreground" selectable>
+          {summary.headline}
+        </Text>
+        <Text className="text-xs text-foreground-muted">
+          {gt`${{ evidence: summary.evidenceCount }} evidence · ${{ questions: summary.openQuestionCount }} open questions`}
+        </Text>
+      </Pressable>
+      {props.expanded ? (
+        <View className="gap-0.5 border-t border-border-subtle pt-1">
+          <Text className="text-xs text-foreground-secondary" selectable>
+            {lines.join("\n")}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

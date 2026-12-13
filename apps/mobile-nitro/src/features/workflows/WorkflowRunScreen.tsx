@@ -49,6 +49,7 @@ import {
   useWorkflowSubjectOpener,
   workflowSubjectLine,
 } from "./WorkflowSubject.tsx";
+import { formatInterrogateSummary } from "../thread/dynamicWorkflowCard.logic.ts";
 import { WorkflowTimeline } from "./WorkflowTimeline.tsx";
 
 // Module-level, so the field is focused when it mounts and not again on each render.
@@ -349,6 +350,11 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
+        )}
+        {run.interrogate === undefined ? null : (
+          <Text fontSize={12} color={theme.muted} iosRenderer="label">
+            {formatInterrogateSummary(run.interrogate, m)}
+          </Text>
         )}
       </View>
       {feed === null ? (

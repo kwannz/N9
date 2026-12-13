@@ -5,6 +5,7 @@ import { sourceControlClients } from "@t4tools/client-runtime/source-control-cli
 import { createIssueCommentPager } from "@t4tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t4tools/client-runtime/state/threads";
 import type {
+  IssueBlocker,
   IssueComment,
   IssueCommentAudience,
   IssueEvent,
@@ -242,6 +243,75 @@ function IssueIdentity(props: {
           />
         ) : null}
       </View>
+    </View>
+  );
+}
+
+/** Another issue in the same project must close first; the tracker refuses cycles. */
+function BlockedBySection(props: {
+  readonly params: IssueParams;
+  readonly blockers: ReadonlyArray<IssueBlocker>;
+  readonly canEdit: boolean;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const openBlocker = (blocker: IssueBlocker) =>
+    navigation.dispatch(
+      StackActions.push("Issue", {
+        environmentId: props.params.environmentId,
+        projectId: props.params.projectId,
+        tracker: props.params.tracker,
+        ...(props.params.host === undefined ? {} : { host: props.params.host }),
+        scope: props.params.scope,
+        issueKey: blocker.key,
+      }),
+    );
+  return (
+    <View className="gap-2">
+      <PullRequestSectionHeading>
+        <T>Blocked by</T>
+      </PullRequestSectionHeading>
+      {props.blockers.length === 0 ? (
+        <Text className="text-sm text-foreground-muted">
+          <T>Nothing blocks this issue.</T>
+        </Text>
+      ) : (
+        props.blockers.map((blocker) => (
+          <Pressable
+            key={blocker.key}
+            accessibilityRole="link"
+            accessibilityLabel={gt`${{ key: blocker.displayKey }} ${{ title: blocker.title }}, ${{ state: blocker.state.name }}`}
+            onPress={() => openBlocker(blocker)}
+            className="flex-row items-center gap-2 rounded-xl border border-border-subtle px-3 py-2 active:opacity-70"
+          >
+            <Text className="shrink-0 text-xs font-t4-medium text-foreground-muted">
+              {blocker.displayKey}
+            </Text>
+            <Text className="min-w-0 flex-1 text-sm text-foreground" numberOfLines={1}>
+              {blocker.title}
+            </Text>
+            <Text className="shrink-0 text-xs text-foreground-muted">{blocker.state.name}</Text>
+          </Pressable>
+        ))
+      )}
+      {props.canEdit ? (
+        <Chip
+          label={
+            props.blockers.length === 0
+              ? gt`Add blockers`
+              : gt({ context: "verb, edits dependencies" })`Edit`
+          }
+          icon="link"
+          size="small"
+          accessibilityLabel={gt`Edit blocked by`}
+          onPress={() =>
+            navigation.navigate("IssueEdit", {
+              ...issueIdentity(props.params),
+              field: "blockedBy",
+            })
+          }
+        />
+      ) : null}
     </View>
   );
 }
@@ -753,6 +823,14 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     />
                     {detail.linkedPullRequests.length > 0 ? (
                       <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
+                    ) : null}
+                    {detail.blockedBy !== undefined &&
+                    (detail.blockedBy.length > 0 || detail.capabilities.dependencies === true) ? (
+                      <BlockedBySection
+                        params={params}
+                        blockers={detail.blockedBy}
+                        canEdit={access?.edit === true && detail.capabilities.dependencies === true}
+                      />
                     ) : null}
                     <LinkedThreads params={params} host={detail.host} />
                     <WorkflowRunsAbout

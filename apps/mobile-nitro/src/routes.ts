@@ -271,7 +271,14 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly issueKey: string;
     readonly title: string;
   };
-  IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
+  IssueEdit: Omit<DetailRoutes["Issue"], "title"> & {
+    readonly field: "title" | "body" | "blockedBy";
+  };
+  /** apps/mobile's IssueCreate: a local issue filed into one of this device's projects. */
+  IssueCreate: {
+    readonly environmentId?: string;
+    readonly projectId?: string;
+  };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
   IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
   /** Searches the listed scopes' labels or people for the issue list's filter. */

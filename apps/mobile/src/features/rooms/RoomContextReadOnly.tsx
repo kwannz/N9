@@ -1,12 +1,21 @@
-// 职责：手机端房间上下文只读视图：摘要四节、置顶记事与每个成员的未完成事项。
-// 边界：只渲染 rooms.context 读模型；不提供任何编辑入口，写操作留在网页端。
-// 不变量：没有摘要时显示空状态；被移除成员不出现；四节顺序固定。
-import type { RoomContextOverview, RoomMember } from "@t4tools/contracts";
+/**
+ * 职责：手机端房间上下文只读视图：摘要四节（出处可跳到成员线程）、置顶记事删除与未完成事项。
+ * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
+ * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
+ */
+import type { RoomContextOverview, RoomMember, RoomTimelineItem } from "@t4tools/contracts";
 import { msg, useMessages } from "gt-react-native";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { groupWorkLedger, parseRoomSummary, type SummarySection } from "./roomContext.logic";
+import {
+  filterSummaryUnits,
+  groupWorkLedger,
+  parseRoomSummary,
+  summaryUnitTarget,
+  type SummarySection,
+  type SummaryUnit,
+} from "./roomContext.logic";
 
 const SECTION_ORDER: ReadonlyArray<SummarySection> = [
   "goal",
@@ -18,11 +27,36 @@ const SECTION_ORDER: ReadonlyArray<SummarySection> = [
 export function RoomContextReadOnly(props: {
   readonly overview: RoomContextOverview | null;
   readonly members: ReadonlyArray<RoomMember>;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  /** Opens a summary source's member thread; the only jump a phone offers. */
+  readonly onOpenThread: (threadId: string) => void;
+  readonly canEdit?: boolean;
+  readonly onRemovePin?: (pinId: string) => void;
+  /** Pins hidden while their 4s undo bar is open. */
+  readonly pendingRemovedPinIds?: ReadonlySet<string>;
 }) {
   const m = useMessages();
   const parsed = parseRoomSummary(props.overview?.summary?.text ?? "");
+  // The stored summary is rebuilt lazily; drop work units the live ledger says are gone.
+  const visible =
+    props.overview === null
+      ? parsed
+      : filterSummaryUnits({
+          parsed,
+          members: props.members,
+          ledger: props.overview.ledger,
+        });
   const groups = groupWorkLedger(props.overview?.ledger ?? { items: [] }, props.members);
-  const pins = props.overview?.pins.pins ?? [];
+  const pins = (props.overview?.pins.pins ?? []).filter(
+    (pin) => props.pendingRemovedPinIds?.has(pin.pinId) !== true,
+  );
+  const reachable = (unit: SummaryUnit) =>
+    summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null;
+  const openSource = (unit: SummaryUnit) => {
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+    if (target === null) return;
+    props.onOpenThread(target.threadId);
+  };
 
   return (
     <View className="gap-2 rounded-2xl border border-border-subtle bg-subtle/40 p-3">
@@ -35,26 +69,37 @@ export function RoomContextReadOnly(props: {
             <Text className="font-t4-medium text-xs text-foreground">
               {m(msg("Rolling summary"))}
             </Text>
-            {parsed.covered === null ? (
+            {visible.covered === null ? (
               <Text className="text-xs text-foreground-muted">
                 {m(msg("No summary yet. One is assembled as the room accumulates messages."))}
               </Text>
             ) : (
               <>
                 <Text className="text-xs text-foreground-muted">
-                  {m(msg`Covered through message ${{ count: parsed.covered }}`)}
+                  {m(msg`Covered through message ${{ count: visible.covered }}`)}
                 </Text>
                 {SECTION_ORDER.map((section) => (
                   <View key={section} className="gap-0.5">
                     <Text className="text-xs text-foreground-secondary">
                       {sectionTitle(section, m)}
                     </Text>
-                    {parsed.units[section].length === 0 ? (
+                    {visible.units[section].length === 0 ? (
                       <Text className="text-xs text-foreground-muted">{m(msg("None."))}</Text>
                     ) : (
-                      parsed.units[section].map((unit) => (
+                      visible.units[section].map((unit) => (
                         <View key={unit.id} className="gap-0.5 ps-1">
-                          <Text className="text-xs text-foreground-secondary">{unit.label}</Text>
+                          {reachable(unit) ? (
+                            <Pressable
+                              accessibilityRole="link"
+                              accessibilityLabel={m(msg("Open source message"))}
+                              onPress={() => openSource(unit)}
+                              className="self-start active:opacity-60"
+                            >
+                              <Text className="text-xs text-primary">{unit.label}</Text>
+                            </Pressable>
+                          ) : (
+                            <Text className="text-xs text-foreground-secondary">{unit.label}</Text>
+                          )}
                           <Text className="text-xs text-foreground-muted">{unit.body}</Text>
                         </View>
                       ))
@@ -74,9 +119,23 @@ export function RoomContextReadOnly(props: {
               pins.map((pin) => (
                 <View key={pin.pinId} className="gap-0.5">
                   <Text className="text-xs text-foreground-secondary">{pin.text}</Text>
-                  <Text className="text-xs text-foreground-muted">
-                    {m(msg`Pinned by ${{ author: pin.author.name }}`)}
-                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-xs text-foreground-muted">
+                      {m(msg`Pinned by ${{ author: pin.author.name }}`)}
+                    </Text>
+                    {props.canEdit === true && props.onRemovePin !== undefined ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={m(msg("Remove pin"))}
+                        onPress={() => props.onRemovePin?.(pin.pinId)}
+                        className="active:opacity-60"
+                      >
+                        <Text className="font-t4-medium text-xs text-danger-foreground">
+                          {m(msg("Remove"))}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               ))
             )}

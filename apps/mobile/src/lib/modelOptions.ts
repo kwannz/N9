@@ -16,6 +16,8 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  ProviderDriverKind,
+  ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
 } from "@t4tools/contracts";
 import {
@@ -25,6 +27,8 @@ import {
 import { resolveModelShortName } from "@t4tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t4tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t4tools/client-runtime/state/unstarted-thread-model";
+
+import { isProviderOffered } from "./providerOptions";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -78,11 +82,12 @@ function providerDisplayLabel(provider: {
   readonly driver: string;
   readonly instanceId: string;
 }): string {
-  if (provider.displayName) return provider.displayName;
-  if (provider.driver === "codex") return "Codex";
-  if (provider.driver === "claudeAgent") return "Claude";
-  if (provider.driver === "pi") return "Pi";
-  return provider.instanceId;
+  // Drivers and instances reach here as plain strings; the resolver is what names them for people.
+  return resolveProviderInstanceDisplayName({
+    driver: ProviderDriverKind.make(provider.driver),
+    instanceId: ProviderInstanceId.make(provider.instanceId),
+    displayName: provider.displayName,
+  });
 }
 
 function isProviderEnabledForProject(
@@ -470,8 +475,18 @@ function computeModelOptions(
     };
   };
 
+  const t4HarnessEnabled = config?.settings?.t4HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (
+      !isProviderOffered({
+        driver: provider.driver,
+        instanceId: provider.instanceId,
+        t4HarnessEnabled,
+        ...(providerInstanceId === undefined ? {} : { currentInstanceId: providerInstanceId }),
+        ...(fallbackModelSelection === null
+          ? {}
+          : { fallbackInstanceId: fallbackModelSelection.instanceId }),
+      }) ||
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||

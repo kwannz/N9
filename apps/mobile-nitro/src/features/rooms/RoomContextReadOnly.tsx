@@ -1,13 +1,23 @@
-// 职责：Nitro 移动端房间上下文只读视图：摘要四节、置顶记事与每个成员的未完成事项。
-// 边界：只渲染 rooms.context 读模型；不提供任何编辑入口，写操作留在网页端。
-// 不变量：没有摘要时显示空状态；被移除成员不出现；四节顺序固定。
-import type { RoomContextOverview, RoomMember } from "@t4tools/contracts";
+/**
+ * 职责：Nitro 端房间上下文只读视图：摘要四节（出处可跳到成员线程）、置顶记事删除与未完成事项。
+ * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
+ * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
+ */
+import type { RoomContextOverview, RoomMember, RoomTimelineItem } from "@t4tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { groupWorkLedger, parseRoomSummary, type SummarySection } from "./roomContext.logic.ts";
+import {
+  filterSummaryUnits,
+  groupWorkLedger,
+  parseRoomSummary,
+  summaryUnitTarget,
+  type SummarySection,
+  type SummaryUnit,
+} from "./roomContext.logic.ts";
 
 const SECTION_ORDER: ReadonlyArray<SummarySection> = [
   "goal",
@@ -19,12 +29,36 @@ const SECTION_ORDER: ReadonlyArray<SummarySection> = [
 export function RoomContextReadOnly(props: {
   readonly overview: RoomContextOverview | null;
   readonly members: ReadonlyArray<RoomMember>;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  /** Opens a summary source's member thread; the only jump a phone offers. */
+  readonly onOpenThread: (threadId: string) => void;
+  readonly canEdit?: boolean;
+  readonly onRemovePin?: (pinId: string) => void;
+  /** Pins hidden while their 4s undo bar is open. */
+  readonly pendingRemovedPinIds?: ReadonlySet<string>;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const parsed = parseRoomSummary(props.overview?.summary?.text ?? "");
+  // The stored summary is rebuilt lazily; drop work units the live ledger says are gone.
+  const visible =
+    props.overview === null
+      ? parsed
+      : filterSummaryUnits({
+          parsed,
+          members: props.members,
+          ledger: props.overview.ledger,
+        });
   const groups = groupWorkLedger(props.overview?.ledger ?? { items: [] }, props.members);
-  const pins = props.overview?.pins.pins ?? [];
+  const pins = (props.overview?.pins.pins ?? []).filter(
+    (pin) => props.pendingRemovedPinIds?.has(pin.pinId) !== true,
+  );
+  const openSource = (unit: SummaryUnit) => {
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+    if (target !== null) props.onOpenThread(target.threadId);
+  };
+  const reachable = (unit: SummaryUnit) =>
+    summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null;
 
   return (
     <View
@@ -44,30 +78,41 @@ export function RoomContextReadOnly(props: {
             <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
               {m(msg("Rolling summary"))}
             </Text>
-            {parsed.covered === null ? (
+            {visible.covered === null ? (
               <Text fontSize={12} color={theme.muted} numberOfLines={0}>
                 {m(msg("No summary yet. One is assembled as the room accumulates messages."))}
               </Text>
             ) : (
               <>
                 <Text fontSize={12} color={theme.muted} numberOfLines={0}>
-                  {m(msg`Covered through message ${{ count: parsed.covered }}`)}
+                  {m(msg`Covered through message ${{ count: visible.covered }}`)}
                 </Text>
                 {SECTION_ORDER.map((section) => (
                   <View key={section} layout={{ gap: 2 }}>
                     <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
                       {sectionTitle(section, m)}
                     </Text>
-                    {parsed.units[section].length === 0 ? (
+                    {visible.units[section].length === 0 ? (
                       <Text fontSize={12} color={theme.muted} numberOfLines={0}>
                         {m(msg("None."))}
                       </Text>
                     ) : (
-                      parsed.units[section].map((unit) => (
-                        <View key={unit.id} layout={{ gap: 1, paddingLeft: 8 }}>
-                          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-                            {unit.label}
-                          </Text>
+                      visible.units[section].map((unit) => (
+                        <View key={unit.id} layout={{ gap: 2, paddingLeft: 4 }}>
+                          {reachable(unit) ? (
+                            <Pressable
+                              onPress={() => openSource(unit)}
+                              layout={{ alignSelf: "flex-start" }}
+                            >
+                              <Text fontSize={12} color={theme.primary} numberOfLines={0}>
+                                {unit.label}
+                              </Text>
+                            </Pressable>
+                          ) : (
+                            <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+                              {unit.label}
+                            </Text>
+                          )}
                           <Text fontSize={12} color={theme.muted} numberOfLines={0}>
                             {unit.body}
                           </Text>
@@ -89,13 +134,25 @@ export function RoomContextReadOnly(props: {
               </Text>
             ) : (
               pins.map((pin) => (
-                <View key={pin.pinId} layout={{ gap: 1 }}>
+                <View key={pin.pinId} layout={{ gap: 2 }}>
                   <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
                     {pin.text}
                   </Text>
-                  <Text fontSize={12} color={theme.muted} numberOfLines={0}>
-                    {m(msg`Pinned by ${{ author: pin.author.name }}`)}
-                  </Text>
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                      {m(msg`Pinned by ${{ author: pin.author.name }}`)}
+                    </Text>
+                    {props.canEdit === true && props.onRemovePin !== undefined ? (
+                      <Pressable
+                        onPress={() => props.onRemovePin?.(pin.pinId)}
+                        layout={{ paddingTop: 2, paddingBottom: 2 }}
+                      >
+                        <Text fontSize={12} fontWeight="medium" color={theme.danger}>
+                          {m(msg("Remove"))}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               ))
             )}
@@ -110,7 +167,7 @@ export function RoomContextReadOnly(props: {
               </Text>
             ) : (
               groups.map((group) => (
-                <View key={group.memberId} layout={{ gap: 1 }}>
+                <View key={group.memberId} layout={{ gap: 2 }}>
                   <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
                     {group.name}
                   </Text>

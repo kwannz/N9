@@ -31,6 +31,8 @@ export function useSubagentStop(props: {
   readonly childShell?: OrchestrationV2ThreadShell | null;
   readonly active?: boolean;
   readonly stopTarget?: OverviewSubagentStopTarget | null;
+  /** 动态 workflow 的 Stop 交给它（暂停 + 3.5s 撤回）；缺省直接提交一次停止。 */
+  readonly onWorkflowStop?: (() => void) | null;
 }): TreeRowStop | null {
   const m = useMessages();
   const target =
@@ -67,6 +69,10 @@ export function useSubagentStop(props: {
         destructive: true,
       });
       if (!confirmed) return;
+      if (target.kind === "workflow" && props.onWorkflowStop) {
+        props.onWorkflowStop();
+        return;
+      }
       const result =
         target.kind === "workflow"
           ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {

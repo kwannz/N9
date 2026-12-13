@@ -32,6 +32,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatInterrogateSummary } from "../threads/dynamicWorkflowCard.logic";
 import {
   Card,
   Facts,
@@ -351,6 +352,11 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
+        )}
+        {run.interrogate === undefined ? null : (
+          <Text className="text-xs text-foreground-muted">
+            {formatInterrogateSummary(run.interrogate, m)}
+          </Text>
         )}
       </View>
       {feed === null ? (

@@ -16,6 +16,12 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
+import {
+  blockerKeysOf,
+  normalizeBlockerKeys,
+  parseBlockerKeyText,
+  toggleBlockerKey,
+} from "./issueDependencies.logic.ts";
 
 // Module-level, so the field is focused when it mounts and not again on each render.
 function focusOnMount(input: TextInputRef | null) {
@@ -34,7 +40,14 @@ export function IssueEditScreen() {
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const access = useIssueAccess(params, detail);
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const isBlockers = params.field === "blockedBy";
+  const original = detail
+    ? isBlockers
+      ? normalizeBlockerKeys(blockerKeysOf(detail.blockedBy ?? []), params.issueKey).join(", ")
+      : isTitle
+        ? detail.title
+        : detail.body
+    : null;
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
@@ -43,6 +56,13 @@ export function IssueEditScreen() {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
+  const blockers = isBlockers ? parseBlockerKeyText(value, params.issueKey) : [];
+  const editorRef = useRef<TextInputRef | null>(null);
+  const dropBlocker = (key: string) => {
+    const next = toggleBlockerKey(blockers, key, params.issueKey).join(", ");
+    setDraft(next);
+    editorRef.current?.setText(next);
+  };
   const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
 
   const save = async () => {
@@ -76,7 +96,11 @@ export function IssueEditScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: isTitle ? m(msg("Edit title")) : m(msg("Edit description")),
+          text: isTitle
+            ? m(msg("Edit title"))
+            : isBlockers
+              ? m(msg("Edit blocked by"))
+              : m(msg("Edit description")),
           subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
         }}
       />
@@ -95,18 +119,47 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
-              multiline={!isTitle}
+              multiline={!isTitle && !isBlockers}
               placeholder={
                 isTitle
                   ? m(msg({ context: "issue title field" })`Title`)
-                  : m(msg("Write in Markdown…"))
+                  : isBlockers
+                    ? m(msg("Keys in this project, like #12, #15"))
+                    : m(msg("Write in Markdown…"))
               }
               onTextChanged={(change) => setDraft(change.text)}
-              ref={focusOnMount}
-              layout={isTitle ? { height: 48 } : { minHeight: 192 }}
+              ref={(input) => {
+                editorRef.current = input;
+                focusOnMount(input);
+              }}
+              layout={isTitle || isBlockers ? { height: 48 } : { minHeight: 192 }}
             />
           </View>
         )}
+        {isBlockers && original !== null ? (
+          <View key="blockers" layout={{ gap: 6 }}>
+            {blockers.length === 0 ? (
+              <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+                {m(msg("Nothing blocks this issue."))}
+              </Text>
+            ) : (
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {blockers.map((key) => (
+                  <Pressable key={key} onPress={() => dropBlocker(key)}>
+                    <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+                      {`#${key}  ×`}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+              {m(
+                msg("Only issues in this project can block it; a cycle is refused by the tracker."),
+              )}
+            </Text>
+          </View>
+        ) : null}
         {detail && !allowed ? (
           <Text key="blocked" fontSize={13} color={theme.secondary} numberOfLines={0}>
             {access?.blocked ?? m(msg("You can't edit this issue."))}
