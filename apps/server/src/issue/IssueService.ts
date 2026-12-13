@@ -461,7 +461,11 @@ const make = Effect.gen(function* () {
           if (served.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND && own === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
-          return { ...served, scope, writable: own !== undefined };
+          // 本地账本用项目 id 当 scope；大小写变体原样落库会生成第二个分区，统一回配置里的写法。
+          // 其它 tracker 保留调用方请求的 scope（可能是同一项目服务的另一个仓库）。
+          const canonicalScope =
+            served.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND ? served.scope : scope;
+          return { ...served, scope: canonicalScope, writable: own !== undefined };
         }),
       ),
     );

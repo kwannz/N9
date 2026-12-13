@@ -889,6 +889,32 @@ describe("IssueService with the local tracker", () => {
   );
 });
 
+it.effect("canonicalizes a case-variant local scope instead of creating a second partition", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const local = yield* LocalIssueTracker.make;
+    const service = yield* makeService({
+      projects: [project({ id: "notes" })],
+      trackers: [local],
+    });
+    const scope = yield* service.projectScope("notes" as ProjectId);
+    const created = yield* service.create({
+      ...scope,
+      scope: "Notes",
+      title: "Case variant",
+      body: "",
+      labels: [],
+      assignees: [],
+    });
+    const listed = yield* service.list({ state: "open" });
+    expect(listed.entries.map((entry) => entry.key)).toContain(created.key);
+    expect(yield* service.resolveUrl(created.url)).toMatchObject({
+      scope: "notes",
+      writable: true,
+    });
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("passes blockers given at create time through to the tracker", () =>
   Effect.gen(function* () {
     yield* runMigrations();
