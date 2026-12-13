@@ -4,6 +4,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
+  RoomTellInput,
   ThreadId,
   roomContextBlockOf,
   type ModelSelection,
@@ -13,6 +14,8 @@ import {
   type RuntimeMode,
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -867,6 +870,58 @@ describe("RoomService", () => {
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("structured handoff schema", () => {
+  const decode = Schema.decodeUnknownOption(RoomTellInput);
+  const base = {
+    room: "daily",
+    target: "blue",
+    handoff: {
+      done: "the parser is ready",
+      evidence: [{ kind: "file" as const, path: "src/parser.ts", commit: "a".repeat(40) }],
+      openQuestions: [],
+      nextStep: "review it",
+    },
+  };
+
+  it.effect("accepts a complete handoff and rejects every way of being incomplete", () =>
+    Effect.sync(() => {
+      assert.isTrue(Option.isSome(decode(base)));
+      // 缺必填项。
+      assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, done: "" } })));
+      assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, evidence: [] } })));
+      assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, nextStep: "" } })));
+      // 证据指针类型不对：短提交号、空网址、未知 kind。
+      assert.isTrue(
+        Option.isNone(
+          decode({
+            ...base,
+            handoff: {
+              ...base.handoff,
+              evidence: [{ kind: "file", path: "src/parser.ts", commit: "abc1234" }],
+            },
+          }),
+        ),
+      );
+      assert.isTrue(
+        Option.isNone(
+          decode({
+            ...base,
+            handoff: { ...base.handoff, evidence: [{ kind: "url", url: "" }] },
+          }),
+        ),
+      );
+      assert.isTrue(
+        Option.isNone(
+          decode({
+            ...base,
+            handoff: { ...base.handoff, evidence: [{ kind: "workspaceDiff", diff: "x" }] },
+          }),
+        ),
+      );
     }),
   );
 });
