@@ -29,6 +29,8 @@ export const T4_HARNESS_MANAGED_MAX_MODE_ENV = "T4_HARNESS_MANAGED_MAX_MODE";
 export const T4_HARNESS_PERMISSION_POLICY_ENV = "T4_HARNESS_PERMISSION_POLICY";
 export const T4_HARNESS_PROJECT_PERMISSIONS_ENV = "T4_HARNESS_PROJECT_PERMISSIONS";
 export const T4_HARNESS_T4_HOME_ENV = "T4_HARNESS_T4_HOME";
+/** `--base-dir` 的等价环境变量：service 安装把它设成真实 T4 主目录。 */
+export const T4_HARNESS_T4CODE_HOME_ENV = "T4CODE_HOME";
 export const T4_HARNESS_PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** 项目层规则文件，相对工作区根；只能收紧。 */
@@ -290,9 +292,12 @@ export function createT4HarnessPermissionEnforcer(
     try {
       const kind = permissionToolKind(event.toolName);
       const root = (await options.realpath(ctx.cwd).catch(() => undefined)) ?? ctx.cwd;
+      // T4 的主目录可由 --base-dir / T4CODE_HOME 迁移；只认 ~/.t4 会把真实主目录当普通工作区。
+      const configuredT4Home =
+        envValue(options.env, T4_HARNESS_T4_HOME_ENV) ??
+        envValue(options.env, T4_HARNESS_T4CODE_HOME_ENV);
       const t4HomeExpanded =
-        expandPath(envValue(options.env, T4_HARNESS_T4_HOME_ENV) ?? "~/.t4", ctx.cwd) ??
-        NodePath.join(NodeOS.homedir(), ".t4");
+        expandPath(configuredT4Home ?? "~/.t4", ctx.cwd) ?? NodePath.join(NodeOS.homedir(), ".t4");
       const t4Home =
         (await options.realpath(t4HomeExpanded).catch(() => undefined)) ?? t4HomeExpanded;
       const policy = await readPolicy(policyPath(options.env, ctx.cwd), options);

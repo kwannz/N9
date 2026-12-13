@@ -54,20 +54,34 @@ export async function preflightToolBatch(input: {
     planned.push({ toolCallId: call.toolCallId, tool: call.toolName, path });
   }
 
+  // 单条调用的路径无法解析（EACCES、NUL、符号链接环等）时只拒绝它自己：
+  // 若让异常冒泡，整批决定都会丢失，同批的重复写入会退回逐调用路径而绕过本模块的不变量。
   const admissions = await Promise.all(
-    planned.map(async (call) => ({
-      call,
-      admission: await input.gate.admit({
-        sessionId: input.sessionId,
-        tool: call.tool,
-        path: call.path,
-        cwd: input.cwd,
-      }),
-    })),
+    planned.map(async (call) => {
+      try {
+        const admission = await input.gate.admit({
+          sessionId: input.sessionId,
+          tool: call.tool,
+          path: call.path,
+          cwd: input.cwd,
+        });
+        return { call, admission };
+      } catch {
+        return { call, admission: undefined };
+      }
+    }),
   );
 
   const claimed = new Set<string>();
   for (const { call, admission } of admissions) {
+    if (admission === undefined) {
+      // 无法证明路径落在哪里，按 fail closed 拒绝该调用，其余决定的裁决保持不变。
+      decisions.set(call.toolCallId, {
+        kind: "reject-write",
+        reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      });
+      continue;
+    }
     if (claimed.has(admission.canonicalPath)) {
       // 同一批次对同一文件的第二次写会在第一次写入后基于旧快照执行；要求重读更安全。
       decisions.set(call.toolCallId, {

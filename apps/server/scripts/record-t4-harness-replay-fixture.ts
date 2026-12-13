@@ -51,12 +51,19 @@ const PROTOCOLS: Record<Protocol, ProtocolSpec> = {
   },
 };
 
-const VENDOR_BY_KEY_ENV: ReadonlyArray<{ readonly pattern: RegExp; readonly host: RegExp }> = [
-  { pattern: /DEEPSEEK/i, host: /(^|\.)deepseek\.com$/i },
-  { pattern: /ANTHROPIC/i, host: /(^|\.)anthropic\.com$/i },
-  { pattern: /OPENAI/i, host: /(^|\.)openai\.com$/i },
-  { pattern: /GEMINI|GOOGLE/i, host: /(^|\.)googleapis\.com$/i },
+const VENDOR_BY_KEY_ENV: ReadonlyArray<{
+  readonly vendor: string;
+  readonly pattern: RegExp;
+  readonly host: RegExp;
+}> = [
+  { vendor: "DeepSeek", pattern: /DEEPSEEK/i, host: /(^|\.)deepseek\.com$/i },
+  { vendor: "Anthropic", pattern: /ANTHROPIC/i, host: /(^|\.)anthropic\.com$/i },
+  { vendor: "OpenAI", pattern: /OPENAI/i, host: /(^|\.)openai\.com$/i },
+  { vendor: "Google", pattern: /GEMINI|GOOGLE/i, host: /(^|\.)googleapis\.com$/i },
 ];
+
+/** 跨源重定向会把 x-api-key 一并带走；拒绝重定向，钥匙只留在配置的厂商地址上。 */
+export const RECORDING_REDIRECT = "error" as const;
 
 function readArg(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -75,14 +82,18 @@ function redact(value: string, key: string): string {
   return value.split(key).join("[redacted]");
 }
 
-function assertSameVendor(keyEnv: string, url: URL): void {
-  for (const rule of VENDOR_BY_KEY_ENV) {
-    if (!rule.pattern.test(keyEnv)) continue;
-    if (!rule.host.test(url.hostname)) {
-      throw new Error(
-        `${keyEnv} belongs to a different vendor than ${url.hostname}; refusing to send the key.`,
-      );
-    }
+export function assertSameVendor(keyEnv: string, url: URL): void {
+  const rule = VENDOR_BY_KEY_ENV.find((candidate) => candidate.pattern.test(keyEnv));
+  if (rule === undefined) {
+    // 未识别的变量名无法证明钥匙与地址同族；I26 要求宁可拒绝。
+    throw new Error(
+      `${keyEnv} does not name a known vendor (${VENDOR_BY_KEY_ENV.map((entry) => entry.vendor).join(", ")}); refusing to send the key to ${url.hostname}.`,
+    );
+  }
+  if (!rule.host.test(url.hostname)) {
+    throw new Error(
+      `${keyEnv} belongs to a different vendor than ${url.hostname}; refusing to send the key.`,
+    );
   }
 }
 
@@ -129,6 +140,7 @@ async function main(): Promise<void> {
     method: "POST",
     headers: spec.buildHeaders(key),
     body,
+    redirect: RECORDING_REDIRECT,
   });
   const text = await response.text();
   if (!response.ok) {
@@ -153,8 +165,21 @@ async function main(): Promise<void> {
   process.stdout.write(`${JSON.stringify({ protocol, url: url.href, out, bytes: text.length })}\n`);
 }
 
-void main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`${message}\n`);
-  process.exitCode = 1;
-});
+const invokedDirectly = (() => {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(entry)).href;
+  } catch {
+    return false;
+  }
+})();
+
+// 作为 CLI 运行时才执行；测试可以直接 import 断言厂商守卫。
+if (invokedDirectly) {
+  void main().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  });
+}

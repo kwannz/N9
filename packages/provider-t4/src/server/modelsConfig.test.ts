@@ -294,7 +294,17 @@ describe("T4 Harness models config", () => {
   it.effect("modelsConfigApiKey rejects whitespace and control characters", () =>
     Effect.sync(() => {
       assert.equal(modelsConfigApiKey(makeSettings({ apiKey: "  key  " })), "key");
-      for (const key of ["a b", "a\tb", "a\nb", "a b", "a\u0000b"]) {
+      for (const key of [
+        "a b",
+        "a\tb",
+        "a\nb",
+        "a\u2028b",
+        "a\u0000b",
+        "sk-a\u200bb",
+        "sk-a\ufeffb",
+        "sk-a\u00a0b",
+        "sk-\u00e9",
+      ]) {
         assert.isUndefined(modelsConfigApiKey(makeSettings({ apiKey: key })));
         assert.isFalse(isSafeHeaderValue(key));
       }

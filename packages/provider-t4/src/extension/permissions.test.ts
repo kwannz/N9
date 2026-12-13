@@ -14,6 +14,7 @@ import {
   T4_HARNESS_MANAGED_MAX_MODE_ENV,
   T4_HARNESS_PERMISSION_POLICY_ENV,
   T4_HARNESS_PI_RUNTIME_MODE_ENV,
+  T4_HARNESS_T4CODE_HOME_ENV,
   T4_HARNESS_T4_HOME_ENV,
   registerT4HarnessPermissions,
   type T4HarnessExtensionApi,
@@ -98,6 +99,29 @@ describe("permission binding replay", () => {
     ).toBeUndefined();
     expect(harness.confirmCalls).toHaveLength(2);
     expect(harness.confirmCalls[1]!.title).toBe("Allow edit?");
+  });
+
+  it("protects the T4 home when it lives at T4CODE_HOME under the workspace", async () => {
+    const harness = makeHarness("/data");
+    registerT4HarnessPermissions(harness.pi, {
+      // service 安装只把 T4CODE_HOME 传给 server 进程；扩展缺省只看 ~/.t4 会漏掉真实主目录。
+      env: {
+        [T4_HARNESS_PI_RUNTIME_MODE_ENV]: "auto-accept-edits",
+        [T4_HARNESS_T4CODE_HOME_ENV]: "/data/t4",
+      },
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+
+    harness.decisions.push(true);
+    expect(
+      await harness.invoke("tool_call", {
+        toolName: "edit",
+        input: { path: "/data/t4/userdata/statev2.sqlite" },
+      }),
+    ).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(1);
+    expect(harness.confirmCalls[0]!.detail).toContain("Protected path approval #1");
   });
 
   it("auto-accept-edits approves workspace edits but asks for protected paths", async () => {

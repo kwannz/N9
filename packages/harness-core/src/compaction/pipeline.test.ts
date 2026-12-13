@@ -2,6 +2,7 @@
 // 边界：纯管线测试，模型摘要用注入的假函数，不发请求。
 // 不变量：任意随机输入下重试次数不超过 3，相邻两次估算严格下降，否则以 no-progress 失败。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AgentMessageLike } from "./messages.ts";
@@ -232,6 +233,110 @@ describe("four-stage pipeline", () => {
     if (outcome.ok) return;
     expect(outcome.reason).toBe("base-over-threshold");
     expect(summarize.calls()).toBe(0);
+  });
+
+  it("does not let already-summarized raw history hide a base over the threshold", async () => {
+    const projected: ReadonlyArray<BranchEntryLike> = [
+      entry("e0", user("Refactor `src/http/client.ts`. Never change `requestWithRetry`.")),
+      entry("e1", assistant("Reading.")),
+      entry("e2", assistant("Done.")),
+      entry("e3", user("x".repeat(48_000))),
+    ];
+    // Pi 的 tokensBefore 只统计压缩后仍可见的投影内容（5000 开销 + 最后一条 12004）；
+    // raw 分支里更早的 50000 令牌历史已被摘要，不应参与 overhead 的钳位。
+    const input: CompactionPipelineInput = {
+      contextWindow: 32_000,
+      reserveTokens: 16_000,
+      tokensBefore: 17_038,
+      firstKeptEntryId: "e2",
+      branchEntries: [entry("old0", user("o".repeat(200_000))), ...projected],
+      messagesToSummarize: [
+        projected[0]!.message as AgentMessageLike,
+        projected[1]!.message as AgentMessageLike,
+      ],
+      turnPrefixMessages: [],
+    };
+    const withRawHistory = await runCompactionPipeline(input);
+    expect(withRawHistory.ok).toBe(false);
+    if (withRawHistory.ok) return;
+    expect(withRawHistory.reason).toBe("base-over-threshold");
+
+    const control = await runCompactionPipeline({ ...input, branchEntries: projected });
+    expect(control.ok).toBe(false);
+    if (control.ok) return;
+    expect(control.reason).toBe("base-over-threshold");
+  });
+
+  it("computes the same outcome for any amount of summarized raw history", async () => {
+    const projected: ReadonlyArray<BranchEntryLike> = [
+      entry("e0", user("Refactor `src/http/client.ts`. Never change `requestWithRetry`.")),
+      entry("e1", assistant("Reading.")),
+      entry("e2", user("x".repeat(48_000))),
+    ];
+    const base: CompactionPipelineInput = {
+      contextWindow: 32_000,
+      reserveTokens: 16_000,
+      tokensBefore: 17_038,
+      firstKeptEntryId: "e2",
+      branchEntries: projected,
+      messagesToSummarize: [
+        projected[0]!.message as AgentMessageLike,
+        projected[1]!.message as AgentMessageLike,
+      ],
+      turnPrefixMessages: [],
+    };
+    const signature = (outcome: Awaited<ReturnType<typeof runCompactionPipeline>>) =>
+      outcome.ok
+        ? { ok: true, after: outcome.estimatedTokensAfter, summary: outcome.summary }
+        : { ok: false, reason: outcome.reason };
+    const expected = signature(await runCompactionPipeline(base));
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.string({ maxLength: 200 }), { maxLength: 20 }),
+        async (texts) => {
+          const rawHistory = texts.map((text, index) => entry(`old-${index}`, user(text)));
+          const outcome = await runCompactionPipeline({
+            ...base,
+            branchEntries: [...rawHistory, ...projected],
+          });
+          expect(signature(outcome)).toEqual(expected);
+        },
+      ),
+    );
+  });
+
+  it("does not report success when the summary grows the context", async () => {
+    const branch: ReadonlyArray<BranchEntryLike> = [
+      entry(
+        "e0",
+        user(
+          "Always keep the Retry-After header working and never change the public signature of requestWithRetry.",
+        ),
+      ),
+      entry("e1", assistant("Working.")),
+      entry("e2", user("x".repeat(64_000))),
+    ];
+    const outcome = await runCompactionPipeline({
+      contextWindow: 100_000,
+      reserveTokens: 16_000,
+      tokensBefore: 22_000,
+      firstKeptEntryId: "e2",
+      branchEntries: branch,
+      messagesToSummarize: [
+        branch[0]!.message as AgentMessageLike,
+        branch[1]!.message as AgentMessageLike,
+      ],
+      turnPrefixMessages: [],
+      previousSummary:
+        "## Goal\nKeep `src/http/client.ts` working.\n\n## Files\n- src/http/client.ts\n\n## Constraints\n- Never touch src/legacy/retry.ts.",
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    // 首轮就被判为不缩小；后续重试可能因摘要逐字节相同而先触发 I17 的 no-progress。
+    expect(outcome.attempts[0]?.failure).toBe("does-not-shrink");
+    expect(outcome.attempts.every((attempt) => attempt.estimatedTokensAfter >= 22_000)).toBe(true);
+    expect(["attempts-exhausted", "no-progress"]).toContain(outcome.reason);
   });
 
   it("includes messages pruned past the original cut in the summary input", async () => {

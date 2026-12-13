@@ -3,7 +3,12 @@
 // 不变量：I17 每次重试的估算令牌严格下降且至多 3 次；底座超过阈值立即失败；两类超限错误走同一条泄洪路径。
 
 import { estimateTokens } from "./estimate.ts";
-import { type AgentMessageLike, applyResultBudget, microcompactMessages } from "./messages.ts";
+import {
+  type AgentMessageLike,
+  applyResultBudget,
+  estimateMessagesTokens,
+  microcompactMessages,
+} from "./messages.ts";
 import { type OverflowErrorClass, classifyOverflowError } from "./overflow.ts";
 import {
   type BranchEntryLike,
@@ -63,7 +68,7 @@ export interface CompactionAttempt {
   readonly summarySource: "model" | "deterministic";
   readonly audit: SummaryAudit;
   readonly overflow?: OverflowErrorClass | undefined;
-  readonly failure?: "summary-error" | "audit" | "does-not-fit" | undefined;
+  readonly failure?: "summary-error" | "audit" | "does-not-fit" | "does-not-shrink" | undefined;
 }
 
 export type CompactionFailureReason =
@@ -132,10 +137,19 @@ export async function runCompactionPipeline(
     return { ok: false, reason: "cut-not-found", attempts: [], thresholds };
   }
 
-  // 底座 = 不可压缩的系统与工具开销（tokensBefore 减去会话条目估算）+ 最后一条消息。
-  // 原切点之后的内容可以继续向前裁剪并纳入摘要，不算底座。
-  const entryTokensTotal = estimateEntriesTokens(input.branchEntries);
-  const nonEntryOverhead = Math.max(0, input.tokensBefore - entryTokensTotal);
+  // 底座 = 不可压缩的系统与工具开销（tokensBefore 减去投影中的消息估算）+ 最后一条消息。
+  // tokensBefore 来自 Pi 的压缩感知投影：更早的已摘要原文条目不在其中，而 branchEntries
+  // 仍是完整 raw 分支；按 raw 求和会让钳位吞掉真实开销。原切点之后的内容可以继续向前裁剪
+  // 并纳入摘要，不算底座；投影里的旧摘要消息会被新摘要替换，也不计入。
+  const keptEntryTokens = estimateEntriesTokens(input.branchEntries.slice(originalIndex));
+  const previousSummaryTokens =
+    input.previousSummary === undefined ? 0 : estimateTokens(input.previousSummary);
+  const projectedMessageTokens =
+    estimateMessagesTokens(input.messagesToSummarize) +
+    estimateMessagesTokens(input.turnPrefixMessages) +
+    keptEntryTokens +
+    previousSummaryTokens;
+  const nonEntryOverhead = Math.max(0, input.tokensBefore - projectedMessageTokens);
   let lastMessageIndex = -1;
   for (let index = input.branchEntries.length - 1; index >= 0; index -= 1) {
     if (entryMessage(input.branchEntries[index] as BranchEntryLike) !== undefined) {
@@ -274,7 +288,15 @@ export async function runCompactionPipeline(
     const estimated = candidate.estimatedTokensAfter;
     // 压缩成功的上限是 Pi 的触发点（窗口减预留）；裁剪目标更激进，用于逐次重试。
     const fits = estimated <= thresholds.usableTokens;
-    const failure = !candidate.audit.ok ? "audit" : fits ? undefined : "does-not-fit";
+    // 手工压缩可以在触发点以下运行；摘要比被替换的上下文还大时不能算成功，否则只会空转。
+    const shrinks = estimated < input.tokensBefore;
+    const failure = !candidate.audit.ok
+      ? "audit"
+      : !fits
+        ? "does-not-fit"
+        : !shrinks
+          ? "does-not-shrink"
+          : undefined;
     const record: CompactionAttempt = {
       attempt,
       estimatedTokensAfter: estimated,
@@ -319,7 +341,12 @@ export async function runCompactionPipeline(
   const detail =
     lastOverflow !== undefined
       ? `last overflow: ${lastOverflow}`
-      : (lastErrorDetail ?? (lastFailure === "audit" ? "summary audit did not pass" : undefined));
+      : (lastErrorDetail ??
+        (lastFailure === "audit"
+          ? "summary audit did not pass"
+          : lastFailure === "does-not-shrink" && lastEstimate !== undefined
+            ? `estimated ${lastEstimate} tokens does not reduce the ${input.tokensBefore} tokens before compaction`
+            : undefined));
   return {
     ok: false,
     reason,

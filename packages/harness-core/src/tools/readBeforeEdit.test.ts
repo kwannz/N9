@@ -239,6 +239,47 @@ describe("preflightToolBatch", () => {
     });
   });
 
+  it("keeps the batch verdicts when one call's path cannot be resolved", async () => {
+    const io = workspaceIo();
+    const gate = new FileWriteGate(io);
+    await gate.recordRead({ sessionId: "a", path: "/ws/src/app.ts", cwd: "/ws" });
+    const realpath = io.realpath.bind(io);
+    // mode-000 / 符号链接环等会让 realpath 抛出 ENOENT 之外的错误，旧实现让整批 Promise.all 拒绝。
+    io.realpath = async (path) => {
+      if (path === "/ws/secret.txt") {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      return realpath(path);
+    };
+
+    const decisions = await preflightToolBatch({
+      sessionId: "a",
+      cwd: "/ws",
+      calls: [
+        { toolCallId: "first", toolName: "write", input: { path: "/ws/src/app.ts" } },
+        { toolCallId: "secret", toolName: "edit", input: { path: "/ws/secret.txt" } },
+        { toolCallId: "second", toolName: "write", input: { path: "/ws/src/app.ts" } },
+      ],
+      gate,
+    });
+
+    expect(decisions.size).toBe(3);
+    expect(decisions.get("first")).toMatchObject({
+      kind: "allow-write",
+      canonicalPath: "/ws/src/app.ts",
+    });
+    // 无法规范化路径的调用 fail closed；同批第二次写仍要看到 first 已占用该文件。
+    expect(decisions.get("secret")).toEqual({
+      kind: "reject-write",
+      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+    });
+    expect(decisions.get("second")).toMatchObject({
+      kind: "reject-write",
+      canonicalPath: "/ws/src/app.ts",
+      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+    });
+  });
+
   it("rejects an unread write and passes a write that creates a new file", async () => {
     const io = workspaceIo();
     const gate = new FileWriteGate(io);

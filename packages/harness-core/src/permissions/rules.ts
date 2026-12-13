@@ -6,7 +6,7 @@ export type PermissionRuleEffect = "allow" | "ask" | "deny";
 
 /**
  * 一条规则。`tool` 省略或为 `*` 表示所有工具；`match` 省略表示该工具的所有调用，
- * 否则是调用文本里的区分大小写的字面量片段（命令串、写入路径或参数 JSON）。
+ * 否则是调用文本里的字面量片段（命令串、写入路径或参数 JSON）。
  */
 export interface PermissionRule {
   readonly effect: PermissionRuleEffect;
@@ -60,9 +60,12 @@ export function tighteningRules(
   return (rules ?? []).filter((rule) => rule.effect !== "allow");
 }
 
+const sameTool = (left: string, right: string): boolean =>
+  left.toLowerCase() === right.toLowerCase();
+
 function ruleMatches(rule: PermissionRule, toolName: string, callText: string): boolean {
   const tool = rule.tool ?? "*";
-  if (tool !== "*" && tool !== toolName) return false;
+  if (tool !== "*" && !sameTool(tool, toolName)) return false;
   if (rule.match === undefined) return true;
   return callText.toLowerCase().includes(rule.match.toLowerCase());
 }
@@ -89,7 +92,7 @@ export function deniedToolNames(
     if (rule.effect !== "deny" || rule.match !== undefined) continue;
     const tool = rule.tool ?? "*";
     if (tool === "*") return [...availableToolNames];
-    denied.add(tool);
+    denied.add(tool.toLowerCase());
   }
-  return availableToolNames.filter((name) => denied.has(name));
+  return availableToolNames.filter((name) => denied.has(name.toLowerCase()));
 }

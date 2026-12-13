@@ -34,13 +34,15 @@ export interface T4HarnessModelsConfig {
   >;
 }
 
-/** Keys travel in request headers, where control characters and whitespace break the request. */
+/**
+ * Keys travel in request headers, where only printable ASCII is safe: whitespace (including
+ * NBSP and other invisible Unicode spaces) silently corrupts the key, and code points above
+ * 0xff make the Headers constructor throw, so every turn fails authentication.
+ */
 export function isSafeHeaderValue(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
-    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
-      return false;
-    }
+    if (code < 0x21 || code > 0x7e) return false;
   }
   return true;
 }
