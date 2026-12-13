@@ -1,10 +1,10 @@
 // 职责：内置 perf-issue playbook：基线 → 修复 → 复测 → 报告，噪声底内判 INCONCLUSIVE。
-// 边界：只组合 process 契约与 runner；探针命令由验证者代理重跑，数值由模型提交。
-// 不变量：没有基线不修；复测必须重跑同一探针；报告必须带运行次数、离散度与噪声底。
+// 边界：只组合 process 契约与 runner；引擎比较两阶段的数值，模型自报只作参考。
+// 不变量：没有基线不修；复测必须重跑同一探针；差值不超过两者噪声底较大值时交人工。
 
 import * as Schema from "effect/Schema";
 
-import type { PhaseDefinition } from "../../process/phase.ts";
+import { measurementGap, type PhaseDefinition } from "../../process/phase.ts";
 import {
   PERF_BASELINE_BRIEF,
   PERF_FIX_BRIEF,
@@ -69,6 +69,9 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     onExhausted: "escalate-model",
     inconclusiveWhen: (submitted) =>
       (submitted as unknown as { inconclusive?: boolean }).inconclusive === true,
+    // 模型说“有改善”不算：引擎直接比较两阶段的中位数与噪声底。
+    inconclusiveAgainst: (submissions) =>
+      measurementGap(submissions.get("baseline"), submissions.get("remeasure")),
   },
   {
     id: "report",

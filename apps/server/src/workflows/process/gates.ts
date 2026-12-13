@@ -1,7 +1,7 @@
 // 职责：把阶段提交与外部核查结果判成逐门禁的 Verdict，并给出可直接展示的说明。
 // 边界：纯逻辑，不执行命令、不读文件；核查结果由验证者代理或调用方经 GateChecks 注入。
-// 核心不变量：缺失证据与 INCONCLUSIVE 绝不判 VERIFIED；interrogate 只在有两个厂商的
-// 评审结果且零存活发现时通过；lint 只允许引用阶段指令已内联的原则。
+// 核心不变量：缺失证据与 INCONCLUSIVE 绝不判 VERIFIED；interrogate 至少一席完成且有结论时
+// 才按存活发现裁决，unknown 厂商不计多样性；lint 只允许引用阶段指令已内联的原则。
 
 import * as Schema from "effect/Schema";
 
@@ -16,6 +16,9 @@ import {
 
 /** 评审者不足两个厂商时的标注：D17 默认照常裁决，只说明多样性未建立。 */
 export const NO_CROSS_VENDOR_DIVERSITY = "No cross-vendor diversity was established.";
+
+/** 端点和模型都认不出时的厂商值；它不参与多样性计数（D17）。 */
+export const UNKNOWN_VENDOR = "unknown";
 
 /** 一次对抗评审的汇总；由 interrogate 工作流产出后注入。 */
 export interface InterrogationCheck {
@@ -255,15 +258,26 @@ const judgeInterrogate = (
   const report = checks.interrogation;
   // 没有评审结果时仍接受人工裁决：runner 还没接评审服务，不能让门禁静默通过。
   if (report === undefined) return judgeHuman(checks);
-  if (report.reviewers < gate.reviewers) {
+  // One seat is a legitimate round (D17): a missing seat is noted, not turned into a gap.
+  if (report.reviewers <= 0) {
     return inconclusive(
-      `The interrogation completed ${report.reviewers} of the ${gate.reviewers} reviewers it asked for.`,
+      "The interrogation completed no reviewer, so there is no finding to judge.",
     );
   }
   const vendors = new Set(
-    report.vendors.map((vendor) => vendor.trim().toLowerCase()).filter((vendor) => vendor !== ""),
+    report.vendors
+      .map((vendor) => vendor.trim().toLowerCase())
+      .filter((vendor) => vendor !== "" && vendor !== UNKNOWN_VENDOR),
   );
-  const diversityNote = vendors.size < 2 ? NO_CROSS_VENDOR_DIVERSITY : undefined;
+  const notes = [
+    report.reviewers < gate.reviewers
+      ? `Only ${report.reviewers} of the ${gate.reviewers} requested reviewers completed.`
+      : undefined,
+    vendors.size < 2 ? NO_CROSS_VENDOR_DIVERSITY : undefined,
+  ].filter((note): note is string => note !== undefined);
+  const note = notes.length === 0 ? undefined : notes.join(" ");
+  const annotate = (detail: string): string =>
+    note === undefined ? detail : `${detail} (${note})`;
   // A round that did not reach a verdict is a gap, whatever its finding count says.
   if (report.verdict === undefined) {
     return inconclusive("The interrogation result did not say whether the round was conclusive.");
@@ -271,8 +285,6 @@ const judgeInterrogate = (
   if (report.verdict === "INCONCLUSIVE") {
     return inconclusive(report.note ?? "The interrogation was inconclusive.");
   }
-  const annotate = (detail: string): string =>
-    diversityNote === undefined ? detail : `${detail} (${diversityNote})`;
   if (report.verdict === "NOT VERIFIED") {
     return notVerified(
       annotate(
@@ -283,7 +295,7 @@ const judgeInterrogate = (
     );
   }
   return report.findings === 0
-    ? verified(diversityNote)
+    ? verified(note)
     : notVerified(
         annotate(
           `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,

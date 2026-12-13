@@ -24,6 +24,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { dynamicWorkflowModelKey } from "../../mcp/toolkits/dynamicWorkflow/admission.ts";
 import { admitProcessModel, type ProcessModeTier } from "./router.ts";
+import { UNKNOWN_VENDOR } from "./gates.ts";
 import {
   type ProcessStartInput,
   type ProcessStartModelSelection,
@@ -61,10 +62,14 @@ export interface ProcessStartSettings {
 }
 
 export interface ProcessStartProvider {
+  /** 驱动类型只用于挑席与准入，不再当作厂商名（D17）。 */
+  readonly driver?: string;
   readonly models: ReadonlyArray<{
     readonly slug: string;
     readonly capabilities?: ModelCapabilities | null;
   }>;
+  /** 快照里的认证端点；厂商按它的规范化主机判定。 */
+  readonly auth?: { readonly endpoint?: string | undefined } | null;
 }
 
 /** 富化需要的全部外部事实；真实层从服务读取，测试注入假实现。 */
@@ -97,10 +102,24 @@ const quietly = <A, E, R>(
   );
 
 /**
- * 评审席位的厂商按模型端点提供的模型族判定，不看驱动类型（D17）：同一 DeepSeek 端点上的
- * Pi 与 T4 Harness 席位必须是同一个厂商，否则两个驱动名会被当成“跨厂商”而漏掉标注。
- * 认不出的模型回退到驱动名：方向保守，宁可标注缺失多样性，也不虚报多样性。
+ * 评审席位的厂商按模型端点判定（D17），不看驱动类型：同一 DeepSeek 端点上的
+ * Pi 与 T4 Harness 席位必须是同一个厂商。已知第一方主机直接映射；其余主机先按
+ * 模型名，再按归一化主机本身；都认不出返回 unknown，绝不回退驱动名。
  */
+const VENDOR_BY_HOST: Readonly<Record<string, string>> = {
+  "api.deepseek.com": "deepseek",
+  "api.anthropic.com": "anthropic",
+  "api.openai.com": "openai",
+  "generativelanguage.googleapis.com": "google",
+  "aiplatform.googleapis.com": "google",
+  "api.x.ai": "xai",
+  "api.mistral.ai": "mistral",
+  "api.moonshot.ai": "moonshot",
+  "api.moonshot.cn": "moonshot",
+  "open.bigmodel.cn": "zhipu",
+  "dashscope.aliyuncs.com": "alibaba",
+};
+
 const VENDOR_BY_MODEL: ReadonlyArray<readonly [RegExp, string]> = [
   [/deepseek/u, "deepseek"],
   [/claude|anthropic/u, "anthropic"],
@@ -114,21 +133,59 @@ const VENDOR_BY_MODEL: ReadonlyArray<readonly [RegExp, string]> = [
   [/glm|zhipu/u, "zhipu"],
 ];
 
-const reviewerVendor = (driver: string, model: string): string => {
-  const normalized = model.toLowerCase();
-  return VENDOR_BY_MODEL.find(([pattern]) => pattern.test(normalized))?.[1] ?? driver;
+const hostOf = (endpoint: string | undefined): string | undefined => {
+  const trimmed = endpoint?.trim();
+  if (trimmed === undefined || trimmed === "") return undefined;
+  try {
+    return new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
 };
 
+/** 端点主机与模型的确定性厂商判定；unknown 表示无法建立多样性，绝不用驱动名顶替。 */
+export const reviewerVendor = (endpoint: string | undefined, model: string): string => {
+  const host = hostOf(endpoint);
+  const known = host === undefined ? undefined : VENDOR_BY_HOST[host];
+  if (known !== undefined) return known;
+  const normalized = model.toLowerCase();
+  const byModel = VENDOR_BY_MODEL.find(([pattern]) => pattern.test(normalized))?.[1];
+  if (byModel !== undefined) return byModel;
+  return host ?? UNKNOWN_VENDOR;
+};
+
+/** 端点的优先级：快照认证里的 origin 最新；t4 驱动没有认证端点时读配置里的 baseUrl。 */
+const endpointOf = (
+  config: ProcessStartInstance | undefined,
+  snapshot: ProcessStartProvider | null,
+): string | undefined => {
+  const fromSnapshot = snapshot?.auth?.endpoint?.trim();
+  if (fromSnapshot !== undefined && fromSnapshot !== "") return fromSnapshot;
+  if (config?.driver !== T4_HARNESS_DRIVER_KIND) return undefined;
+  const decoded = decodeHarnessSettings(config.config);
+  if (Option.isSome(decoded)) {
+    const baseUrl = decoded.value.baseUrl.trim();
+    return baseUrl === "" ? undefined : baseUrl;
+  }
+  const raw = config.config as { readonly baseUrl?: unknown } | undefined;
+  const baseUrl = readerOf(raw?.baseUrl).trim();
+  return baseUrl === "" ? undefined : baseUrl;
+};
+
+/**
+ * 本席永远存在：未写入 settings.providerInstances 的内置默认实例也要补回来，
+ * 否则单驱动/单厂商部署只有一席，interrogate 永远到不了人工或通过。
+ */
 const reviewersFor = (
   selection: ProcessStartModelSelection | undefined,
   settings: ProcessStartSettings,
+  snapshot: ProcessStartProvider | null,
 ): Array<{ vendor: string; instanceId: string; model: string }> => {
   if (selection === undefined) return [];
   const own = settings.providerInstances[selection.instanceId];
-  if (own === undefined) return [];
   return [
     {
-      vendor: reviewerVendor(own.driver, selection.model),
+      vendor: reviewerVendor(endpointOf(own, snapshot), selection.model),
       instanceId: selection.instanceId,
       model: selection.model,
     },
@@ -302,12 +359,14 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     enriched = withResolvedStrongerModel(enriched, admitted);
   }
 
-  const reviewers = reviewersFor(selection, settings);
+  const reviewers = reviewersFor(selection, settings, snapshot);
   // 8.3 要求每次评审至少两个新起的非作者席位；单驱动部署也要能凑出第二席，
   // 否则 interrogate 永远停在 INCONCLUSIVE。优先跨驱动，其次同驱动的其它实例，
   // 最后退回同一实例的另一个模型（同型号时 D17 会标注未建立跨厂商多样性）。
   if (selection !== undefined) {
-    const ownDriver = settings.providerInstances[selection.instanceId]?.driver;
+    const own = settings.providerInstances[selection.instanceId];
+    const ownDriver = own?.driver ?? snapshot?.driver;
+    const ownEndpoint = endpointOf(own, snapshot);
     const others = Object.entries(settings.providerInstances).filter(
       ([instanceId, config]) => instanceId !== selection.instanceId && config.enabled !== false,
     );
@@ -318,7 +377,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
       const candidate = other?.models[0];
       if (candidate === undefined) continue;
       seats.push({
-        vendor: reviewerVendor(config.driver, candidate.slug),
+        vendor: reviewerVendor(endpointOf(config, other), candidate.slug),
         instanceId,
         model: candidate.slug,
       });
@@ -331,7 +390,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
           other?.models.find((model) => model.slug !== selection.model) ?? other?.models[0];
         if (candidate === undefined) continue;
         seats.push({
-          vendor: reviewerVendor(config.driver, candidate.slug),
+          vendor: reviewerVendor(endpointOf(config, other), candidate.slug),
           instanceId,
           model: candidate.slug,
         });
@@ -341,7 +400,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     if (seats.length === 0) {
       const sibling = snapshot?.models.find((model) => model.slug !== selection.model);
       seats.push({
-        vendor: reviewerVendor(ownDriver ?? "t4", sibling?.slug ?? selection.model),
+        vendor: reviewerVendor(ownEndpoint, sibling?.slug ?? selection.model),
         instanceId: selection.instanceId,
         model: sibling?.slug ?? selection.model,
       });
@@ -440,17 +499,19 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
       ),
     providerSnapshot: (instanceId) =>
       quietly(
-        providerInstances
-          .getInstance(instanceId as never)
-          .pipe(
-            Effect.flatMap((instance) =>
-              instance === undefined
-                ? Effect.succeed(null)
-                : instance.snapshot.getSnapshot.pipe(
-                    Effect.map((snapshot) => ({ models: snapshot.models })),
-                  ),
-            ),
+        providerInstances.getInstance(instanceId as never).pipe(
+          Effect.flatMap((instance) =>
+            instance === undefined
+              ? Effect.succeed(null)
+              : instance.snapshot.getSnapshot.pipe(
+                  Effect.map((snapshot) => ({
+                    models: snapshot.models,
+                    driver: snapshot.driver,
+                    auth: snapshot.auth,
+                  })),
+                ),
           ),
+        ),
         null,
       ),
     conformanceTier: ({ instanceId, model, baseUrl, protocol }) =>

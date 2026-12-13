@@ -1,22 +1,8 @@
 ------------------------------ MODULE process ------------------------------
 (*
-  P31 流程引擎的抽象规格：阶段、门禁裁决、纠正、升级、人工、取消与换模型。
-
-  与 apps/server/src/workflows/process/phase.ts 的对应关系：
-  - phase 对应 ProcessState.current（0..MaxPhases，MaxPhases 表示全部完成前的最后一个下标+1）；
-  - lastVerdicts 对应一次 advance 看到的裁决数组；
-  - corrections 对应 ProcessState.corrections，MaxCorrections 固定为 2；
-  - rung 对应 primary -> stronger -> human 的升级阶梯；
-  - messages 是已投递的阶段消息数，取消后不再增长；
-  - modelSwitches 是换模型次数，它不改变 phase / corrections / rung / lastVerdicts。
-
-  不变量（TLC 应无死锁地检查通过，或每个反例都能在真实代码上重放）：
-  - NoSkip：一次推进最多一个阶段；
-  - InconclusiveNoAdvance：当前裁决不全为 VERIFIED 时阶段不前进；
-  - BoundedCorrections：纠正次数不超过 MaxCorrections；
-  - NoPhaseMessagesAfterCancel：取消后不再有阶段消息；
-  - ModelSwitchKeepsState：换模型只增加 modelSwitches；
-  - EventuallySettles：公平调度下自动路径最终到人工/完成/取消。
+  职责：P31 流程引擎抽象规格：阶段、门禁裁决、纠正/升级/人工、暂停、取消与换模型。
+  边界：与 process/phase.ts 对应；不建模真实线程与模型，只建模状态转移与公平调度。
+  不变量：NoSkip、InconclusiveNoAdvance、BoundedCorrections、NoPhaseMessagesAfterCancel、ModelSwitchKeepsState、EventuallySettles。
 *)
 
 EXTENDS Naturals
@@ -33,6 +19,9 @@ vars == <<phase, corrections, rung, status, messages, modelSwitches, lastVerdict
 
 AllVerified(v) == \A i \in 1..MaxGates : v[i] = "VERIFIED"
 
+\* 只写计数器的自增；活性模型用 MC 把它覆盖成恒等，计数器不出现在任何使能条件里。
+Inc(n) == n + 1
+
 Init ==
   /\ phase = 0
   /\ corrections = 0
@@ -45,7 +34,7 @@ Init ==
 PhaseSubmission(v) ==
   /\ v \in [1..MaxGates -> Verdicts]
   /\ lastVerdicts' = v
-  /\ messages' = messages + 1
+  /\ messages' = Inc(messages)
   /\ modelSwitches' = modelSwitches
 
 SubmitAdvance(v) ==
@@ -112,7 +101,7 @@ Resume ==
 
 SwitchModel ==
   /\ status \in {"running", "paused", "awaiting-human"}
-  /\ modelSwitches' = modelSwitches + 1
+  /\ modelSwitches' = Inc(modelSwitches)
   /\ UNCHANGED <<phase, corrections, rung, status, messages, lastVerdicts>>
 
 HumanRetry ==
@@ -151,10 +140,13 @@ FairSubmission ==
     SubmitAdvance(v) \/ SubmitComplete(v) \/ SubmitRetry(v)
     \/ SubmitEscalate(v) \/ SubmitAskHuman(v)
 
+\* 强公平：暂停/恢复可以无限交替，但公平提交只要反复可用就必须反复发生，
+\* 否则运行可以被暂停按钮饿死；弱公平让暂停最终被显式恢复。
 Spec ==
   Init
   /\ [][Next]_vars
-  /\ WF_vars(FairSubmission)
+  /\ SF_vars(FairSubmission)
+  /\ WF_vars(Resume)
 
 TypeOK ==
   /\ phase \in 0..MaxPhases

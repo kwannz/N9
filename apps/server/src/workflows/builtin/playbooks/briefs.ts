@@ -233,7 +233,7 @@ export const FIGURE_DESIGN_BRIEF = phaseBrief(
 );
 
 export const FIGURE_LOOP_BRIEF = phaseBrief(
-  `Run one loop unit: state the hypothesis, make the change, measure it, and keep or revert it. Report the command and its real result. Do not advance on a measurement inside the noise floor.`,
+  `Run one loop unit: state the hypothesis, record the baseline values and noise floor, make the change, then re-measure with the same command. Report both measurements with their values, run counts, spreads, and noise floors. Do not submit keep when the difference is inside the noise floor; revert instead.`,
   ["principle-explain-the-number", "principle-prove-it-works"],
 );
 

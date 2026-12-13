@@ -73,6 +73,115 @@ export const PhaseSubmission = Schema.Struct({
 });
 export type PhaseSubmission = typeof PhaseSubmission.Type;
 
+/** 一次性能测量的数值证据；中位数、离散度与噪声底都来自提交的字段。 */
+export interface MeasurementClaim {
+  readonly values: ReadonlyArray<number>;
+  readonly noiseFloor: number;
+  readonly spread: number;
+}
+
+/** 从任意提交字段里读一次测量；字段缺失或类型不对时返回 undefined（缺口，不是通过）。 */
+export const measurementClaimOf = (value: unknown): MeasurementClaim | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as {
+    readonly values?: unknown;
+    readonly noiseFloor?: unknown;
+    readonly spread?: unknown;
+  };
+  if (
+    !Array.isArray(record.values) ||
+    typeof record.noiseFloor !== "number" ||
+    typeof record.spread !== "number"
+  ) {
+    return undefined;
+  }
+  const values = record.values.filter((entry): entry is number => typeof entry === "number");
+  if (values.length !== record.values.length) return undefined;
+  return { values, noiseFloor: record.noiseFloor, spread: record.spread };
+};
+
+/** 有限数值的中位数；空数组或含非有限值时没有中位数。 */
+export const medianOf = (values: ReadonlyArray<number>): number | undefined => {
+  if (values.length === 0 || values.some((value) => !Number.isFinite(value))) return undefined;
+  const sorted = values.toSorted((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle];
+  if (upper === undefined) return undefined;
+  const lower = sorted[middle - 1];
+  return sorted.length % 2 === 1 ? upper : lower === undefined ? undefined : (lower + upper) / 2;
+};
+
+/** 两份合法测量的比较量；校验与比较只做一次，调用方无需重算中位数。 */
+export interface MeasurementComparison {
+  readonly baselineMedian: number;
+  readonly remeasureMedian: number;
+  readonly noiseFloor: number;
+}
+
+/** 测量校验结果：结构/数值非法是缺口，合法时才给出可比较的量。 */
+export type MeasurementCheck =
+  | { readonly kind: "gap"; readonly reason: string }
+  | { readonly kind: "comparison"; readonly comparison: MeasurementComparison };
+
+/** 先校验结构与数值；缺失、空数组、非有限值、负离散度/噪声底都返回缺口。 */
+export const measurementCheck = (baseline: unknown, remeasure: unknown): MeasurementCheck => {
+  const before = measurementClaimOf(baseline);
+  const after = measurementClaimOf(remeasure);
+  if (before === undefined || after === undefined) {
+    return {
+      kind: "gap",
+      reason:
+        "The baseline and re-measurement do not both report values, a spread, and a noise floor, so the difference cannot be judged.",
+    };
+  }
+  const beforeMedian = medianOf(before.values);
+  const afterMedian = medianOf(after.values);
+  if (beforeMedian === undefined || afterMedian === undefined) {
+    return {
+      kind: "gap",
+      reason:
+        "The baseline or re-measurement values are empty or not finite, so the difference cannot be judged.",
+    };
+  }
+  const valid = [before.noiseFloor, after.noiseFloor, before.spread, after.spread].every(
+    (value) => Number.isFinite(value) && value >= 0,
+  );
+  if (!valid) {
+    return {
+      kind: "gap",
+      reason:
+        "The reported spread or noise floor is not a finite non-negative number, so the difference cannot be judged.",
+    };
+  }
+  return {
+    kind: "comparison",
+    comparison: {
+      baselineMedian: beforeMedian,
+      remeasureMedian: afterMedian,
+      noiseFloor: Math.max(before.noiseFloor, after.noiseFloor),
+    },
+  };
+};
+
+/** 合法测量是否落在噪声底内：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r)。 */
+export const withinNoiseFloor = (comparison: MeasurementComparison): boolean =>
+  Math.abs(comparison.remeasureMedian - comparison.baselineMedian) <= comparison.noiseFloor;
+
+/** 只有合法测量落在噪声底内时才返回停到人工的说明。 */
+export const noiseFloorGap = (comparison: MeasurementComparison): string | undefined =>
+  withinNoiseFloor(comparison)
+    ? `The re-measured median ${comparison.remeasureMedian} is within the noise floor ${comparison.noiseFloor} of the baseline median ${comparison.baselineMedian}; the result is INCONCLUSIVE.`
+    : undefined;
+
+/**
+ * 噪声底裁决：|median(R) - median(B)| <= max(noiseFloor_b, noiseFloor_r) 时返回停到人工的
+ * 说明；差值更大才允许继续。读不到数值、离散度或噪声底也按缺口处理。
+ */
+export const measurementGap = (baseline: unknown, remeasure: unknown): string | undefined => {
+  const checked = measurementCheck(baseline, remeasure);
+  return checked.kind === "gap" ? checked.reason : noiseFloorGap(checked.comparison);
+};
+
 /** 一个阶段定义。returns 是交给 t4_submit_output 校验的 schema。 */
 export interface PhaseDefinition {
   readonly id: string;
@@ -87,6 +196,14 @@ export interface PhaseDefinition {
    * decision to stop). Such a phase never advances; it pauses for a person.
    */
   readonly inconclusiveWhen?: (submission: PhaseSubmission) => boolean;
+  /**
+   * 跨阶段确定性核查：返回停到人工的原因；只读提交的数值，不信模型自报的结论。
+   * 缺口绝不推进，必须由人决定重试还是停止。
+   */
+  readonly inconclusiveAgainst?: (
+    submissions: ReadonlyMap<string, PhaseSubmission>,
+    current: PhaseSubmission,
+  ) => string | undefined;
 }
 
 /** 阶段定义里用于展示与日志的部分，不携带 schema。 */

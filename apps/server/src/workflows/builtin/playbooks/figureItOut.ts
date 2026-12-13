@@ -1,10 +1,10 @@
 // 职责：内置 figure-it-out playbook：框定 → 设计阶段 → 循环单元 → 交回，两个框定门禁由人确认。
-// 边界：只组合 process 契约与 runner；循环单元重跑同一度量命令。
-// 不变量：完成谓词与阶段列表未经人确认不得开工；度量在噪声底内不得判为保留。
+// 边界：只组合 process 契约与 runner；循环单元重跑同一度量命令，引擎比较前后数值。
+// 不变量：完成谓词与阶段列表未经人确认不得开工；噪声底内的差值不得判为保留。
 
 import * as Schema from "effect/Schema";
 
-import type { PhaseDefinition } from "../../process/phase.ts";
+import { measurementCheck, noiseFloorGap, type PhaseDefinition } from "../../process/phase.ts";
 import {
   FIGURE_DESIGN_BRIEF,
   FIGURE_FRAME_BRIEF,
@@ -23,8 +23,17 @@ const Design = submission({
   phases: Schema.Array(Schema.String),
 });
 
+const Measurement = Schema.Struct({
+  values: Schema.Array(Schema.Number),
+  runs: Schema.Number,
+  spread: Schema.Number,
+  noiseFloor: Schema.Number,
+});
+
 const Loop = submission({
   hypothesis: Schema.String,
+  baseline: Measurement,
+  remeasure: Measurement,
   decision: Schema.Literals(["keep", "revert", "inconclusive"]),
 });
 
@@ -71,6 +80,18 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     onExhausted: "escalate-model",
     inconclusiveWhen: (submitted) =>
       (submitted as unknown as { decision?: string }).decision === "inconclusive",
+    // 非法测量对任何 decision 都是缺口；合法测量下只有 keep 不能越过噪声底，
+    // revert 是对“改善不可分辨”的诚实结论，必须放行。
+    inconclusiveAgainst: (_submissions, current) => {
+      const claim = current as unknown as {
+        readonly baseline?: unknown;
+        readonly remeasure?: unknown;
+        readonly decision?: unknown;
+      };
+      const checked = measurementCheck(claim.baseline, claim.remeasure);
+      if (checked.kind === "gap") return checked.reason;
+      return claim.decision === "keep" ? noiseFloorGap(checked.comparison) : undefined;
+    },
   },
   {
     id: "handoff",
