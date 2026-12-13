@@ -339,6 +339,37 @@ return { middle, exhausted }`),
   });
 });
 
+it("counts host-recorded spend (a restarted agent) against the run budget", async () => {
+  let run: ReturnType<typeof startWorkflow> | undefined;
+  const calls: string[] = [];
+  run = startWorkflow({
+    script: script(`const a = await agent("one")
+let blocked = null
+try { await agent("two") } catch (error) { blocked = error.message }
+return { a, blocked }`),
+    budgetTotal: 10,
+    agentPort: {
+      async agent(request) {
+        calls.push(request.prompt);
+        return { status: "ok", value: request.prompt, usage: { totalTokens: 5 } };
+      },
+    },
+    hooks: {
+      onAgentEnd: (event) => {
+        // 人触发的重跑发生在 agent() 之外：宿主把它的花费补记进同一本预算账。
+        if (event.prompt === "one") run?.recordUsage({ totalTokens: 10 });
+      },
+    },
+  });
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({
+    a: "one",
+    blocked: expect.stringContaining("budget exhausted: spent 15 of 10"),
+  });
+  expect(calls).toEqual(["one"]);
+});
+
 it("accepts 4096 pipeline items and rejects 4097 without truncating", async () => {
   const accepted = await runWorkflow({
     script: script(
@@ -410,6 +441,29 @@ return { ref: workflowRef, value }`;
   });
   expect(noLoader.status).toBe("failed");
   expect(noLoader.error?.message).toMatch(/loadWorkflow/);
+});
+
+it("reports an un-awaited rejection inside a nested workflow", async () => {
+  const innerScript = `export const meta = { name: "inner", description: "inner" }
+agent("fire")
+return "inner-done"`;
+  const result = await runWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "fire") throw new Error("nobody awaits me");
+        return { status: "ok", value: "ok" };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return { script: innerScript };
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.name).toBe("UnhandledRejection");
+  expect(result.unhandledRejections).toEqual([expect.stringContaining("nobody awaits me")]);
 });
 
 it("replays a completed journal without calling the port", async () => {

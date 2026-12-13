@@ -43,7 +43,10 @@ import type {
   JsonValue,
 } from "@t4tools/dynamic-workflow/hooks";
 import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
-import { computeDefaultConcurrency } from "@t4tools/dynamic-workflow/limits";
+import {
+  computeDefaultConcurrency,
+  MAX_AGENT_CALLS_PER_RUN,
+} from "@t4tools/dynamic-workflow/limits";
 import { preflight } from "@t4tools/dynamic-workflow/preflight";
 import {
   startWorkflow,
@@ -255,7 +258,10 @@ const persistScript = Effect.fn("DynamicWorkflowService.persistScript")(function
 
 interface PreparedScript {
   readonly source: string;
+  /** 落盘的受管副本；每次运行都相同，不能用来区分来源。 */
   readonly scriptPath: string;
+  /** 按名称/路径启动时解析出的来源文件；内联脚本没有来源路径。 */
+  readonly sourcePath: string | undefined;
   readonly digest: string;
   readonly name: string;
   readonly description: string;
@@ -278,11 +284,14 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
   readonly named: boolean;
 }) {
   let source: string;
+  let sourcePath: string | undefined;
   if (input.scriptPath !== undefined) {
-    source = (yield* readScriptSource({
+    const read = yield* readScriptSource({
       scriptPath: input.scriptPath,
       roots: input.credentials.roots,
-    })).source;
+    });
+    source = read.source;
+    sourcePath = read.resolved;
   } else if (input.script !== undefined) {
     source = input.script;
   } else if (input.name !== undefined) {
@@ -293,6 +302,7 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
     });
     if (builtin !== undefined) {
       source = builtin.source;
+      sourcePath = builtin.scriptPath;
     } else {
       const saved = yield* Effect.tryPromise({
         try: () =>
@@ -303,6 +313,7 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
         catch: savedWorkflowFailure,
       });
       source = saved.source;
+      sourcePath = saved.path;
     }
   } else if (input.fallbackSource !== undefined) {
     source = input.fallbackSource;
@@ -330,6 +341,7 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
   return {
     source,
     scriptPath,
+    sourcePath,
     digest: scriptDigest(source),
     // 按名称运行时，名称就是被记住的许可与命令名；内联脚本用脚本自己的 meta.name。
     name: input.name ?? prepared.meta.name,
@@ -756,6 +768,8 @@ const make = Effect.gen(function* () {
     readonly prepared: PreparedScript;
     readonly runId: string;
     readonly args: unknown;
+    /** 启动消息里的 +N 预算；持久化在审批 JSON 里，续跑与批准都复用它。 */
+    readonly budgetTotal: number | null;
     readonly resumeOfRunId?: string | undefined;
     readonly replay: ReadonlyArray<JournalEntry>;
   }) {
@@ -774,6 +788,8 @@ const make = Effect.gen(function* () {
       description: input.prepared.description,
       projectPath: input.project.workspaceRoot,
       scriptDigest: input.prepared.digest,
+      ...(input.prepared.sourcePath === undefined ? {} : { sourcePath: input.prepared.sourcePath }),
+      ...(input.budgetTotal === null ? {} : { budgetTotal: input.budgetTotal }),
       phases: input.prepared.phases.map((phase) => ({
         title: phase.title,
         ...(phase.detail === undefined ? {} : { detail: phase.detail }),
@@ -835,7 +851,7 @@ const make = Effect.gen(function* () {
         approval,
       } satisfies DynamicWorkflowStartResult;
     }
-    yield* execute(input.shell, row, input.replay, projector).pipe(
+    yield* execute(input.shell, row, input.replay, projector, input.budgetTotal).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Dynamic workflow run ended abnormally", { runId: input.runId, cause }),
       ),
@@ -853,6 +869,7 @@ const make = Effect.gen(function* () {
     row: DynamicWorkflowRunRow,
     replay: ReadonlyArray<JournalEntry>,
     projector: WorkflowProjector,
+    budgetTotal: number | null,
   ) {
     const stopped = yield* Deferred.make<void>();
     const childThreads = new Set<string>();
@@ -890,12 +907,23 @@ const make = Effect.gen(function* () {
     // User pause is separate from the usage-limit gate's own pause: only the former is offered
     // back to clients as "Resume", and only it sets the projection's paused flag.
     let userPaused = false;
+    // 在飞代理的纠正/停滞/用量上限重试在暂停期间等在这里；Resume 或 Stop 放行。
+    const pauseWaiters = new Set<() => void>();
+    const releasePauseWaiters = (): void => {
+      for (const resolve of pauseWaiters) resolve();
+      pauseWaiters.clear();
+    };
     const runtimeRef: { current?: RuntimeRun } = {};
     const restartAborts = new Set<AbortController>();
     // 重跑结果按日志 seq 记账，等运行时写完最终日志后再落库，避免被原来的 stopped 覆盖。
     const restartOutcomes = new Map<number, AgentOutcome>();
     // 每个重跑端口用自己的键命名空间：端口内序号从 1 重新开始，沿用主端口会撞上首批键。
     let restartPortCount = 0;
+    // 运行时里的 agent() 调用：排队中也算占用并发预算，所以用日志里未结算的条目计数，
+    // 而不是只看投影里已经 running 的行。重跑不在运行时调度器内，单独预留名额。
+    const liveAgentEntries = new Set<number>();
+    const seenAgentEntries = new Set<number>();
+    let restartInFlight = 0;
     const controlRef: {
       current?: {
         stopAgent: (input: DynamicWorkflowAgentControlInput) => Effect.Effect<AgentControlOutcome>;
@@ -920,6 +948,7 @@ const make = Effect.gen(function* () {
         for (const controller of restartAborts) controller.abort();
         restartAborts.clear();
         userPaused = false;
+        releasePauseWaiters();
         projector.setPaused(false);
       },
       pause: () => {
@@ -930,6 +959,7 @@ const make = Effect.gen(function* () {
       resume: () => {
         userPaused = false;
         runtimeRef.current?.resume();
+        releasePauseWaiters();
         projector.setPaused(false);
       },
       isPaused: () => userPaused,
@@ -969,15 +999,6 @@ const make = Effect.gen(function* () {
       yield* db(store.updateRun({ runId: row.runId, startedAt: isoNow() }));
     }
     projector.setStatus("running");
-    const budgetTotal = yield* threads
-      .getThreadRecords(row.parentThreadId as ThreadId, ["messages"], {
-        messageRoles: ["user"],
-        recentMessageLimit: 1,
-      })
-      .pipe(
-        Effect.map((records) => budgetTotalForMessages(records.messages ?? [])),
-        Effect.orElseSucceed(() => null),
-      );
     const driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
     const stagger = new StaggerGate({ enabled: driverSupportsPromptCache(driver) });
     let usagePaused = false;
@@ -1103,6 +1124,19 @@ const make = Effect.gen(function* () {
       stagger,
       stall: { probe: stallProbe },
       usageLimit: { gate: usageLimitGate, detect: usageLimitDetect },
+      // 暂停只挡“新回合”：已在跑的回合照常收尾，但纠正/重试必须等 Resume。
+      pause: {
+        isPaused: () => userPaused,
+        waitForResume: () =>
+          userPaused
+            ? Effect.promise(
+                () =>
+                  new Promise<void>((resolve) => {
+                    pauseWaiters.add(resolve);
+                  }),
+              )
+            : Effect.void,
+      },
       hooks: {
         childStarted: (threadId: string, turnId: string, request: AgentRequest) => {
           childStarted(threadId);
@@ -1218,15 +1252,23 @@ const make = Effect.gen(function* () {
             detail: `Run ${row.runId} is paused; resume it before restarting an agent.`,
           };
         }
-        const runningAgents = projector
-          .snapshot()
-          .agents.filter((candidate) => candidate.status === "running").length;
+        // 运行时的调度器同时容纳 running 与排队中的 agent()；重跑插在调度器之外，
+        // 所以只要运行中的日志条目（含排队）已占满并发，就不能再起一个。
         const concurrency = computeDefaultConcurrency();
-        if (runningAgents >= concurrency) {
+        const activeAgents = liveAgentEntries.size + restartInFlight;
+        if (activeAgents >= concurrency) {
           return {
             ok: false as const,
             reason: "agent-state" as const,
-            detail: `Agent ${index} cannot restart: the run already has ${runningAgents} agents running (limit ${concurrency}).`,
+            detail: `Agent ${index} cannot restart: the run already has ${activeAgents} agents started or queued (limit ${concurrency}).`,
+          };
+        }
+        // 重跑同样是这次运行里的一次 agent 回合，占用运行时的 1000 次调用上限。
+        if (seenAgentEntries.size >= MAX_AGENT_CALLS_PER_RUN) {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Agent ${index} cannot restart: the run already made ${seenAgentEntries.size} agent() calls (limit ${MAX_AGENT_CALLS_PER_RUN}).`,
           };
         }
         if (budgetTotal !== null && projector.snapshot().totalTokens >= budgetTotal) {
@@ -1243,6 +1285,8 @@ const make = Effect.gen(function* () {
             detail: `Run ${row.runId} has no agent at index ${index}.`,
           };
         }
+        // 预留名额必须在同一个同步片段里完成，两个并发 restart 才不会都看到空闲槽位。
+        restartInFlight += 1;
         projector.note(`Agent ${agent.label} was restarted by request.`);
         const controller = new AbortController();
         restartAborts.add(controller);
@@ -1280,11 +1324,19 @@ const make = Effect.gen(function* () {
                   ? settled.success
                   : { status: "error", message: settled.failure };
                 projector.finishAgentAt(index, outcome);
+                // 重跑发生在脚本的 agent() 之外；它的花费同样属于本次运行，必须进入预算账本，
+                // 否则脚本后续 agent() 仍按偏低的 spent 判断并越过 +N 上限（I36）。
+                runtimeRef.current?.recordUsage(outcome.usage);
                 const seq = projector.agentJournalSeqAt(index);
                 if (seq !== undefined) restartOutcomes.set(seq, outcome);
               }),
             ),
-            Effect.ensuring(Effect.sync(() => restartAborts.delete(controller))),
+            Effect.ensuring(
+              Effect.sync(() => {
+                restartInFlight = Math.max(0, restartInFlight - 1);
+                restartAborts.delete(controller);
+              }),
+            ),
             Effect.ignore,
           ),
         );
@@ -1332,6 +1384,11 @@ const make = Effect.gen(function* () {
             onAgentStart: (event) => projector.agentStart(event),
             onAgentEnd: (event) => projector.agentEnd(event),
             onJournal: (entry) => {
+              if (entry.kind === "agent") {
+                seenAgentEntries.add(entry.seq);
+                if (entry.status === "started") liveAgentEntries.add(entry.seq);
+                else liveAgentEntries.delete(entry.seq);
+              }
               const contract = toJournalContract(entry);
               projector.recordAgentJournal({
                 ...contract,
@@ -1507,6 +1564,21 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * 启动消息里的 +N 预算。只读最新一条人类消息；调用方在续跑/批准时优先复用行里
+   * 持久化的 budgetTotal，因为续跑指令本身通常不再带 +N。
+   */
+  const budgetForThread = (threadId: string) =>
+    threads
+      .getThreadRecords(ThreadId.make(threadId), ["messages"], {
+        messageRoles: ["user"],
+        recentMessageLimit: 1,
+      })
+      .pipe(
+        Effect.map((records) => budgetTotalForMessages(records.messages ?? [])),
+        Effect.orElseSucceed(() => null),
+      );
+
   const start = Effect.fn("DynamicWorkflowService.start")(function* (
     input: DynamicWorkflowStartInput,
   ) {
@@ -1555,6 +1627,7 @@ const make = Effect.gen(function* () {
       prepared,
       runId,
       args: input.args,
+      budgetTotal: yield* budgetForThread(shell.id),
       replay: [],
     });
   });
@@ -1587,6 +1660,9 @@ const make = Effect.gen(function* () {
         }),
       );
     }
+    // 批准的是启动时那一份提示词；预算随审批 JSON 持久化，不再读取批准时刻的最新消息。
+    const budgetTotal =
+      row.value.approval?.budgetTotal ?? (yield* budgetForThread(row.value.parentThreadId));
     // 行状态检查与 fork 之间有挂起点；两个并发 approve 都能读到 awaiting_approval。
     // 这里在同一个同步片段里占用运行 id，保证同一运行只 fork 一份运行时；execute 写成
     // running（或提前退出）时释放。
@@ -1621,7 +1697,7 @@ const make = Effect.gen(function* () {
       })),
     });
     liveProjectors.set(input.runId, projector);
-    yield* execute(shell, row.value, replay, projector).pipe(
+    yield* execute(shell, row.value, replay, projector, budgetTotal).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Dynamic workflow run ended abnormally", {
           runId: input.runId,
@@ -1840,12 +1916,21 @@ const make = Effect.gen(function* () {
       fallbackSource: old.value.script,
       named: true,
     });
+    // 续跑的预算来自原始启动消息（已随审批 JSON 落库）；只有旧记录没有该字段时才回退到
+    // 线程的最新消息。来源路径同理沿用归档运行的来源。
+    const budgetTotal =
+      old.value.approval?.budgetTotal ?? (yield* budgetForThread(old.value.parentThreadId));
+    const resumedPrepared: PreparedScript =
+      prepared.sourcePath !== undefined || old.value.approval?.sourcePath === undefined
+        ? prepared
+        : { ...prepared, sourcePath: old.value.approval.sourcePath };
     return yield* startRun({
       shell,
       project,
-      prepared,
+      prepared: resumedPrepared,
       runId,
       args: old.value.args,
+      budgetTotal,
       resumeOfRunId: old.value.runId,
       replay: journal as ReadonlyArray<JournalEntry>,
     });

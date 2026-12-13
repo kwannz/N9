@@ -5,7 +5,9 @@
 import { assert, it } from "@effect/vitest";
 import type { RuntimeMode } from "@t4tools/contracts";
 import type { AgentRequest } from "@t4tools/dynamic-workflow/hooks";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 
 import { WorkflowAgents, type AgentResult } from "../workflows/WorkflowAgents.ts";
 import { makeAgentPort, type AgentPortOptions } from "./agentPort.ts";
@@ -110,6 +112,65 @@ it("restarts a stalled agent five times and then reports stalled", async () => {
   assert.strictEqual(endings.filter((entry) => entry === "started").length, 6);
   assert.strictEqual(endings.filter((entry) => entry === "ended").length, 6);
 });
+
+it.effect("holds every new attempt while the run is paused", () =>
+  Effect.gen(function* () {
+    const agents = makeFakeAgents(() => Effect.never);
+    const starts = yield* Queue.unbounded<void>();
+    const waits = yield* Queue.unbounded<Deferred.Deferred<void>>();
+    let paused = true;
+    let startedCount = 0;
+    const port = makeAgentPort(
+      optionsOf(agents, {
+        stall: {
+          windowMs: 5,
+          intervalMs: 1,
+          probe: () => Effect.succeed({ activity: false, waitingOnTool: false }),
+        },
+        pause: {
+          isPaused: () => paused,
+          waitForResume: () =>
+            Effect.gen(function* () {
+              const gate = yield* Deferred.make<void>();
+              yield* Queue.offer(waits, gate);
+              yield* Deferred.await(gate);
+            }),
+        },
+        hooks: {
+          childStarted: () => {
+            startedCount += 1;
+            // Pause again right after the first turn starts: the stall watchdog's restart must wait.
+            if (startedCount === 1) paused = true;
+            Queue.offerUnsafe(starts, undefined);
+          },
+        },
+      }),
+    );
+
+    const signal = yield* Effect.abortSignal;
+    const outcomePromise = port.agent(request(signal));
+    const firstWait = yield* Queue.take(waits);
+    assert.strictEqual(agents.starts.length, 0, "a paused port starts no child thread");
+
+    paused = false;
+    yield* Deferred.succeed(firstWait, undefined);
+    yield* Queue.take(starts);
+    assert.strictEqual(agents.starts.length, 1);
+
+    // The stall watchdog fires while paused: the retry waits instead of creating a new child.
+    const secondWait = yield* Queue.take(waits);
+    assert.strictEqual(agents.starts.length, 1);
+    paused = false;
+    yield* Deferred.succeed(secondWait, undefined);
+    yield* Queue.take(starts);
+    assert.strictEqual(agents.starts.length, 2);
+
+    const outcome = yield* Effect.promise(() => outcomePromise);
+    assert.strictEqual(outcome.status, "error");
+    if (outcome.status === "error") assert.match(outcome.message, /^stalled: /);
+    assert.strictEqual(agents.starts.length, 6);
+  }),
+);
 
 it("waits through two usage limits and reports usage_limit on the third", async () => {
   const agents = makeFakeAgents(() =>

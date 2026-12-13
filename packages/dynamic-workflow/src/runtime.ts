@@ -112,6 +112,8 @@ export interface DynamicWorkflowRun {
   pause(): void;
   resume(): void;
   stop(): void;
+  /** 宿主侧在 agent() 之外花掉的 token（例如人触发的单代理重跑）也计入本次运行的预算。 */
+  recordUsage(usage: AgentUsage | undefined): void;
 }
 
 let nextRunNumber = 1;
@@ -251,6 +253,39 @@ function usageTokens(usage: AgentUsage | undefined): number {
   return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
 }
 
+/**
+ * 预算账本的唯一累加点：脚本内的 agent() 结算与宿主侧 recordUsage（单代理重跑）都走这里，
+ * 保证「整次运行的实际花费」只有一个来源。usage 缺失时按未上报计数，0 token 的报告仍算上报。
+ */
+function addUsage(shared: SharedRun, usage: AgentUsage | undefined): void {
+  const budget = shared.budget;
+  const tokens = usageTokens(usage);
+  budget.spent += tokens;
+  if (budget.total === null) return;
+  // 0 token 的报告仍是「上报过」：只有完全没有 usage 才算端点不支持。
+  if (usage !== undefined) {
+    budget.everReported = true;
+    budget.unreported = 0;
+    return;
+  }
+  budget.unreported += 1;
+  if (budget.unreported < UNREPORTED_BUDGET_CALL_LIMIT) return;
+  if (!budget.everReported) {
+    // 3.7「预算」：端点从未上报用量时 budget.total 为 null，并把指令不生效说明一次。
+    // 连续 3 次是 P73 的兜底阈值：先给端点几次机会，确认不上报后才放弃执行上限。
+    const total = budget.total;
+    budget.total = null;
+    if (!budget.notAppliedNotified) {
+      budget.notAppliedNotified = true;
+      safeHook(() => shared.hooks.onLog?.({ message: budgetNotAppliedMessage(total), line: 0 }));
+    }
+    return;
+  }
+  // 端点有时上报、有时不上报时预算仍可能失控；保持 P73 的 fail-closed 兜底，
+  // 由下一次 agent() 的入口守卫拒绝，而不是在宿主回调里抛错留下悬空 Promise。
+  budget.unenforceable = true;
+}
+
 interface AgentPayload {
   readonly prompt: string;
   readonly options: AgentOptions;
@@ -381,6 +416,10 @@ class AgentScheduler {
   private readonly queue: ScheduledJob[] = [];
   private readonly active = new Set<ScheduledJob>();
   private readonly idleWaiters: Array<() => void> = [];
+  /** 每个任务属于哪个嵌套会话（null 表示父/顶层脚本），用于嵌套 workflow 收尾时只等自己的代理。 */
+  private readonly owners = new Map<ScheduledJob, number>();
+  private readonly ownerWaiters: Array<{ readonly owner: number; readonly resolve: () => void }> =
+    [];
   private stopped = false;
 
   constructor(concurrency: number, isPaused: () => boolean, isStopped: () => boolean) {
@@ -393,13 +432,31 @@ class AgentScheduler {
     return this.active.size + this.queue.length;
   }
 
-  submit(job: ScheduledJob): void {
+  submit(job: ScheduledJob, owner: number | null = null): void {
     if (this.stopped) {
       job.cancel("workflow run stopped before the agent started");
       return;
     }
+    if (owner !== null) this.owners.set(job, owner);
     this.queue.push(job);
     this.pump();
+  }
+
+  /** 某个嵌套会话仍未结算的 agent() 数量（排队中也算）。 */
+  ownedCount(owner: number): number {
+    let count = 0;
+    for (const candidate of this.owners.values()) {
+      if (candidate === owner) count += 1;
+    }
+    return count;
+  }
+
+  /** 嵌套 workflow 收尾：只等本会话启动的代理，不替父脚本的其他调用买单。 */
+  async drainOwned(owner: number): Promise<void> {
+    if (this.ownedCount(owner) === 0) return;
+    await new Promise<void>((resolve) => {
+      this.ownerWaiters.push({ owner, resolve });
+    });
   }
 
   pump(): void {
@@ -415,7 +472,9 @@ class AgentScheduler {
         })
         .finally(() => {
           this.active.delete(job);
+          this.owners.delete(job);
           this.checkIdle();
+          this.checkOwnedIdle();
           this.pump();
         });
     }
@@ -425,7 +484,11 @@ class AgentScheduler {
   stop(): void {
     this.stopped = true;
     const queued = this.queue.splice(0);
-    for (const job of queued) job.cancel("workflow run stopped before the agent started");
+    for (const job of queued) {
+      this.owners.delete(job);
+      job.cancel("workflow run stopped before the agent started");
+    }
+    this.checkOwnedIdle();
     for (const job of Array.from(this.active))
       job.cancel("workflow run stopped while the agent was running");
   }
@@ -441,6 +504,16 @@ class AgentScheduler {
     if (this.size !== 0) return;
     const waiters = this.idleWaiters.splice(0);
     for (const resolve of waiters) resolve();
+  }
+
+  private checkOwnedIdle(): void {
+    if (this.ownerWaiters.length === 0) return;
+    for (let index = this.ownerWaiters.length - 1; index >= 0; index -= 1) {
+      const waiter = this.ownerWaiters[index];
+      if (waiter === undefined || this.ownedCount(waiter.owner) !== 0) continue;
+      this.ownerWaiters.splice(index, 1);
+      waiter.resolve();
+    }
   }
 }
 
@@ -505,6 +578,8 @@ interface SharedRun {
   };
   readonly groups: { next: number };
   readonly concurrency: number;
+  /** 嵌套会话收集到的未 await rejection；顶层 finalize 把它们并入本次运行的上报。 */
+  readonly unhandled: string[];
   /** 墙钟截止时刻（绝对时间）；undefined 表示调用方没给 deadlineMs。模块加载后写入。 */
   deadlineAt: number | undefined;
   /** 最近一次宿主回调落地或访客会话开始的时刻，供失控循环看门狗使用。 */
@@ -898,10 +973,13 @@ class GuestSession {
         signal: this.shared.abort.signal,
       },
     };
-    this.shared.scheduler.submit({
-      start: () => this.runAgent(job),
-      cancel: (reason) => this.cancelAgent(job, reason),
-    });
+    this.shared.scheduler.submit(
+      {
+        start: () => this.runAgent(job),
+        cancel: (reason) => this.cancelAgent(job, reason),
+      },
+      this.nestedSeq,
+    );
     return deferred.handle;
   }
 
@@ -1111,6 +1189,8 @@ class GuestSession {
         this.rejectDeferred(deferred, message);
         return;
       }
+      // 嵌套运行里未 await 的 rejection 已记入 shared.unhandled，由顶层 finalize 统一上报；
+      // workflow() 本身仍正常返回子运行的值。
       // workflow 条目带上整棵子运行的用量，续跑命中时由 addUsage 补记，预算才不会漏账。
       const usage = this.nestedUsage(entry.seq);
       this.shared.journal.complete(entry, {
@@ -1204,34 +1284,7 @@ class GuestSession {
   }
 
   private addUsage(usage: AgentUsage | undefined): void {
-    const budget = this.shared.budget;
-    const tokens = usageTokens(usage);
-    budget.spent += tokens;
-    if (budget.total === null) return;
-    // 0 token 的报告仍是「上报过」：只有完全没有 usage 才算端点不支持。
-    if (usage !== undefined) {
-      budget.everReported = true;
-      budget.unreported = 0;
-      return;
-    }
-    budget.unreported += 1;
-    if (budget.unreported < UNREPORTED_BUDGET_CALL_LIMIT) return;
-    if (!budget.everReported) {
-      // 3.7「预算」：端点从未上报用量时 budget.total 为 null，并把指令不生效说明一次。
-      // 连续 3 次是 P73 的兜底阈值：先给端点几次机会，确认不上报后才放弃执行上限。
-      const total = budget.total;
-      budget.total = null;
-      if (!budget.notAppliedNotified) {
-        budget.notAppliedNotified = true;
-        safeHook(() =>
-          this.shared.hooks.onLog?.({ message: budgetNotAppliedMessage(total), line: 0 }),
-        );
-      }
-      return;
-    }
-    // 端点有时上报、有时不上报时预算仍可能失控；保持 P73 的 fail-closed 兜底，
-    // 由下一次 agent() 的入口守卫拒绝，而不是在宿主回调里抛错留下悬空 Promise。
-    budget.unenforceable = true;
+    addUsage(this.shared, usage);
   }
 
   private emitJournal(entry: JournalEntry): void {
@@ -1533,6 +1586,27 @@ async function executeGuestScript(
   try {
     session = GuestSession.create(context, runtime, shared, depth, nestedSeq);
     let outcome = await session.run(body, args);
+    if (!finalize && nestedSeq !== null) {
+      // 嵌套脚本返回时，它启动的未 await 代理可能仍在飞。等它们结算（暂停时等 Resume，
+      // 停止时由调度器取消），再把 rejection 传播出来——与顶层 finalize 的语义一致。
+      while (!shared.lifecycle.terminal && shared.scheduler.ownedCount(nestedSeq) > 0) {
+        if (shared.lifecycle.state === "paused") {
+          await waitForLifecycleChange(shared.lifecycle);
+          continue;
+        }
+        await shared.scheduler.drainOwned(nestedSeq);
+      }
+      session.pumpJobs();
+      const unhandled = session.collectUnhandled();
+      if (unhandled.length > 0) {
+        // 会话即将 dispose：把嵌套的未处理 rejection 交给运行级收集器，由顶层 finalize
+        // 与顶层脚本自己的未 await rejection 一起显式上报。
+        shared.unhandled.push(...unhandled);
+        outcome = { ...outcome, unhandled: [] };
+      } else {
+        outcome = { ...outcome, unhandled };
+      }
+    }
     if (finalize) {
       // A pause landing here must not strand launched work: wait for a resume or stop instead of
       // completing with pending host tasks, which would make the run terminal but undrainable.
@@ -1546,7 +1620,10 @@ async function executeGuestScript(
         await shared.scheduler.drain();
       }
       session.pumpJobs();
-      outcome = { ...outcome, unhandled: session.collectUnhandled() };
+      outcome = {
+        ...outcome,
+        unhandled: [...session.collectUnhandled(), ...shared.unhandled],
+      };
     }
     return outcome;
   } catch (error) {
@@ -1696,6 +1773,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     },
     groups: { next: 0 },
     concurrency,
+    unhandled: [],
     deadlineAt: undefined,
     progress: { lastHostSettleAt: monotonicNow() },
   };
@@ -1726,6 +1804,9 @@ export function startWorkflow(options: DynamicWorkflowRunOptions): DynamicWorkfl
       shared.scheduler.stop();
       shared.hostTasks.cancelAll("workflow run stopped");
       shared.notifier.notify();
+    },
+    recordUsage(usage: AgentUsage | undefined) {
+      addUsage(shared, usage);
     },
   };
 }

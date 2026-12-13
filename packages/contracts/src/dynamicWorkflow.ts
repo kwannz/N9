@@ -62,13 +62,23 @@ export const DynamicWorkflowApprovalPhase = Schema.Struct({
 });
 export type DynamicWorkflowApprovalPhase = typeof DynamicWorkflowApprovalPhase.Type;
 
-/** 运行前审批卡：名称、阶段清单、用量提醒与能否记住。 */
+/** 运行前审批卡：名称、来源、阶段清单、用量提醒与能否记住。 */
 export const DynamicWorkflowApproval = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   projectPath: Schema.String,
   scriptDigest: Schema.String,
   phases: Schema.Array(DynamicWorkflowApprovalPhase),
+  /**
+   * 按名称或脚本路径启动时实际解析到的来源文件（真实路径）；内联脚本没有来源文件。
+   * 同名命令可能同时存在于项目与个人位置，审批人需要这个路径才能区分将运行哪一份。
+   */
+  sourcePath: Schema.optional(Schema.String),
+  /**
+   * 启动提示词解析出的 +N token 预算。随审批 JSON 落库，续跑/批准不再重新读取线程的
+   * 最新一条消息（续跑指令通常不带 +N），预算封顶因此在整条运行链上保持一致。
+   */
+  budgetTotal: Schema.optional(Schema.Number),
   /** 大型运行提醒：超过 25 个代理或预计超过 150 万 token 时只提示、不拦截。 */
   largeRun: Schema.optional(Schema.Boolean),
   /** 只有按名称或脚本路径发起的运行才提供「始终」。 */

@@ -575,6 +575,44 @@ it.live("restarts a stopped agent from the same prompt and keeps the run alive",
   ),
 );
 
+it.live("counts a restarted agent's spend against the run budget", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.userMessages.push({
+        role: "user",
+        text: "Audit the repo and keep it within +10 tokens.",
+        createdBy: "user",
+      });
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const a = await agent("one");`,
+        `const b = await agent("two");`,
+        `const c = await agent("three");`,
+        `return [a, b, c];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+      // The script moved on to "two", which is still held; the run is live for a restart.
+      yield* Queue.take(h.state.startQueue);
+      h.state.resultMode = "immediate";
+      yield* h.service.restartAgent({ runId: started.runId, agentIndex: 0 });
+      yield* Queue.take(h.state.startQueue);
+      yield* awaitRunAgentStatus(h, started.runId, 0, "completed");
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      // The stop spent 2, the restart 5 and "two" 5: the third script call is over the cap.
+      assert.strictEqual(detail.run.status, "failed");
+      assert.match(detail.run.error ?? "", /budget exhausted: spent 12 of 10/);
+      assert.isFalse(h.state.starts.some((start) => start.prompt === "three"));
+    }),
+  ),
+);
+
 it.live("gives a restarted agent a fresh key and child thread", () =>
   withHarness({ keyThreadIds: true }, (h) =>
     Effect.gen(function* () {
@@ -905,7 +943,68 @@ it.live("takes a +N token budget from the thread's last human message and stops 
       const detail = yield* h.service.get({ runId: started.runId });
       assert.strictEqual(detail.run.status, "failed");
       assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
+      assert.strictEqual(detail.run.approval?.budgetTotal, 10);
       assert.strictEqual(h.state.starts.length, 2);
+    }),
+  ),
+);
+
+it.live(
+  "keeps the start message's +N budget across a resume whose new message has no instruction",
+  () =>
+    withHarness({}, (h) =>
+      Effect.gen(function* () {
+        h.state.userMessages.push({
+          role: "user",
+          text: "Audit the repo and keep it within +10 tokens.",
+          createdBy: "user",
+        });
+        const started = yield* startInline(h.service, script(["one", "two", "three"]));
+        yield* awaitTerminal(h, started.runId);
+        assert.strictEqual(
+          (yield* h.service.get({ runId: started.runId })).run.status,
+          "failed",
+          "the first run stops at the cap",
+        );
+        // 续跑指令本身通常不带 +N；预算必须来自持久化的启动消息，而不是最新一条消息。
+        h.state.userMessages.length = 0;
+        h.state.userMessages.push({
+          role: "user",
+          text: "Continue the run from where it stopped.",
+          createdBy: "user",
+        });
+        const resumed = yield* h.service.resume({ runId: started.runId });
+        yield* awaitTerminal(h, resumed.runId);
+        const detail = yield* h.service.get({ runId: resumed.runId });
+        assert.strictEqual(detail.run.status, "failed");
+        assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
+        assert.strictEqual(detail.run.approval?.budgetTotal, 10);
+        assert.strictEqual(h.state.starts.length, 2, "the replayed prefix starts no agents");
+      }),
+    ),
+);
+
+it.live("shows the resolved saved-command path on the approval card", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const projectPath = yield* writeSavedCommand(
+        projectCommandDirectory(h),
+        "dup",
+        `export const meta = { name: "dup", description: "project copy" }\nreturn "project"\n`,
+      );
+      yield* writeSavedCommand(
+        h.personalRoot,
+        "dup",
+        `export const meta = { name: "dup", description: "personal copy" }\nreturn "personal"\n`,
+      );
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "dup",
+      });
+      assert.strictEqual(started.status, "awaiting_approval");
+      assert.strictEqual(started.approval?.sourcePath, projectPath);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.approval?.sourcePath, projectPath);
     }),
   ),
 );

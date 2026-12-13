@@ -75,6 +75,13 @@ export interface AgentPortUsageLimitOptions {
   readonly detect: (turn: StartedTurn) => Effect.Effect<UsageLimitFailure | undefined>;
 }
 
+/** 用户按下的原位暂停：在飞代理的纠正/停滞/用量上限重试不得在暂停期间再建子线程。 */
+export interface AgentPortPauseOptions {
+  readonly isPaused: () => boolean;
+  /** 等到用户继续（或运行停止）为止；停止由请求 signal 打断。 */
+  readonly waitForResume: () => Effect.Effect<void>;
+}
+
 /** 目标模型声明的选项描述符；用于判断 `opts.effort` 是否被该模型支持（3.7 对齐表）。 */
 export interface AgentModelCatalog {
   readonly optionDescriptors: (
@@ -133,6 +140,7 @@ export interface AgentPortOptions {
   readonly stall?: AgentPortStallOptions;
   readonly usageLimit?: AgentPortUsageLimitOptions;
   readonly stagger?: StaggerGate;
+  readonly pause?: AgentPortPauseOptions;
 }
 
 /** 运行模式封顶；导出给属性测试断言，也提醒调用方这里没有“更高”的入口。 */
@@ -539,9 +547,35 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     let restarts = 0;
     let continuation = input.continuation;
 
+    /**
+     * 暂停期间不启动任何新回合：首次尝试、纠正、停滞重来与用量上限重试都要经过这里。
+     * 用户继续后重新检查（暂停可能立刻再次按下）；停止由请求 signal 打断，返回 aborted。
+     */
+    const waitWhilePaused = (signal: AbortSignal): Effect.Effect<"running" | "aborted"> => {
+      const pause = options.pause;
+      if (pause === undefined || !pause.isPaused()) return Effect.succeed("running" as const);
+      return Effect.raceFirst(
+        pause.waitForResume().pipe(Effect.map(() => "resumed" as const)),
+        waitForAbort(signal).pipe(Effect.map(() => "aborted" as const)),
+      ).pipe(
+        Effect.flatMap((outcome) =>
+          outcome === "aborted"
+            ? Effect.succeed("aborted" as const)
+            : Effect.suspend(() => waitWhilePaused(signal)),
+        ),
+      );
+    };
+
     const startAttempt = Effect.fn("agentPort.startAttempt")(function* (
       attemptRestarts: number,
     ): Effect.fn.Return<StallAttempt<TurnSettlement>> {
+      const pauseGate = yield* waitWhilePaused(input.request.signal);
+      if (pauseGate === "aborted") {
+        return {
+          run: Effect.succeed<TurnSettlement>({ kind: "aborted" as const }),
+          probe: Effect.succeed({ activity: true, waitingOnTool: false }),
+        };
+      }
       const started = yield* startTurn({
         request: input.request,
         prompt: input.prompt,
