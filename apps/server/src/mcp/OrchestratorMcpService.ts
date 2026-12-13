@@ -646,6 +646,8 @@ const threadInProcessMode = Effect.fn("OrchestratorMcpService.threadInProcessMod
     if (Option.isNone(workflows)) return true;
     const stillRunning = yield* workflows.value.get(thread.workflowRun.runId).pipe(
       Effect.map((view) => view.run.endedAt === null),
+      // Workflows off refuses every read: the stamp cannot prove an open run (P32).
+      Effect.catchTags({ WorkflowInputError: () => Effect.succeed(false) }),
       // An unreadable run (pruned, or living in a linked environment) keeps the stamp's say.
       Effect.orElseSucceed(() => true),
     );

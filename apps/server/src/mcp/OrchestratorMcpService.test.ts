@@ -4305,6 +4305,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       readonly enabled?: ((instanceId: ProviderInstanceId) => boolean) | undefined;
       /** Labs → Workflows; process mode only exists while it is on. */
       readonly workflowsEnabled?: boolean | undefined;
+      /** The runtime's `Workflows.off` service, whose every read fails with WorkflowInputError. */
+      readonly workflowsOff?: boolean | undefined;
       /** The parent thread's own options, i.e. the consent it already holds. */
       readonly parentOptions?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
       readonly target?: {
@@ -4384,27 +4386,30 @@ describe("OrchestratorMcpService provider resolution", () => {
         // The handler runs in the server's own context, where the workflow runtime is in scope;
         // the reachable layer above hides its dependencies, so provide it here like the server.
         const workflows =
-          options.activeProcessRun === true || options.stampedRunEnded === true
-            ? Layer.mock(Workflows.Workflows)({
-                get: () =>
-                  Effect.succeed({
-                    run: {
-                      endedAt: options.stampedRunEnded === true ? "2026-12-13T00:00:00.000Z" : null,
-                    },
-                    steps: [],
-                    references: [],
-                    questions: [],
-                  } as never),
-                about: () =>
-                  Effect.succeed({
-                    runs:
-                      options.activeProcessRun === true
-                        ? [{ workflow: "process-bug-fix", endedAt: null }]
-                        : [],
-                    questions: [],
-                  } as never),
-              })
-            : Layer.empty;
+          options.workflowsOff === true
+            ? Layer.succeed(Workflows.Workflows, Workflows.off)
+            : options.activeProcessRun === true || options.stampedRunEnded === true
+              ? Layer.mock(Workflows.Workflows)({
+                  get: () =>
+                    Effect.succeed({
+                      run: {
+                        endedAt:
+                          options.stampedRunEnded === true ? "2026-12-13T00:00:00.000Z" : null,
+                      },
+                      steps: [],
+                      references: [],
+                      questions: [],
+                    } as never),
+                  about: () =>
+                    Effect.succeed({
+                      runs:
+                        options.activeProcessRun === true
+                          ? [{ workflow: "process-bug-fix", endedAt: null }]
+                          : [],
+                      questions: [],
+                    } as never),
+                })
+              : Layer.empty;
         return yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const outcome = yield* Effect.exit(
@@ -4488,6 +4493,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           const processMode = workflowsEnabled && (activeStampedRun || activeRun);
           assert.equal(request.task.startsWith(WORKER_CONTRACT.text), processMode, context);
         }
+      }),
+    );
+
+    // P32：Workflows.off 的每次读取都以 WorkflowInputError 拒绝，戳不能证明运行还开着。
+    it.effect("P32: a Workflows.off server does not trust a historical process-* stamp", () =>
+      Effect.gen(function* () {
+        const { request } = yield* runDelegation({
+          processMode: true,
+          workflowsOff: true,
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+        });
+        assert.equal(request.task, "Trace the flaky reconnect test.");
       }),
     );
 

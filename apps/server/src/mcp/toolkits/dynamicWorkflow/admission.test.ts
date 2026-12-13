@@ -3,7 +3,11 @@
 // 不变量：C11 缺席或失败都拿不到工具；缓存只在实例、端点与模型都匹配时复用。
 
 import { it as effectIt } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t4tools/contracts";
 import {
   admitDynamicWorkflow,
   evaluateC11,
@@ -18,11 +22,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
+import { BUILT_IN_DRIVERS } from "../../../provider/builtInDrivers.ts";
 import {
   dynamicWorkflowAdmissionCachePath,
   dynamicWorkflowEndpointIdentity,
   dynamicWorkflowEndpointIdentityFromConfig,
   dynamicWorkflowGate,
+  dynamicWorkflowInstanceConfig,
   dynamicWorkflowInstanceConfigDigest,
   dynamicWorkflowThreadAdmission,
   readDynamicWorkflowAdmission,
@@ -110,6 +116,94 @@ describe("dynamic workflow gate", () => {
       ),
       { numRuns: 120, seed: 0x5f3a_19c7 },
     );
+  });
+});
+
+/**
+ * 内置默认实例（Claude/Codex/Pi…）通常不写进 settings.providerInstances；准入必须按默认实例
+ * 规则把它们补出来，同时不能凭空造出没有默认实例的驱动（t4、acpRegistry）或未知实例。
+ */
+describe("dynamic workflow provider instance resolution", () => {
+  const settings = { ...DEFAULT_SERVER_SETTINGS, providerInstances: {} };
+  const defaultDrivers = new Set(
+    BUILT_IN_DRIVERS.filter((driver) => driver.metadata.hasDefaultInstance !== false).map(
+      (driver) => driver.driverKind as string,
+    ),
+  );
+  const noDefaultDrivers = BUILT_IN_DRIVERS.filter(
+    (driver) => driver.metadata.hasDefaultInstance === false,
+  ).map((driver) => driver.driverKind as string);
+  const allDriverIds = BUILT_IN_DRIVERS.map((driver) => driver.driverKind as string);
+  const admitted = (instanceId: string) =>
+    dynamicWorkflowGate({
+      workflowsEnabled: true,
+      driver: dynamicWorkflowInstanceConfig(settings, ProviderInstanceId.make(instanceId))?.driver,
+      verdict: undefined,
+    }).admitted;
+
+  it("resolves the built-in defaults without a stored entry and refuses unknown ids", () => {
+    expect(settings.providerInstances).toEqual({});
+    for (const instanceId of ["claudeAgent", "codex", "pi"]) {
+      const instance = dynamicWorkflowInstanceConfig(settings, ProviderInstanceId.make(instanceId));
+      expect(instance?.driver).toBe(instanceId);
+      expect(admitted(instanceId)).toBe(true);
+    }
+    for (const instanceId of ["unknown-instance", ...noDefaultDrivers]) {
+      expect(dynamicWorkflowInstanceConfig(settings, ProviderInstanceId.make(instanceId))).toBe(
+        undefined,
+      );
+      expect(admitted(instanceId)).toBe(false);
+    }
+  });
+
+  // 全称规约：空 settings 下准入当且仅当实例 id 是本构建里有默认实例的驱动。
+  it("admits exactly the built-in drivers that have a default instance", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constantFrom(...allDriverIds, "unknown-instance"),
+          fc.stringMatching(/^[A-Za-z][A-Za-z0-9_-]{0,20}$/u),
+        ),
+        (instanceId) => {
+          const instance = dynamicWorkflowInstanceConfig(
+            settings,
+            ProviderInstanceId.make(instanceId),
+          );
+          if (defaultDrivers.has(instanceId)) {
+            expect(instance?.driver).toBe(instanceId);
+            expect(admitted(instanceId)).toBe(true);
+            return;
+          }
+          expect(instance).toBeUndefined();
+          expect(admitted(instanceId)).toBe(false);
+        },
+      ),
+      { numRuns: 120, seed: 0x3f92_b1d7 },
+    );
+  });
+
+  it("keeps a stored entry, such as a disabled or customized instance, in charge", () => {
+    const stored = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: false,
+      config: { binaryPath: "/opt/claude" },
+    };
+    const withEntry = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { [ProviderInstanceId.make("claudeAgent")]: stored },
+    };
+    expect(
+      dynamicWorkflowInstanceConfig(withEntry, ProviderInstanceId.make("claudeAgent")),
+    ).toEqual(stored);
+    // A disabled entry still resolves: the gate decides, not the lookup.
+    expect(
+      dynamicWorkflowGate({
+        workflowsEnabled: true,
+        driver: dynamicWorkflowInstanceConfig(withEntry, ProviderInstanceId.make("claudeAgent"))
+          ?.driver,
+        verdict: undefined,
+      }).admitted,
+    ).toBe(true);
   });
 });
 

@@ -27,8 +27,10 @@ import {
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
+  type ProviderInstanceId,
   type RunId,
   RuntimeMode,
+  type ServerSettings as ServerSettingsSnapshot,
   OrchestrationV2LinkedSender,
   ThreadId,
 } from "@t4tools/contracts";
@@ -347,6 +349,37 @@ export const dynamicWorkflowVisibilityCacheKey = (input: {
     DynamicWorkflowAdmission.dynamicWorkflowInstanceConfigDigest(input.instanceConfig),
   ].join("\u0000");
 
+/**
+ * 一个线程的 dynamic workflow 可见性：先按默认实例规则解析 provider 实例（内置 Claude/Codex/Pi
+ * 通常不在 `settings.providerInstances` 里），再走与每轮许可提醒同一条 C11 准入。
+ */
+export const dynamicWorkflowVisibleFor = Effect.fn("McpHttpServer.dynamicWorkflowVisibleFor")(
+  function* (input: {
+    readonly settings: ServerSettingsSnapshot;
+    readonly thread: {
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly modelSelection: { readonly model: string };
+    };
+    readonly providerStatusCacheDir: string | undefined;
+  }): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+    const instanceConfig = DynamicWorkflowAdmission.dynamicWorkflowInstanceConfig(
+      input.settings,
+      input.thread.providerInstanceId,
+    );
+    // An unknown instance has no driver, so no workflow tool either.
+    if (instanceConfig === undefined) return false;
+    const admission = yield* DynamicWorkflowAdmission.dynamicWorkflowThreadAdmission({
+      workflowsEnabled: input.settings.workflowsEnabled,
+      driver: instanceConfig.driver,
+      config: instanceConfig.config,
+      model: input.thread.modelSelection.model,
+      instanceId: input.thread.providerInstanceId,
+      providerStatusCacheDir: input.providerStatusCacheDir,
+    });
+    return admission.admitted;
+  },
+);
+
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
@@ -366,8 +399,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         agentFeedback: settings?.agentFeedback.mode ?? ("off" as const),
         workflows: settings?.workflowsEnabled ?? false,
         threadGroups: settings?.threadGroupsEnabled ?? false,
-        // 实例配置是 dynamic workflow 可见性的输入，随设置一次读出，用于缓存键。
-        providerInstances: settings?.providerInstances,
+        // dynamic workflow 的实例解析与缓存摘要都要完整设置，随这一次读取带上。
+        settings,
       };
     }),
   );
@@ -438,21 +471,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (shell === null) return false;
-    // An unknown instance has no driver, so no workflow tool either.
-    const instanceConfig = settings.providerInstances[shell.providerInstanceId];
-    if (instanceConfig === undefined) return false;
-    const admission = yield* DynamicWorkflowAdmission.dynamicWorkflowThreadAdmission({
-      workflowsEnabled: settings.workflowsEnabled,
-      driver: instanceConfig.driver,
-      config: instanceConfig.config,
-      model: shell.modelSelection.model,
-      instanceId: shell.providerInstanceId,
+    return yield* dynamicWorkflowVisibleFor({
+      settings,
+      thread: shell,
       providerStatusCacheDir: Option.getOrUndefined(serverConfig)?.providerStatusCacheDir,
     }).pipe(
       Effect.provide(NodeServices.layer),
-      Effect.orElseSucceed(() => ({ admitted: false, reason: "" })),
+      Effect.orElseSucceed(() => false),
     );
-    return admission.admitted;
   });
   // 键带上准入版本：写完成 C11 结论后 bump 一次，旧线程缓存立刻失效。
   const admissionRevision = yield* Effect.serviceOption(
@@ -502,7 +528,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, providerInstances } = yield* settingsFlags;
+    const { agentFeedback, workflows, threadGroups, settings } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -533,10 +559,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           );
     // 配置与开关也是结论的输入：改了 instance 配置或关了 Labs，旧结论不能继续命中（P76）。
+    // 用解析后的实例（含内置默认实例），否则默认实例只剩空摘要。
     const dynamicWorkflowInstanceConfig =
-      dynamicWorkflowSelection === undefined
+      dynamicWorkflowSelection === undefined || settings === undefined
         ? undefined
-        : providerInstances?.[dynamicWorkflowSelection.instanceId]?.config;
+        : DynamicWorkflowAdmission.dynamicWorkflowInstanceConfig(
+            settings,
+            dynamicWorkflowSelection.instanceId,
+          );
     const dynamicWorkflows =
       callingThread === undefined
         ? false
@@ -1702,7 +1732,7 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
 /** P76：可见性由 EnabledWhen 与调用前置检查共同决定；注册本身总是存在。 */
-const layerDynamicWorkflowToolkit = toolkitRegistration(
+export const layerDynamicWorkflowToolkit = toolkitRegistration(
   DynamicWorkflowToolkit,
   DynamicWorkflowHandlers.layer,
 );

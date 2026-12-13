@@ -46,7 +46,10 @@ import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
   workflowPermissionReminder,
 } from "../dynamicWorkflows/permissionReminder.ts";
-import { dynamicWorkflowThreadAdmission } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import {
+  dynamicWorkflowInstanceConfig,
+  dynamicWorkflowThreadAdmission,
+} from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import {
   messageWorkflowPermission,
   ultracodeOptionSelected,
@@ -3309,14 +3312,18 @@ export const layer: Layer.Layer<
               keywordEnabled: workflowSettings.dynamicWorkflowKeywordEnabled,
               ultracode: ultracodeOptionSelected(run.modelSelection),
             });
+      // 内置默认实例（Claude/Codex/Pi）可能不在 settings.providerInstances 里；用解析后的实例，
+      // 再以本次 provider 会话的驱动兜底，默认实例与自定义实例表现一致。
       const workflowInstanceConfig =
-        workflowSettings?.providerInstances[run.modelSelection.instanceId];
+        workflowSettings === undefined
+          ? undefined
+          : dynamicWorkflowInstanceConfig(workflowSettings, run.modelSelection.instanceId);
       const workflowAdmission =
         workflowPermissionGrant === undefined || workflowSettings === undefined
           ? undefined
           : yield* dynamicWorkflowThreadAdmission({
               workflowsEnabled: workflowSettings.workflowsEnabled,
-              driver: workflowInstanceConfig?.driver,
+              driver: workflowInstanceConfig?.driver ?? session.driver,
               config: workflowInstanceConfig?.config,
               model: run.modelSelection.model,
               instanceId: run.modelSelection.instanceId,

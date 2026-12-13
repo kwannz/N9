@@ -7,6 +7,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DEFAULT_SERVER_SETTINGS,
   DeviceId,
   EnvironmentId,
   OrchestratorMcpFailure,
@@ -57,8 +58,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { dynamicWorkflowInstanceConfigDigest } from "./toolkits/dynamicWorkflow/admission.ts";
+import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowService.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -2196,4 +2199,155 @@ describe("dynamic workflow visibility cache key", () => {
       { numRuns: 60, seed: 0x2d81_5cea },
     );
   });
+});
+
+// P76：工具可见性走真实 HTTP 路径：空 settings.providerInstances 时，内置默认驱动（这里是
+// Codex）仍列出 t4_dynamic_workflow；未知实例不列出。
+it.effect(
+  "lists t4_dynamic_workflow for a built-in default instance that settings never stored",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment:default-instances");
+        const scopeFor = (
+          token: string,
+          providerInstanceId: string,
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId,
+          requestNamespace: token,
+          thread: {
+            threadId: ThreadId.make(`thread-${token}`),
+            providerSessionId: token,
+            providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        });
+        const scopes = new Map([
+          ["defaultToken", scopeFor("defaultToken", "codex")],
+          ["unknownToken", scopeFor("unknownToken", "unknown-instance")],
+        ]);
+        const shells = new Map([
+          ["thread-defaultToken", "codex"],
+          ["thread-unknownToken", "unknown-instance"],
+        ]);
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.layerDynamicWorkflowToolkit,
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadShell: (threadId) =>
+                  Effect.succeed({
+                    id: threadId,
+                    providerInstanceId: ProviderInstanceId.make(
+                      shells.get(threadId) ?? "unknown-instance",
+                    ),
+                    modelSelection: { model: "gpt-5" },
+                  } as never),
+              }),
+              Layer.mock(DynamicWorkflowService.DynamicWorkflowService)({}),
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const listedTools = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const listed = yield* httpClient.post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+                "application/json",
+              ),
+            });
+            const body = (yield* listed.json) as {
+              readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+            };
+            return body.result.tools.map((tool) => tool.name);
+          });
+
+        expect(yield* listedTools("defaultToken")).toContain("t4_dynamic_workflow");
+        expect(yield* listedTools("unknownToken")).not.toContain("t4_dynamic_workflow");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+// P76：内置默认实例（Claude/Codex/Pi）通常不写进 settings.providerInstances，`/mcp` 仍要按
+// 默认实例规则解析驱动；未知实例与没有默认实例的驱动（t4、acpRegistry）仍不可见。
+describe("dynamic workflow visibility with built-in default instances", () => {
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    workflowsEnabled: true,
+    providerInstances: {},
+  };
+  const defaultDrivers = new Set(
+    BUILT_IN_DRIVERS.filter((driver) => driver.metadata.hasDefaultInstance !== false).map(
+      (driver) => driver.driverKind as string,
+    ),
+  );
+  const driverIds = BUILT_IN_DRIVERS.map((driver) => driver.driverKind as string);
+  const visibleFor = (instanceId: string) =>
+    McpHttpServer.dynamicWorkflowVisibleFor({
+      settings,
+      thread: {
+        providerInstanceId: ProviderInstanceId.make(instanceId),
+        modelSelection: { model: "claude-opus-5-5" },
+      },
+      providerStatusCacheDir: undefined,
+    }).pipe(Effect.provide(NodeServices.layer));
+
+  it.effect("lists the tool for the defaults settings never stored, and refuses unknown ids", () =>
+    Effect.gen(function* () {
+      expect(Object.keys(settings.providerInstances)).toEqual([]);
+      for (const instanceId of ["claudeAgent", "codex", "pi"]) {
+        expect(yield* visibleFor(instanceId)).toBe(true);
+      }
+      for (const instanceId of ["unknown-instance", "t4", "acpRegistry"]) {
+        expect(yield* visibleFor(instanceId)).toBe(false);
+      }
+    }),
+  );
+
+  it.effect("matches the default-instance rule for every instance id", () =>
+    Effect.gen(function* () {
+      const cases = fc.sample(
+        fc.oneof(
+          fc.constantFrom(...driverIds, "unknown-instance"),
+          fc.stringMatching(/^[A-Za-z][A-Za-z0-9_-]{0,20}$/u),
+        ),
+        { numRuns: 60, seed: 0x6c17_e4a2 },
+      );
+      for (const instanceId of cases) {
+        expect(yield* visibleFor(instanceId), instanceId).toBe(defaultDrivers.has(instanceId));
+      }
+    }),
+  );
 });

@@ -2,7 +2,13 @@
 // 边界：只读 provider 状态缓存目录；非 T4 Harness 驱动的线程不查探针，所有驱动共用同一条准入。
 // 不变量：T4 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
 
-import { ProviderDriverKind, type ProviderInstanceId, type ThreadId } from "@t4tools/contracts";
+import {
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  type ServerSettings,
+  type ThreadId,
+} from "@t4tools/contracts";
 import {
   admitDynamicWorkflow,
   type DynamicWorkflowProbeVerdict,
@@ -22,6 +28,7 @@ import {
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
 } from "@t4tools/provider-t4/settings";
+import { deriveProviderInstanceConfigMap } from "../../../provider/ProviderInstanceRegistryHydration.ts";
 
 /** 状态缓存目录下的子目录；与 P12 的准入缓存并列，互不覆盖。 */
 const ADMISSION_CACHE_DIRECTORY = "t4-harness-conformance";
@@ -234,6 +241,16 @@ export function dynamicWorkflowInstanceConfigDigest(config: unknown): string {
   };
   return JSON.stringify(canonical(config)) ?? "";
 }
+
+/**
+ * 线程 provider 实例的解析后配置。内置默认实例（Claude、Codex、Pi…）通常不写进
+ * `settings.providerInstances`，必须按默认实例规则补出来；未知实例仍返回 undefined，
+ * 没有默认实例的驱动（`t4`、`acpRegistry`）也不会被凭空造出来。
+ */
+export const dynamicWorkflowInstanceConfig = (
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+): ProviderInstanceConfig | undefined => deriveProviderInstanceConfigMap(settings)[instanceId];
 
 /** 一个线程的准入输入：/mcp 的可见性与每轮的许可提醒都从同一份事实出发。 */
 export interface DynamicWorkflowThreadFacts {
