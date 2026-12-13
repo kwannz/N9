@@ -6,6 +6,7 @@ import * as fc from "fast-check";
 
 import { serializeMessagesForSummary } from "@t4tools/harness-core/compaction";
 import {
+  APP_CONTEXT_RENDER_LIMIT,
   createT4AppContextBinding,
   parseAppContextFile,
   renderAppContextEntries,
@@ -89,6 +90,28 @@ describe("T4 Harness appContext", () => {
     ]);
     expect(rendered).toContain("&lt;/external_t4_app_context_aaaaaaaaaaaaaaaa>");
     expect(rendered.match(/<external_t4_app_context_[0-9a-f]{16} key=/gu)).toHaveLength(1);
+  });
+
+  it("never renders more than the per-turn limit and keeps every envelope whole", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            key: fc.string({ minLength: 1, maxLength: 30 }).filter((key) => key.trim() !== ""),
+            text: fc.string({ maxLength: 20_000 }),
+          }),
+          { maxLength: 12 },
+        ),
+        (entries) => {
+          const rendered = renderAppContextEntries(entries);
+          expect(rendered.length).toBeLessThanOrEqual(APP_CONTEXT_RENDER_LIMIT + 64);
+          const opens = rendered.match(/<external_t4_app_context_[0-9a-f]{16} key=/gu) ?? [];
+          const closes = rendered.match(/<\/external_t4_app_context_[0-9a-f]{16}>/gu) ?? [];
+          expect(opens.length).toBe(closes.length);
+        },
+      ),
+      { numRuns: 100 },
+    );
   });
 
   it("keeps identity in the static prefix after a compaction and never rewrites an envelope", async () => {

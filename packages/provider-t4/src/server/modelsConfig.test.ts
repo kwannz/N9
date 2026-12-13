@@ -22,6 +22,7 @@ import {
   isPiLiteralConfigValue,
   isSafeHeaderValue,
   modelsConfigApiKey,
+  writeT4HarnessModelsConfig,
 } from "./modelsConfig.ts";
 import {
   T4_HARNESS_ULTRACODE_OPTION_ID,
@@ -41,6 +42,20 @@ function makeSettings(overrides: Record<string, unknown>) {
     customModels: ["deepseek-flash"],
     ...overrides,
   });
+}
+
+function withCustomModels(
+  settings: ReturnType<typeof makeSettings>,
+  customModels: ReadonlyArray<unknown>,
+): ReturnType<typeof makeSettings> {
+  return {
+    ...settings,
+    customModels: customModels as unknown as typeof settings.customModels,
+  };
+}
+
+function modelsOf(settings: ReturnType<typeof makeSettings>) {
+  return buildT4HarnessModelsConfig(settings).providers[T4_HARNESS_PI_PROVIDER_ID]!.models;
 }
 
 function collectStrings(value: unknown, at: string, out: Array<[string, string]>): void {
@@ -315,5 +330,81 @@ describe("T4 Harness models config", () => {
         ["deepseek-flash"],
       );
     }),
+  );
+
+  it.effect("writes the profile context window for known model families only", () =>
+    Effect.sync(() => {
+      const bySlug = (slug: string) =>
+        modelsOf(withCustomModels(makeSettings({}), [slug])).find((model) => model.id === slug);
+
+      assert.equal(bySlug("deepseek-flash")?.contextWindow, 128_000);
+      assert.equal(bySlug("claude-fable-5-2")?.contextWindow, 200_000);
+      assert.equal(bySlug("gemini-3-pro")?.contextWindow, 1_000_000);
+      assert.isUndefined(bySlug("vendor/unknown-model")?.contextWindow);
+
+      fc.assert(
+        fc.property(
+          fc.constantFrom(
+            "deepseek-flash",
+            "deepseek-v4-pro",
+            "claude-opus",
+            "gpt-6.3-astra",
+            "gemini-flash",
+            "vendor/unknown-model",
+            "qwen-local",
+          ),
+          (slug) => {
+            const model = bySlug(slug);
+            const known = [
+              "deepseek",
+              "claude",
+              "anthropic",
+              "gpt",
+              "openai",
+              "o3",
+              "o4",
+              "gemini",
+              "google",
+            ].some((family) => slug.includes(family));
+            if (known) assert.isAbove(model?.contextWindow ?? 0, 0);
+            else assert.isUndefined(model?.contextWindow);
+          },
+        ),
+      );
+    }),
+  );
+
+  it.effect("prefers an explicit contextWindow on the custom model entry", () =>
+    Effect.sync(() => {
+      const settings = withCustomModels(makeSettings({}), [
+        { slug: "deepseek-flash", contextWindow: 65_536 },
+        { slug: "unknown-model", contextWindow: 4_096 },
+        { slug: "deepseek-v4-pro", contextWindow: -1 },
+        "gemini-flash",
+      ]);
+      const models = modelsOf(settings);
+      assert.equal(models[0]?.contextWindow, 65_536);
+      assert.equal(models[1]?.contextWindow, 4_096);
+      // 非正整数被忽略，回退到模型族默认值。
+      assert.equal(models[2]?.contextWindow, 128_000);
+      assert.equal(models[3]?.contextWindow, 1_000_000);
+    }),
+  );
+
+  it.effect("tightens an existing models.json and agent directory to owner-only", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-models-mode-" });
+      yield* fs.chmod(directory, 0o755);
+      const file = path.join(directory, "models.json");
+      yield* fs.writeFileString(file, "{}", { mode: 0o644 });
+      yield* fs.chmod(file, 0o644);
+
+      yield* writeT4HarnessModelsConfig(directory, makeSettings({}));
+
+      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
+      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

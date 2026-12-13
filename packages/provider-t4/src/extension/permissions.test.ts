@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
 
 import {
   T4_HARNESS_MANAGED_MAX_MODE_ENV,
@@ -445,5 +446,94 @@ describe("permission binding replay", () => {
       await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
     ).toEqual({ block: true, reason: "bash was declined in T4." });
     expect(harness.confirmCalls).toHaveLength(1);
+  });
+});
+
+/** T4 的会话级「始终允许」键：`provider-pi/src/server/adapter.ts` 按标题长度+标题+文案去重。 */
+const sessionApprovalKey = (call: ConfirmCall): string =>
+  `${call.title.length}:${call.title}${call.detail}`;
+
+describe("session approval generation", () => {
+  const forcePush = { toolName: "bash", input: { command: "git push --force origin main" } };
+
+  it("asks again after a session rebuild instead of reusing the old approval text", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("full-access"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+    const approvedForSession = new Set<string>();
+    harness.decisions.push(true, true);
+
+    expect(await harness.invoke("tool_call", forcePush)).toBeUndefined();
+    approvedForSession.add(sessionApprovalKey(harness.confirmCalls[0]!));
+
+    // fork / switch_session / replaceConnection 后序号从头开始，但世代必须换新。
+    await harness.invoke("session_start", {});
+    expect(await harness.invoke("tool_call", forcePush)).toBeUndefined();
+
+    expect(harness.confirmCalls).toHaveLength(2);
+    expect(approvedForSession.has(sessionApprovalKey(harness.confirmCalls[1]!))).toBe(false);
+  });
+
+  it("keeps the supervised confirm/deny replay while tagging the card", async () => {
+    const harness = makeHarness();
+    registerT4HarnessPermissions(harness.pi, {
+      env: baseEnv("approval-required"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+    harness.decisions.push(false, true);
+
+    expect(await harness.invoke("tool_call", forcePush)).toEqual({
+      block: true,
+      reason: "bash was declined in T4.",
+    });
+    expect(await harness.invoke("tool_call", forcePush)).toBeUndefined();
+    expect(harness.confirmCalls).toHaveLength(2);
+    expect(harness.confirmCalls[0]!.detail).toContain("Irreversible operation #1 [request ");
+    expect(harness.confirmCalls[1]!.detail).toContain("Irreversible operation #2 [request ");
+  });
+
+  it("property: no two approval cards across generations share a session key", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.record({
+            rebuildSession: fc.boolean(),
+            command: fc.constantFrom(
+              "git push --force origin main",
+              "rm -rf build",
+              "git reset --hard HEAD~1",
+            ),
+          }),
+          { maxLength: 8 },
+        ),
+        async (steps) => {
+          const harness = makeHarness();
+          registerT4HarnessPermissions(harness.pi, {
+            env: baseEnv("full-access"),
+            platform: "linux",
+            realpath: identityRealpath,
+          });
+          const seen = new Set<string>();
+          for (const step of steps) {
+            if (step.rebuildSession) await harness.invoke("session_start", {});
+            harness.decisions.push(true);
+            await harness.invoke("tool_call", {
+              toolName: "bash",
+              input: { command: step.command },
+            });
+          }
+          for (const call of harness.confirmCalls) {
+            const key = sessionApprovalKey(call);
+            expect(seen.has(key), key).toBe(false);
+            seen.add(key);
+          }
+        },
+      ),
+      { numRuns: 25 },
+    );
   });
 });

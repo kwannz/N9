@@ -53,6 +53,10 @@ export function parseAppContextFile(raw: string | undefined): ParsedAppContextFi
   };
 }
 
+/** 追加到系统提示的 appContext 总量上限；超出时按条目边界截断，绝不切断信封。 */
+export const APP_CONTEXT_RENDER_LIMIT = 64 * 1024;
+const APP_CONTEXT_TRUNCATION_MARKER = "... [appContext truncated]";
+
 /** Injected or stray closing tags must stay inert inside the data envelope. */
 function escapeAppContextBody(text: string): string {
   return text.replace(/<(\/?)(external_[A-Za-z0-9_-]*)/gu, "&lt;$1$2");
@@ -60,14 +64,25 @@ function escapeAppContextBody(text: string): string {
 
 export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry>): string {
   if (entries.length === 0) return "";
-  const blocks = entries.map((entry) => {
+  const blocks: string[] = [];
+  let length = 0;
+  let truncated = false;
+  for (const entry of entries) {
     const tag = fnv1a64(`${entry.key}\u0000${entry.text}`).slice(0, 16);
-    return [
+    const block = [
       `<external_t4_app_context_${tag} key="${escapeAppContextBody(entry.key)}">`,
       escapeAppContextBody(entry.text),
       `</external_t4_app_context_${tag}>`,
     ].join("\n");
-  });
+    const cost = blocks.length === 0 ? block.length : block.length + "\n\n".length;
+    if (length + cost > APP_CONTEXT_RENDER_LIMIT) {
+      truncated = true;
+      break;
+    }
+    blocks.push(block);
+    length += cost;
+  }
+  if (truncated) blocks.push(APP_CONTEXT_TRUNCATION_MARKER);
   return blocks.join("\n\n");
 }
 

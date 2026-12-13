@@ -64,6 +64,12 @@ export function t4ExtensionEnv(name: string): string | undefined {
 /** T4 Harness 权限扩展成功注册后写入的进程内标记；未写入时基础扩展必须继续审批。 */
 export const T4_PERMISSIONS_ACTIVE_GLOBAL = "__t4HarnessPermissionsActive";
 
+/**
+ * 基础扩展在本轮 `session_before_compact` 接受了 T4 预制压缩时置真。
+ * 压缩绑定后于基础扩展执行，据此让路，避免覆盖 T4 已付模型调用生成的摘要。
+ */
+export const T4_PREPARED_COMPACTION_USED_GLOBAL = "__t4PreparedCompactionUsedThisEmit";
+
 export function t4HarnessPermissionsLoaded(): boolean {
   return (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL] === true;
 }

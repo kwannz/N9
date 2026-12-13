@@ -10,6 +10,29 @@ import {
   runCompactionPipeline,
 } from "@t4tools/harness-core/compaction";
 
+import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@t4tools/provider-pi/extension/constants";
+
+/** Pi 扩展上下文里本绑定用到的模型查询能力；不引入 Pi 包类型，便于打包与纯逻辑测试。 */
+export interface T4HarnessCompactionModelRegistry {
+  complete(
+    model: unknown,
+    context: {
+      readonly systemPrompt: string;
+      readonly messages: ReadonlyArray<{
+        readonly role: "user";
+        readonly content: string;
+        readonly timestamp: number;
+      }>;
+    },
+    options: { readonly maxTokens: number; readonly signal?: AbortSignal | undefined },
+  ): Promise<{
+    readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+    readonly stopReason?: string;
+    readonly errorMessage?: string;
+    readonly usage?: unknown;
+  }>;
+}
+
 export interface T4HarnessCompactionModel {
   readonly provider?: string;
   readonly id?: string;
@@ -35,6 +58,8 @@ export interface T4HarnessCompactionEvent {
 
 export interface T4HarnessCompactionContext {
   readonly model?: T4HarnessCompactionModel | undefined;
+  /** Pi 扩展上下文自带的宿主模型调用入口；缺失时管线只能走确定性摘要。 */
+  readonly modelRegistry?: T4HarnessCompactionModelRegistry | undefined;
   readonly ui?:
     | {
         readonly notify?: (message: string, level?: "info" | "warning" | "error") => void;
@@ -47,7 +72,8 @@ export interface T4HarnessCompactionResult {
     readonly summary: string;
     readonly firstKeptEntryId: string;
     readonly tokensBefore: number;
-    readonly estimatedTokensAfter: number;
+    /** 已移到 `details.t4Compaction` 做诊断；Pi 不读该字段。 */
+    readonly estimatedTokensAfter?: number;
     readonly usage?: unknown;
     readonly details?: unknown;
   };
@@ -66,7 +92,7 @@ export interface T4HarnessCompactionPi {
 }
 
 export interface T4HarnessCompactionOptions {
-  /** 由适配层注入的模型摘要函数；缺省时管线使用确定性摘要。 */
+  /** 覆盖摘要函数；缺省时用宿主模型钩子，都不可用时管线退回确定性摘要。 */
   readonly summarize?: CompactionSummarize | undefined;
   /** Pi 模型未声明上下文窗口时的兜底窗口。 */
   readonly defaultContextWindow?: number | undefined;
@@ -93,31 +119,89 @@ function failureMessage(reason: string, detail: string | undefined): string {
   return `T4 compaction did not run (${reason})${detail === undefined ? "" : `: ${detail}`}.`;
 }
 
-function attemptDetails(
-  attempts: ReadonlyArray<{
-    readonly attempt: number;
+/** 基础扩展在本轮 emit 里接受了 prepared 压缩时为真；它先于本绑定执行。 */
+function preparedCompactionAccepted(): boolean {
+  return (globalThis as Record<string, unknown>)[T4_PREPARED_COMPACTION_USED_GLOBAL] === true;
+}
+
+/**
+ * 宿主摘要钩子：用 Pi 已配置的模型与实例密钥同一个端点生成摘要。
+ * `complete` 不 reject，错误落在 stopReason 上，必须显式抛出才能进入超限分类。
+ */
+export function hostSummarizer(ctx: T4HarnessCompactionContext): CompactionSummarize | undefined {
+  const registry = ctx.modelRegistry;
+  const model = ctx.model;
+  if (registry === undefined || model === undefined) return undefined;
+  return async (request, signal) => {
+    const message = await registry.complete(
+      model,
+      {
+        systemPrompt: request.systemPrompt,
+        messages: [
+          {
+            role: "user",
+            content: request.userPrompt,
+            // oxlint-disable-next-line effecttsgo/global-date -- Pi's message type requires a timestamp; no Effect runtime here.
+            timestamp: Date.now(),
+          },
+        ],
+      },
+      { maxTokens: request.maxTokens, ...(signal === undefined ? {} : { signal }) },
+    );
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
+      throw new Error(message.errorMessage ?? `compaction summary ${message.stopReason}`);
+    }
+    const text = (message.content ?? [])
+      .filter((part) => part.type === "text" && typeof part.text === "string")
+      .map((part) => part.text as string)
+      .join("\n")
+      .trim();
+    if (text === "") throw new Error("compaction summary was empty");
+    return { text, ...(message.usage === undefined ? {} : { usage: message.usage }) };
+  };
+}
+
+/** 可观测诊断：Pi 存在压缩条目 details 里，T4 据此核对摘要来源与前后 token。 */
+function compactionDetails(
+  outcome: {
     readonly summarySource: "model" | "deterministic";
+    readonly tokensBefore: number;
     readonly estimatedTokensAfter: number;
-    readonly audit: { readonly ok: boolean };
-    readonly overflow?: OverflowErrorClass | undefined;
-    readonly failure?: string | undefined;
-  }>,
+    readonly attempts: ReadonlyArray<{
+      readonly attempt: number;
+      readonly summarySource: "model" | "deterministic";
+      readonly estimatedTokensAfter: number;
+      readonly audit: { readonly ok: boolean };
+      readonly overflow?: OverflowErrorClass | undefined;
+      readonly failure?: string | undefined;
+    }>;
+  },
+  ctx: T4HarnessCompactionContext,
 ): unknown {
+  const model = ctx.model;
   return {
-    t4Compaction: attempts.map((attempt) => ({
-      attempt: attempt.attempt,
-      source: attempt.summarySource,
-      tokensAfter: attempt.estimatedTokensAfter,
-      auditPassed: attempt.audit.ok,
-      ...(attempt.overflow === undefined ? {} : { overflow: attempt.overflow }),
-      ...(attempt.failure === undefined ? {} : { failure: attempt.failure }),
-    })),
+    t4Compaction: {
+      summarySource: outcome.summarySource,
+      tokensBefore: outcome.tokensBefore,
+      estimatedTokensAfter: outcome.estimatedTokensAfter,
+      ...(model === undefined
+        ? {}
+        : { model: `${model.provider ?? "unknown"}/${model.id ?? "unknown"}` }),
+      attempts: outcome.attempts.map((attempt) => ({
+        attempt: attempt.attempt,
+        source: attempt.summarySource,
+        tokensAfter: attempt.estimatedTokensAfter,
+        auditPassed: attempt.audit.ok,
+        ...(attempt.overflow === undefined ? {} : { overflow: attempt.overflow }),
+        ...(attempt.failure === undefined ? {} : { failure: attempt.failure }),
+      })),
+    },
   };
 }
 
 /**
  * 注册压缩绑定。Pi 在上下文越线、手动 `/compact` 或超限恢复时触发该事件；
- * 管线成功则返回摘要，失败则取消本次压缩，避免 Pi 在无法压缩时反复重试。
+ * 预制压缩已交付时让路；否则用注入或宿主摘要器过四阶段管线，失败则取消本次压缩。
  */
 export function registerT4HarnessCompaction(
   pi: T4HarnessCompactionPi,
@@ -125,7 +209,8 @@ export function registerT4HarnessCompaction(
 ): void {
   pi.on("session_before_compact", async (event, ctx) => {
     // 预制压缩由 T4 的会话副本生成，优先级高于本绑定；让路时交给 Pi 原生流程。
-    if (options.shouldDeferToPrepared?.() === true) return undefined;
+    const defer = options.shouldDeferToPrepared ?? preparedCompactionAccepted;
+    if (defer() === true) return undefined;
     const contextWindow = ctx.model?.contextWindow ?? options.defaultContextWindow;
     if (contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) {
       // 没有窗口就没有比例阈值；交给 Pi 的原生压缩。
@@ -145,7 +230,7 @@ export function registerT4HarnessCompaction(
         customInstructions: event.customInstructions,
         signal: event.signal,
       },
-      options.summarize,
+      options.summarize ?? hostSummarizer(ctx),
     );
 
     if (!outcome.ok) {
@@ -163,17 +248,16 @@ export function registerT4HarnessCompaction(
         summary: outcome.summary,
         firstKeptEntryId: outcome.firstKeptEntryId,
         tokensBefore: outcome.tokensBefore,
-        estimatedTokensAfter: outcome.estimatedTokensAfter,
         ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
-        details: attemptDetails(outcome.attempts),
+        details: compactionDetails(outcome, ctx),
       },
     };
   });
 }
 
 /**
- * Pi 扩展入口。适配层若要使用压缩提示词生成模型摘要，应调用 `registerT4HarnessCompaction`
- * 并注入 `summarize`；缺省的默认导出只使用确定性摘要，仍然经过同一审计。
+ * Pi 扩展入口：默认用宿主模型钩子生成摘要、读取让路标志，并写可观测诊断。
+ * 适配层仅在需要自定摘要时注入 `summarize`；都不用时退回确定性摘要。
  */
 export default function t4HarnessCompactionExtension(pi: T4HarnessCompactionPi): void {
   registerT4HarnessCompaction(pi);
