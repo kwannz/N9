@@ -290,4 +290,29 @@ describe("process start guards", () => {
       expect(failure.message).toContain("tier C");
     }),
   );
+
+  effectIt.effect("reads the conformance identity with the probe writer's decoded defaults", () =>
+    Effect.gen(function* () {
+      let asked: { readonly baseUrl: string; readonly protocol: string } | undefined;
+      yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "",
+            workflowsEnabled: true,
+            providerInstances: {
+              // No protocol key: the form leaves the default out of the stored config.
+              claude: { driver: "t4", config: { baseUrl: "https://api.deepseek.com" } },
+            },
+          }),
+          conformanceTier: (question) => {
+            asked = question;
+            return Effect.undefined;
+          },
+        }),
+      );
+      expect(asked?.protocol).toBe("openai-chat");
+      expect(asked?.baseUrl).toBe("https://api.deepseek.com");
+    }),
+  );
 });

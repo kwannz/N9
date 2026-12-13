@@ -9,7 +9,7 @@ import {
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
 } from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,6 +33,8 @@ import {
   withServerUltracode,
 } from "./startContext.ts";
 import { ultracodeProfile } from "./ultracode.ts";
+
+const decodeHarnessSettings = Schema.decodeUnknownOption(T4HarnessSettings);
 
 /** 流程启动被服务端拒绝；消息可直接展示给调用方。 */
 export class ProcessStartRefused extends Schema.TaggedError<ProcessStartRefused>()(
@@ -186,14 +188,19 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   const own =
     selection === undefined ? undefined : settings?.providerInstances[selection.instanceId];
   if (selection !== undefined && own?.driver === T4_HARNESS_DRIVER_KIND) {
+    // 与探针写入方共用解码后的默认值：Protocol 下拉未持久化时 config 里没有 protocol，
+    // 读取原始 config 会得到空串，身份与缓存永不匹配而 fail-open。
+    const decoded = decodeHarnessSettings(own.config);
     const raw = own.config as
       | { readonly baseUrl?: unknown; readonly protocol?: unknown }
       | undefined;
+    const baseUrl = Option.isSome(decoded) ? decoded.value.baseUrl.trim() : readerOf(raw?.baseUrl);
+    const protocol = Option.isSome(decoded) ? decoded.value.protocol : readerOf(raw?.protocol);
     const tier = yield* lookup.conformanceTier({
       instanceId: selection.instanceId,
       model: selection.model,
-      baseUrl: readerOf(raw?.baseUrl),
-      protocol: readerOf(raw?.protocol),
+      baseUrl,
+      protocol,
     });
     const admission = admitProcessModel(tier);
     if (!admission.admitted) {
