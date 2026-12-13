@@ -1,9 +1,16 @@
 import {
+  type CustomModelSetting,
   type ModelCapabilities,
   ProviderDriverKind,
   type ProviderOptionDescriptor,
 } from "@t4tools/contracts";
-import { type CustomModelDefinition, createModelCapabilities } from "@t4tools/shared/model";
+import {
+  type CustomModelDefinition,
+  createModelCapabilities,
+  normalizeCustomModelSlug,
+  readCustomModelEntries,
+  toCustomModelSetting,
+} from "@t4tools/shared/model";
 import { mFallback, msg, type M, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -29,7 +36,72 @@ export interface EditorDescriptor {
 export interface CustomModelDraft {
   readonly slug: string;
   readonly name: string;
+  /** Raw text from the editor; empty means the provider's own window. */
+  readonly contextWindow: string;
   readonly descriptors: ReadonlyArray<EditorDescriptor>;
+}
+
+/**
+ * A custom model plus the token window the web editor owns. The shared read/serialize helpers
+ * predate `CustomModelEntry.contextWindow`, so the web reads and writes it around them.
+ */
+export interface CustomModelWithWindow extends CustomModelDefinition {
+  readonly contextWindow?: number;
+}
+
+export interface ContextWindowParse {
+  /** The positive whole number of tokens, or null for "use the provider's window". */
+  readonly value: number | null;
+  readonly valid: boolean;
+}
+
+export function parseContextWindowInput(text: string): ContextWindowParse {
+  const trimmed = text.trim();
+  if (trimmed === "") return { value: null, valid: true };
+  if (!/^[0-9]+$/u.test(trimmed)) return { value: null, valid: false };
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value > 0
+    ? { value, valid: true }
+    : { value: null, valid: false };
+}
+
+const contextWindowOf = (value: unknown): number | null => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return null;
+  return value;
+};
+
+/** Reads the stored list and keeps each entry's positive `contextWindow`, if it has one. */
+export function readCustomModelsWithWindow(value: unknown): CustomModelWithWindow[] {
+  const entries = readCustomModelEntries(value);
+  if (!Array.isArray(value) || entries.length === 0) return entries;
+  const windows = new Map<string, number>();
+  for (const raw of value) {
+    if (raw === null || typeof raw !== "object") continue;
+    const record = raw as { readonly slug?: unknown; readonly contextWindow?: unknown };
+    const slug = normalizeCustomModelSlug(typeof record.slug === "string" ? record.slug : null);
+    if (slug === null || windows.has(slug)) continue;
+    const window = contextWindowOf(record.contextWindow);
+    if (window !== null) windows.set(slug, window);
+  }
+  return entries.map((entry) => {
+    const window = windows.get(entry.slug);
+    return window === undefined ? entry : { ...entry, contextWindow: window };
+  });
+}
+
+/** Writes an entry back to the stored setting, keeping the optional window. */
+export function toCustomModelSettingWithWindow(entry: CustomModelWithWindow): CustomModelSetting {
+  const setting = toCustomModelSetting(entry);
+  if (entry.contextWindow === undefined) return setting;
+  return typeof setting === "string"
+    ? { slug: setting, contextWindow: entry.contextWindow }
+    : { ...setting, contextWindow: entry.contextWindow };
+}
+
+/** `32k` for exact thousands, the plain count otherwise; the row adds the localized wording. */
+export function formatContextWindow(tokens: number): string {
+  const value = Math.floor(tokens);
+  return value >= 1000 && value % 1000 === 0 ? `${value / 1000}k` : String(value);
 }
 
 /** `Label` is `string` once the labels are resolved; the table below holds `msg()` messages. */
@@ -217,10 +289,11 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
   };
 }
 
-export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDraft {
+export function draftFromDefinition(entry: CustomModelWithWindow): CustomModelDraft {
   return {
     slug: entry.slug,
     name: entry.name === entry.slug ? "" : entry.name,
+    contextWindow: entry.contextWindow === undefined ? "" : String(entry.contextWindow),
     descriptors: (entry.capabilities?.optionDescriptors ?? []).map(descriptorToEditor),
   };
 }
@@ -239,6 +312,9 @@ export function validateDraft(
   draft: CustomModelDraft,
   resolve: MessageResolver = m,
 ): string | null {
+  if (!parseContextWindowInput(draft.contextWindow).valid) {
+    return resolve(msg("Context window must be a positive whole number of tokens."));
+  }
   const seenIds = new Set<string>();
   for (const [index, descriptor] of draft.descriptors.entries()) {
     const position = index + 1;
@@ -263,7 +339,7 @@ export function validateDraft(
   return null;
 }
 
-export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinition {
+export function definitionFromDraft(draft: CustomModelDraft): CustomModelWithWindow {
   const descriptors: ProviderOptionDescriptor[] = draft.descriptors.map((descriptor) => {
     const id = descriptor.id.trim();
     const label = descriptor.label.trim();
@@ -295,9 +371,11 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
     };
   });
   const name = draft.name.trim();
+  const contextWindow = parseContextWindowInput(draft.contextWindow).value;
   return {
     slug: draft.slug,
     name: name || draft.slug,
+    ...(contextWindow === null ? {} : { contextWindow }),
     capabilities:
       descriptors.length > 0 ? createModelCapabilities({ optionDescriptors: descriptors }) : null,
   };

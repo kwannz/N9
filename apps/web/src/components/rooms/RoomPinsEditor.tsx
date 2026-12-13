@@ -1,55 +1,39 @@
-// 职责：房间置顶记事编辑：列表、作者、条数与字节上限提示，以及人类的增删。
+// 职责：房间置顶记事编辑：列表、作者、条数与字节上限提示，以及人类的增删（即时上屏、失败回滚、删除可撤回）。
 // 边界：只调用 rooms.addPin / rooms.removePin；上限由服务端 RoomPinBoard.limits 提供。
-// 不变量：只读客户端看得到列表但不能增删；提交失败显示一行原因；成功后清空草稿。
-import type { EnvironmentId, RoomId, RoomPinBoard } from "@t4tools/contracts";
+// 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；提交失败保留草稿并显示原因。
+import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { roomCommandFailure } from "./roomCommandResult";
 import { roomContextEnvironment } from "./roomContextAtoms";
 
+const OPTIMISTIC_PIN_PREFIX = "optimistic:";
+
 export function RoomPinsEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
+  /** The loaded board, or null while the context read is in flight or failed. */
   readonly board: RoomPinBoard | null;
+  readonly status: "loading" | "failed" | "ready";
+  /** The human member's name, used only by the optimistic row until the server answers. */
+  readonly authorName: string;
   readonly canEdit: boolean;
 }) {
   const m = useMessages();
   const [draft, setDraft] = useState("");
+  const [optimisticPins, setOptimisticPins] = useState<ReadonlyArray<RoomPin>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addPin = useAtomCommand(roomContextEnvironment.addPin, { reportFailure: false });
   const removePin = useAtomCommand(roomContextEnvironment.removePin, { reportFailure: false });
-
-  const pins = props.board?.pins ?? [];
-  const limits = props.board?.limits ?? null;
-  const full = limits !== null && pins.length >= limits.maxCount;
-  const canSubmit = props.canEdit && !busy && draft.trim().length > 0 && !full;
-
-  const submit = async () => {
-    const text = draft.trim();
-    if (text.length === 0 || busy || !props.canEdit) return;
-    setBusy(true);
-    setError(null);
-    const result = await addPin({
-      environmentId: props.environmentId,
-      input: { roomId: props.roomId, text },
-    });
-    setBusy(false);
-    const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setError(failure);
-      return;
-    }
-    setDraft("");
-  };
-
-  const remove = async (pinId: string) => {
-    if (busy || !props.canEdit) return;
+  const removePinNow = async (pinId: string) => {
     setBusy(true);
     setError(null);
     const result = await removePin({
@@ -60,6 +44,48 @@ export function RoomPinsEditor(props: {
     const failure = roomCommandFailure(result);
     if (failure !== null) setError(failure);
   };
+  const coyote = useCoyoteUndo<{ readonly kind: "removePin"; readonly pinId: string }>((action) => {
+    void removePinNow(action.pinId);
+  });
+  const pendingRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
+  const loaded = props.status === "ready" && props.board !== null;
+  const limits = props.board?.limits ?? null;
+  const deliveredPins = props.board?.pins ?? [];
+  // A pin the server already returned replaces its optimistic twin by text.
+  const deliveredTexts = new Set(deliveredPins.map((pin) => pin.text));
+  const pins = [
+    ...deliveredPins,
+    ...optimisticPins.filter((pin) => !deliveredTexts.has(pin.text)),
+  ].filter((pin) => pin.pinId !== pendingRemoval?.pinId);
+  const full = limits !== null && pins.length >= limits.maxCount;
+  const canSubmit =
+    props.canEdit && loaded && !busy && draft.trim().length > 0 && !full && !pendingRemoval;
+
+  const submit = async () => {
+    const text = draft.trim();
+    if (text.length === 0 || busy || !props.canEdit || !loaded) return;
+    const pin: RoomPin = {
+      pinId: `${OPTIMISTIC_PIN_PREFIX}${Date.now()}`,
+      roomId: props.roomId,
+      text,
+      author: { kind: "human", name: props.authorName },
+      createdAt: new Date().toISOString(),
+    };
+    setOptimisticPins((current) => [...current, pin]);
+    setDraft("");
+    setBusy(true);
+    setError(null);
+    const result = await addPin({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId, text },
+    });
+    setBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure === null) return;
+    setOptimisticPins((current) => current.filter((candidate) => candidate.pinId !== pin.pinId));
+    setDraft(text);
+    setError(failure);
+  };
 
   return (
     <section className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
@@ -67,7 +93,7 @@ export function RoomPinsEditor(props: {
         <h3 className="font-medium text-sm">
           <T>Pinned notes</T>
         </h3>
-        {limits === null ? null : (
+        {!loaded || limits === null ? null : (
           <span className="text-xs text-muted-foreground">
             {m(
               msg`${{ count: pins.length }} of ${{ limit: limits.maxCount }} pins · ${{ bytes: limits.maxBytes }} byte budget`,
@@ -75,7 +101,20 @@ export function RoomPinsEditor(props: {
           </span>
         )}
       </div>
-      {pins.length === 0 ? (
+      {pendingRemoval === null ? null : (
+        <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
+          <T>A pin will be removed. Undo keeps it.</T>
+        </CoyoteUndoBanner>
+      )}
+      {props.status === "loading" ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>Loading pinned notes…</T>
+        </p>
+      ) : props.status === "failed" ? (
+        <p role="alert" className="text-xs text-destructive">
+          <T>Pinned notes could not be loaded. Adding stays off until they are.</T>
+        </p>
+      ) : pins.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           <T>No pinned notes yet.</T>
         </p>
@@ -93,13 +132,13 @@ export function RoomPinsEditor(props: {
                   {pin.author.kind === "bot" ? ` · ${m(msg("Bot"))}` : ""}
                 </span>
                 <RelativeTime timestamp={pin.createdAt} />
-                {props.canEdit ? (
+                {props.canEdit && loaded ? (
                   <button
                     type="button"
                     className="ms-auto cursor-pointer rounded-sm p-0.5 hover:text-destructive"
                     aria-label={m(msg("Remove pin"))}
                     disabled={busy}
-                    onClick={() => void remove(pin.pinId)}
+                    onClick={() => coyote.arm({ kind: "removePin", pinId: pin.pinId })}
                   >
                     <T>Remove</T>
                   </button>
@@ -118,7 +157,7 @@ export function RoomPinsEditor(props: {
             aria-label={m(msg("New pinned note"))}
             className="min-h-14"
             maxLength={limits?.maxTextBytes ?? 400}
-            disabled={full}
+            disabled={full || !loaded || pendingRemoval !== null}
           />
           <div className="flex items-center justify-between gap-2">
             {full ? (

@@ -1,6 +1,6 @@
 // 职责：一个 bot 成员的记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
 // 边界：只调用 rooms.botNotes / rooms.addBotNote / rooms.updateBotNote / rooms.removeBotNote。
-// 不变量：只读客户端不能改；提交前按服务端同样的规范（trim、去重、上限）拦截；失败显示一行原因。
+// 不变量：未加载到服务端真实列表前不展示“暂无记事”也不允许写入；只读客户端不能改；提交前按服务端同样的规范拦截。
 import type { EnvironmentId, RoomBotNote, RoomMember } from "@t4tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
@@ -37,6 +37,8 @@ export function BotNotesEditor(props: {
         });
   const notesResult = useEnvironmentQuery(notesQuery);
   const notes = notesResult.data?.notes ?? [];
+  // An empty array is a loaded, empty list; null is a read still in flight or one that failed.
+  const loaded = notesResult.data !== null;
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ readonly noteId: string; readonly text: string } | null>(
     null,
@@ -65,7 +67,7 @@ export function BotNotesEditor(props: {
   };
 
   const add = async () => {
-    if (!props.canEdit || busy) return;
+    if (!props.canEdit || busy || !loaded) return;
     const rejection = noteAddRejection(notes, draft);
     if (rejection !== null) {
       setError(rejectionMessage(rejection, m));
@@ -79,7 +81,7 @@ export function BotNotesEditor(props: {
   };
 
   const saveEdit = async () => {
-    if (editing === null || busy || !props.canEdit) return;
+    if (editing === null || busy || !props.canEdit || !loaded) return;
     const rejection = noteAddRejection(
       notes.filter((note) => note.noteId !== editing.noteId),
       editing.text,
@@ -98,7 +100,7 @@ export function BotNotesEditor(props: {
   };
 
   const remove = async (noteId: string) => {
-    if (!props.canEdit || busy) return;
+    if (!props.canEdit || busy || !loaded) return;
     await run(() => removeNote({ environmentId: props.environmentId, input: { botId, noteId } }));
   };
 
@@ -106,11 +108,28 @@ export function BotNotesEditor(props: {
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
         <h4 className="font-medium text-xs">{props.bot.name}</h4>
-        <span className="text-xs text-muted-foreground">
-          {m(msg`${{ count: notes.length }} notes`)}
-        </span>
+        {loaded ? (
+          <span className="text-xs text-muted-foreground">
+            {m(msg`${{ count: notes.length }} notes`)}
+          </span>
+        ) : null}
       </div>
-      {notes.length === 0 ? (
+      {!loaded ? (
+        <p
+          role={notesResult.error === null ? "status" : "alert"}
+          className={
+            notesResult.error === null
+              ? "text-xs text-muted-foreground"
+              : "text-xs text-destructive"
+          }
+        >
+          {notesResult.error === null ? (
+            <T>Loading notes…</T>
+          ) : (
+            <T>Notes could not be loaded. Editing stays off until they are.</T>
+          )}
+        </p>
+      ) : notes.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           <T>No notes yet.</T>
         </p>
@@ -120,7 +139,7 @@ export function BotNotesEditor(props: {
             <BotNoteRow
               key={note.noteId}
               note={note}
-              canEdit={props.canEdit}
+              canEdit={props.canEdit && loaded}
               busy={busy}
               editing={editing}
               onStartEdit={() => setEditing({ noteId: note.noteId, text: note.text })}
@@ -142,11 +161,12 @@ export function BotNotesEditor(props: {
             placeholder={m(msg("Add a note this bot should remember."))}
             aria-label={m(msg`New note for ${{ name: props.bot.name }}`)}
             size="sm"
+            disabled={!loaded}
           />
           <Button
             size="compact"
             className="self-end"
-            disabled={busy || draft.trim().length === 0}
+            disabled={busy || !loaded || draft.trim().length === 0}
             onClick={() => void add()}
           >
             <T>Add note</T>

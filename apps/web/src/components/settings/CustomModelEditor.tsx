@@ -2,7 +2,6 @@ import { PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, type SetStateAction } from "react";
 import type { ProviderDriverKind, ServerProviderModel } from "@t4tools/contracts";
-import type { CustomModelDefinition } from "@t4tools/shared/model";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -12,6 +11,7 @@ import { Switch } from "../ui/switch";
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
   type CustomModelDraft,
+  type CustomModelWithWindow,
   type EditorChoice,
   type EditorDescriptor,
   choiceFromPreset,
@@ -31,9 +31,9 @@ const START_FROM_NONE = "__none__";
 interface CustomModelEditorProps {
   readonly instanceId: string;
   readonly driverKind: ProviderDriverKind | null;
-  readonly entry: CustomModelDefinition;
+  readonly entry: CustomModelWithWindow;
   readonly builtInModels: ReadonlyArray<ServerProviderModel>;
-  readonly onSave: (next: CustomModelDefinition) => void;
+  readonly onSave: (next: CustomModelWithWindow) => void;
   readonly onCancel: () => void;
   readonly onDraftChange: () => void;
 }
@@ -329,6 +329,27 @@ export function CustomModelEditor({
           className="sm:w-72"
           spellCheck={false}
         />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <label htmlFor={domId("context-window")} className="text-xs text-muted-foreground">
+          <T>Context window (tokens)</T>
+        </label>
+        <Input
+          id={domId("context-window")}
+          size="sm"
+          inputMode="numeric"
+          value={draft.contextWindow}
+          onChange={(event) =>
+            updateDraft((current) => ({ ...current, contextWindow: event.target.value }))
+          }
+          placeholder="32768"
+          className="sm:w-40"
+          spellCheck={false}
+        />
+        <p className="text-2xs text-muted-foreground/70">
+          <T>Leave empty to use the provider's own window.</T>
+        </p>
       </div>
 
       <div className="flex flex-col gap-2">

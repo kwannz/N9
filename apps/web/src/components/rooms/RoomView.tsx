@@ -1,15 +1,24 @@
-// 职责：一个房间的完整视图：成员名册、合流时间线、待审批提议、上下文面板（摘要/置顶/未完成事项/bot 记事）与停止/恢复；并跳转到成员线程。
-// 边界：只消费 rooms 的 get/timeline/context 读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
-// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员不再出现在名册与候选；仅当前 epoch 的提议可接受或忽略；摘要出处跳转只滚动到已加载的消息。
+// 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板与停止/恢复；并跳转到成员线程或消息。
+// 边界：只消费 rooms 的读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
+// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略。
 import type {
   EnvironmentId,
   MessageId,
   RoomId,
   RoomMember,
+  RoomMemberId,
+  RoomTimeline,
   RoomTimelineItem,
   ThreadId,
 } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  mergeRoomTimelineIncrement,
+  roomMemberThreadState,
+  roomTimelineAfterSequence,
+  roomTimelineSignature,
+  type RoomMemberThreadState,
+} from "@t4tools/client-runtime/state/rooms";
 import type { AsyncResult } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -25,19 +34,51 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
+import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
+import { ImpactFrame } from "../ImpactFrame";
 import { RelativeTime } from "../RelativeTime";
-import { roomEnvironment } from "./roomAtoms";
+import { fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomContextPanel } from "./RoomContextPanel";
-import { mergeRoomTimeline } from "./roomTimeline.logic";
+import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
+import {
+  mergeRoomOptimisticMessages,
+  mergeRoomTimeline,
+  roomTimelineTailKey,
+  type OptimisticRoomMessage,
+} from "./roomTimeline.logic";
 import { RoomComposer } from "./RoomComposer";
 
-const ROOM_REFRESH_INTERVAL_MS = 4_000;
+const HIGHLIGHT_MS = 1_400;
+
+type RoomCoyoteAction =
+  | { readonly kind: "removeMember"; readonly memberId: RoomMemberId; readonly name: string }
+  | { readonly kind: "stop" };
+
+/** The cursor pages fetched since the window loaded, with the room state the server sent. */
+interface RoomTimelineTail {
+  readonly roomId: RoomId;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  readonly room: RoomTimeline["room"];
+  readonly members: RoomTimeline["members"];
+  readonly state: RoomTimeline["state"];
+  readonly fetchedAt: number;
+}
+
+const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; nonce: number }) =>
+  item.type === "message"
+    ? `message:${item.messageId}:${item.messageId === highlight.messageId ? highlight.nonce : 0}`
+    : item.type === "proposal"
+      ? `proposal:${item.delivery.deliveryId}`
+      : `notice:${item.kind}`;
 
 export function RoomView(props: {
   readonly environmentId: EnvironmentId;
@@ -46,6 +87,7 @@ export function RoomView(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const view = useOwnerWindow();
   const navigate = useNavigate();
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
@@ -61,69 +103,148 @@ export function RoomView(props: {
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const removeMember = useAtomCommand(roomEnvironment.removeMember, { reportFailure: false });
+  const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
   // 所有房间写操作共用一个作用域；只读客户端看得到界面，但按钮不可用。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
-  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{
+    readonly messageId: string;
+    readonly nonce: number;
+  }>({ messageId: "", nonce: 0 });
+  const [acceptedProposals, setAcceptedProposals] = useState<ReadonlySet<string>>(() => new Set());
+  const [optimisticPosts, setOptimisticPosts] = useState<ReadonlyArray<OptimisticRoomMessage>>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottom = useRef(true);
+  const highlightTimer = useRef<number | null>(null);
+  const [tail, setTail] = useState<RoomTimelineTail | null>(null);
+  const incrementInFlight = useRef(false);
 
+  const timeline = timelineQuery.data ?? null;
+  // A cursor page read after the window is newer than the window it extends; a full refresh that
+  // lands later wins outright, so nothing here shadows fresh server state.
+  const tailCurrent = tail !== null && tail.roomId === props.roomId;
+  const tailIsNewer = tailCurrent && tail.fetchedAt >= timelineQuery.dataUpdatedAt;
+  const room =
+    (tailIsNewer ? tail.room : null) ?? timeline?.room ?? summaryQuery.data?.room ?? null;
+  const members =
+    (tailIsNewer ? tail.members : null) ?? timeline?.members ?? summaryQuery.data?.members ?? [];
+  const state =
+    (tailIsNewer ? tail.state : null) ?? timeline?.state ?? summaryQuery.data?.state ?? null;
+  const windowItems = timeline?.items ?? [];
+  const serverItems = tailIsNewer ? tail.items : windowItems;
   const refreshTimeline = timelineQuery.refresh;
   const refreshSummary = summaryQuery.refresh;
-  // 服务端只在成员线程里推事件，房间本身没有订阅；打开房间时每 4 秒读一次，
-  // 标签页不可见或窗口失焦时停手，把流量留给正在对话的线程。
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the open room's queries in step with the server while the tab is visible
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      refreshTimeline();
-      refreshSummary();
-    }, ROOM_REFRESH_INTERVAL_MS);
-    const refresh = () => {
-      refreshTimeline();
-      refreshSummary();
-    };
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [refreshSummary, refreshTimeline]);
 
-  const summary = summaryQuery.data ?? null;
-  const timeline = timelineQuery.data ?? null;
-  const room = timeline?.room ?? summary?.room ?? null;
-  const members = timeline?.members ?? summary?.members ?? [];
-  const state = timeline?.state ?? summary?.state ?? null;
-  const items = mergeRoomTimeline({
-    members,
-    items: timeline?.items ?? [],
-    ...(state === null ? {} : { epoch: state.epoch }),
+  // The cursor moves with every delivery, so a query per cursor would keep a cache entry per
+  // message: the increment is a one-shot command merged into what this view already shows.
+  const refreshFromCursor = async (): Promise<boolean> => {
+    if (incrementInFlight.current) return true;
+    const cursor = roomTimelineAfterSequence(serverItems);
+    if (cursor === undefined) return false;
+    incrementInFlight.current = true;
+    const result = await fetchIncrement({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId, afterSequence: cursor },
+    });
+    incrementInFlight.current = false;
+    if (result._tag === "Failure") return false;
+    const delta = result.value;
+    const base = tailIsNewer && tail !== null ? tail.items : windowItems;
+    const items = delta.items.length === 0 ? base : mergeRoomTimelineIncrement(base, delta.items);
+    setTail({
+      roomId: props.roomId,
+      items,
+      room: delta.room,
+      members: delta.members,
+      state: delta.state,
+      fetchedAt: Date.now(),
+    });
+    // `rooms.get` backs the fallback room/member view and the context panel's summary refresh.
+    if (delta.items.length > 0) refreshSummary();
+    return true;
+  };
+
+  // The server pushes events into member threads, not into rooms: a room re-reads when the shell
+  // snapshot's signature moves, and when its window comes back. No timer, no idle traffic.
+  useRoomSnapshotRefresh({
+    signature: roomTimelineSignature(snapshot, members),
+    refresh: () => {
+      void refreshFromCursor().then((incremented) => {
+        if (incremented) return;
+        refreshTimeline();
+        refreshSummary();
+      });
+    },
+    enabled: members.length > 0,
   });
-  const proposalCount = items.filter(
-    (item) => item.type === "proposal" && dismissed.has(item.delivery.deliveryId),
-  ).length;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the scroll container pinned to the newest room message
-  useLayoutEffect(() => {
-    const element = scrollRef.current;
-    if (element !== null && pinnedToBottom.current) {
-      element.scrollTop = element.scrollHeight;
-    }
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reruns when the merged timeline grows
-    items.length,
-  ]);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the jump highlight after its one-shot impact
+  useEffect(
+    () => () => {
+      if (highlightTimer.current !== null) view.clearTimeout(highlightTimer.current);
+    },
+    [view],
+  );
 
   const run = async <A, E>(operation: () => Promise<AsyncResult.AsyncResult<A, E>>) => {
     setActionError(null);
     const result = await operation();
     const failure = roomCommandFailure(result);
     if (failure !== null) setActionError(failure);
+    return failure === null;
   };
+
+  const removeMemberNow = async (memberId: RoomMemberId) => {
+    await run(() =>
+      removeMember({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, memberId },
+      }),
+    );
+  };
+  const stopNow = async () => {
+    await run(() => stop({ environmentId: props.environmentId, input: { roomId: props.roomId } }));
+  };
+  const coyote = useCoyoteUndo<RoomCoyoteAction>((action) => {
+    if (action.kind === "stop") void stopNow();
+    else void removeMemberNow(action.memberId);
+  });
+  const pendingAction = coyote.state.status === "armed" ? coyote.state.action : null;
+  const pendingMemberId = pendingAction?.kind === "removeMember" ? pendingAction.memberId : null;
+  const stopPending = pendingAction?.kind === "stop";
+  const visibleMembers = members.filter((member) => member.memberId !== pendingMemberId);
+  const items = mergeRoomTimeline({
+    members,
+    items: serverItems,
+    ...(state === null ? {} : { epoch: state.epoch }),
+  });
+  const threadedItems = mergeRoomOptimisticMessages(items, optimisticPosts);
+  const proposalCount = threadedItems.filter(
+    (item) =>
+      item.type === "proposal" &&
+      !acceptedProposals.has(item.delivery.deliveryId) &&
+      dismissed.has(item.delivery.deliveryId),
+  ).length;
+  const visibleItems = threadedItems.filter(
+    (item) =>
+      (showIgnored || item.type !== "proposal" || !dismissed.has(item.delivery.deliveryId)) &&
+      (item.type !== "proposal" || !acceptedProposals.has(item.delivery.deliveryId)),
+  );
+  const tailKey = roomTimelineTailKey(visibleItems);
+  // P62-L03: follow the tail's identity and order, not the item count, and only while the reader
+  // is already at the bottom.
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the scroll container pinned to the newest room message
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element === null || !pinnedToBottom.current) return;
+    element.scrollTop = element.scrollHeight;
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reruns when the merged timeline's last item changes
+    tailKey,
+  ]);
 
   if (room === null || state === null) {
     return (
@@ -147,15 +268,51 @@ export function RoomView(props: {
     if (element === null || element === undefined) return;
     // Pinning is released so a new delivery does not snap the view away from the source message.
     pinnedToBottom.current = false;
-    setHighlightedMessageId(messageId);
+    setHighlight((current) => ({ messageId, nonce: current.nonce + 1 }));
     element.scrollIntoView({ block: "center" });
+    if (highlightTimer.current !== null) view.clearTimeout(highlightTimer.current);
+    highlightTimer.current = view.setTimeout(() => {
+      highlightTimer.current = null;
+      setHighlight({ messageId: "", nonce: 0 });
+    }, HIGHLIGHT_MS);
   };
-  const visibleItems = items.filter(
-    (item) => showIgnored || item.type !== "proposal" || !dismissed.has(item.delivery.deliveryId),
-  );
+  const accept = async (deliveryId: MessageId) => {
+    pinnedToBottom.current = true;
+    setAcceptedProposals((current) => new Set([...current, deliveryId]));
+    const ok = await run(() =>
+      acceptPending({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, deliveryId },
+      }),
+    );
+    if (ok) return;
+    setAcceptedProposals((current) => {
+      const next = new Set(current);
+      next.delete(deliveryId);
+      return next;
+    });
+  };
+  const startPost = (text: string): string => {
+    const host = members.find((member) => member.kind === "human");
+    const localId = `post-${optimisticPosts.length}-${Date.now()}`;
+    setOptimisticPosts((current) => [
+      ...current,
+      {
+        localId,
+        threadId: host?.threadId ?? "",
+        author: { kind: "human", name: host?.name ?? "" },
+        text,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    pinnedToBottom.current = true;
+    return localId;
+  };
+  const failPost = (localId: string) =>
+    setOptimisticPosts((current) => current.filter((post) => post.localId !== localId));
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="min-w-0 flex-1 truncate font-semibold text-lg">{room.name}</h1>
@@ -194,12 +351,8 @@ export function RoomView(props: {
             <Button
               size="compact"
               variant="outline"
-              disabled={!canOperate}
-              onClick={() =>
-                void run(() =>
-                  stop({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
-                )
-              }
+              disabled={!canOperate || stopPending}
+              onClick={() => coyote.arm({ kind: "stop" })}
             >
               <SquareIcon aria-hidden />
               <T>Stop</T>
@@ -217,35 +370,46 @@ export function RoomView(props: {
           <span>
             {m(msg`Handoffs ${{ count: state.handoffCount }} of ${{ limit: state.handoffLimit }}`)}
           </span>
-          <span>{state.paused ? <T>Stopped</T> : <T>Active</T>}</span>
+          <span>
+            {stopPending ? <T>Stopping…</T> : state.paused ? <T>Stopped</T> : <T>Active</T>}
+          </span>
         </div>
         <ul aria-label={gt`Room members`} className="flex flex-wrap gap-1.5">
-          {members.map((member) => (
+          {visibleMembers.map((member) => (
             <li key={member.memberId}>
               <MemberChip
                 member={member}
                 threadTitle={threadTitle(member.threadId)}
+                threadState={roomMemberThreadState(snapshot, member)}
                 onOpenThread={() => openThread(member.threadId)}
                 onRemove={
                   member.kind === "bot" && canOperate
                     ? () =>
-                        void run(() =>
-                          removeMember({
-                            environmentId: props.environmentId,
-                            input: { roomId: props.roomId, memberId: member.memberId },
-                          }),
-                        )
+                        coyote.arm({
+                          kind: "removeMember",
+                          memberId: member.memberId,
+                          name: member.name,
+                        })
                     : null
                 }
               />
             </li>
           ))}
         </ul>
-        {actionError !== null ? (
+        {pendingAction === null ? null : (
+          <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
+            {pendingAction.kind === "stop" ? (
+              <T>Stopping the room. Undo keeps it running.</T>
+            ) : (
+              m(msg`${{ name: pendingAction.name }} will leave the room.`)
+            )}
+          </CoyoteUndoBanner>
+        )}
+        {actionError === null ? null : (
           <p role="alert" className="text-sm text-destructive">
             {actionError}
           </p>
-        ) : null}
+        )}
       </div>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -265,30 +429,22 @@ export function RoomView(props: {
             ) : (
               visibleItems.map((item) => (
                 <TimelineRow
-                  key={
-                    item.type === "message"
-                      ? `message:${item.messageId}`
-                      : item.type === "proposal"
-                        ? `proposal:${item.delivery.deliveryId}`
-                        : `notice:${item.kind}`
-                  }
+                  key={timelineRowKey(item, highlight)}
                   item={item}
-                  members={members}
+                  members={visibleMembers}
                   ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
-                  highlighted={item.type === "message" && item.messageId === highlightedMessageId}
+                  highlighted={item.type === "message" && item.messageId === highlight.messageId}
+                  impactNonce={
+                    item.type === "message" && item.messageId === highlight.messageId
+                      ? highlight.nonce
+                      : 0
+                  }
                   memberName={memberName}
                   canAccept={
                     canOperate && (item.type !== "proposal" || item.delivery.epoch === state.epoch)
                   }
                   onOpenThread={openThread}
-                  onAccept={(deliveryId) =>
-                    void run(() =>
-                      acceptPending({
-                        environmentId: props.environmentId,
-                        input: { roomId: props.roomId, deliveryId },
-                      }),
-                    )
-                  }
+                  onAccept={(deliveryId) => void accept(deliveryId)}
                   onIgnore={(deliveryId) =>
                     dismissed.has(deliveryId) ? restore(deliveryId) : dismiss(deliveryId)
                   }
@@ -313,9 +469,11 @@ export function RoomView(props: {
           <RoomComposer
             environmentId={props.environmentId}
             roomId={props.roomId}
-            members={members}
+            members={visibleMembers}
             paused={state.paused}
             canPost={canOperate}
+            onPostStart={startPost}
+            onPostFailed={failPost}
           />
         </div>
         {contextOpen ? (
@@ -338,6 +496,7 @@ export function RoomView(props: {
 function MemberChip(props: {
   readonly member: RoomMember;
   readonly threadTitle: string | null;
+  readonly threadState: RoomMemberThreadState | null;
   readonly onOpenThread: () => void;
   readonly onRemove: (() => void) | null;
 }) {
@@ -350,6 +509,26 @@ function MemberChip(props: {
         <UserIcon className="size-3 shrink-0" aria-hidden />
       )}
       <span className="truncate font-medium">{props.member.name}</span>
+      {props.threadState === null ? null : (
+        <span
+          role="img"
+          className={[
+            "size-1.5 shrink-0 rounded-full",
+            props.threadState.needsAttention
+              ? "bg-warning"
+              : props.threadState.active
+                ? "bg-info"
+                : "bg-muted-foreground/40",
+          ].join(" ")}
+          aria-label={
+            props.threadState.needsAttention
+              ? gt`Needs attention`
+              : props.threadState.active
+                ? gt`Working now`
+                : gt`Idle`
+          }
+        />
+      )}
       {props.threadTitle === null ? null : (
         <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
       )}
@@ -380,6 +559,7 @@ function TimelineRow(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly ignored: boolean;
   readonly highlighted: boolean;
+  readonly impactNonce: number;
   readonly canAccept: boolean;
   readonly memberName: (memberId: string) => string;
   readonly onOpenThread: (threadId: string) => void;
@@ -414,6 +594,11 @@ function TimelineRow(props: {
           )}
         </p>
         <p className="mt-1 whitespace-pre-wrap text-foreground/90">{item.delivery.text}</p>
+        {item.delivery.handoff === undefined ? null : (
+          <div className="mt-1.5">
+            <RoomHandoffCapsule handoff={item.delivery.handoff} />
+          </div>
+        )}
         <div className="mt-2 flex items-center gap-1.5">
           <Button
             size="compact"
@@ -438,10 +623,13 @@ function TimelineRow(props: {
     <div
       data-room-message-id={item.messageId}
       className={[
-        "flex flex-col gap-1 rounded-md [content-visibility:auto]",
-        props.highlighted ? "bg-accent/40 ring-1 ring-ring/40" : "",
+        "relative flex flex-col gap-1 rounded-md [content-visibility:auto]",
+        props.highlighted
+          ? "bg-accent/40 ring-1 ring-ring/40 motion-safe:animate-impact-hitstop"
+          : "",
       ].join(" ")}
     >
+      <ImpactFrame nonce={props.highlighted ? props.impactNonce : 0} />
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         {bot ? (
           <BotIcon className="size-3.5" aria-hidden />

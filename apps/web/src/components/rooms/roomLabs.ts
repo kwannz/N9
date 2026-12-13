@@ -7,12 +7,13 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 
 const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
 
+/** Rooms ship on: the Labs switch is now an opt-out, and the stored value wins once set. */
 export function useRoomsLabsEnabled(): boolean {
-  const [enabled] = useLocalStorage(ROOMS_LABS_STORAGE_KEY, false, Schema.Boolean);
+  const [enabled] = useLocalStorage(ROOMS_LABS_STORAGE_KEY, true, Schema.Boolean);
   return enabled;
 }
 
 export function useSetRoomsLabsEnabled(): (enabled: boolean) => void {
-  const [, setEnabled] = useLocalStorage(ROOMS_LABS_STORAGE_KEY, false, Schema.Boolean);
+  const [, setEnabled] = useLocalStorage(ROOMS_LABS_STORAGE_KEY, true, Schema.Boolean);
   return setEnabled;
 }

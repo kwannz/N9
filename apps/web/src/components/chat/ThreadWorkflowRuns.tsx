@@ -1,7 +1,7 @@
 /**
- * 职责：本线程的 workflow 运行列表：进度、用量，以及暂停/继续、续跑与停止入口。
- * 边界：只读线程投影；写操作只走 dynamicWorkflow 的 pause/resumePaused/resume 与 orchestration.stopWorkflow。
- * 不变量：列表按启动时间排序；只读连接与 guest 链接下 permissionAtom 为假，控制不出现。
+ * 职责：本线程的 workflow 运行列表：进度、用量、审批卡，以及暂停/继续、续跑与带撤回的停止入口。
+ * 边界：只读线程投影；写操作只走 dynamicWorkflow 的 approve/deny/pause/resumePaused/resume 与 orchestration.stopWorkflow。
+ * 不变量：列表按启动时间排序；只读连接与 guest 链接下 permissionAtom 为假，控制不出现；停止先暂停，3.5s 后或卸载时提交一次。
  */
 import { createEnvironmentRpcCommand } from "@t4tools/client-runtime/state/runtime";
 import {
@@ -19,7 +19,7 @@ import {
 import { formatTokens } from "@t4tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { part, plural, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { BookmarkPlusIcon, PauseIcon, PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -30,8 +30,12 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { saveDynamicWorkflowCommand } from "./dynamicWorkflowCommands";
+import { canSaveWorkflowRunAsCommand } from "./dynamicWorkflowUi.logic";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { WorkflowApprovalCard } from "./WorkflowApprovalCard";
+import { useWorkflowStopCoyote, WORKFLOW_STOP_GRACE_MS } from "./useWorkflowStopCoyote";
 
 const isDynamicWorkflowRequestError = Schema.is(DynamicWorkflowRequestError);
 
@@ -173,7 +177,47 @@ export function ThreadWorkflowRuns(props: {
   const m = useMessages();
   const { savingKey, save } = useWorkflowRunSave(props.environmentId);
   const { pendingId, toggle } = useWorkflowRunPauseResume(props.environmentId);
+  const pauseForStop = useAtomCommand(pauseDynamicWorkflow, { reportFailure: false });
+  const resumeForStop = useAtomCommand(resumePausedDynamicWorkflow, { reportFailure: false });
+  const nameOfRun = (runId: string): string => {
+    const entry = props.entries.find((candidate) => candidate.runId === runId);
+    if (entry === undefined) return runId;
+    return entry.summary.workflow.workflowName ?? entry.summary.workflow.title;
+  };
+  const stopCoyote = useWorkflowStopCoyote({
+    pause: (runId) => {
+      void pauseForStop({ environmentId: props.environmentId, input: { runId } }).then((result) => {
+        if (result._tag === "Failure") {
+          toastManager.add({ type: "error", title: gt`Could not pause workflow` });
+        }
+      });
+    },
+    resumePaused: (runId) => {
+      void resumeForStop({ environmentId: props.environmentId, input: { runId } }).then(
+        (result) => {
+          if (result._tag === "Failure") {
+            toastManager.add({ type: "error", title: gt`Could not resume workflow` });
+          }
+        },
+      );
+    },
+    stop: (runId) => {
+      const entry = props.entries.find((candidate) => candidate.runId === runId);
+      if (entry !== undefined) props.onStop(entry);
+    },
+  });
   if (props.entries.length === 0) return null;
+  const requestStop = (entry: ThreadWorkflowRunEntry) => {
+    // Only a running dynamic run pauses first; the 3.5s grace lets Undo resume it with no side
+    // effect. An approval-pending or already paused run has nothing to pause, so it stops now.
+    const running =
+      entry.summary.workflow.status === "running" && entry.summary.workflow.paused !== true;
+    if (entry.origin === "app_owned" && entry.runId !== null && running) {
+      stopCoyote.start(entry.runId);
+      return;
+    }
+    props.onStop(entry);
+  };
   return (
     <section
       aria-label={gt`Workflow runs`}
@@ -182,6 +226,24 @@ export function ThreadWorkflowRuns(props: {
       <h3 className="px-1 pb-0.5 text-2xs font-medium text-muted-foreground">
         {gt`Workflow runs`}
       </h3>
+      {props.entries.map((entry) =>
+        entry.origin === "app_owned" &&
+        entry.runId !== null &&
+        entry.summary.workflow.status === "waiting" &&
+        entry.summary.workflow.paused !== true ? (
+          <WorkflowApprovalCard
+            key={`approval:${entry.runId}`}
+            environmentId={props.environmentId}
+            runId={entry.runId}
+            canOperateWorkflow={props.canOperateWorkflow}
+          />
+        ) : null,
+      )}
+      {stopCoyote.armedRunId === null ? null : (
+        <CoyoteUndoBanner graceMs={WORKFLOW_STOP_GRACE_MS} onUndo={stopCoyote.undo}>
+          {m(msg`Stopping ${{ name: nameOfRun(stopCoyote.armedRunId) }}. Undo keeps it running.`)}
+        </CoyoteUndoBanner>
+      )}
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {props.entries.map((entry) => {
           const { summary } = entry;
@@ -199,7 +261,12 @@ export function ThreadWorkflowRuns(props: {
           const canResumePaused =
             props.canOperateWorkflow && controls.canResumePaused && runId !== null;
           const canSave =
-            props.canOperateWorkflow && entry.origin === "app_owned" && runId !== null;
+            props.canOperateWorkflow &&
+            canSaveWorkflowRunAsCommand({
+              origin: entry.origin,
+              runId,
+              workflowName: workflow.workflowName ?? workflow.title,
+            });
           const saving = runId !== null && savingKey?.startsWith(`${runId}:`) === true;
           return (
             <li
@@ -258,7 +325,7 @@ export function ThreadWorkflowRuns(props: {
                           ? gt`Resume workflow ${{ label: name }}`
                           : gt`Pause workflow ${{ label: name }}`
                       }
-                      disabled={pendingId !== null}
+                      disabled={pendingId !== null || stopCoyote.armedRunId !== null}
                       onClick={() => toggle(runId, paused)}
                     >
                       {toggling ? (
@@ -328,8 +395,8 @@ export function ThreadWorkflowRuns(props: {
                       size="icon-micro"
                       variant="ghost"
                       aria-label={gt`Stop workflow ${{ label: name }}`}
-                      disabled={props.stoppingId !== null}
-                      onClick={() => props.onStop(entry)}
+                      disabled={props.stoppingId !== null || stopCoyote.armedRunId !== null}
+                      onClick={() => requestStop(entry)}
                     >
                       {stopping ? (
                         <Spinner size="xs" />

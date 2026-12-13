@@ -1289,6 +1289,9 @@ function ComposerPromptEditorTiptapInner(
   const readUltracodeKeywordConfig = useStableCallback(() => ({
     enabled: ultracodeKeywordEnabled,
     title: ultracodeKeywordLabel,
+    // In plain/literal mode backticks and fences stay literal characters; the highlight must
+    // apply the same Markdown masking the sent text gets.
+    markdownText: !richText,
   }));
   const composerExtensions = [
     ...(richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS),

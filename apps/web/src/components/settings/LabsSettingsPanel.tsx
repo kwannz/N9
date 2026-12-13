@@ -280,7 +280,7 @@ function RoomsRow() {
       id="rooms-labs"
       title={gt`Rooms`}
       devicePreference
-      description={gt`Gather bot threads in a room, address members with @, and approve their tool requests from the room. Open rooms from the command palette while this is on.`}
+      description={gt`Gather several bot threads onto one room timeline, address members with @ to collaborate, and review and accept cross-member request proposals in the room. Open rooms from the command palette while this is on.`}
       control={
         <Switch
           checked={enabled}

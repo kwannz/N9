@@ -249,6 +249,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* Committed actions land once: a 50ms hitstop and a 160ms impact ring, plus a one-shot
+     countdown drain for a delayed-commit undo bar. None of them loop. */
+  --animate-impact-hitstop: t4-impact-hitstop 50ms ease-out 1;
+  --animate-impact-ring: t4-impact-ring 160ms ease-out 1;
+  --animate-coyote-drain: t4-coyote-drain 4000ms linear 1 forwards;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -2880,4 +2885,51 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Hitstop and impact frame: a committed action lands with one 50ms compression and one 160ms
+   synthetic ring. Transform and opacity only, one iteration each, so a high-refresh display is
+   never repainted by an idle animation. `motion-safe:` applies them; reduced motion sees nothing. */
+@keyframes t4-impact-hitstop {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+
+  35% {
+    opacity: 0.12;
+    transform: scale(0.982);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes t4-impact-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.94);
+  }
+
+  55% {
+    opacity: 0.35;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+}
+
+/* A 3.5s undo window that drains once: the bar is the countdown, not a ticking repaint. */
+@keyframes t4-coyote-drain {
+  0% {
+    transform: scaleX(1);
+  }
+
+  100% {
+    transform: scaleX(0);
+  }
 }

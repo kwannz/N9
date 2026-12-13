@@ -7,7 +7,7 @@ import {
   type ServerProviderModel,
 } from "@t4tools/contracts";
 import { isReasoningControl } from "@t4tools/client-runtime/model-traits";
-import { type CustomModelDefinition, normalizeCustomModelSlug } from "@t4tools/shared/model";
+import { normalizeCustomModelSlug } from "@t4tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageResolver } from "../../i18n/messages";
@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { CustomModelEditor } from "./CustomModelEditor";
+import { formatContextWindow, type CustomModelWithWindow } from "./customModelEditor.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
@@ -106,15 +107,15 @@ function nextHiddenModelsForBulkToggle(
 interface ProviderModelsSectionProps {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind | null;
-  readonly models: ReadonlyArray<ServerProviderModel>;
-  readonly customModels: ReadonlyArray<CustomModelDefinition>;
+  readonly models: ReadonlyArray<ServerProviderModel & { readonly contextWindow?: number }>;
+  readonly customModels: ReadonlyArray<CustomModelWithWindow>;
   readonly canManageCustomModels: boolean;
   readonly canWritePreferences?: boolean;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
   /** Resolves true once the custom models are saved. */
-  readonly onChange: (next: ReadonlyArray<CustomModelDefinition>) => Promise<boolean>;
+  readonly onChange: (next: ReadonlyArray<CustomModelWithWindow>) => Promise<boolean>;
   readonly onHiddenModelsChange: (
     next: ReadonlyArray<string>,
     affectedModels: ReadonlyArray<string>,
@@ -264,7 +265,7 @@ export function ProviderModelsSection({
     setError(null);
   };
 
-  const handleSaveEdit = async (next: CustomModelDefinition) => {
+  const handleSaveEdit = async (next: CustomModelWithWindow) => {
     if (!canManageCustomModels) return;
     const attempt = ++editAttemptRef.current;
     const saved = await onChange(
@@ -538,7 +539,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   onToggleEdit,
   onRemove,
 }: {
-  readonly model: ServerProviderModel;
+  readonly model: ServerProviderModel & { readonly contextWindow?: number };
   readonly isHidden: boolean;
   readonly isFavorite: boolean;
   readonly canMoveUp: boolean;
@@ -616,6 +617,11 @@ const ProviderModelRow = memo(function ProviderModelRow({
             {gt({ context: "badge, user-added model" })`custom`}
           </span>
         ) : null}
+        {model.contextWindow === undefined ? null : (
+          <span className="shrink-0 text-2xs text-muted-foreground/70">
+            {m(msg`${{ window: formatContextWindow(model.contextWindow) }} context window`)}
+          </span>
+        )}
       </span>
       <span className="text-2xs text-muted-foreground/70">
         {capLabels.length > 0 ? (

@@ -1,8 +1,19 @@
-// 职责：房间界面的纯逻辑：合流时间线的去重与稳定排序，以及输入框 @ 候选的定位、过滤与补全。
+// 职责：房间界面的纯逻辑：合流时间线的去重与稳定排序、乐观发言的合入、末尾条目的滚动键，以及输入框 @ 候选的定位、过滤与补全。
 // 边界：只处理契约里的房间成员与时间线条目；不发请求、不读时钟、不依赖 React。
 // 不变量：同一消息、同一人类发言与同一提议至多出现一次；被移除成员发出或接收的提议、以及
 //         与当前 epoch 不符的过期提议都不显示；候选只含现存 bot。
-import type { RoomMember, RoomTimelineItem } from "@t4tools/contracts";
+import {
+  MessageId,
+  ThreadId,
+  type RoomMember,
+  type RoomMessageAuthor,
+  type RoomTellHandoff,
+  type RoomTimelineItem,
+} from "@t4tools/contracts";
+import {
+  roomTimelineAfterSequence,
+  mergeRoomTimelineIncrement,
+} from "@t4tools/client-runtime/state/rooms";
 
 /** 一次渲染的条目上限：房间很长时只画最新的一段，避免长列表拖慢首屏。 */
 const ROOM_TIMELINE_RENDER_LIMIT = 300;
@@ -91,6 +102,97 @@ export function mergeRoomTimeline(
   }
   unique.sort(compareTimelineItems);
   return unique.length <= limit ? unique : unique.slice(unique.length - limit);
+}
+
+const timelineTailIdentity = (item: RoomTimelineItem): string =>
+  item.type === "message"
+    ? `message:${item.messageId}:${item.eventSequence}`
+    : item.type === "proposal"
+      ? `proposal:${item.delivery.deliveryId}`
+      : `notice:${item.kind}`;
+
+/**
+ * What the scroll effect follows: the last item's real identity and order, not how many items the
+ * list has. A refresh that swaps a message for its edit keeps the key, and a new arrival moves it.
+ */
+export function roomTimelineTailKey(items: ReadonlyArray<RoomTimelineItem>): string {
+  const last = items[items.length - 1];
+  return last === undefined ? "empty" : `${timelineTailIdentity(last)}:${last.order}`;
+}
+
+/** One human utterance that only exists locally until the server timeline carries it. */
+export interface OptimisticRoomMessage {
+  readonly localId: string;
+  readonly threadId: string;
+  readonly author: RoomMessageAuthor;
+  readonly text: string;
+  readonly createdAt: string;
+}
+
+const OPTIMISTIC_MESSAGE_PREFIX = "optimistic:";
+
+const optimisticMessageId = (localId: string): MessageId =>
+  MessageId.make(`${OPTIMISTIC_MESSAGE_PREFIX}${localId}`);
+
+/**
+ * The server timeline plus the utterances still in flight, upserted by message id and ordered
+ * after the newest real message. A message the server has since delivered replaces its optimistic
+ * twin by author, thread and text, so the row does not flicker or appear twice.
+ */
+export function mergeRoomOptimisticMessages(
+  items: ReadonlyArray<RoomTimelineItem>,
+  optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  limit = ROOM_TIMELINE_RENDER_LIMIT,
+): ReadonlyArray<RoomTimelineItem> {
+  if (optimistic.length === 0) return items;
+  const delivered = (message: OptimisticRoomMessage): boolean =>
+    items.some(
+      (item) =>
+        item.type === "message" &&
+        item.messageId !== optimisticMessageId(message.localId) &&
+        item.threadId === message.threadId &&
+        item.author.name === message.author.name &&
+        item.text === message.text,
+    );
+  const pending = optimistic.filter((message) => !delivered(message));
+  if (pending.length === 0) return items;
+  // The cursor is the persisted message sequence; orders may include synthetic proposal numbers.
+  let maxOrder = roomTimelineAfterSequence(items) ?? 0;
+  let maxSequence = maxOrder;
+  for (const item of items) {
+    maxOrder = Math.max(maxOrder, item.order);
+    if (item.type === "message") maxSequence = Math.max(maxSequence, item.eventSequence);
+  }
+  const increment: RoomTimelineItem[] = pending.map((message, index) => ({
+    type: "message",
+    order: maxOrder + index + 1,
+    eventSequence: Math.max(maxSequence, maxOrder + index + 1),
+    messageId: optimisticMessageId(message.localId),
+    threadId: ThreadId.make(message.threadId),
+    role: "user",
+    author: message.author,
+    text: message.text,
+    createdAt: message.createdAt,
+  }));
+  // The transient tail is what the window already carries; the increment only appends messages.
+  const transients = items.filter((item) => item.type !== "message");
+  return mergeRoomTimelineIncrement(items, [...transients, ...increment], limit);
+}
+
+/** What a handoff capsule says without opening it: evidence, open asks and the first commit. */
+export interface HandoffCapsuleFacts {
+  readonly evidenceCount: number;
+  readonly openAskCount: number;
+  readonly sha7: string | null;
+}
+
+export function handoffCapsuleFacts(handoff: RoomTellHandoff): HandoffCapsuleFacts {
+  const file = handoff.evidence.find((evidence) => evidence.kind === "file");
+  return {
+    evidenceCount: handoff.evidence.length,
+    openAskCount: handoff.openQuestions.length,
+    sha7: file === undefined ? null : file.commit.slice(0, 7),
+  };
 }
 
 export interface RoomMentionToken {

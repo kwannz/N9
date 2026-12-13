@@ -220,3 +220,28 @@ export function workflowInboxLinks(
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
   return { inApp, external };
 }
+
+/** What an `interrogate` run's seats and findings say; null for every other workflow. */
+export interface WorkflowInterrogateFacts {
+  readonly seats: number;
+  readonly survived: number;
+  readonly dropped: number;
+  readonly vendors: number;
+  /** P51: one vendor cannot cover another's blind spots, so the run says so. */
+  readonly singleVendor: boolean;
+}
+
+export function workflowInterrogateFacts(
+  run: Pick<WorkflowRun, "interrogate">,
+): WorkflowInterrogateFacts | null {
+  const summary = run.interrogate;
+  if (summary === undefined) return null;
+  const vendors = new Set(summary.seats.map((seat) => seat.vendor)).size;
+  return {
+    seats: summary.seats.length,
+    survived: summary.survived,
+    dropped: summary.dropped,
+    vendors,
+    singleVendor: vendors <= 1,
+  };
+}

@@ -78,11 +78,13 @@ Prefer the local helpers.
 ```
 
 `paths` may be a YAML list, an inline array, or a single string, and patterns match paths relative
-to the workspace root. Files without a valid `paths` list are reported through discovery diagnostics
-and never loaded, so they do not become ordinary instructions. Rule files stay unread until a tool
-result reports a matching path; the binding then strips the frontmatter and delivers the body as a
-`<system-reminder>`. Discovery and loading are fail-open: a missing or unreadable file never blocks a
-turn.
+to the workspace root. A file without a valid `paths` list is never loaded and never path-bound, so
+its body cannot become an ordinary instruction. Discovery does classify those files with
+`missing-paths`/`invalid-paths` diagnostics, but the T4 Harness context extension currently drops
+the diagnostics instead of surfacing them, so a misplaced rule is silently skipped rather than
+reported to the user. Rule files stay unread until a tool result reports a matching path; the
+binding then strips the frontmatter and delivers the body as a `<system-reminder>`. Discovery and
+loading are fail-open: a missing or unreadable file never blocks a turn.
 
 ## Process, setup, and security boundaries
 
