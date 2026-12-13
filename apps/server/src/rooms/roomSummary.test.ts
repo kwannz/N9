@@ -120,8 +120,10 @@ const SummaryShape = Schema.Struct({
 const SummaryShapes = Arbitrary.schema(SummaryShape);
 
 const WindowShape = Schema.Struct({
-  size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(12), Schema.isLessThanOrEqualTo(28)),
-  hole: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(27)),
+  size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(12), Schema.isLessThanOrEqualTo(44)),
+  start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(43)),
+  remove: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(12)),
+  append: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(15)),
 });
 const WindowShapes = Arbitrary.schema(WindowShape);
 
@@ -684,53 +686,197 @@ describe("room rolling summary", () => {
     ),
   );
 
-  it.effect("property: any covered-window change rebuilds the stored summary (I40/I41)", () =>
+  it.effect("I40: removing covered messages while k > r still rebuilds (stale window)", () =>
     withDatabase(
       Effect.gen(function* () {
-        const result = yield* Arbitrary.checkEffect(
-          WindowShapes,
-          (shape) =>
-            Effect.gen(function* () {
-              const hole = Math.min(shape.hole, shape.size - 1);
-              const roomId = `room:window-${shape.size}-${hole}`;
-              const input = (messages: ReadonlyArray<RoomSummaryMessage>) => {
-                const base = summaryInput(messages);
-                return { ...base, room: { ...base.room, roomId } };
-              };
-              const original = Array.from({ length: shape.size }, (_, index) =>
-                message(index, { text: `window message ${index}` }),
-              );
-              const first = yield* refreshRoomSummary({
-                ...input(original),
-                generatedAt: iso(0),
-              });
-              if (first === null) return false;
-              // 等长替换任意一条：首条、末条或中间位置都可能变，摘要都必须跟上覆盖集。
-              const replaced = original.map((entry, index) =>
-                index === hole ? message(500 + hole, { text: "replacement message" }) : entry,
-              );
-              const second = yield* refreshRoomSummary({
-                ...input(replaced),
-                generatedAt: iso(1),
-              });
-              if (second === null) return false;
-              if (second.text !== buildRoomSummary(input(replaced)).text) return false;
-              const ids = new Set(replaced.map((entry) => entry.messageId));
-              if (!second.pointers.every((pointer) => ids.has(pointer))) return false;
-              return (
-                second.coveredFirstMessageId === replaced[0]?.messageId &&
-                second.watermark.lastMessageId === replaced.at(-1)?.messageId
-              );
-            }),
-          { runs: 24, seed: "room-window" },
+        const original = Array.from({ length: 40 }, (_, index) =>
+          message(index, { text: `window message ${index}` }),
         );
+        // 无账本/无置顶：被删的 m1..m10 不带指针，只有覆盖集指纹能发现它们消失了。
+        const first = yield* refreshRoomSummary({
+          ...summaryInput(original, { ledger: { items: [] } }),
+          generatedAt: iso(0),
+        });
+        assert.isNotNull(first);
+        assert.strictEqual(first!.watermark.messageCount, 40);
+        assert.strictEqual(first!.coveredFirstMessageId, "msg-0");
+        assert.strictEqual(first!.watermark.lastMessageId, "msg-39");
+        const removed = new Set(original.slice(1, 11).map((entry) => entry.messageId));
+        const next = [
+          ...original.filter((entry) => !removed.has(entry.messageId)),
+          ...Array.from({ length: 15 }, (_, index) =>
+            message(40 + index, { text: `later message ${index}` }),
+          ),
+        ];
+        assert.lengthOf(next, 45);
+        const second = yield* refreshRoomSummary({
+          ...summaryInput(next, { ledger: { items: [] } }),
+          generatedAt: iso(1),
+        });
+        assert.isNotNull(second);
+        assert.strictEqual(second!.generatedAt, iso(1));
         assert.strictEqual(
-          result._tag,
-          "Passed",
-          result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
+          second!.text,
+          buildRoomSummary(summaryInput(next, { ledger: { items: [] } })).text,
         );
+        assert.strictEqual(second!.coveredFirstMessageId, "msg-0");
+        assert.strictEqual(second!.watermark.lastMessageId, "msg-54");
+        for (const pointer of second!.pointers) assert.isFalse(removed.has(pointer));
       }),
     ),
+  );
+
+  it.effect("I40: k < r, k === r and k > r all rebuild; a pure append batches", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const original = Array.from({ length: 40 }, (_, index) =>
+          message(index, { text: `window message ${index}` }),
+        );
+        const variants = [
+          { append: 1, rebuilt: true },
+          { append: 3, rebuilt: true },
+          { append: 6, rebuilt: true },
+          { append: 5, rebuilt: false },
+        ];
+        for (const variant of variants) {
+          const roomId = `room:relations-${variant.append}-${variant.rebuilt}`;
+          const input = (messages: ReadonlyArray<RoomSummaryMessage>) => {
+            const base = summaryInput(messages, { ledger: { items: [] } });
+            return { ...base, room: { ...base.room, roomId } };
+          };
+          const first = yield* refreshRoomSummary({ ...input(original), generatedAt: iso(0) });
+          assert.isNotNull(first);
+          const removed = new Set(original.slice(1, 4).map((entry) => entry.messageId));
+          const next = variant.rebuilt
+            ? [
+                ...original.filter((entry) => !removed.has(entry.messageId)),
+                ...Array.from({ length: variant.append }, (_, index) =>
+                  message(40 + index, { text: `later message ${index}` }),
+                ),
+              ]
+            : [
+                ...original,
+                ...Array.from({ length: variant.append }, (_, index) =>
+                  message(40 + index, { text: `later message ${index}` }),
+                ),
+              ];
+          const second = yield* refreshRoomSummary({ ...input(next), generatedAt: iso(1) });
+          assert.isNotNull(second);
+          assert.strictEqual(
+            second!.generatedAt,
+            variant.rebuilt ? iso(1) : iso(0),
+            `append=${variant.append} rebuilt=${variant.rebuilt}`,
+          );
+          if (variant.rebuilt) assert.strictEqual(second!.text, buildRoomSummary(input(next)).text);
+        }
+      }),
+    ),
+  );
+
+  it.effect(
+    "I40: a legacy row without a window fingerprint falls back to the last-id position",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          const original = Array.from({ length: 40 }, (_, index) =>
+            message(index, { text: `window message ${index}` }),
+          );
+          yield* refreshRoomSummary({
+            ...summaryInput(original, { ledger: { items: [] } }),
+            generatedAt: iso(0),
+          });
+          // 模拟升级前的旧行：没有任何 window-* 状态键。
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+          UPDATE room_summaries SET open_ask_ids_json = '[]' WHERE room_id = 'room:daily'
+        `;
+          const legacy = yield* readRoomSummary({ roomId: "room:daily" });
+          assert.strictEqual(legacy?.coveredMessageIdsHash, "");
+          // 删掉一条不带指针的旧消息，再加三条新消息：总数超过旧水位，只有末条位置能暴露删除。
+          const removed = new Set(["msg-1"]);
+          const next = [
+            ...original.filter((entry) => !removed.has(entry.messageId)),
+            message(40, { text: "later one" }),
+            message(41, { text: "later two" }),
+            message(42, { text: "later three" }),
+          ];
+          const second = yield* refreshRoomSummary({
+            ...summaryInput(next, { ledger: { items: [] } }),
+            generatedAt: iso(1),
+          });
+          assert.isNotNull(second);
+          assert.strictEqual(second!.generatedAt, iso(1));
+          assert.strictEqual(
+            second!.text,
+            buildRoomSummary(summaryInput(next, { ledger: { items: [] } })).text,
+          );
+          assert.notStrictEqual(second!.coveredMessageIdsHash, "");
+        }),
+      ),
+  );
+
+  it.effect(
+    "property: any covered-window removal rebuilds, while pure appends batch (I40/I41)",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          const result = yield* Arbitrary.checkEffect(
+            WindowShapes,
+            (shape) =>
+              Effect.gen(function* () {
+                const remove = Math.min(shape.remove, shape.size - 1);
+                const start = remove === 0 ? 0 : Math.min(shape.start, shape.size - remove);
+                // 纯追加不越过 12 条的增量阈值，才能验证「无变更追加不重建」。
+                const append = remove === 0 ? Math.min(shape.append, 11) : shape.append;
+                const roomId = `room:window-${shape.size}-${start}-${remove}-${append}`;
+                const input = (messages: ReadonlyArray<RoomSummaryMessage>) => {
+                  const base = summaryInput(messages, { ledger: { items: [] } });
+                  return { ...base, room: { ...base.room, roomId } };
+                };
+                const original = Array.from({ length: shape.size }, (_, index) =>
+                  message(index, { text: `window message ${index}` }),
+                );
+                const first = yield* refreshRoomSummary({
+                  ...input(original),
+                  generatedAt: iso(0),
+                });
+                if (first === null) return false;
+                const removed = new Set(
+                  original.slice(start, start + remove).map((entry) => entry.messageId),
+                );
+                const next = [
+                  ...original.filter((entry) => !removed.has(entry.messageId)),
+                  ...Array.from({ length: append }, (_, index) =>
+                    message(500 + index, { text: `later message ${index}` }),
+                  ),
+                ];
+                const second = yield* refreshRoomSummary({
+                  ...input(next),
+                  generatedAt: iso(1),
+                });
+                if (second === null) return false;
+                if (remove === 0) {
+                  // 纯追加且未达阈值：沿用旧摘要，不白跑一次全量渲染。
+                  return second.generatedAt === first.generatedAt;
+                }
+                const expected = buildRoomSummary(input(next));
+                const ids = new Set(next.map((entry) => entry.messageId));
+                return (
+                  second.text === expected.text &&
+                  second.pointers.every((pointer) => ids.has(pointer)) &&
+                  second.coveredFirstMessageId === next[0]?.messageId &&
+                  second.watermark.lastMessageId === next.at(-1)?.messageId
+                );
+              }),
+            { runs: 48, seed: "room-window-removals" },
+          );
+          assert.strictEqual(
+            result._tag,
+            "Passed",
+            result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
+          );
+        }),
+      ),
   );
 
   it.effect("keeps pointer labels parseable by the room context panel", () =>
@@ -775,26 +921,29 @@ describe("room rolling summary", () => {
 
   it.effect("I41: every pointer names its source thread for t4_thread_read", () =>
     Effect.gen(function* () {
-      const shapes = yield* Arbitrary.sampleEffect(SummaryShapes, {
-        count: 16,
-        seed: "room-thread-pointers",
-      });
-      for (const shape of shapes) {
-        const messages = messagesFor(shape);
-        const built = buildRoomSummary(summaryInput(messages));
-        const threads = new Map(messages.map((entry) => [entry.messageId, entry.threadId]));
-        for (const pointer of built.pointers) {
-          const threadId = threads.get(pointer);
-          assert.isDefined(threadId, `pointer ${pointer} has no source message`);
-          // 指针与它自己的源线程必须出现在同一行；具体位置留给客户端现有的标签解析规则。
-          const id = pointer.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-          // 线程后缀可能在指针 id 之后（结论/节选），也可能在 `at <id>` 之前（账本/提问）。
-          assert.match(
-            built.text,
-            new RegExp(`(?:${id}[^\\n]*thread ${threadId}|thread ${threadId}\\)[^\\n]*${id})`, "u"),
-          );
-        }
-      }
+      const result = yield* Arbitrary.checkEffect(
+        SummaryShapes,
+        (shape) => {
+          const messages = messagesFor(shape);
+          const built = buildRoomSummary(summaryInput(messages));
+          const threads = new Map(messages.map((entry) => [entry.messageId, entry.threadId]));
+          return built.pointers.every((pointer) => {
+            const threadId = threads.get(pointer);
+            if (threadId === undefined) return false;
+            const id = pointer.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+            return new RegExp(
+              `(?:${id}[^\\n]*thread ${threadId}|thread ${threadId}\\)[^\\n]*${id})`,
+              "u",
+            ).test(built.text);
+          });
+        },
+        { runs: 32, seed: "room-thread-pointers" },
+      );
+      assert.strictEqual(
+        result._tag,
+        "Passed",
+        result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
+      );
     }),
   );
 });

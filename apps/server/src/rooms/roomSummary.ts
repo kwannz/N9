@@ -629,21 +629,31 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
       !sameIds(previous.openTellIds, openTellIds) ||
       !sameIds(previous.pinIds, pinIds));
   // The timeline is a sliding window (200-utterance ring) and shrinks when a member leaves.
-  // A stored summary is stale when any covered message left: its watermark must still fit, its
-  // first/last ids must resolve, and every pointer must name a message that is still present.
-  // A rotation that keeps the same size but swaps ids is caught by the ordered id fingerprint.
+  // A stored summary covers the whole timeline that existed when it was built, so the current
+  // first N ids must still be that same window. Any removal or backfill inside it changes the
+  // prefix fingerprint even when appends keep the total above the count/byte trigger.
   const messageIds = new Set(input.messages.map((message) => message.messageId));
-  const coveredMessageIdsHash = messageIdsFingerprint(input.messages);
+  const coveredCount = previous?.watermark.messageCount ?? 0;
+  const prefixMatches =
+    previous !== null &&
+    coveredCount <= input.messages.length &&
+    (previous.coveredMessageIdsHash === ""
+      ? // 旧库行没有指纹：旧窗口的最后一条必须仍停在第 N 位，否则窗口内已有消息离开。
+        input.messages.findIndex(
+          (message) => message.messageId === previous.watermark.lastMessageId,
+        ) +
+          1 ===
+        coveredCount
+      : messageIdsFingerprint(input.messages.slice(0, coveredCount)) ===
+        previous.coveredMessageIdsHash);
   const staleWindow =
     previous !== null &&
-    (previous.watermark.messageCount > input.messages.length ||
+    (!prefixMatches ||
       (previous.watermark.lastMessageId !== null &&
         !messageIds.has(previous.watermark.lastMessageId)) ||
       (previous.coveredFirstMessageId !== null &&
         !messageIds.has(previous.coveredFirstMessageId)) ||
-      previous.pointers.some((pointer) => !messageIds.has(pointer)) ||
-      (previous.watermark.messageCount === input.messages.length &&
-        previous.coveredMessageIdsHash !== coveredMessageIdsHash));
+      previous.pointers.some((pointer) => !messageIds.has(pointer)));
   if (!trigger.needed && !stateChanged && !staleWindow) return previous;
   const built = buildRoomSummary(input);
   yield* saveRoomSummary({
