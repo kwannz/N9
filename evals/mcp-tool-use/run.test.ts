@@ -1121,3 +1121,14 @@ it("gives DeepSeek a text block after a lone tool result and leaves other messag
   ];
   expect(deepSeekContinuationMessages(withText)).toEqual(withText);
 });
+
+it("honors the case files' (?i) convention instead of crashing the grader", () => {
+  const run: SampleRun = {
+    calls: [],
+    text: "",
+    stopReason: "end_turn",
+    finalText: "Close the socket before reconnecting.",
+  };
+  expect(failed({ finalTextMust: ["(?i)close"] }, run)).toEqual([]);
+  expect(failed({ finalTextMust: ["close"] }, run)).toEqual(["finalTextMust /close/"]);
+});

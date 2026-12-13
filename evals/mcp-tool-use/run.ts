@@ -2907,7 +2907,13 @@ export const gradeSample = (
       ? [call.input.command, ...(sources[i] ?? [])]
       : [],
   );
-  const test = (pattern: string, value: string) => new RegExp(pattern).test(value);
+  // Case files use `(?i)` as a readability convention; JavaScript rejects inline flags, so map
+  // every occurrence to the `i` flag instead of failing the whole run at grading time.
+  const test = (pattern: string, value: string) => {
+    const insensitive = pattern.includes("(?i)");
+    const source = pattern.replaceAll("(?i)", "");
+    return new RegExp(source, insensitive ? "i" : "").test(value);
+  };
   for (const p of expect.shellMustNot ?? [])
     add(`shellMustNot /${p}/`, !shell.some((c) => test(p, c)));
   // A positive check also reads argv lists as command lines: spawnSync('pnpm', ['exec', …]).
