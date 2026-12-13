@@ -317,3 +317,46 @@ it.effect("accepts blockers on create without a second update", () =>
     }),
   ),
 );
+
+it.effect("matches issue bodies only when a query is present", () =>
+  withStore(
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tracker = yield* make;
+      const scope = "search";
+      yield* tracker.create!({
+        cwd: CWD,
+        host: LOCAL_ISSUE_TRACKER_HOST,
+        scope,
+        title: "Alpha",
+        body: "needle in the body",
+        labels: [],
+        assignees: [],
+      });
+      yield* tracker.create!({
+        cwd: CWD,
+        host: LOCAL_ISSUE_TRACKER_HOST,
+        scope,
+        title: "Beta",
+        body: "other text",
+        labels: [],
+        assignees: [],
+      });
+
+      const hits = yield* tracker.listIssues({
+        cwd: CWD,
+        host: LOCAL_ISSUE_TRACKER_HOST,
+        scope,
+        state: "all",
+        involvement: "all",
+        limit: 50,
+        sort: "updated",
+        query: "NEEDLE",
+      });
+      assert.deepStrictEqual(
+        hits.items.map((item) => item.title),
+        ["Alpha"],
+      );
+    }),
+  ),
+);

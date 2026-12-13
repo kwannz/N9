@@ -386,7 +386,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, SqlClient.SqlClient> = 
           const countByNumber = new Map(
             counts.map((row) => [Number(row.issue_number), Number(row.count)]),
           );
-          const bodyByNumber = new Map(rows.map((row) => [row.number, row.body.toLowerCase()]));
+          const query = input.query?.trim().toLowerCase();
+          // 只有需要正文搜索时才小写化全部正文；普通列表/筛选不付这份 O(总字节) 成本。
+          const bodyByNumber =
+            query === undefined || query === ""
+              ? undefined
+              : new Map(rows.map((row) => [row.number, row.body.toLowerCase()]));
           let items = rows.map((row) =>
             toSummary(
               row,
@@ -413,12 +418,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, SqlClient.SqlClient> = 
               }
             });
           }
-          const query = input.query?.trim().toLowerCase();
           if (query !== undefined && query !== "") {
             items = items.filter(
               (item) =>
                 item.title.toLowerCase().includes(query) ||
-                (bodyByNumber.get(Number(item.key)) ?? "").includes(query),
+                (bodyByNumber?.get(Number(item.key)) ?? "").includes(query),
             );
           }
           if (input.labels !== undefined && input.labels.length > 0) {
