@@ -13,6 +13,7 @@ import * as NodeURL from "node:url";
 
 import { CodexSettings } from "@t4tools/contracts";
 import { preflight, type PreflightResult } from "@t4tools/dynamic-workflow/preflight";
+import { isClaudeAcpConfig } from "@t4tools/provider-acp-registry/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -199,9 +200,14 @@ export const codexWebSearchDisabled = (config: unknown): boolean => {
   return source !== undefined && codexConfigDisablesWebSearch(source);
 };
 
-/** 驱动有联网工具，且实例配置没有把 Codex 的 web_search 显式关掉。 */
-export const driverSupportsWebSearch = (driver: string, config?: unknown): boolean =>
-  WEB_SEARCH_DRIVERS.has(driver) && (driver !== "codex" || !codexWebSearchDisabled(config));
+/**
+ * 驱动有联网工具，且实例配置没有把它关掉。ACP Registry 的驱动名统一是 `acpRegistry`，
+ * 只有配置确实指向 Claude Code 的 ACP 封装时才有 WebSearch；其他 ACP agent 仍视为无工具。
+ */
+export const driverSupportsWebSearch = (driver: string, config?: unknown): boolean => {
+  if (driver === "acpRegistry") return isClaudeAcpConfig(config);
+  return WEB_SEARCH_DRIVERS.has(driver) && (driver !== "codex" || !codexWebSearchDisabled(config));
+};
 
 export const isBuiltinWorkflowName = (name: string): boolean => name === DEEP_RESEARCH_NAME;
 

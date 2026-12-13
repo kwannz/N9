@@ -506,6 +506,29 @@ const makeAgentGate = (capacity: number): AgentGate => {
   return { acquire, release };
 };
 
+/**
+ * 一次运行的代理调用预算（I30）。主端口的实际启动与人的重跑在同一个同步计数器上取号；
+ * 重跑在受理时先占号，主端口在拿到并发许可后取号，两边都不会超过 1000 次实际启动。
+ */
+export interface AgentCallBudget {
+  readonly used: number;
+  readonly take: () => boolean;
+}
+
+export const makeAgentCallBudget = (limit: number = MAX_AGENT_CALLS_PER_RUN): AgentCallBudget => {
+  let used = 0;
+  return {
+    get used() {
+      return used;
+    },
+    take: () => {
+      if (used >= limit) return false;
+      used += 1;
+      return true;
+    },
+  };
+};
+
 /** 代理自己发起的工具调用；这些回合没有输出但不算停滞。 */
 const TOOL_TURN_ITEM_TYPES = new Set<string>([
   "command_execution",
@@ -943,6 +966,7 @@ const make = Effect.gen(function* () {
     // 运行跳过调度器排空，不 join 的话 resume 会在旧代理仍在中断时启动新一代代理。
     let inflightAgents = 0;
     const agentGate = makeAgentGate(computeDefaultConcurrency());
+    const agentCallBudget = makeAgentCallBudget();
     const agentIdleWaiters: Array<() => void> = [];
     const notifyIfAgentsIdle = (): void => {
       if (inflightAgents !== 0) return;
@@ -960,7 +984,10 @@ const make = Effect.gen(function* () {
             }),
         );
       });
-    const trackAgentPort = (port: AgentPort): AgentPort => ({
+    const trackAgentPort = (
+      port: AgentPort,
+      options: { readonly reserveCall: boolean },
+    ): AgentPort => ({
       agent: async (request) => {
         inflightAgents += 1;
         try {
@@ -969,6 +996,13 @@ const make = Effect.gen(function* () {
             return { status: "null", reason: "workflow run stopped" };
           }
           try {
+            // 重跑在受理时已经取过号；主端口在这里取号，两者共享同一个 1000 次上限。
+            if (options.reserveCall && !agentCallBudget.take()) {
+              return {
+                status: "error",
+                message: `agent() call limit exceeded: a run may start at most ${MAX_AGENT_CALLS_PER_RUN} agent turns.`,
+              };
+            }
             return await port.agent(request);
           } finally {
             agentGate.release();
@@ -1001,10 +1035,7 @@ const make = Effect.gen(function* () {
     // 运行时里的 agent() 调用：排队中也算占用并发预算，所以用日志里未结算的条目计数，
     // 而不是只看投影里已经 running 的行。重跑不在运行时调度器内，单独预留名额。
     const liveAgentEntries = new Set<number>();
-    const seenAgentEntries = new Set<number>();
     let restartInFlight = 0;
-    // 重跑不在运行时日志里，单独计数；它与日志条目一起占用 1000 次调用上限。
-    let restartCalls = 0;
     const controlRef: {
       current?: {
         stopAgent: (input: DynamicWorkflowAgentControlInput) => Effect.Effect<AgentControlOutcome>;
@@ -1230,7 +1261,7 @@ const make = Effect.gen(function* () {
         note: (message: string) => projector.note(message),
       },
     };
-    const agentPort = trackAgentPort(makeAgentPort(basePortOptions));
+    const agentPort = trackAgentPort(makeAgentPort(basePortOptions), { reserveCall: true });
     // 单代理控制只作用于本进程里活着的运行；未知下标/线程一律失败关闭。
     const controlIndex = (input: DynamicWorkflowAgentControlInput): number | undefined => {
       const byIndex = input.agentIndex;
@@ -1343,13 +1374,12 @@ const make = Effect.gen(function* () {
             detail: `Agent ${index} cannot restart: the run already has ${activeAgents} agents started or queued (limit ${concurrency}).`,
           };
         }
-        // 重跑同样是这次运行里的一次 agent 回合，占用运行时的 1000 次调用上限。
-        const agentCalls = seenAgentEntries.size + restartCalls;
-        if (agentCalls >= MAX_AGENT_CALLS_PER_RUN) {
+        // 重跑与主端口共享同一个 1000 次总预算；受理时同步占号，主端口不能再绕开。
+        if (agentCallBudget.used >= MAX_AGENT_CALLS_PER_RUN) {
           return {
             ok: false as const,
             reason: "agent-state" as const,
-            detail: `Agent ${index} cannot restart: the run already made ${agentCalls} agent() calls (limit ${MAX_AGENT_CALLS_PER_RUN}).`,
+            detail: `Agent ${index} cannot restart: the run already started ${agentCallBudget.used} agent turns (limit ${MAX_AGENT_CALLS_PER_RUN}).`,
           };
         }
         if (budgetTotal !== null && projector.snapshot().totalTokens >= budgetTotal) {
@@ -1368,7 +1398,8 @@ const make = Effect.gen(function* () {
         }
         // 预留名额必须在同一个同步片段里完成，两个并发 restart 才不会都看到空闲槽位。
         restartInFlight += 1;
-        restartCalls += 1;
+        // 上面的 used 检查与本行之间没有挂起点；取号一定成功，重跑端口不再重复取号。
+        agentCallBudget.take();
         projector.note(`Agent ${agent.label} was restarted by request.`);
         const controller = new AbortController();
         restartAborts.add(controller);
@@ -1386,6 +1417,7 @@ const make = Effect.gen(function* () {
               childEnded: (threadId: string) => childEnded(threadId),
             },
           }),
+          { reserveCall: false },
         );
         const request: AgentRequest = {
           prompt: agent.prompt,
@@ -1434,6 +1466,12 @@ const make = Effect.gen(function* () {
       row.projectPath,
       workingDirectoryOf(shell, row.projectPath),
     );
+    // 嵌套 workflow("deep-research") 与按名称启动走同一套能力门禁：脚本不能绕过菜单的检查。
+    const webSearchFacts = yield* providerFactsForShell(shell);
+    const webSearchAvailable = driverSupportsWebSearch(
+      webSearchFacts.driver,
+      webSearchFacts.config,
+    );
     const started = yield* Effect.try({
       try: () =>
         startWorkflow({
@@ -1448,6 +1486,11 @@ const make = Effect.gen(function* () {
             load: async (ref) => {
               const builtin = builtinWorkflowSource(ref);
               if (builtin !== undefined) {
+                if (isBuiltinWorkflowName(ref) && !webSearchAvailable) {
+                  throw new Error(
+                    `The ${ref} command needs a provider with a web-search tool; this thread's provider does not have one.`,
+                  );
+                }
                 return { script: builtin.source, filename: builtin.scriptPath };
               }
               const saved = await loadSavedWorkflow({ name: ref, locations: nestedLocations });
@@ -1467,7 +1510,6 @@ const make = Effect.gen(function* () {
             onAgentEnd: (event) => projector.agentEnd(event),
             onJournal: (entry) => {
               if (entry.kind === "agent") {
-                seenAgentEntries.add(entry.seq);
                 if (entry.status === "started") liveAgentEntries.add(entry.seq);
                 else liveAgentEntries.delete(entry.seq);
               }

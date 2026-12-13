@@ -106,6 +106,7 @@ it("∀ drivers: only the evidenced set is admitted, and Codex honours launchArg
         "codex",
         "claudeAgent",
         "claude",
+        "acpRegistry",
         "opencode",
         "antigravity",
         "muse",
@@ -129,7 +130,58 @@ it("∀ drivers: only the evidenced set is admitted, and Codex honours launchArg
           "muse",
         ].includes(driver);
         const disabled = launchArgs.includes("disabled");
-        assert.strictEqual(admitted, inSet && !(driver === "codex" && disabled), driver);
+        // acpRegistry only qualifies through its Claude-specific config (covered below).
+        const expected =
+          driver === "acpRegistry" ? false : inSet && !(driver === "codex" && disabled);
+        assert.strictEqual(admitted, expected, driver);
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
+it("admits only Claude Code's ACP wrapper, never another registry agent", () => {
+  assert.isTrue(driverSupportsWebSearch("acpRegistry", { agentId: "claude-acp" }));
+  assert.isTrue(
+    driverSupportsWebSearch("acpRegistry", {
+      source: "local",
+      commandPath: "/opt/bin/claude-agent-acp",
+    }),
+  );
+  assert.isTrue(
+    driverSupportsWebSearch("acpRegistry", {
+      source: "local",
+      commandPath: "C:\\\\tools\\\\claude-agent-acp.exe",
+    }),
+  );
+  assert.isFalse(driverSupportsWebSearch("acpRegistry", { agentId: "codex-acp" }));
+  assert.isFalse(
+    driverSupportsWebSearch("acpRegistry", { source: "local", commandPath: "/opt/bin/other" }),
+  );
+  assert.isFalse(driverSupportsWebSearch("acpRegistry", undefined));
+
+  // ∀ registry/local configs: the gate agrees with the Claude ACP wrapper predicate.
+  fc.assert(
+    fc.property(
+      fc.record({
+        source: fc.constantFrom("registry", "local"),
+        agentId: fc.constantFrom("claude-acp", "codex-acp", "devin", ""),
+        commandPath: fc.constantFrom(
+          "/opt/bin/claude-agent-acp",
+          "/opt/bin/claude-agent-acp.exe",
+          "claude-agent-acp.cmd",
+          "/opt/bin/codex-acp",
+          "",
+        ),
+      }),
+      (config) => {
+        const expected =
+          config.source === "local"
+            ? /^claude-agent-acp(?:\.exe|\.cmd)?$/iu.test(
+                config.commandPath.split(/[\\/]/u).pop() ?? "",
+              )
+            : config.agentId === "claude-acp";
+        assert.strictEqual(driverSupportsWebSearch("acpRegistry", config), expected);
       },
     ),
     { numRuns: 200 },
