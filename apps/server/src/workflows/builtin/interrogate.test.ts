@@ -264,7 +264,7 @@ it.effect("merges findings with the same root cause", () =>
   }),
 );
 
-it.effect("marks a same-vendor review INCONCLUSIVE with the diversity note", () =>
+it.effect("D17: judges a same-vendor review normally and notes the missing diversity", () =>
   Effect.gen(function* () {
     const { executor } = fake({
       reports: [{ findings: [] }, { findings: [] }],
@@ -279,7 +279,7 @@ it.effect("marks a same-vendor review INCONCLUSIVE with the diversity note", () 
       executor,
     );
 
-    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.strictEqual(result.verdict, "VERIFIED");
     assert.strictEqual(result.note, NO_CROSS_VENDOR_DIVERSITY);
     assert.deepStrictEqual(result.reviewers.vendors, ["anthropic"]);
   }),

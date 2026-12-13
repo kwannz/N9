@@ -135,7 +135,7 @@ describe("interrogate and human gates", () => {
     expect(judged?.verdict).toBe("VERIFIED");
   });
 
-  it("passes only with enough cross-vendor reviewers and no surviving finding", () => {
+  it("passes with enough reviewers and no surviving finding", () => {
     const clean = {
       reviewers: 2,
       vendors: ["anthropic", "deepseek"],
@@ -177,7 +177,7 @@ describe("interrogate and human gates", () => {
     ).toBe("INCONCLUSIVE");
   });
 
-  it("judges a same-vendor review INCONCLUSIVE and says why", () => {
+  it("D17: judges a same-vendor review normally and annotates the missing diversity", () => {
     const same = evaluateGate(interrogate, submission(), {
       interrogation: {
         reviewers: 2,
@@ -186,8 +186,18 @@ describe("interrogate and human gates", () => {
         verdict: "VERIFIED",
       },
     });
-    expect(same.verdict).toBe("INCONCLUSIVE");
+    expect(same.verdict).toBe("VERIFIED");
     expect(same.detail).toContain(NO_CROSS_VENDOR_DIVERSITY);
+    expect(
+      evaluateGate(interrogate, submission(), {
+        interrogation: {
+          reviewers: 2,
+          vendors: ["anthropic"],
+          findings: 1,
+          verdict: "NOT VERIFIED",
+        },
+      }).detail,
+    ).toContain(NO_CROSS_VENDOR_DIVERSITY);
   });
 
   it("asks a person for a human gate", () => {

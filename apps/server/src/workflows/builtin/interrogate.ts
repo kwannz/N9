@@ -346,19 +346,19 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
   const verificationGap =
     runnable.runnable.length > 0 && (verified === undefined || survived.missing.length > 0);
   const verdict: Verdict =
-    completed.length < 2 || vendors.length < 2 || verificationGap
+    completed.length < 2 || verificationGap
       ? "INCONCLUSIVE"
       : findings.length > 0
         ? "NOT VERIFIED"
         : "VERIFIED";
-  const note =
-    vendors.length < 2
+  // D17 默认值：单厂商照常按存活发现裁决，只标注未建立跨厂商多样性；验证缺口仍判 INCONCLUSIVE。
+  const note = verificationGap
+    ? verified === undefined
+      ? "The verifier did not report, so the findings are unverified."
+      : `The verifier left ${survived.missing.length} command${survived.missing.length === 1 ? "" : "s"} unanswered, so the findings are unverified.`
+    : vendors.length < 2
       ? NO_CROSS_VENDOR_DIVERSITY
-      : verificationGap
-        ? verified === undefined
-          ? "The verifier did not report, so the findings are unverified."
-          : `The verifier left ${survived.missing.length} command${survived.missing.length === 1 ? "" : "s"} unanswered, so the findings are unverified.`
-        : undefined;
+      : undefined;
   return {
     intent,
     findings,

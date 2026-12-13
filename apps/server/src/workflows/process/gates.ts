@@ -14,8 +14,8 @@ import {
   type Verdict,
 } from "./phase.ts";
 
-/** 评审者不足两个厂商时的说明；该轮判 INCONCLUSIVE，不算通过。 */
-export const NO_CROSS_VENDOR_DIVERSITY = "Cross-vendor diversity was not established.";
+/** 评审者不足两个厂商时的标注：D17 默认照常裁决，只说明多样性未建立。 */
+export const NO_CROSS_VENDOR_DIVERSITY = "No cross-vendor diversity was established.";
 
 /** 一次对抗评审的汇总；由 interrogate 工作流产出后注入。 */
 export interface InterrogationCheck {
@@ -263,7 +263,7 @@ const judgeInterrogate = (
   const vendors = new Set(
     report.vendors.map((vendor) => vendor.trim().toLowerCase()).filter((vendor) => vendor !== ""),
   );
-  if (vendors.size < 2) return inconclusive(NO_CROSS_VENDOR_DIVERSITY);
+  const diversityNote = vendors.size < 2 ? NO_CROSS_VENDOR_DIVERSITY : undefined;
   // A round that did not reach a verdict is a gap, whatever its finding count says.
   if (report.verdict === undefined) {
     return inconclusive("The interrogation result did not say whether the round was conclusive.");
@@ -271,17 +271,23 @@ const judgeInterrogate = (
   if (report.verdict === "INCONCLUSIVE") {
     return inconclusive(report.note ?? "The interrogation was inconclusive.");
   }
+  const annotate = (detail: string): string =>
+    diversityNote === undefined ? detail : `${detail} (${diversityNote})`;
   if (report.verdict === "NOT VERIFIED") {
     return notVerified(
-      report.findings === 0
-        ? "The interrogation did not verify the change."
-        : `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+      annotate(
+        report.findings === 0
+          ? "The interrogation did not verify the change."
+          : `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+      ),
     );
   }
   return report.findings === 0
-    ? verified()
+    ? verified(diversityNote)
     : notVerified(
-        `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+        annotate(
+          `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+        ),
       );
 };
 
