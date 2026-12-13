@@ -41,7 +41,7 @@ const RoomAskTool = Tool.make("t4_room_ask", {
 const RoomTellTool = Tool.make("t4_room_tell", {
   ...shared,
   description:
-    "Hand work to another bot in this room with a structured handoff (done, evidence, open questions, next step) and without waiting for a reply. Evidence is a file with a full commit, a room message, a PR or a URL; uncommitted changes do not count. Name the room and the target bot explicitly.",
+    "Hand work to another bot in this room with a structured handoff (done, evidence, open questions, next step and an optional pin for the room board) and without waiting for a reply. Evidence is a file with a full commit, a room message, a PR or a URL; uncommitted changes do not count. Name the room and the target bot explicitly.",
   parameters: RoomTellInput,
 })
   .annotate(Tool.Title, "Hand off to a bot in the room")

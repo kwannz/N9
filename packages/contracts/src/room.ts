@@ -212,6 +212,16 @@ export const RoomBotNote = Schema.Struct({
 });
 export type RoomBotNote = typeof RoomBotNote.Type;
 
+/** 房间置顶记事的一条；人和 bot 都能写，作者随条目保存，条数与字节上限由服务端强制。 */
+export const RoomPin = Schema.Struct({
+  pinId: TrimmedNonEmptyString,
+  roomId: RoomId,
+  text: TrimmedNonEmptyString,
+  author: RoomMessageAuthor,
+  createdAt: IsoDateTime,
+});
+export type RoomPin = typeof RoomPin.Type;
+
 /** The canonical record of a human utterance; copies in member threads carry the same number. */
 export const RoomHumanUtterance = Schema.Struct({
   utteranceNumber: NonNegativeInt,
@@ -304,6 +314,8 @@ export const RoomMessageMarker = Schema.Struct({
   utteranceNumber: Schema.optional(NonNegativeInt),
   author: RoomMessageAuthor,
   sourceMessageId: Schema.optional(MessageId),
+  /** 移交单的结构化副本随投递落库；滚动摘要直接读字段，不解析正文。 */
+  handoff: Schema.optional(RoomTellHandoff),
 });
 export type RoomMessageMarker = typeof RoomMessageMarker.Type;
 

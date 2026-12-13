@@ -9,6 +9,7 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   type RoomError,
+  type RoomOpenTell,
   type RuntimeMode,
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +27,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as RoomService from "./RoomService.ts";
+import { appendRoomPin, readRoomPins, ROOM_PIN_MAX_COUNT } from "./roomPins.ts";
+import { buildRoomSummary } from "./roomSummary.ts";
 
 const projectId = "project:rooms" as never;
 const hostThread = ThreadId.make("thread:host");
@@ -655,6 +658,212 @@ describe("RoomService", () => {
           assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
           const room = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(room.state.pending, 1);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("writes a rolling summary after enough messages and restores it after a restart", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const first = yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          for (let index = 0; index < 12; index += 1) {
+            yield* harness.rooms.postHumanMessage({ roomId, text: `@red update ${index}` });
+          }
+          const rows = yield* sql<{
+            readonly text: string;
+            readonly watermark_message_count: number;
+          }>`
+            SELECT text, watermark_message_count FROM room_summaries WHERE room_id = ${roomId}
+          `;
+          assert.lengthOf(rows, 1);
+          assert.include(rows[0]!.text, "update");
+          assert.strictEqual(rows[0]!.watermark_message_count, 12);
+          const dispatches = yield* Ref.get(harness.dispatched);
+          const block = roomContextBlockOf(
+            dispatches.at(-1)?.context as OrchestrationMessageContext | undefined,
+          );
+          assert.isNotNull(block);
+          assert.include(block!.text, "<room_summary");
+          assert.include(block!.text, "update");
+          return { roomId, text: rows[0]!.text };
+        }),
+      );
+      yield* withHarness(db.file, (_harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ readonly text: string }>`
+            SELECT text FROM room_summaries WHERE room_id = ${first.roomId}
+          `;
+          assert.lengthOf(rows, 1);
+          assert.strictEqual(rows[0]!.text, first.text);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilds the stored summary byte-identically from the raw room state", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          for (let index = 0; index < 12; index += 1) {
+            yield* harness.rooms.postHumanMessage({ roomId, text: `@red step ${index}` });
+          }
+          const [stored] = yield* sql<{
+            readonly text: string;
+            readonly watermark_message_count: number;
+          }>`
+            SELECT text, watermark_message_count FROM room_summaries WHERE room_id = ${roomId}
+          `;
+          const timeline = yield* harness.rooms.timeline({ roomId, limit: 1_000 });
+          const ledger = yield* harness.rooms.workLedger(roomId);
+          const [route] = yield* sql<{ readonly open_tells_json: string }>`
+            SELECT open_tells_json FROM room_route_state WHERE room_id = ${roomId}
+          `;
+          const rebuilt = buildRoomSummary({
+            room: {
+              roomId: timeline.room.id,
+              roomName: timeline.room.name,
+              replyPolicy: timeline.room.replyPolicy,
+              handoffLimit: timeline.room.handoffLimit,
+            },
+            members: timeline.members,
+            status: {
+              epoch: timeline.state.epoch,
+              paused: timeline.state.paused,
+              stopReason: timeline.state.stopReason,
+            },
+            ledger,
+            openAsks: timeline.state.openAsks,
+            openTells: JSON.parse(route?.open_tells_json ?? "[]") as ReadonlyArray<RoomOpenTell>,
+            messages: timeline.items.flatMap((item) =>
+              item.type === "message"
+                ? [
+                    {
+                      messageId: item.messageId,
+                      author: item.author,
+                      role: item.role,
+                      text: item.text,
+                      createdAt: item.createdAt,
+                    },
+                  ]
+                : [],
+            ),
+            pins: [],
+          });
+          assert.strictEqual(rebuilt.text, stored?.text);
+          assert.strictEqual(rebuilt.watermark.messageCount, stored?.watermark_message_count);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("writes a room pin from a handoff's pin field and shows it to the target", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          const told = yield* harness.rooms.tell({
+            room: "daily",
+            target: "blue",
+            threadId: redThread,
+            handoff: {
+              done: "shared the parser fix",
+              evidence: [{ kind: "url", url: "https://example.com/pr/7" }],
+              openQuestions: [],
+              nextStep: "verify it",
+              pin: "keep the parser tests green",
+            },
+          });
+          assert.strictEqual(told.status, "delivered");
+          const pins = yield* readRoomPins({ roomId }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+          assert.lengthOf(pins, 1);
+          assert.strictEqual(pins[0]?.text, "keep the parser tests green");
+          assert.strictEqual(pins[0]?.author.kind, "bot");
+          assert.strictEqual(pins[0]?.author.name, "red");
+          const dispatches = yield* Ref.get(harness.dispatched);
+          const block = roomContextBlockOf(
+            dispatches.find((entry) => entry.threadId === blueThread)?.context as
+              | OrchestrationMessageContext
+              | undefined,
+          );
+          assert.isNotNull(block);
+          assert.include(block!.text, "<room_pins>");
+          assert.include(block!.text, "keep the parser tests green");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects a handoff pin past the room's pin limit before routing anything", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          for (let index = 0; index < ROOM_PIN_MAX_COUNT; index += 1) {
+            yield* appendRoomPin({
+              pinId: `pin:${index}`,
+              roomId,
+              text: `pin ${index}`,
+              author: { kind: "human", name: "You" },
+              createdAt: `2026-12-13T00:00:${String(index).padStart(2, "0")}.000Z`,
+            }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          }
+          const refused = yield* harness.rooms
+            .tell({
+              room: "daily",
+              target: "blue",
+              threadId: redThread,
+              handoff: {
+                done: "one more",
+                evidence: [{ kind: "url", url: "https://example.com/pr/8" }],
+                openQuestions: [],
+                nextStep: "verify",
+                pin: "one too many",
+              },
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "limit");
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 0);
+          assert.strictEqual(room.state.handoffCount, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("keeps delivering when the summary table is unavailable", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 30, "mentions");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DROP TABLE room_summaries`;
+          for (let index = 0; index < 12; index += 1) {
+            yield* harness.rooms.postHumanMessage({ roomId, text: `@red keep going ${index}` });
+          }
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 12);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 0);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
