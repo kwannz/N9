@@ -37,7 +37,7 @@ export interface AgentThread {
   readonly environment?: string | undefined;
 }
 
-const CORRECTIONS = 2;
+export const DEFAULT_CORRECTIONS = 2;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -55,6 +55,8 @@ export interface AgentOptions<A, I> extends AgentLaunch {
   readonly issue?: IssueAddress;
   /** How long the agent has. Past it the thread is stopped and the step has failed. */
   readonly timeout?: Duration.Input;
+  /** How many times a result that does not fit `returns` is asked for again. Defaults to 2. */
+  readonly corrections?: number;
   /**
    * Let the agent end a turn without its `returns` and answer from a later one, as an agent does
    * that waits to be woken: by a pull request it watches, by work it left running. Only when
@@ -78,6 +80,7 @@ const AGENT_OPTIONS = [
   "issue",
   "timeout",
   "quiet",
+  "corrections",
   "title",
   "workspace",
   "runtimeMode",
@@ -210,6 +213,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     }
   }
   const run = yield* claim(name);
+  const corrections = options.corrections ?? DEFAULT_CORRECTIONS;
+  if (!Number.isInteger(corrections) || corrections < 0) {
+    return yield* Effect.die(
+      new Error(`agent("${name}") \`corrections\` must be a non-negative integer.`),
+    );
+  }
   const agents = yield* WorkflowAgents;
   const outputSchema =
     options.returns === undefined ? undefined : jsonSchemaOf(options.returns, true);
@@ -405,7 +414,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         misfit === undefined
           ? "the agent did not return a result: its turn ended with none accepted"
           : `the agent's result did not fit: ${misfit}`;
-      if (correction >= CORRECTIONS) break;
+      if (correction >= corrections) break;
       // Back to the same thread: it has the context and only owes the result.
       const corrected = yield* journaled(
         run,

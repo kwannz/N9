@@ -64,6 +64,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { activeRunBySubagent } from "../dynamicWorkflows/runStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -1857,6 +1858,17 @@ const make = Effect.gen(function* () {
         task.status !== "running"
       ) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
+      }
+      if (task.origin === "app_owned") {
+        // A dynamic workflow projects one app_owned record for the whole run; stopping it stops
+        // the script and every child thread it started.
+        const active = activeRunBySubagent(input.threadId, input.subagentId);
+        if (active === undefined) {
+          return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
+        }
+        active.stop("stopped from its thread");
+        yield* active.stopped;
+        return;
       }
       if (task.origin !== "provider_native") {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });

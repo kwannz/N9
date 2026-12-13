@@ -50,6 +50,8 @@ describe("fork migrations", () => {
         [2, "F002_LocalIssues"],
         [3, "F003_Rooms"],
         [4, "F004_RoomContext"],
+
+        [5, "F005_DynamicWorkflows"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -94,6 +96,8 @@ describe("fork migrations", () => {
         [2, "F002_LocalIssues"],
         [3, "F003_Rooms"],
         [4, "F004_RoomContext"],
+
+        [5, "F005_DynamicWorkflows"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -166,6 +170,8 @@ describe("fork migrations", () => {
         [2, "F002_LocalIssues"],
         [3, "F003_Rooms"],
         [4, "F004_RoomContext"],
+
+        [5, "F005_DynamicWorkflows"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

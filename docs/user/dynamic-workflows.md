@@ -1,0 +1,52 @@
+# Dynamic workflows
+
+A dynamic workflow is a small JavaScript file that a model writes for one task. T4 runs it in the background: the script calls `agent()` to start child threads, keeps intermediate results in its own variables, and returns one final value. Unlike a saved T4 Workflow, a dynamic workflow is not a durable definition with triggers; it belongs to the run that started it.
+
+Turn the feature on in **Settings → Labs → Workflows**. While it is off, new runs are refused; runs already in progress keep going.
+
+## Starting a run
+
+From a terminal against a running T4 server:
+
+```sh
+t4 dynamic-workflow start --script ./audit.js --thread <thread-id>
+```
+
+`--script` must point at a `.js` file inside the thread's project workspace or T4's data folder. T4 resolves the real path and refuses a symbolic link that leads anywhere else. The script is copied into T4's data folder; the run reports that copy's path so you can audit exactly what ran.
+
+The command returns a run id and either `running` or `awaiting_approval`.
+
+## Approval
+
+Before a run starts its first child thread, T4 may show an approval card with the workflow's name, its phases, a large-run reminder, and the script. When it asks depends on the initiating thread's runtime mode:
+
+- **Supervised** and **Auto-accept edits**: every run asks.
+- **Auto**: only the first run of this script asks. Approving with "always" remembers the project path, workflow name, and a digest of the script; changing one byte asks again.
+- **Full access**: never asks.
+
+Denying an approval starts no child thread.
+
+With the CLI, answer the card in the same command with `--approve once` or `--approve always`. The card also appears in the thread.
+
+## Watching progress
+
+The initiating thread shows one app-owned subagent record for the run. It carries the run's phases, each agent's status and child thread, and the total tokens. Opens are aggregated per phase and throttled, so a run with hundreds of agents does not flood the thread.
+
+The run's child threads are ordinary T4 threads. Open one to see its prompt, tool calls, and result.
+
+## Stopping and resuming
+
+`t4 dynamic-workflow stop <run-id>` stops the script and every child thread it started. The same stop is available from the projected record in the thread.
+
+`t4 dynamic-workflow resume <run-id>` replays the archived run in start order. Agents whose prompt is unchanged and finished hit the log and start no thread; the first changed, failed, or unfinished call and everything after it runs again. Pass `--script` to resume with an edited script. Resuming is refused while the old run's agents are still running, and a run with no archive reports that there is nothing to resume.
+
+## When it finishes
+
+The script's return value comes back to the initiating thread as a data envelope and wakes it. Large values are not pasted inline: the envelope says how to fetch the full result with `t4 dynamic-workflow show <run-id> --json`.
+
+## Limits
+
+- Concurrency defaults to `min(16, CPU cores - 2)`.
+- A single `parallel` or `pipeline` takes at most 4096 items.
+- A run makes at most 1000 `agent()` calls.
+- Scripts get no filesystem, network, process, or environment access. `Date.now()`, `Math.random()`, and a bare `new Date()` throw, so replay is deterministic.

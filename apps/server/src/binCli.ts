@@ -27,6 +27,7 @@ import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
+import { dynamicWorkflowCommand } from "./cli/dynamicWorkflow.ts";
 import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
 import { updateCommand } from "./cli/update.ts";
 import {
@@ -104,6 +105,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       threadCommand,
       feedbackCommand,
       workflowCommand,
+      dynamicWorkflowCommand,
       upCommand,
       statusCommand,
       serviceCommand,

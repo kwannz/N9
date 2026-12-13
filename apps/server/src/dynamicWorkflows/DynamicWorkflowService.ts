@@ -1,0 +1,1046 @@
+/**
+ * 职责：动态 workflow 的服务端运行生命周期：启动、审批、停止、续跑、完成回投与进度投影。
+ * 边界：脚本在 packages/dynamic-workflow 隔离解释器里运行；线程操作只经 WorkflowAgents，事件只经投影端口。
+ * 不变量：Labs 关闭拒绝新启动但不停进行中的运行；拒绝审批不启动子线程；续跑只命中日志前缀；脚本代理模式等于发起线程（I32）。
+ */
+// oxlint-disable effecttsgo/node-builtin-import -- 脚本落盘需要 realpath/lstat 判断符号链接逃逸
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import {
+  CommandId,
+  DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS,
+  type DynamicWorkflowApproval,
+  type DynamicWorkflowJournalEntry,
+  type DynamicWorkflowListResult,
+  DynamicWorkflowRequestError,
+  type DynamicWorkflowResumeInput,
+  type DynamicWorkflowRun,
+  type DynamicWorkflowRunAgent,
+  type DynamicWorkflowRunDetail,
+  type DynamicWorkflowRunPhase,
+  type DynamicWorkflowRunStatus,
+  type DynamicWorkflowStartInput,
+  type DynamicWorkflowStartResult,
+  MessageId,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
+  type ThreadId,
+} from "@t4tools/contracts";
+import type { JsonValue } from "@t4tools/dynamic-workflow/hooks";
+import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
+import { preflight } from "@t4tools/dynamic-workflow/preflight";
+import { startWorkflow, type DynamicWorkflowRunResult } from "@t4tools/dynamic-workflow/runtime";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import * as ServerConfig from "../config.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { approvalPolicy, isLargeRun } from "./approval.ts";
+import { makeAgentPort } from "./agentPort.ts";
+import {
+  DynamicWorkflowProjection,
+  driverOrUnknown,
+  resultEnvelope,
+  WorkflowProjector,
+  type ProjectionPhase,
+} from "./projection.ts";
+import {
+  activeRunOf,
+  makeStore,
+  registerActiveRun,
+  subagentIdForRun,
+  unregisterActiveRun,
+  type DynamicWorkflowRunRow,
+} from "./runStore.ts";
+
+export class DynamicWorkflowFailure extends Schema.TaggedError<DynamicWorkflowFailure>()(
+  "DynamicWorkflowFailure",
+  {
+    reason: Schema.Literals([
+      "disabled",
+      "invalid-input",
+      "script-path",
+      "script-read",
+      "preflight",
+      "thread-not-found",
+      "project-not-found",
+      "not-found",
+      "nothing-to-resume",
+      "already-running",
+      "approval-not-pending",
+      "unsupported",
+    ]),
+    detail: Schema.optional(Schema.String),
+    runId: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    return this.detail ?? this.reason;
+  }
+}
+
+const failure = (
+  reason: DynamicWorkflowFailure["reason"],
+  detail?: string,
+  runId?: string,
+): DynamicWorkflowFailure =>
+  new DynamicWorkflowFailure({
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+    ...(runId === undefined ? {} : { runId }),
+  });
+
+const explain = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const digestOf = (script: string): string =>
+  NodeCrypto.createHash("sha256").update(script, "utf8").digest("hex");
+const isoNow = (): string => DateTime.formatIso(DateTime.nowUnsafe());
+
+/** 脚本路径必须落在这些真实目录之一：项目工作区、线程工作区、受管目录。 */
+const isWithin = (root: string, target: string): boolean =>
+  target === root || target.startsWith(`${root}${NodePath.sep}`);
+
+const realpath = (target: string) =>
+  Effect.tryPromise({
+    try: () => NodeFSP.realpath(target),
+    catch: (error) => failure("script-path", `Cannot resolve ${target}: ${explain(error)}`),
+  });
+
+const ensureDirectory = (directory: string) =>
+  Effect.tryPromise({
+    try: () => NodeFSP.mkdir(directory, { recursive: true }),
+    catch: (error) => failure("script-read", `Cannot create ${directory}: ${explain(error)}`),
+  });
+
+const readScriptSource = Effect.fn("DynamicWorkflowService.readScriptSource")(function* (input: {
+  readonly scriptPath: string;
+  readonly roots: ReadonlyArray<string>;
+}) {
+  if (!NodePath.isAbsolute(input.scriptPath)) {
+    return yield* failure("script-path", "scriptPath must be an absolute path.");
+  }
+  if (NodePath.extname(input.scriptPath) !== ".js") {
+    return yield* failure("script-path", "scriptPath must name a .js file.");
+  }
+  const resolved = yield* realpath(input.scriptPath);
+  const allowed = yield* Effect.forEach(input.roots, realpath, { discard: false });
+  if (!allowed.some((root) => isWithin(root, resolved))) {
+    return yield* failure(
+      "script-path",
+      `scriptPath escapes the project and managed folders: ${resolved}`,
+    );
+  }
+  const stat = yield* Effect.tryPromise({
+    try: () => NodeFSP.lstat(resolved),
+    catch: (error) => failure("script-read", `Cannot stat ${resolved}: ${explain(error)}`),
+  });
+  if (!stat.isFile()) {
+    return yield* failure("script-read", `${resolved} is not a regular file.`);
+  }
+  if (stat.size > DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS) {
+    return yield* failure(
+      "script-read",
+      `Script is ${stat.size} bytes; the limit is ${DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS}.`,
+    );
+  }
+  const source = yield* Effect.tryPromise({
+    try: () => NodeFSP.readFile(resolved, "utf8"),
+    catch: (error) => failure("script-read", `Cannot read ${resolved}: ${explain(error)}`),
+  });
+  if (source.length > DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS) {
+    return yield* failure(
+      "script-read",
+      `Script is ${source.length} characters; the limit is ${DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS}.`,
+    );
+  }
+  return { source, resolved };
+});
+
+/** 把脚本抄进受管目录，返回真实路径；调用方拿到的 scriptPath 永远是这份可审计的副本。 */
+export const persistScript = Effect.fn("DynamicWorkflowService.persistScript")(function* (input: {
+  readonly managedRoot: string;
+  readonly runId: string;
+  readonly source: string;
+}) {
+  const directory = NodePath.join(input.managedRoot, input.runId);
+  const target = NodePath.join(directory, "script.js");
+  yield* ensureDirectory(directory);
+  yield* Effect.tryPromise({
+    try: () => NodeFSP.writeFile(target, input.source, { encoding: "utf8", flag: "w" }),
+    catch: (error) => failure("script-read", `Cannot save the script copy: ${explain(error)}`),
+  });
+  return target;
+});
+
+interface PreparedScript {
+  readonly source: string;
+  readonly scriptPath: string;
+  readonly digest: string;
+  readonly name: string;
+  readonly description: string;
+  readonly phases: ReadonlyArray<ProjectionPhase>;
+  readonly canRemember: boolean;
+}
+
+const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function* (input: {
+  readonly credentials: {
+    readonly managedRoot: string;
+    readonly runId: string;
+    readonly roots: ReadonlyArray<string>;
+  };
+  readonly script: string | undefined;
+  readonly scriptPath: string | undefined;
+  readonly fallbackSource?: string;
+  readonly named: boolean;
+}) {
+  let source: string;
+  if (input.scriptPath !== undefined) {
+    source = (yield* readScriptSource({
+      scriptPath: input.scriptPath,
+      roots: input.credentials.roots,
+    })).source;
+  } else if (input.script !== undefined) {
+    source = input.script;
+  } else if (input.fallbackSource !== undefined) {
+    source = input.fallbackSource;
+  } else {
+    return yield* failure("invalid-input", "Give a script or a scriptPath.");
+  }
+  if (source.length > DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS) {
+    return yield* failure(
+      "invalid-input",
+      `Script is ${source.length} characters; the limit is ${DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS}.`,
+    );
+  }
+  const prepared = yield* Effect.try({
+    try: () => preflight(source),
+    catch: (error) => failure("preflight", explain(error)),
+  });
+  const scriptPath = yield* persistScript({
+    managedRoot: input.credentials.managedRoot,
+    runId: input.credentials.runId,
+    source,
+  });
+  return {
+    source,
+    scriptPath,
+    digest: digestOf(source),
+    name: prepared.meta.name,
+    description: prepared.meta.description,
+    phases: prepared.meta.phases ?? [],
+    canRemember: input.named || input.scriptPath !== undefined,
+  } satisfies PreparedScript;
+});
+
+const lifecycleStatus = (state: string): DynamicWorkflowRunStatus | undefined => {
+  switch (state) {
+    case "running":
+      return "running";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "stopped":
+      return "stopped";
+    default:
+      return undefined;
+  }
+};
+
+const toJournalContract = (entry: JournalEntry): DynamicWorkflowJournalEntry => ({
+  seq: entry.seq,
+  group: entry.group,
+  kind: entry.kind,
+  signature: entry.signature,
+  status: entry.status,
+  ...(entry.prompt === undefined ? {} : { prompt: entry.prompt }),
+  ...(entry.options === undefined ? {} : { options: entry.options as never }),
+  ...(entry.ref === undefined ? {} : { ref: entry.ref }),
+  ...(entry.args === undefined ? {} : { args: entry.args as never }),
+  ...(entry.usage === undefined ? {} : { usage: entry.usage as never }),
+  ...(entry.outcome === undefined ? {} : { outcome: entry.outcome }),
+  ...(entry.nullReason === undefined ? {} : { nullReason: entry.nullReason }),
+  ...(entry.result === undefined ? {} : { result: entry.result as never }),
+  ...(entry.error === undefined ? {} : { error: entry.error }),
+});
+
+const tokensOfUsage = (usage: unknown): number | undefined => {
+  if (typeof usage !== "object" || usage === null) return undefined;
+  const record = usage as { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown };
+  if (typeof record.totalTokens === "number") return record.totalTokens;
+  const input = typeof record.inputTokens === "number" ? record.inputTokens : undefined;
+  const output = typeof record.outputTokens === "number" ? record.outputTokens : undefined;
+  if (input === undefined && output === undefined) return undefined;
+  return (input ?? 0) + (output ?? 0);
+};
+
+const summarizeValue = (value: unknown): string | undefined => {
+  if (value === undefined) return undefined;
+  const text = typeof value === "string" ? value : encodeJson(value);
+  return text.length > 2000 ? `${text.slice(0, 1997)}...` : text;
+};
+
+const agentsFromJournal = (
+  journal: ReadonlyArray<DynamicWorkflowJournalEntry>,
+): ReadonlyArray<DynamicWorkflowRunAgent> =>
+  journal
+    .filter((entry) => entry.kind === "agent" && entry.prompt !== undefined)
+    .map((entry, index): DynamicWorkflowRunAgent => {
+      const status: DynamicWorkflowRunAgent["status"] =
+        entry.status === "completed"
+          ? entry.outcome === "null"
+            ? "stopped"
+            : "completed"
+          : entry.status === "failed"
+            ? "failed"
+            : "running";
+      const tokens = tokensOfUsage(entry.usage);
+      return {
+        id: `journal-${entry.seq}-${index}`,
+        status,
+        ...(entry.prompt === undefined ? {} : { prompt: entry.prompt }),
+        ...(entry.result === undefined ? {} : { result: summarizeValue(entry.result) }),
+        ...(entry.error === undefined ? {} : { error: entry.error }),
+        ...(tokens === undefined ? {} : { tokens }),
+      };
+    });
+
+const phasesFromApproval = (
+  approval: DynamicWorkflowApproval | undefined,
+  status: DynamicWorkflowRunStatus,
+): ReadonlyArray<DynamicWorkflowRunPhase> =>
+  (approval?.phases ?? []).map((phase) => ({
+    title: phase.title,
+    ...(phase.detail === undefined ? {} : { detail: phase.detail }),
+    ...(phase.model === undefined ? {} : { model: phase.model }),
+    status: status === "completed" ? "completed" : "pending",
+  }));
+
+/** 活跃运行的投影器，让 get/list 在运行中看到与线程投影同一份聚合状态。 */
+const liveProjectors = new Map<string, WorkflowProjector>();
+/** 审批前的续跑日志：批准后用它重放已完成的代理。 */
+const pendingReplays = new Map<string, ReadonlyArray<JournalEntry>>();
+
+export interface DynamicWorkflowServiceShape {
+  readonly start: (
+    input: DynamicWorkflowStartInput,
+  ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly approve: (input: {
+    readonly runId: string;
+    readonly remember?: boolean | undefined;
+  }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly deny: (input: {
+    readonly runId: string;
+  }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly stop: (input: {
+    readonly runId: string;
+  }) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly resume: (
+    input: DynamicWorkflowResumeInput,
+  ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  readonly get: (input: {
+    readonly runId: string;
+  }) => Effect.Effect<DynamicWorkflowRunDetail, DynamicWorkflowFailure>;
+  readonly list: (input: {
+    readonly parentThreadId?: ThreadId | undefined;
+  }) => Effect.Effect<DynamicWorkflowListResult, DynamicWorkflowFailure>;
+}
+
+export class DynamicWorkflowService extends Context.Service<
+  DynamicWorkflowService,
+  DynamicWorkflowServiceShape
+>()("t4/dynamicWorkflows/DynamicWorkflowService") {}
+
+type Agents = import("../workflows/WorkflowAgents.ts").WorkflowAgents["Service"];
+
+export const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  const config = yield* ServerConfig.ServerConfig;
+  const agents: Agents = yield* WorkflowAgents;
+  const projection = yield* DynamicWorkflowProjection;
+  const scope = yield* Effect.scope;
+  const sql = yield* SqlClient.SqlClient;
+  const store = makeStore(sql);
+  const managedRoot = NodePath.join(config.stateDir, "dynamic-workflows");
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const db = <A>(effect: Effect.Effect<A, SqlError.SqlError>) => effect.pipe(Effect.orDie);
+
+  const projectionTransport = {
+    send: (subagent: Parameters<typeof projection.write>[0]) =>
+      void runFork(projection.write(subagent)),
+  };
+
+  const runOf = (
+    row: DynamicWorkflowRunRow,
+    journal: ReadonlyArray<DynamicWorkflowJournalEntry>,
+  ): DynamicWorkflowRun => {
+    const snapshot = liveProjectors.get(row.runId)?.snapshot();
+    return {
+      runId: row.runId,
+      parentThreadId: row.parentThreadId as ThreadId,
+      name: row.name,
+      ...(row.approval?.description === undefined ? {} : { description: row.approval.description }),
+      status: row.status,
+      scriptPath: row.scriptPath,
+      scriptDigest: row.scriptDigest,
+      createdAt: Date.parse(row.createdAt),
+      ...(row.startedAt === undefined ? {} : { startedAt: Date.parse(row.startedAt) }),
+      ...(row.endedAt === undefined ? {} : { endedAt: Date.parse(row.endedAt) }),
+      ...(row.approval === undefined ? {} : { approval: row.approval }),
+      phases: snapshot?.phases ?? phasesFromApproval(row.approval, row.status),
+      agents: snapshot?.agents ?? agentsFromJournal(journal),
+      ...(snapshot !== undefined && snapshot.totalTokens > 0
+        ? { totalTokens: snapshot.totalTokens }
+        : {}),
+      ...(row.result === undefined ? {} : { result: row.result as never }),
+      ...(row.error === undefined ? {} : { error: row.error }),
+      ...(row.resumeOfRunId === undefined ? {} : { resumeOfRunId: row.resumeOfRunId }),
+      subagentId: subagentIdForRun(row.runId),
+    };
+  };
+
+  const detailOf = Effect.fn("DynamicWorkflowService.detailOf")(function* (
+    row: DynamicWorkflowRunRow,
+  ) {
+    const journal = yield* db(store.readJournal(row.runId));
+    const run = runOf(row, journal);
+    const resultText =
+      row.result !== undefined || row.error !== undefined
+        ? resultEnvelope({
+            runId: row.runId,
+            name: row.name,
+            status: row.status,
+            result: row.result,
+            error: row.error,
+          }).text
+        : undefined;
+    return {
+      run,
+      journal,
+      ...(resultText === undefined ? {} : { resultText }),
+    } satisfies DynamicWorkflowRunDetail;
+  });
+
+  const shellOf = Effect.fn("DynamicWorkflowService.shellOf")(function* (threadId: ThreadId) {
+    const shell = yield* threads
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError((error) => failure("thread-not-found", explain(error))));
+    if (shell === null) {
+      return yield* failure("thread-not-found", `Thread ${threadId} was not found.`);
+    }
+    return shell;
+  });
+
+  const projectOf = Effect.fn("DynamicWorkflowService.projectOf")(function* (shell: {
+    readonly projectId: ProjectId;
+  }) {
+    const project = yield* projects
+      .getById(shell.projectId)
+      .pipe(Effect.mapError((error) => failure("project-not-found", explain(error))));
+    if (Option.isNone(project)) {
+      return yield* failure("project-not-found", `Project ${shell.projectId} was not found.`);
+    }
+    return project.value;
+  });
+
+  const driverOf = Effect.fn("DynamicWorkflowService.driverOf")(function* (
+    threadId: ThreadId,
+    activeProviderThreadId: string | null,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.orElseSucceed(() => ({ providerThreads: [] }) as never));
+    const providerThread =
+      records.providerThreads.find(
+        (candidate) =>
+          activeProviderThreadId !== null && (candidate.id as string) === activeProviderThreadId,
+      ) ?? records.providerThreads.at(-1);
+    return driverOrUnknown(providerThread?.driver);
+  });
+
+  const rootsOf = (shell: OrchestrationV2ThreadShell, projectRoot: string) => [
+    projectRoot,
+    ...(shell.worktreePath === null ? [] : [shell.worktreePath]),
+    managedRoot,
+  ];
+
+  const startRun = Effect.fn("DynamicWorkflowService.startRun")(function* (input: {
+    readonly shell: OrchestrationV2ThreadShell;
+    readonly project: { readonly workspaceRoot: string };
+    readonly prepared: PreparedScript;
+    readonly runId: string;
+    readonly args: unknown;
+    readonly resumeOfRunId?: string | undefined;
+    readonly replay: ReadonlyArray<JournalEntry>;
+  }) {
+    const remembered = yield* db(
+      store.isApprovalRemembered({
+        projectPath: input.project.workspaceRoot,
+        workflowName: input.prepared.name,
+        scriptDigest: input.prepared.digest,
+      }),
+    );
+    const policy = approvalPolicy({ runtimeMode: input.shell.runtimeMode, remembered });
+    const approval: DynamicWorkflowApproval = {
+      name: input.prepared.name,
+      description: input.prepared.description,
+      projectPath: input.project.workspaceRoot,
+      scriptDigest: input.prepared.digest,
+      phases: input.prepared.phases.map((phase) => ({
+        title: phase.title,
+        ...(phase.detail === undefined ? {} : { detail: phase.detail }),
+        ...(phase.model === undefined ? {} : { model: phase.model }),
+      })),
+      canRemember: input.prepared.canRemember,
+      largeRun: isLargeRun({ estimatedAgents: input.prepared.phases.length }),
+    };
+    const now = isoNow();
+    const status: DynamicWorkflowRunStatus = policy === "ask" ? "awaiting_approval" : "running";
+    const row: DynamicWorkflowRunRow = {
+      runId: input.runId,
+      parentThreadId: input.shell.id,
+      projectPath: input.project.workspaceRoot,
+      name: input.prepared.name,
+      scriptPath: input.prepared.scriptPath,
+      scriptDigest: input.prepared.digest,
+      script: input.prepared.source,
+      args: input.args ?? null,
+      status,
+      approvalRequired: policy === "ask",
+      approval,
+      approvalState: policy === "ask" ? "pending" : "none",
+      resumeOfRunId: input.resumeOfRunId,
+      result: undefined,
+      error: undefined,
+      childThreads: [],
+      createdAt: now,
+      startedAt: undefined,
+      endedAt: undefined,
+      updatedAt: now,
+    };
+    yield* db(store.insertRun(row));
+    const projector = new WorkflowProjector({
+      transport: projectionTransport,
+      run: {
+        runId: input.runId,
+        subagentId: subagentIdForRun(input.runId),
+        parentThreadId: input.shell.id,
+        name: input.prepared.name,
+        scriptPath: input.prepared.scriptPath,
+        driver: yield* driverOf(input.shell.id, input.shell.activeProviderThreadId),
+        providerInstanceId: input.shell.providerInstanceId,
+        createdAt: Date.parse(now),
+      },
+      phases: input.prepared.phases,
+    });
+    liveProjectors.set(input.runId, projector);
+    pendingReplays.set(input.runId, input.replay);
+    projector.setStatus(status);
+    if (policy === "ask") {
+      return {
+        runId: input.runId,
+        status,
+        scriptPath: input.prepared.scriptPath,
+        approval,
+      } satisfies DynamicWorkflowStartResult;
+    }
+    yield* execute(input.shell, row, input.replay, projector).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Dynamic workflow run ended abnormally", { runId: input.runId, cause }),
+      ),
+      Effect.forkIn(scope),
+    );
+    return {
+      runId: input.runId,
+      status,
+      scriptPath: input.prepared.scriptPath,
+    } satisfies DynamicWorkflowStartResult;
+  });
+
+  const execute = Effect.fn("DynamicWorkflowService.execute")(function* (
+    shell: OrchestrationV2ThreadShell,
+    row: DynamicWorkflowRunRow,
+    replay: ReadonlyArray<JournalEntry>,
+    projector: WorkflowProjector,
+  ) {
+    const stopped = yield* Deferred.make<void>();
+    const childThreads = new Set<string>();
+    // Register before the first yield so a Stop that lands between start returning and the
+    // runtime starting still reaches it instead of being recorded against a run nobody stops.
+    let stopRequested = false;
+    let stopRuntime: (() => void) | undefined;
+    registerActiveRun({
+      runId: row.runId,
+      parentThreadId: row.parentThreadId,
+      subagentId: subagentIdForRun(row.runId),
+      childThreads,
+      stop: () => {
+        stopRequested = true;
+        stopRuntime?.();
+      },
+      stopped: Deferred.await(stopped),
+    });
+    const latest = yield* db(store.readRun(row.runId));
+    if (
+      Option.isSome(latest) &&
+      (latest.value.status === "stopped" || latest.value.status === "denied")
+    ) {
+      projector.setStatus("stopped");
+      liveProjectors.delete(row.runId);
+      pendingReplays.delete(row.runId);
+      unregisterActiveRun(row.runId);
+      yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
+      return;
+    }
+    if (row.status === "awaiting_approval") {
+      yield* db(
+        store.updateRun({
+          runId: row.runId,
+          status: "running",
+          approvalState: "approved",
+          startedAt: isoNow(),
+          childThreads: [],
+        }),
+      );
+    } else if (row.startedAt === undefined) {
+      yield* db(store.updateRun({ runId: row.runId, startedAt: isoNow() }));
+    }
+    projector.setStatus("running");
+    const agentPort = makeAgentPort({
+      agents,
+      runId: row.runId,
+      runName: row.name,
+      projectId: shell.projectId,
+      parentThreadId: row.parentThreadId,
+      runtimeMode: shell.runtimeMode,
+      model: {
+        instanceId: shell.modelSelection.instanceId,
+        model: shell.modelSelection.model,
+        ...(shell.modelSelection.options === undefined
+          ? {}
+          : { options: shell.modelSelection.options }),
+      },
+      hooks: {
+        childStarted: (threadId) => {
+          childThreads.add(threadId);
+          void runFork(
+            store
+              .updateRun({ runId: row.runId, childThreads: [...childThreads] })
+              .pipe(Effect.ignore),
+          );
+        },
+        childEnded: (threadId) => {
+          childThreads.delete(threadId);
+          void runFork(
+            store
+              .updateRun({ runId: row.runId, childThreads: [...childThreads] })
+              .pipe(Effect.ignore),
+          );
+        },
+        note: (message) => projector.note(message),
+      },
+    });
+    const started = yield* Effect.try({
+      try: () =>
+        startWorkflow({
+          script: row.script,
+          args: (row.args ?? null) as JsonValue,
+          filename: row.scriptPath,
+          agentPort,
+          runId: row.runId,
+          replayJournal: replay,
+          budgetTotal: null,
+          hooks: {
+            onPhase: (event) => projector.phase(event.title),
+            onLog: (event) => projector.note(event.message),
+            onAgentStart: (event) => projector.agentStart(event),
+            onAgentEnd: (event) => projector.agentEnd(event),
+            onJournal: (entry) =>
+              void runFork(
+                store.upsertJournalEntry(row.runId, toJournalContract(entry)).pipe(Effect.ignore),
+              ),
+            onLifecycle: (state) => {
+              const status = lifecycleStatus(state);
+              if (status !== undefined) projector.setStatus(status);
+            },
+            onUnhandledRejection: (message) => projector.note(message),
+          },
+        }),
+      catch: (error) => explain(error),
+    }).pipe(Effect.result);
+    if (Result.isFailure(started)) {
+      yield* db(
+        store.updateRun({
+          runId: row.runId,
+          status: "failed",
+          error: started.failure,
+          endedAt: isoNow(),
+        }),
+      );
+      projector.setResult(undefined, started.failure);
+      projector.setStatus("failed");
+      liveProjectors.delete(row.runId);
+      pendingReplays.delete(row.runId);
+      unregisterActiveRun(row.runId);
+      yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
+      return;
+    }
+    const run = started.success;
+    stopRuntime = () => run.stop();
+    if (stopRequested) run.stop();
+    yield* Effect.gen(function* () {
+      const result = yield* Effect.tryPromise({
+        try: () => run.result,
+        catch: (error) => failure("unsupported", explain(error), row.runId),
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed<DynamicWorkflowRunResult>({
+            runId: row.runId,
+            status: "failed",
+            meta: null,
+            error: { name: "Error", message: error.message },
+            journal: [],
+            agentCalls: 0,
+            unhandledRejections: [],
+          }),
+        ),
+      );
+      yield* Effect.forEach(result.journal, (entry) =>
+        store
+          .upsertJournalEntry(row.runId, toJournalContract(entry))
+          .pipe(Effect.orDie, Effect.ignore),
+      );
+      const status: DynamicWorkflowRunStatus =
+        result.status === "completed"
+          ? "completed"
+          : result.status === "stopped"
+            ? "stopped"
+            : "failed";
+      const errorText =
+        result.error === undefined ? undefined : `${result.error.name}: ${result.error.message}`;
+      yield* db(
+        store.updateRun({
+          runId: row.runId,
+          status,
+          endedAt: isoNow(),
+          childThreads: [],
+          ...(result.status === "completed" && result.value !== undefined
+            ? { result: result.value }
+            : {}),
+          ...(errorText === undefined ? {} : { error: errorText }),
+        }),
+      );
+      projector.setResult(
+        result.status === "completed" && result.value !== undefined
+          ? encodeJson(result.value)
+          : undefined,
+        errorText,
+      );
+      projector.setStatus(status);
+      if (result.status !== "stopped") {
+        const envelope = resultEnvelope({
+          runId: row.runId,
+          name: row.name,
+          status,
+          result: result.value,
+          error: errorText,
+        });
+        const liveShell = yield* threads
+          .getThreadShell(row.parentThreadId as ThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (liveShell !== null && liveShell.deletedAt === null) {
+          yield* threads
+            .sendToThread({
+              projectId: liveShell.projectId,
+              commandId: CommandId.make(`dynamic-workflow:${row.runId}:done`),
+              threadId: liveShell.id,
+              messageId: MessageId.make(`dynamic-workflow:${row.runId}:done`),
+              text: envelope.text,
+              attachments: [],
+              mode: "queue",
+              createdBy: "system",
+              creationSource: "server",
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not wake the thread that started a dynamic workflow", {
+                  runId: row.runId,
+                  cause,
+                }),
+              ),
+            );
+        }
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          unregisterActiveRun(row.runId);
+          liveProjectors.delete(row.runId);
+          pendingReplays.delete(row.runId);
+          yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
+        }),
+      ),
+    );
+  });
+
+  const start = Effect.fn("DynamicWorkflowService.start")(function* (
+    input: DynamicWorkflowStartInput,
+  ) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError((error) => failure("disabled", explain(error))),
+    );
+    if (!current.workflowsEnabled) {
+      return yield* failure(
+        "disabled",
+        "Dynamic workflows are off on this server. Turn on Settings → Labs → Workflows.",
+      );
+    }
+    const shell = yield* shellOf(input.parentThreadId);
+    const project = yield* projectOf(shell);
+    yield* ensureDirectory(managedRoot);
+    const runId = NodeCrypto.randomUUID();
+    const prepared = yield* prepareScript({
+      credentials: { managedRoot, runId, roots: rootsOf(shell, project.workspaceRoot) },
+      script: input.script,
+      scriptPath: input.scriptPath,
+      named: input.name !== undefined,
+    });
+    return yield* startRun({
+      shell,
+      project,
+      prepared,
+      runId,
+      args: input.args,
+      replay: [],
+    });
+  });
+
+  const approve = Effect.fn("DynamicWorkflowService.approve")(function* (input: {
+    readonly runId: string;
+    readonly remember?: boolean | undefined;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    if (row.value.status !== "awaiting_approval" || row.value.approval === undefined) {
+      return yield* failure(
+        "approval-not-pending",
+        `Run ${input.runId} is ${row.value.status}; nothing to approve.`,
+        input.runId,
+      );
+    }
+    const shell = yield* shellOf(row.value.parentThreadId as ThreadId);
+    // Auto asks only the first time: approving there is itself the remembered licence (I33).
+    if (
+      (input.remember === true || shell.runtimeMode === "auto") &&
+      row.value.approval.canRemember
+    ) {
+      yield* db(
+        store.rememberApproval({
+          projectPath: row.value.projectPath,
+          workflowName: row.value.name,
+          scriptDigest: row.value.scriptDigest,
+        }),
+      );
+    }
+    const replay = pendingReplays.get(input.runId) ?? [];
+    pendingReplays.delete(input.runId);
+    const projector = liveProjectors.get(input.runId);
+    if (projector === undefined) {
+      return yield* failure("not-found", "This run has no live projection to resume.", input.runId);
+    }
+    yield* execute(shell, row.value, replay, projector).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Dynamic workflow run ended abnormally", {
+          runId: input.runId,
+          cause,
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+    return {
+      runId: input.runId,
+      status: "running" as const,
+      scriptPath: row.value.scriptPath,
+      ...(row.value.approval === undefined ? {} : { approval: row.value.approval }),
+    };
+  });
+
+  const deny = Effect.fn("DynamicWorkflowService.deny")(function* (input: {
+    readonly runId: string;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    if (row.value.status !== "awaiting_approval") {
+      return yield* failure(
+        "approval-not-pending",
+        `Run ${input.runId} is ${row.value.status}; nothing to deny.`,
+        input.runId,
+      );
+    }
+    yield* db(
+      store.updateRun({
+        runId: input.runId,
+        status: "denied",
+        approvalState: "denied",
+        endedAt: isoNow(),
+      }),
+    );
+    const projector = liveProjectors.get(input.runId);
+    if (projector !== undefined) {
+      projector.setStatus("denied");
+      liveProjectors.delete(input.runId);
+    }
+    pendingReplays.delete(input.runId);
+    return { runId: input.runId, status: "denied" as const, scriptPath: row.value.scriptPath };
+  });
+
+  const stop = Effect.fn("DynamicWorkflowService.stop")(function* (input: {
+    readonly runId: string;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    if (
+      row.value.status === "completed" ||
+      row.value.status === "failed" ||
+      row.value.status === "stopped" ||
+      row.value.status === "denied"
+    ) {
+      return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
+    }
+    if (row.value.status === "awaiting_approval") {
+      yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
+      const projector = liveProjectors.get(input.runId);
+      if (projector !== undefined) {
+        projector.setStatus("stopped");
+        liveProjectors.delete(input.runId);
+      }
+      pendingReplays.delete(input.runId);
+      return { runId: input.runId, status: "stopped" as const, scriptPath: row.value.scriptPath };
+    }
+    const active = activeRunOf(input.runId);
+    if (active !== undefined) {
+      active.stop("stopped by request");
+      yield* active.stopped;
+    } else {
+      // A run that outlived its process has no child threads left here; stop records that.
+      yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
+      liveProjectors.get(input.runId)?.setStatus("stopped");
+      liveProjectors.delete(input.runId);
+      pendingReplays.delete(input.runId);
+    }
+    const after = yield* db(store.readRun(input.runId));
+    return {
+      runId: input.runId,
+      status: Option.isSome(after) ? after.value.status : ("stopped" as const),
+      scriptPath: row.value.scriptPath,
+    };
+  });
+
+  const resume = Effect.fn("DynamicWorkflowService.resume")(function* (
+    input: DynamicWorkflowResumeInput,
+  ) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError((error) => failure("disabled", explain(error))),
+    );
+    if (!current.workflowsEnabled) {
+      return yield* failure(
+        "disabled",
+        "Dynamic workflows are off on this server. Turn on Settings → Labs → Workflows.",
+      );
+    }
+    const old = yield* db(store.readRun(input.runId));
+    if (Option.isNone(old)) {
+      return yield* failure("nothing-to-resume", `No run ${input.runId} is archived.`, input.runId);
+    }
+    if (activeRunOf(input.runId) !== undefined) {
+      return yield* failure(
+        "already-running",
+        `Run ${input.runId} still has agents running; stop it before resuming.`,
+        input.runId,
+      );
+    }
+    const journal = yield* db(store.readJournal(input.runId));
+    if (journal.length === 0) {
+      return yield* failure(
+        "nothing-to-resume",
+        `Run ${input.runId} has no archive to replay.`,
+        input.runId,
+      );
+    }
+    if (old.value.status === "running") {
+      // Its process is gone (no active handle), so no agent of it is still running here.
+      yield* db(store.updateRun({ runId: old.value.runId, status: "stopped", endedAt: isoNow() }));
+      liveProjectors.get(old.value.runId)?.setStatus("stopped");
+      liveProjectors.delete(old.value.runId);
+    }
+    const shell = yield* shellOf(old.value.parentThreadId as ThreadId);
+    const project = yield* projectOf(shell);
+    yield* ensureDirectory(managedRoot);
+    const runId = NodeCrypto.randomUUID();
+    const prepared = yield* prepareScript({
+      credentials: { managedRoot, runId, roots: rootsOf(shell, project.workspaceRoot) },
+      script: input.script,
+      scriptPath: input.scriptPath,
+      fallbackSource: old.value.script,
+      named: true,
+    });
+    return yield* startRun({
+      shell,
+      project,
+      prepared,
+      runId,
+      args: old.value.args,
+      resumeOfRunId: old.value.runId,
+      replay: journal as ReadonlyArray<JournalEntry>,
+    });
+  });
+
+  const get = Effect.fn("DynamicWorkflowService.get")(function* (input: {
+    readonly runId: string;
+  }) {
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    return yield* detailOf(row.value);
+  });
+
+  const list = Effect.fn("DynamicWorkflowService.list")(function* (input: {
+    readonly parentThreadId?: ThreadId | undefined;
+  }) {
+    const rows = yield* db(store.readRuns(input.parentThreadId));
+    const runs = yield* Effect.forEach(rows, (row) =>
+      Effect.gen(function* () {
+        const journal = yield* db(store.readJournal(row.runId));
+        return runOf(row, journal);
+      }),
+    );
+    return { runs };
+  });
+
+  return DynamicWorkflowService.of({ start, approve, deny, stop, resume, get, list });
+});
+
+export const layer = Layer.effect(DynamicWorkflowService, make);
+
+export const toRequestError = (error: DynamicWorkflowFailure): DynamicWorkflowRequestError =>
+  new DynamicWorkflowRequestError({
+    reason: error.reason,
+    detail: error.message,
+    ...(error.runId === undefined ? {} : { runId: error.runId }),
+  });

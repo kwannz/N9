@@ -108,6 +108,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  // A start spends this environment's providers on the child threads it begins.
+  [WS_METHODS.dynamicWorkflowStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowApprove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowDeny]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dynamicWorkflowResume]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

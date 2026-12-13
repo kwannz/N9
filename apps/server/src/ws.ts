@@ -58,6 +58,7 @@ import {
   type AuthEnvironmentScope,
   ProviderDriverKind,
   type ScheduledTaskListResult,
+  DynamicWorkflowRequestError,
   WorkflowRequestError,
   AuthSessionId,
   ClientConnectionMethod,
@@ -171,6 +172,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import { admitProcessModel } from "./workflows/process/router.ts";
 import { withProcessStartFields } from "./workflows/process/startContext.ts";
@@ -2080,6 +2082,26 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      // Optional so servers and fixtures that never run dynamic workflows (older tests, the
+      // mobile gateway) do not have to build the whole service; production always provides it.
+      const dynamicWorkflows = yield* Effect.serviceOption(
+        DynamicWorkflowService.DynamicWorkflowService,
+      );
+      const withDynamicWorkflows = <A>(
+        run: (
+          service: DynamicWorkflowService.DynamicWorkflowService["Service"],
+        ) => Effect.Effect<A, DynamicWorkflowService.DynamicWorkflowFailure>,
+      ) =>
+        Option.isNone(dynamicWorkflows)
+          ? Effect.fail(
+              new DynamicWorkflowRequestError({
+                reason: "unsupported",
+                detail: "Dynamic workflows are not available on this server.",
+              }),
+            )
+          : run(dynamicWorkflows.value).pipe(
+              Effect.mapError(DynamicWorkflowService.toRequestError),
+            );
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -3408,6 +3430,20 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.dynamicWorkflowStart]: (input) =>
+          withDynamicWorkflows((service) => service.start(input)),
+        [WS_METHODS.dynamicWorkflowApprove]: (input) =>
+          withDynamicWorkflows((service) => service.approve(input)),
+        [WS_METHODS.dynamicWorkflowDeny]: (input) =>
+          withDynamicWorkflows((service) => service.deny(input)),
+        [WS_METHODS.dynamicWorkflowStop]: (input) =>
+          withDynamicWorkflows((service) => service.stop(input)),
+        [WS_METHODS.dynamicWorkflowResume]: (input) =>
+          withDynamicWorkflows((service) => service.resume(input)),
+        [WS_METHODS.dynamicWorkflowGet]: (input) =>
+          withDynamicWorkflows((service) => service.get(input)),
+        [WS_METHODS.dynamicWorkflowList]: (input) =>
+          withDynamicWorkflows((service) => service.list(input)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
