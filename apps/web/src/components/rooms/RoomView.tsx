@@ -59,6 +59,8 @@ export function RoomView(props: {
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const removeMember = useAtomCommand(roomEnvironment.removeMember, { reportFailure: false });
+  // 所有房间写操作共用一个作用域；只读客户端看得到界面，但按钮不可用。
+  const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -141,13 +143,19 @@ export function RoomView(props: {
       <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="min-w-0 flex-1 truncate font-semibold text-lg">{room.name}</h1>
-          <Button size="compact" variant="outline" onClick={props.onAddMember}>
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!canOperate}
+            onClick={props.onAddMember}
+          >
             <PlusIcon aria-hidden />
             <T>Add member</T>
           </Button>
           {state.paused ? (
             <Button
               size="compact"
+              disabled={!canOperate}
               onClick={() =>
                 void run(() =>
                   resume({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
@@ -161,6 +169,7 @@ export function RoomView(props: {
             <Button
               size="compact"
               variant="outline"
+              disabled={!canOperate}
               onClick={() =>
                 void run(() =>
                   stop({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
@@ -193,7 +202,7 @@ export function RoomView(props: {
                 threadTitle={threadTitle(member.threadId)}
                 onOpenThread={() => openThread(member.threadId)}
                 onRemove={
-                  member.kind === "bot"
+                  member.kind === "bot" && canOperate
                     ? () =>
                         void run(() =>
                           removeMember({
@@ -240,6 +249,7 @@ export function RoomView(props: {
               members={members}
               ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
               memberName={memberName}
+              canAccept={canOperate}
               onOpenThread={openThread}
               onAccept={(deliveryId) =>
                 void run(() =>
@@ -275,6 +285,7 @@ export function RoomView(props: {
         roomId={props.roomId}
         members={members}
         paused={state.paused}
+        canPost={canOperate}
       />
     </div>
   );
@@ -324,6 +335,7 @@ function TimelineRow(props: {
   readonly item: RoomTimelineItem;
   readonly members: ReadonlyArray<RoomMember>;
   readonly ignored: boolean;
+  readonly canAccept: boolean;
   readonly memberName: (memberId: string) => string;
   readonly onOpenThread: (threadId: string) => void;
   readonly onAccept: (deliveryId: MessageId) => void;
@@ -358,7 +370,11 @@ function TimelineRow(props: {
         </p>
         <p className="mt-1 whitespace-pre-wrap text-foreground/90">{item.delivery.text}</p>
         <div className="mt-2 flex items-center gap-1.5">
-          <Button size="compact" onClick={() => props.onAccept(item.delivery.deliveryId)}>
+          <Button
+            size="compact"
+            disabled={!props.canAccept}
+            onClick={() => props.onAccept(item.delivery.deliveryId)}
+          >
             <T>Accept</T>
           </Button>
           <Button

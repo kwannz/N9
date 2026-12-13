@@ -22,6 +22,8 @@ export function RoomComposer(props: {
   readonly roomId: RoomId;
   readonly members: ReadonlyArray<RoomMember>;
   readonly paused: boolean;
+  /** 只读客户端看得到输入框但不能发送；服务端仍是最终裁决者。 */
+  readonly canPost: boolean;
 }) {
   const gt = useGT();
   const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
@@ -134,6 +136,7 @@ export function RoomComposer(props: {
           ref={textareaRef}
           rows={2}
           value={draft}
+          disabled={!props.canPost}
           aria-label={gt`Message the room`}
           placeholder={gt`Message the room. @ a member to wake it.`}
           onChange={(event) => {
@@ -149,7 +152,7 @@ export function RoomComposer(props: {
         <Button
           size="sm"
           onClick={() => void send()}
-          disabled={sending || draft.trim().length === 0}
+          disabled={!props.canPost || sending || draft.trim().length === 0}
         >
           <T>Send</T>
         </Button>

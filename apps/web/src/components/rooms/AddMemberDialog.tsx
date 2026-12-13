@@ -61,6 +61,7 @@ export function AddMemberDialog(props: {
   );
   const createBot = useAtomCommand(roomEnvironment.createBot, { reportFailure: false });
   const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
+  const canAdd = useAtomValue(roomEnvironment.addMember.permissionAtom(props.environmentId));
   const [botChoice, setBotChoice] = useState(NEW_BOT);
   const [newBotName, setNewBotName] = useState("");
   const [persona, setPersona] = useState("");
@@ -327,7 +328,7 @@ export function AddMemberDialog(props: {
             <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit" disabled={!valid || !canAdd}>
               <T>Add member</T>
             </Button>
           </DialogFooter>

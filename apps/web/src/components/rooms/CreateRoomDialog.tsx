@@ -33,6 +33,7 @@ export function CreateRoomDialog(props: {
 }) {
   const gt = useGT();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
+  const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const [name, setName] = useState("");
   const [hostThreadId, setHostThreadId] = useState<ThreadId | null>(null);
@@ -191,7 +192,7 @@ export function CreateRoomDialog(props: {
             <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit" disabled={!valid || !canCreate}>
               <T>Create room</T>
             </Button>
           </DialogFooter>
