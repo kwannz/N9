@@ -38,6 +38,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { workflowPermissionReminder } from "../../apps/server/src/dynamicWorkflows/permissionReminder.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t4tools/contracts";
@@ -396,6 +397,13 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** True: Labs → Workflows is on and the thread passed C11, so T4 lists t4_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
+    /** P77: the per-turn permission note T4 appends to a human message that allows workflows. */
+    workflowPermission: Schema.optional(
+      Schema.Struct({
+        source: Schema.Literals(["keyword", "ultracode"]),
+        scale: Schema.Literals(["small", "medium", "large", "unrestricted"]),
+      }),
+    ),
     /** delegate_task `role` for a delegated child. T4 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -1330,6 +1338,10 @@ export const buildMessages = (sample: Sample) => {
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
+  // P77: the extension appends the permission note to the latest human message as a reminder.
+  if (testCase.setup.workflowPermission !== undefined) {
+    push("user", reminder(workflowPermissionReminder(testCase.setup.workflowPermission)));
+  }
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
     push("user", reminder(`SubagentStart hook additional context: ${base.subagentContext}`));
