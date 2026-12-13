@@ -1,0 +1,110 @@
+// 职责：守住托管提供者限制的两个边界：maxRuntimeMode 不毁掉无法 pin 的 baseUrl；
+// allow-list 排除的驱动在有效设置里确实不可运行。
+// 边界：纯设置计算，不启动 provider、不读写文件。
+// 不变量：锁定字段在无 pin 值时保留已存值；allowedDrivers 之外的实例解析为 disabled。
+
+import { assert, describe, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedProviderLimits,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  resolveProviderInstanceEnabled,
+  type ProviderInstanceConfig,
+  type RuntimeMode,
+  type ServerSettings,
+} from "@t4tools/contracts";
+
+import * as Effect from "effect/Effect";
+
+import { makeManagedProviders } from "./managedProviders.ts";
+
+const T4 = ProviderDriverKind.make("t4");
+const CODEX = ProviderDriverKind.make("codex");
+const T4_INSTANCE = ProviderInstanceId.make("t4");
+const CODEX_INSTANCE = ProviderInstanceId.make("codex");
+
+const t4Config = {
+  enabled: true,
+  baseUrl: "https://api.example.com/v1",
+  protocol: "openai-chat",
+  apiKey: "secret-key",
+  customModels: ["deepseek-flash"],
+};
+
+const settingsWith = (
+  instances: Readonly<Record<string, ProviderInstanceConfig>>,
+): ServerSettings => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  providerInstances: instances as ServerSettings["providerInstances"],
+});
+
+const providersFrom = (input: {
+  allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
+  maxRuntimeMode?: RuntimeMode;
+}) => {
+  const made = makeManagedProviders(
+    (input.allowedDrivers === undefined
+      ? {}
+      : { allowedDrivers: input.allowedDrivers }) as ManagedProviderLimits,
+    input.maxRuntimeMode,
+    "darwin",
+  );
+  assert.equal(made._tag, "Valid");
+  if (made._tag !== "Valid") throw new Error(made.reason);
+  return made.providers;
+};
+
+describe("maxRuntimeMode and unpinnable fields", () => {
+  it.effect("keeps a T4 instance's saved baseUrl instead of deleting it", () =>
+    Effect.sync(() => {
+      const settings = settingsWith({
+        [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+      });
+      const providers = providersFrom({ maxRuntimeMode: "auto-accept-edits" });
+      const effective = providers.applyLimits(settings);
+      const instance = effective.providerInstances[T4_INSTANCE]!;
+      assert.equal((instance.config as { baseUrl?: string }).baseUrl, "https://api.example.com/v1");
+      assert.isTrue(resolveProviderInstanceEnabled(instance));
+      // It is still the administrator's field: clients see it locked and cannot move it.
+      assert.include(providers.lockedInstanceFields["t4"] ?? [], "config.baseUrl");
+
+      const changed = {
+        ...effective,
+        providerInstances: {
+          ...effective.providerInstances,
+          [T4_INSTANCE]: {
+            ...instance,
+            config: { ...(instance.config as object), baseUrl: "https://elsewhere.example.com" },
+          },
+        },
+      };
+      assert.equal(providers.vetWrite(settings, changed)._tag, "Locked");
+
+      const echoed = providers.vetWrite(settings, effective);
+      assert.equal(echoed._tag, "Allowed");
+      if (echoed._tag === "Allowed") {
+        assert.equal(
+          (echoed.settings.providerInstances[T4_INSTANCE]!.config as { baseUrl?: string }).baseUrl,
+          "https://api.example.com/v1",
+        );
+      }
+    }),
+  );
+});
+
+describe("allowedDrivers", () => {
+  it.effect("marks instances of excluded drivers disabled in the effective settings", () =>
+    Effect.sync(() => {
+      const settings = settingsWith({
+        [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+        [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
+      });
+      const providers = providersFrom({ allowedDrivers: [CODEX] });
+      const effective = providers.applyLimits(settings);
+      assert.isFalse(providers.isDriverAllowed(T4));
+      assert.isFalse(resolveProviderInstanceEnabled(effective.providerInstances[T4_INSTANCE]!));
+      assert.isTrue(resolveProviderInstanceEnabled(effective.providerInstances[CODEX_INSTANCE]!));
+    }),
+  );
+});

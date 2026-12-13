@@ -242,6 +242,11 @@ interface DriverRule {
   readonly config: ReadonlyArray<string>;
   readonly fill: ReadonlyArray<PinnedConfigField>;
   readonly environment: "all" | "locked" | "fill";
+  /**
+   * Fields the administrator owns but a pin cannot express (a policy pin has no `baseUrl`).
+   * They stay locked for clients and keep the stored value instead of being cleared.
+   */
+  readonly keep: ReadonlyArray<string>;
 }
 
 const pinnedValue = (pin: ManagedProviderInstance | undefined, field: string): unknown =>
@@ -347,12 +352,17 @@ export function makeManagedProviders(
     if (maxRuntimeMode !== undefined) {
       rules.set(driver, {
         pin,
+        // A pin cannot carry baseUrl, so clearing it would leave the instance unable to run
+        // with no way for the administrator to put an address back. Lock it, keep its value.
         config: [
-          ...LAUNCH_CONFIG_FIELDS.filter((field) => known.configFields.has(field)),
+          ...LAUNCH_CONFIG_FIELDS.filter(
+            (field) => field !== "baseUrl" && known.configFields.has(field),
+          ),
           ...bypasses,
         ],
         fill: [],
         environment: "all",
+        keep: known.configFields.has("baseUrl") ? ["baseUrl"] : [],
       });
     } else if (pin !== undefined) {
       // A home path setting rewrites the provider's home variable at launch, so a lock on that
@@ -370,6 +380,7 @@ export function makeManagedProviders(
           : [],
         fill: pin.locked ? [] : pinnedFields(pin),
         environment: pin.locked ? "locked" : "fill",
+        keep: [],
       });
     }
   }
@@ -402,9 +413,13 @@ export function makeManagedProviders(
     }
     for (const [instanceId, instance] of Object.entries(providerInstances)) {
       const rule = rules.get(instance.driver);
-      if (rule !== undefined) {
-        providerInstances[instanceId] = overlayInstance(instance, rule, variableKey);
-      }
+      const overlaid = rule === undefined ? instance : overlayInstance(instance, rule, variableKey);
+      // A driver the allow-list excludes must not run even though its stored entry stays: the
+      // registry already reports it unavailable, and probes/classifiers read only settings.
+      providerInstances[instanceId] =
+        allowed === undefined || allowed.has(instance.driver)
+          ? overlaid
+          : { ...overlaid, enabled: false };
     }
     // A cleared selection falls back to the text generation model, which is resolved afterwards.
     const result: ServerSettings = {
@@ -505,7 +520,7 @@ export function makeManagedProviders(
   ): Locked | { readonly _tag: "Kept"; readonly instance: ProviderInstanceConfig | undefined } => {
     const config = { ...configRecord(next) };
     const harmless = PIN_BYPASS_FIELDS.get(next.driver) ?? {};
-    for (const field of [...rule.config, ...rule.fill]) {
+    for (const field of [...rule.config, ...rule.fill, ...rule.keep]) {
       const value = configValue(next, field);
       const storedValue = configValue(stored, field);
       if (
@@ -515,7 +530,7 @@ export function makeManagedProviders(
       ) {
         if (storedValue === undefined) delete config[field];
         else config[field] = configRecord(stored)[field];
-      } else if (rule.config.includes(field)) {
+      } else if (rule.config.includes(field) || rule.keep.includes(field)) {
         return { _tag: "Locked", path: `providerInstances.${instanceId}.config.${field}` };
       }
     }
@@ -606,6 +621,7 @@ export function makeManagedProviders(
     [...rules].flatMap(([driver, rule]) => {
       const fields = [
         ...rule.config.map((field) => `config.${field}`),
+        ...rule.keep.map((field) => `config.${field}`),
         ...(rule.environment === "all"
           ? ["environment"]
           : rule.environment === "locked"

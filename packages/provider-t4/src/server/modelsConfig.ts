@@ -1,7 +1,7 @@
 // 职责：把 T4 Harness 的端点设置映射成 Pi 的 models.json，并按实例隔离目录写入。
 // 边界：只产出一个自定义 provider（t4-harness）；不读取进程环境，也不把密钥写进 URL/headers。
-// 不变量：models.json 里除 provider.apiKey 外任何字段都不含密钥字面量；含控制字符或空白的
-// 密钥拒绝写入；同一实例目录只被该实例使用。
+// 不变量：models.json 里除 provider.apiKey 外任何字段都不含密钥字面量；含控制字符、空白或
+// Pi 配置引用（`$NAME`、`!cmd`）的密钥拒绝写入；同一实例目录只被该实例使用。
 import { isSecretReference } from "@t4tools/contracts";
 import { readCustomModelEntries } from "@t4tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -45,12 +45,23 @@ export function isSafeHeaderValue(value: string): boolean {
   return true;
 }
 
+/**
+ * Pi reads a leading "!" as a shell command and `$NAME` anywhere as environment
+ * interpolation (`resolveConfigValueOrThrow`), so a "literal" key must contain neither:
+ * otherwise the server would execute the value or send a host environment key instead.
+ */
+export function isPiLiteralConfigValue(value: string): boolean {
+  return !value.startsWith("!") && !value.includes("$");
+}
+
 /** The literal key, or undefined when no usable key is configured. */
 export function modelsConfigApiKey(settings: T4HarnessSettings): string | undefined {
   const raw = settings.apiKey;
   if (typeof raw !== "string" || isSecretReference(raw)) return undefined;
   const trimmed = raw.trim();
-  return trimmed.length > 0 && isSafeHeaderValue(trimmed) ? trimmed : undefined;
+  return trimmed.length > 0 && isSafeHeaderValue(trimmed) && isPiLiteralConfigValue(trimmed)
+    ? trimmed
+    : undefined;
 }
 
 /**

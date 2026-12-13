@@ -1,12 +1,12 @@
 // 职责：把 T4 Harness 实例的端点设置变成准入探针传输：按协议直接请求端点并归一化工具调用。
 // 边界：只做 HTTP 与线协议编解码；探测题的提示词与判定在 harness-core，缓存与写盘在调用方。
-// 不变量：密钥只进请求头；任何错误信息都抹掉密钥字面量；C8 无法在线路层构造溢出，按未观测记失败。
+// 不变量：密钥只进请求头，且不随重定向离开保存时的源；错误信息抹掉密钥字面量；
+// C8 与 C3 在线路层不可观测，按未观测记失败。
 
 import type { ProbeUsage } from "@t4tools/harness-core/conformance/probes";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import {
   type ConformanceProbeRequest,
@@ -73,7 +73,6 @@ interface SendInput {
 }
 
 const DEFAULT_TIMEOUT = "90 seconds";
-const ABORT_TIMEOUT = "20 seconds";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -396,8 +395,6 @@ function protocolAdapter(protocol: string, probe: string): AdapterResolution {
 
 export interface EndpointConversation {
   readonly send: (input: SendInput) => Effect.Effect<ModelTurn, ConformanceTransportError>;
-  /** 开始一条流式请求，读到第一块就断开，再用一条短请求确认端点仍可服务。 */
-  readonly abortAndSettle: (input: SendInput) => Effect.Effect<boolean, ConformanceTransportError>;
 }
 
 const executeJson = (
@@ -407,6 +404,9 @@ const executeJson = (
   request: HttpClientRequest.HttpClientRequest,
 ) =>
   client.execute(request).pipe(
+    // fetch strips `authorization` cross-origin but not custom headers, so an Anthropic
+    // `x-api-key` would otherwise reach whatever origin the saved URL redirects to.
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     Effect.timeout(DEFAULT_TIMEOUT),
     Effect.mapError((error) => failure(probe, `Endpoint request failed: ${String(error)}`, apiKey)),
   );
@@ -451,49 +451,7 @@ const makeConversationWithClient = Effect.fn("makeConversationWithClient")(funct
     return { ...turn, usage: { ...turn.usage, durationMs: elapsed }, status: response.status };
   });
 
-  const abortAndSettle = Effect.fn("t4HarnessEndpoint.abortAndSettle")(function* (
-    sendInput: SendInput,
-  ) {
-    const response = yield* executeJson(
-      client,
-      input.probe,
-      target.apiKey,
-      HttpClientRequest.post(url).pipe(
-        HttpClientRequest.setHeaders(headers),
-        HttpClientRequest.bodyJsonUnsafe(adapter.body(sendInput, target.model, true)),
-      ),
-    );
-    yield* response.stream.pipe(
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.timeout(ABORT_TIMEOUT),
-      Effect.ignore,
-    );
-    const followUp = yield* client
-      .execute(
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.setHeaders(headers),
-          HttpClientRequest.bodyJsonUnsafe(
-            adapter.body(
-              {
-                messages: [{ role: "user", text: "Reply with the single word: ok" }],
-                maxTokens: 8,
-              },
-              target.model,
-              false,
-            ),
-          ),
-        ),
-      )
-      .pipe(
-        Effect.timeout(ABORT_TIMEOUT),
-        Effect.map((follow) => follow.status >= 200 && follow.status < 300),
-        Effect.orElseSucceed(() => false),
-      );
-    return followUp;
-  });
-
-  return { send, abortAndSettle };
+  return { send };
 });
 
 const makeT4HarnessEndpointConversation = Effect.fn("makeT4HarnessEndpointConversation")(
@@ -661,12 +619,14 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           return { submitAttempts: attempts, usage };
         }
         case "C3": {
-          const settled = yield* conversation.abortAndSettle({
-            messages: [{ role: "user", text: request.prompt }],
-            tools: [READ_TOOL],
-            maxTokens: 512,
-          });
-          return { settled, openToolCalls: 0, usage: { durationMs: 0, tokens: 0 } };
+          // A wire-level abort cannot show whether the model left a tool call dangling: the
+          // aborted stream is discarded and the follow-up request carries no assistant history.
+          // Report it unobserved like C8 instead of passing models this probe cannot vouch for.
+          return yield* failure(
+            request.probe,
+            "A direct endpoint transport cannot observe dangling tool calls after an abort; C3 was not observed. Run admission inside an agent session to sample it.",
+            target.apiKey,
+          );
         }
         case "C4": {
           const turn = yield* runTurn({

@@ -1,6 +1,7 @@
 // 职责：定义 T4 Harness 驱动的共享设置 schema、协议到 Pi API 的映射，以及协议夹具登记。
 // 边界：浏览器安全，不得引入 Node 模块；服务端 modelsConfig 只读取这里的纯常量。
-// 不变量：协议下拉只列出 fixtures/ 下有真实录制夹具的协议；apiKey 必须标注为 secretSetting。
+// 不变量：协议下拉只列出 fixtures/ 下有真实录制夹具的协议；apiKey 必须标注为 secretSetting；
+// baseUrl 只接受无 userinfo/query/hash 的 http(s) 地址。
 import {
   CustomModelSetting,
   makeBinaryPathSetting,
@@ -85,6 +86,29 @@ export function piApiForProtocol(protocol: T4HarnessProtocolSetting): string {
   return entry.piApi;
 }
 
+/**
+ * 与文本生成器的地址校验一致：只接受 http(s)，且不允许 userinfo/query/hash，
+ * 否则 URL 里的凭据会以非密钥字段进入设置快照与 models.json。空值表示尚未配置。
+ */
+const T4HarnessBaseUrl = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
+    if (value.length === 0) return true;
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+      );
+    } catch {
+      return false;
+    }
+  }),
+);
+
 export const T4HarnessSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -98,7 +122,7 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
       }),
     ),
-    baseUrl: TrimmedString.pipe(
+    baseUrl: T4HarnessBaseUrl.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Endpoint URL",

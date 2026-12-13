@@ -3,6 +3,8 @@
 // 不变量：非 T4 Harness 驱动被拒；子集运行不抬高既有档位；C11 结论写门禁读取的同一份文件。
 
 import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedProviderLimits,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
@@ -31,10 +33,12 @@ import * as Ref from "effect/Ref";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ProbeResult } from "@t4tools/harness-core/conformance/probes";
 
+import { makeManagedProviders } from "../policy/managedProviders.ts";
 import {
   type T4HarnessProbeRunOutput,
   type T4HarnessProbeRunner,
   resetT4HarnessConformanceActiveRunsForTest,
+  resolveT4HarnessProbeTarget,
   runT4HarnessInstanceConformance,
 } from "./t4HarnessConformance.ts";
 
@@ -119,6 +123,47 @@ describe("T4 Harness conformance writer", () => {
       assert.equal(error._tag, "T4HarnessConformanceError");
       assert.equal(error.reason, "wrong_driver");
       assert.include(error.message, "T4 Harness instances");
+      assert.isFalse(called);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects an instance whose driver a managed policy excludes", () =>
+    Effect.gen(function* () {
+      const made = makeManagedProviders(
+        {
+          allowedDrivers: [ProviderDriverKind.make("codex")],
+        } as ManagedProviderLimits,
+        undefined,
+        "darwin",
+      );
+      assert.equal(made._tag, "Valid");
+      if (made._tag !== "Valid") return yield* Effect.die(made.reason);
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        ...settingsFor({}),
+      };
+      const effective = made.providers.applyLimits(settings);
+
+      const resolved = resolveT4HarnessProbeTarget({
+        settings: effective,
+        instanceId: INSTANCE_ID,
+        model: MODEL,
+      });
+      assert.isFalse(resolved.ok);
+      if (!resolved.ok) assert.equal(resolved.error.reason, "disabled");
+
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      let called = false;
+      const error = yield* run({
+        settings: effective,
+        cacheDir,
+        runner: () => {
+          called = true;
+          return Effect.succeed(passing(["C1"]));
+        },
+      }).pipe(Effect.flip);
+      assert.equal(error.reason, "disabled");
       assert.isFalse(called);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

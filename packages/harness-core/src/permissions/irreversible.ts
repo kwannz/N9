@@ -42,14 +42,15 @@ const COMMAND_PATTERNS: ReadonlyArray<{
 }> = [
   {
     kind: "force-push",
-    // git push 后出现 --force*、独立的 -f、--delete 或 +refspec。
+    // git 与 push 之间允许 -C、-c 等参数；push 之后出现 --force*、短选项簇里的 f、
+    // --delete/--mirror/--prune、+refspec 或 :refspec（删除远端分支）。
     pattern:
-      /\bgit\s+push\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?|(?:^|\s)-f(?=\s|$)|\s--delete(?=\s|$)|\s\+\S)/i,
+      /\bgit\b[^\n]*?\bpush\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?|(?:^|\s)-[a-z]*f[a-z]*(?=\s|$)|--delete(?=\s|$)|--mirror(?=\s|$)|--prune(?=\s|$)|\s\+\S|\s:\S)/i,
   },
   {
     kind: "deploy",
     pattern:
-      /\b(?:deploy|kubectl\s+(?:apply|create|replace|delete)|helm\s+(?:upgrade|install|uninstall)|terraform\s+(?:apply|destroy)|vercel(?:\s+deploy|\s+--prod)|netlify\s+deploy|fly(?:ctl)?\s+deploy|npm\s+publish|yarn\s+publish|pnpm\s+publish|docker\s+push|gh\s+release\s+(?:create|upload)|aws\s+[^\n]*\bdeploy)\b/i,
+      /\b(?:deploy|kubectl\s+(?:apply|create|replace|delete)|helm\s+(?:upgrade|install|uninstall)|terraform\s+(?:apply|destroy)|vercel(?:\s+deploy|\s+--prod)|netlify\s+deploy|fly(?:ctl)?\s+deploy|npm\s+publish|yarn\s+publish|pnpm\s+publish|cargo\s+publish|gem\s+push|twine\s+upload|poetry\s+publish|dotnet\s+nuget\s+push|docker\s+push|gh\s+release\s+(?:create|upload)|aws\s+[^\n]*\bdeploy)\b/i,
   },
   {
     kind: "delete-data",
@@ -63,24 +64,67 @@ const COMMAND_PATTERNS: ReadonlyArray<{
   },
 ];
 
-const TOOL_NAME_PATTERNS: ReadonlyArray<{
-  readonly kind: IrreversibleOperationKind;
-  readonly pattern: RegExp;
-}> = [
-  { kind: "force-push", pattern: /(?:^|[_-])(?:force[_-]?push|reset[_-]?hard)(?:$|[_-])/i },
-  {
-    kind: "deploy",
-    pattern: /(?:^|[_-])(?:deploy|deployment|release|publish)(?:$|[_-])/i,
-  },
-  {
-    kind: "delete-data",
-    pattern: /(?:^|[_-])(?:delete|drop|truncate|destroy|purge)(?:$|[_-])/i,
-  },
-  {
-    kind: "external-message",
-    pattern: /(?:^|[_-])(?:send|post|email|message|notify|comment|reply)(?:$|[_-])/i,
-  },
+/**
+ * 工具名按分隔符（`_`、`-` 等）与驼峰边界切成小写词，避免只认 snake_case：
+ * `mcp__slack__postMessage` 与 `mcp__slack__post_message` 必须同样命中。
+ */
+export function toolNameWords(toolName: string): ReadonlyArray<string> {
+  return toolName
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .split(/[^A-Za-z0-9]+/u)
+    .map((word) => word.toLowerCase())
+    .filter((word) => word.length > 0);
+}
+
+const FORCE_PUSH_SEQUENCES: ReadonlyArray<ReadonlyArray<string>> = [
+  ["force", "push"],
+  ["forcepush"],
+  ["reset", "hard"],
+  ["resethard"],
 ];
+
+const DEPLOY_WORDS: ReadonlySet<string> = new Set(["deploy", "deployment", "release", "publish"]);
+const DELETE_DATA_WORDS: ReadonlySet<string> = new Set([
+  "delete",
+  "drop",
+  "truncate",
+  "destroy",
+  "purge",
+]);
+const EXTERNAL_MESSAGE_WORDS: ReadonlySet<string> = new Set([
+  "send",
+  "post",
+  "email",
+  "message",
+  "notify",
+  "comment",
+  "reply",
+]);
+
+const hasWordSequence = (
+  words: ReadonlyArray<string>,
+  sequence: ReadonlyArray<string>,
+): boolean => {
+  outer: for (let start = 0; start + sequence.length <= words.length; start += 1) {
+    for (let offset = 0; offset < sequence.length; offset += 1) {
+      if (words[start + offset] !== sequence[offset]) continue outer;
+    }
+    return true;
+  }
+  return false;
+};
+
+function toolNameOperation(toolName: string): IrreversibleOperationKind | undefined {
+  const words = toolNameWords(toolName);
+  if (FORCE_PUSH_SEQUENCES.some((sequence) => hasWordSequence(words, sequence))) {
+    return "force-push";
+  }
+  if (words.some((word) => DEPLOY_WORDS.has(word))) return "deploy";
+  if (words.some((word) => DELETE_DATA_WORDS.has(word))) return "delete-data";
+  if (words.some((word) => EXTERNAL_MESSAGE_WORDS.has(word))) return "external-message";
+  return undefined;
+}
 
 function commandText(input: unknown): string | undefined {
   if (typeof input === "string") return input;
@@ -108,18 +152,16 @@ export function classifyIrreversibleOperation(input: {
   const command = commandText(input.input);
   if (COMMAND_TOOL_NAMES.has(input.toolName) || command !== undefined) {
     if (command !== undefined) {
+      // 行继续（`\` + 换行）会把一个命令拆成多行，先拼回一行再匹配。
+      const normalized = command.replace(/\\\r?\n/gu, " ");
       for (const entry of COMMAND_PATTERNS) {
-        if (entry.pattern.test(command)) {
+        if (entry.pattern.test(normalized)) {
           return { kind: entry.kind, reason: IRREVERSIBLE_OPERATION_REASONS[entry.kind] };
         }
       }
     }
     if (COMMAND_TOOL_NAMES.has(input.toolName)) return undefined;
   }
-  for (const entry of TOOL_NAME_PATTERNS) {
-    if (entry.pattern.test(input.toolName)) {
-      return { kind: entry.kind, reason: IRREVERSIBLE_OPERATION_REASONS[entry.kind] };
-    }
-  }
-  return undefined;
+  const kind = toolNameOperation(input.toolName);
+  return kind === undefined ? undefined : { kind, reason: IRREVERSIBLE_OPERATION_REASONS[kind] };
 }

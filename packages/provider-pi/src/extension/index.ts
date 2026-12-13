@@ -20,6 +20,7 @@ import {
   T4_MCP_BEARER_ENV,
   T4_MCP_BROWSER_TOOLS_ENV,
   T4_MCP_URL_ENV,
+  T4_PERMISSIONS_ACTIVE_GLOBAL,
   T4_PI_MCP_EXTENSION_PATH_ENV,
   t4ExtensionEnv,
   t4HarnessPermissionsLoaded,
@@ -45,6 +46,10 @@ import {
 } from "./permissions.ts";
 
 export default async function t4McpExtension(pi: ExtensionApi) {
+  // A reload rebuilds the extension set and reruns this factory, while the marker from the
+  // previous generation survives on globalThis. Clear it before registering: if the harness
+  // permissions extension fails to load this time, this bridge must approve again (fail closed).
+  delete (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL];
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T4 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.

@@ -1,8 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import, t4code/no-global-process-runtime -- Pi extensions run outside Effect and read the host process and filesystem directly.
 // 职责：T4 Harness 的 Pi 权限绑定：把 harness-core 的纯求值接到 tool_call，并读取本地策略与项目规则。
 // 边界：运行在 Pi 进程内，只读 Pi 公开扩展 API、环境变量与本地文件；不访问网络、不写文件。
-// 不变量：读取或解析失败一律 fail closed 到询问；项目层 allow 永不生效；不可逆操作的审批文案每次唯一。
+// 不变量：读取或解析失败一律 fail closed 到询问；项目层 allow 永不生效；不可逆操作与受保护路径的审批文案每次唯一。
 
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -228,6 +229,10 @@ function projectRulesPath(env: Readonly<Record<string, string | undefined>>, cwd
     : expandPath(configured, cwd);
 }
 
+/**
+ * 截断的长输入必须带上完整内容的摘要：T4 的「本会话始终允许」按审批文案去重，
+ * 只保留前 4000 字符会让共享前缀、不同尾部的两次调用得到同一张审批卡。
+ */
 function toolInputSummary(input: unknown): string {
   let text: string;
   try {
@@ -235,20 +240,28 @@ function toolInputSummary(input: unknown): string {
   } catch {
     text = String(input);
   }
-  return text.length <= 4_000 ? text : `${text.slice(0, 4_000)}\n... truncated`;
+  if (text.length <= 4_000) return text;
+  const digest = NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+  return `${text.slice(0, 4_000)}\n... truncated (full input sha256: ${digest})`;
 }
 
-/** 不可逆操作的每次审批都带唯一序号，防止 T4 的「本会话始终允许」按文案去重后自动放行。 */
+/** 不可逆与受保护路径的每次审批都带唯一序号，防止 T4 的「本会话始终允许」按文案去重后自动放行。 */
 function approvalDetail(
   input: unknown,
   reasonDetail: string,
   irreversibleRequest: number | undefined,
+  protectedPathRequest: number | undefined,
 ): string {
   const summary = toolInputSummary(input);
   const lines = [summary];
   if (reasonDetail.length > 0) lines.push(reasonDetail);
   if (irreversibleRequest !== undefined) {
     lines.push(`Irreversible operation #${irreversibleRequest}: approval is required every time.`);
+  }
+  if (protectedPathRequest !== undefined) {
+    lines.push(
+      `Protected path approval #${protectedPathRequest}: approval is required every time.`,
+    );
   }
   return lines.join("\n\n");
 }
@@ -268,6 +281,7 @@ export function createT4HarnessPermissionEnforcer(
 ): T4HarnessPermissionEnforcer {
   const options = resolveOptions(rawOptions);
   let irreversibleCount = 0;
+  let protectedPathCount = 0;
 
   const check = async (
     event: T4HarnessToolCallEvent,
@@ -315,13 +329,22 @@ export function createT4HarnessPermissionEnforcer(
       if (decision.action === "deny") {
         return { block: true, reason: deniedByPolicyMessage(event.toolName) };
       }
+      // 以「操作本身是否不可逆/受保护」为准，而不是本次结论的理由：ask 规则先命中时
+      // reason 是 rule-ask，但同样不能因一次「本会话始终允许」被去重放行。
       const irreversibleRequest =
-        decision.reason === "irreversible" ? ++irreversibleCount : undefined;
+        decision.irreversible === undefined ? undefined : ++irreversibleCount;
+      const protectedPathRequest =
+        decision.protectedReason === undefined ? undefined : ++protectedPathCount;
+      // 规则 ask 会覆盖结论里的 detail；不可逆操作的警告仍要显示，不能只剩一句“规则要求审批”。
+      const detail =
+        decision.irreversible === undefined || decision.detail === decision.irreversible.reason
+          ? decision.detail
+          : `${decision.detail}\n\n${decision.irreversible.reason}`;
       let approved = false;
       try {
         approved = await ctx.ui.confirm(
           `Allow ${event.toolName}?`,
-          approvalDetail(event.input, decision.detail, irreversibleRequest),
+          approvalDetail(event.input, detail, irreversibleRequest, protectedPathRequest),
           { signal: ctx.signal },
         );
       } catch {

@@ -1,6 +1,7 @@
 // 职责：实现 t4 驱动：在实例隔离目录写 Pi 模型配置，再用 Pi 运行时注入出一个独立的 flavor。
 // 边界：端点与密钥只经 modelsConfig 落到实例目录；不把密钥放进快照、环境变量或日志。
-// 不变量：Labs 开关关闭时实例不可运行；同一实例始终复用同一 agentDir；快照不含密钥字面量。
+// 不变量：Labs 开关关闭时实例不可运行（每次 openSession/回合都复查）；同一实例始终复用同一
+// agentDir；快照不含密钥字面量；C11 未通过的模型不暴露 Ultracode 开关。
 import {
   type ServerProvider,
   type ServerProviderModel,
@@ -10,6 +11,7 @@ import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -44,6 +46,8 @@ import {
   t4HarnessAgentDirName,
 } from "../settings.ts";
 import { appContextDirectory, withAppContextAdapter } from "./appContextFiles.ts";
+import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
+import { t4HarnessEndpointIdentity } from "./conformance.ts";
 import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeT4HarnessModelsConfig } from "./modelsConfig.ts";
 import { writeHarnessExtensions } from "./extensionFiles.ts";
@@ -56,6 +60,8 @@ const T4_HARNESS_PRESENTATION = {
   displayName: "T4 Harness",
   badgeLabel: "Labs",
   reportsContextWindow: true,
+  // Clients fall back to every mode when this is missing, which would offer `auto` again.
+  supportedRuntimeModes: T4_HARNESS_SUPPORTED_RUNTIME_MODES,
 } as const;
 
 const unsupportedTextGeneration: ProviderTextGeneration = (() => {
@@ -76,16 +82,23 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
   };
 })();
 
-/** Models Pi will discover from the instance's models.json, without any credential. */
+/**
+ * Models Pi will discover from the instance's models.json, without any credential.
+ * `admittedModels` holds the bare slugs whose C11 probe passed; everything else gets no
+ * Ultracode option, so an unadmitted model never shows the switch (plan 6.8).
+ */
 export function t4HarnessSnapshotModels(
   settings: T4HarnessSettings,
+  admittedModels: ReadonlySet<string> = new Set(),
 ): ReadonlyArray<ServerProviderModel> {
   return readCustomModelEntries(settings.customModels).map((entry, index) => ({
     slug: `${T4_HARNESS_PI_PROVIDER_ID}/${entry.slug}`,
     name: entry.name,
     isCustom: true,
     ...(index === 0 ? { isDefault: true } : {}),
-    capabilities: t4HarnessModelCapabilities(entry.capabilities),
+    capabilities: t4HarnessModelCapabilities(entry.capabilities, {
+      ultracode: admittedModels.has(entry.slug),
+    }),
   }));
 }
 
@@ -95,13 +108,126 @@ function endpointOrigin(baseUrl: string): string | undefined {
   return new URL(trimmed).origin;
 }
 
+const T4_HARNESS_ADMISSION_CACHE_DIRECTORY = "t4-harness-conformance";
+const T4_HARNESS_ADMISSION_CACHE_SCHEMA = Schema.Struct({
+  version: Schema.Literal(1),
+  instanceId: Schema.String,
+  models: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      endpoint: Schema.String,
+      verdict: Schema.Literals(["pass", "fail"]),
+    }),
+  ),
+});
+const decodeAdmissionCache = Schema.decodeUnknownOption(
+  Schema.fromJsonString(T4_HARNESS_ADMISSION_CACHE_SCHEMA),
+);
+
+/**
+ * Reads the C11 admission cache written by the server (`dynamic-workflow-<instance>.json`,
+ * same directory and endpoint identity as the P12 report). Only a matching instance, model
+ * and endpoint counts as admitted; a missing or unreadable file admits nothing.
+ */
+const readT4HarnessAdmittedModels = Effect.fn("T4HarnessDriver.readAdmittedModels")(
+  function* (input: {
+    readonly providerStatusCacheDir: string;
+    readonly instanceId: string;
+    readonly settings: T4HarnessSettings;
+  }): Effect.fn.Return<ReadonlySet<string>, never, FileSystem.FileSystem | Path.Path> {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const filePath = path.join(
+      input.providerStatusCacheDir,
+      T4_HARNESS_ADMISSION_CACHE_DIRECTORY,
+      `dynamic-workflow-${input.instanceId}.json`,
+    );
+    const raw = yield* fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+    const cache = raw.length === 0 ? undefined : Option.getOrUndefined(decodeAdmissionCache(raw));
+    const admitted = new Set<string>();
+    if (cache === undefined || cache.instanceId !== input.instanceId) return admitted;
+    const baseUrl = input.settings.baseUrl.trim();
+    for (const [model, entry] of Object.entries(cache.models)) {
+      if (entry.verdict !== "pass") continue;
+      const identity = t4HarnessEndpointIdentity({
+        baseUrl,
+        protocol: input.settings.protocol,
+        model,
+      });
+      if (entry.endpoint === identity) admitted.add(model);
+    }
+    return admitted;
+  },
+);
+
+/**
+ * Wraps a session so every prompt re-reads the Labs switch. A turn asked for while T4 Harness
+ * is off must fail before the provider process is given anything.
+ */
+export function withT4HarnessLabsGate(
+  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  labsEnabled: Effect.Effect<boolean>,
+): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  const disabled = (
+    input: Pick<
+      ProviderAdapter.ProviderAdapterV2TurnInput,
+      "threadId" | "providerThread" | "runId"
+    >,
+  ) =>
+    new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: DRIVER_KIND,
+      threadId: input.threadId,
+      providerThreadId: input.providerThread.id,
+      runId: input.runId,
+      cause: new Error("T4 Harness is disabled in Settings → Labs."),
+    });
+  const resumeTurn = session.resumeTurn;
+  const compactThread = session.compactThread;
+  return {
+    ...session,
+    startTurn: Effect.fn("T4HarnessDriver.startTurn")(function* (
+      input: ProviderAdapter.ProviderAdapterV2TurnInput,
+    ) {
+      if (!(yield* labsEnabled)) return yield* disabled(input);
+      yield* session.startTurn(input);
+    }),
+    ...(resumeTurn === undefined
+      ? {}
+      : {
+          resumeTurn: Effect.fn("T4HarnessDriver.resumeTurn")(function* (
+            input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+          ) {
+            if (!(yield* labsEnabled)) return yield* disabled(input);
+            yield* resumeTurn(input);
+          }),
+        }),
+    ...(compactThread === undefined
+      ? {}
+      : {
+          compactThread: Effect.fn("T4HarnessDriver.compactThread")(function* (
+            input: ProviderAdapter.ProviderAdapterV2TurnInput,
+          ) {
+            if (!(yield* labsEnabled)) return yield* disabled(input);
+            yield* compactThread(input);
+          }),
+        }),
+    steerTurn: Effect.fn("T4HarnessDriver.steerTurn")(function* (
+      input: ProviderAdapter.ProviderAdapterV2SteerInput,
+    ) {
+      if (!(yield* labsEnabled)) return yield* disabled(input);
+      yield* session.steerTurn(input);
+    }),
+  };
+}
+
 function buildSnapshot(
   settings: T4HarnessSettings,
   enabled: boolean,
   checkedAt: string,
   labsEnabled: boolean,
+  admittedModels: ReadonlySet<string>,
 ): ServerProviderDraft {
-  const models = t4HarnessSnapshotModels(settings);
+  const models = t4HarnessSnapshotModels(settings, admittedModels);
   const configured = settings.baseUrl.trim().length > 0 && models.length > 0;
   const apiKey = modelsConfigApiKey(settings);
   const invalidKey =
@@ -130,7 +256,7 @@ function buildSnapshot(
       ...(invalidKey
         ? {
             message:
-              "The API key contains whitespace or invisible characters. Re-enter it and try again.",
+              "The API key contains whitespace, invisible characters, or characters Pi treats as an environment or command reference. Re-enter it and try again.",
           }
         : {}),
       ...(enabled && !configured && !invalidKey
@@ -283,22 +409,51 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           }),
       ),
     );
+    const readAdmittedModels = (settings: T4HarnessSettings) =>
+      readT4HarnessAdmittedModels({
+        providerStatusCacheDir: host.paths.providerStatusCacheDir,
+        instanceId: String(instanceId),
+        settings,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, pathService),
+      );
+    // Read the Labs switch live: the registry keeps this instance alive across settings changes,
+    // so only a per-open/turn check can stop a turn once the switch is off. An unreadable switch
+    // fails closed: starting a turn is the wrong moment to guess.
+    const labsEnabledNow = host.settings.get.pipe(
+      Effect.map((now) => now.t4HarnessEnabled === true),
+      Effect.orElseSucceed(() => false),
+    );
+
     // The Pi flavor keeps Pi's event vocabulary; the registry still needs this driver's kind.
     // The wrapper writes each turn's appContext for the in-process extension to consume.
     const orchestrationAdapter = withAppContextAdapter(
       ProviderAdapter.ProviderAdapterV2.of({
         ...piAdapter,
         driver: DRIVER_KIND,
+        openSession: Effect.fn("T4HarnessDriver.openSession")(function* (input) {
+          if (!(yield* labsEnabledNow)) {
+            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: DRIVER_KIND,
+              providerSessionId: input.providerSessionId,
+              cause: new Error("T4 Harness is disabled in Settings → Labs."),
+            });
+          }
+          return withT4HarnessLabsGate(yield* piAdapter.openSession(input), labsEnabledNow);
+        }),
       }),
       appContextDir,
     );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const initialAdmittedModels = yield* readAdmittedModels(effectiveConfig);
     const initialSnapshot = buildSnapshot(
       effectiveConfig,
       effectiveEnabled,
       checkedAt,
       labsEnabled,
+      initialAdmittedModels,
     );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const stampIdentity = withIdentity({
@@ -314,14 +469,11 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       const settingsNow = yield* host.settings.get.pipe(Effect.orElseSucceed(() => serverSettings));
       const labsNow = settingsNow.t4HarnessEnabled === true;
       const enabledNow = enabled && labsNow;
+      const configNow = { ...config, enabled: enabledNow };
+      const admittedNow = yield* readAdmittedModels(configNow);
       const now = yield* DateTime.now;
       return stampIdentity(
-        buildSnapshot(
-          { ...config, enabled: enabledNow },
-          enabledNow,
-          DateTime.formatIso(now),
-          labsNow,
-        ),
+        buildSnapshot(configNow, enabledNow, DateTime.formatIso(now), labsNow, admittedNow),
       );
     });
 
