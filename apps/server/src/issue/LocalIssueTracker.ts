@@ -176,23 +176,33 @@ function toComment(row: LocalCommentRow): IssueComment {
   };
 }
 
-/** A dependency graph is acyclic when no node can reach itself through its blockers. */
+/**
+ * A dependency graph is acyclic when no node can reach itself through its blockers. Iterative, so
+ * a long chain (a → b → c → …) cannot exhaust the stack while a project's edges are validated.
+ */
 function hasCycle(graph: ReadonlyMap<number, ReadonlySet<number>>): boolean {
-  const visiting = new Set<number>();
   const settled = new Set<number>();
-  const visit = (node: number): boolean => {
-    if (visiting.has(node)) return true;
-    if (settled.has(node)) return false;
-    visiting.add(node);
-    for (const next of graph.get(node) ?? []) {
-      if (visit(next)) return true;
+  for (const root of graph.keys()) {
+    if (settled.has(root)) continue;
+    const stack: Array<{ readonly node: number; readonly next: Iterator<number> }> = [
+      { node: root, next: (graph.get(root) ?? new Set<number>()).values() },
+    ];
+    const visiting = new Set<number>([root]);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const step = frame.next.next();
+      if (step.done === true) {
+        visiting.delete(frame.node);
+        settled.add(frame.node);
+        stack.pop();
+        continue;
+      }
+      const next = step.value;
+      if (visiting.has(next)) return true;
+      if (settled.has(next) || !graph.has(next)) continue;
+      visiting.add(next);
+      stack.push({ node: next, next: graph.get(next)!.values() });
     }
-    visiting.delete(node);
-    settled.add(node);
-    return false;
-  };
-  for (const node of graph.keys()) {
-    if (visit(node)) return true;
   }
   return false;
 }

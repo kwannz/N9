@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -34,6 +35,14 @@ const write = (cwd: string, file: string, contents: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    yield* fileSystem.writeFileString(path.join(cwd, file), contents);
+  });
+
+const writeNested = (cwd: string, file: string, contents: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fileSystem.makeDirectory(path.dirname(path.join(cwd, file)), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, file), contents);
   });
 
@@ -328,4 +337,158 @@ it.effect("refuses a moving ref as the verified commit or as the source", () =>
     assert.isTrue(yield* statusClean(cwd));
     assert.isTrue(yield* noMergeHead(cwd));
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("refuses a merge that would replace an ignored local directory with a file", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* tempRepo();
+    yield* write(cwd, ".gitignore", "logs/\n");
+    yield* git(cwd, ["add", ".gitignore"]);
+    yield* git(cwd, ["commit", "-q", "-m", "ignore logs/"]);
+    yield* fileSystem.makeDirectory(path.join(cwd, "logs"), { recursive: true });
+    yield* write(cwd, "logs/local.log", "local output\n");
+
+    // 合并把 `logs` 变成一个文件：本地的忽略目录必须先报冲突，而不是被静默清空。
+    yield* fileSystem.remove(path.join(cwd, "logs"), { recursive: true });
+    const feature = yield* commitOn(cwd, "feature", "logs", "now a file\n", true);
+    yield* git(cwd, ["switch", "-q", "main"]);
+    yield* fileSystem.makeDirectory(path.join(cwd, "logs"), { recursive: true });
+    yield* write(cwd, "logs/local.log", "local output\n");
+
+    const refused = yield* mergeOf(cwd, "feature", feature, { target: "main" }).pipe(Effect.flip);
+    assert.equal(refused._tag, "GitMergeRefusedError");
+    if (refused._tag === "GitMergeRefusedError") assert.match(refused.reason, /ignored local/u);
+    assert.equal(
+      yield* fileSystem.readFileString(path.join(cwd, "logs/local.log")),
+      "local output\n",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("refuses a merge that would write under an ignored local file", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* tempRepo();
+    yield* write(cwd, ".gitignore", "cache\n");
+    yield* git(cwd, ["add", ".gitignore"]);
+    yield* git(cwd, ["commit", "-q", "-m", "ignore cache"]);
+    yield* write(cwd, "cache", "local cache file\n");
+
+    // 本地的忽略文件 `cache` 正是合并要写的目录的祖先：D/F 前缀冲突。
+    yield* fileSystem.remove(path.join(cwd, "cache"));
+    yield* git(cwd, ["switch", "-q", "-c", "cache-feature"]);
+    yield* writeNested(cwd, "cache/entry.bin", "agent output\n");
+    yield* git(cwd, ["add", "-f", "."]);
+    yield* git(cwd, ["commit", "-q", "-m", "feature work"]);
+    const feature = (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    yield* git(cwd, ["switch", "-q", "main"]);
+    yield* write(cwd, "cache", "local cache file\n");
+
+    const refused = yield* mergeOf(cwd, "cache-feature", feature, { target: "main" }).pipe(
+      Effect.flip,
+    );
+    assert.equal(refused._tag, "GitMergeRefusedError");
+    if (refused._tag === "GitMergeRefusedError") assert.match(refused.reason, /ignored local/u);
+    assert.equal(yield* fileSystem.readFileString(path.join(cwd, "cache")), "local cache file\n");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("merges around an ignored local file that the verified commit does not touch", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* tempRepo();
+    yield* write(cwd, ".gitignore", "logs\n");
+    yield* git(cwd, ["add", ".gitignore"]);
+    yield* git(cwd, ["commit", "-q", "-m", "ignore logs"]);
+    yield* fileSystem.makeDirectory(path.join(cwd, "logs"), { recursive: true });
+    yield* write(cwd, "logs/local.log", "local output\n");
+    const feature = yield* commitOn(cwd, "feature", "feature.txt", "feature\n");
+    yield* git(cwd, ["switch", "-q", "main"]);
+
+    const merged = yield* mergeOf(cwd, "feature", feature, { target: "main" });
+    assert.equal(merged.status, "merged");
+    assert.equal(
+      yield* fileSystem.readFileString(path.join(cwd, "logs/local.log")),
+      "local output\n",
+    );
+    assert.equal(yield* fileSystem.readFileString(path.join(cwd, "feature.txt")), "feature\n");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+/**
+ * A random but conflict-free merge: main and feature touch disjoint files, so the only thing the
+ * properties measure is the merge primitive's own behavior (replay, verified content, parents).
+ */
+const mergeCase = fc.record({
+  replays: fc.integer({ min: 1, max: 3 }),
+  mainFiles: fc.uniqueArray(fc.constantFrom("main/a.txt", "main/b.txt", "main/c.txt"), {
+    minLength: 1,
+    maxLength: 2,
+  }),
+  featureFiles: fc.uniqueArray(
+    fc.constantFrom("feature/a.txt", "feature/b.txt", "feature/deep/c.txt"),
+    { minLength: 1, maxLength: 2 },
+  ),
+  body: fc.constantFrom("one", "two", "three"),
+});
+
+const writeFiles = (cwd: string, files: ReadonlyArray<string>, body: string) =>
+  Effect.forEach(files, (file) => writeNested(cwd, file, `${file} ${body}\n`), { discard: true });
+
+it.effect(
+  "∀ random change set: replaying the merge is one merge, and it equals the verified commit",
+  () => {
+    const cases = fc.sample(mergeCase, { numRuns: 3, seed: 20260801 });
+    return Effect.forEach(
+      cases,
+      (testCase) =>
+        Effect.gen(function* () {
+          const cwd = yield* tempRepo();
+          yield* git(cwd, ["switch", "-q", "-c", "feature"]);
+          yield* writeFiles(cwd, testCase.featureFiles, testCase.body);
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-q", "-m", "feature work"]);
+          const feature = (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* git(cwd, ["switch", "-q", "main"]);
+          // 合并前先把特性分支的路径写进 main 的历史之外：两个分支各自新增、互不重叠。
+          yield* writeFiles(cwd, testCase.mainFiles, testCase.body);
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-q", "-m", "main work"]);
+          const before = yield* headOf(cwd);
+          // `git merge-tree --write-tree` 是独立算出的期望：合并结果必须与验证过的提交一致。
+          const expectedTree = (yield* git(cwd, [
+            "merge-tree",
+            "--write-tree",
+            before,
+            feature,
+          ])).stdout
+            .split("\n")[0]!
+            .trim();
+          assert.match(expectedTree, /^[0-9a-f]{40,64}$/u);
+
+          let mergedCommit: string | undefined;
+          for (let attempt = 0; attempt < testCase.replays; attempt += 1) {
+            const merged = yield* mergeOf(cwd, "feature", feature, { target: "main" });
+            assert.equal(merged.status, "merged");
+            if (merged.status !== "merged") return;
+            mergedCommit ??= merged.commit;
+            assert.equal(merged.commit, mergedCommit);
+            assert.equal(yield* headOf(cwd), mergedCommit);
+          }
+          // MergeEqualsVerified: 合并提交的第二父就是验证过的提交，树与独立合并结果一致。
+          assert.equal((yield* git(cwd, ["rev-parse", "HEAD^2"])).stdout.trim(), feature);
+          assert.equal((yield* git(cwd, ["rev-parse", "HEAD^1"])).stdout.trim(), before);
+          assert.equal((yield* git(cwd, ["rev-parse", "HEAD^{tree}"])).stdout.trim(), expectedTree);
+          assert.equal(
+            (yield* git(cwd, ["rev-list", "--min-parents=2", "--count", "HEAD"])).stdout.trim(),
+            "1",
+          );
+        }).pipe(Effect.scoped),
+      { discard: true },
+    ).pipe(Effect.provide(layerTest), Effect.timeout("120 seconds"));
+  },
 );

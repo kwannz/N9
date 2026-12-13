@@ -273,14 +273,14 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
           ),
         ),
       );
-      const packs = (yield* fs.readDirectory(path.join(objectDirectory, "pack"))).filter(
-        (name) => name.startsWith("tmp_pack_") && name !== "tmp_pack_other_operation",
+      // Git stages bulk-checkin packs under its own `tmp_objdir-bulk-fsync-*/pack` when batching
+      // fsync, so the pack is found by name rather than at a fixed depth.
+      const tempPacks = (yield* fs.readDirectory(objectDirectory, { recursive: true })).filter(
+        (entry) => entry.split("/").at(-1)!.startsWith("tmp_pack_"),
       );
-      assert.strictEqual(packs.length, 1);
-      assert.isAbove(
-        Number((yield* fs.stat(path.join(objectDirectory, "pack", packs[0]!))).size),
-        1024 * 1024,
-      );
+      assert.strictEqual(tempPacks.length, 1);
+      const tempPack = path.join(objectDirectory, tempPacks[0]!);
+      assert.isAbove(Number((yield* fs.stat(tempPack)).size), 1024 * 1024);
       // An overlapping capture publishes the same large blob while the first
       // still owns an unfinished pack. Its objects/ref must survive either exit.
       const concurrentRef = CheckpointRef.make("refs/t4/checkpoints/concurrent");
@@ -322,7 +322,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
         sharedPackBytes,
       );
       assert.strictEqual((yield* git(["rev-parse", concurrentRef])).stdout, concurrentOid);
-      assert.isFalse(yield* fs.exists(path.join(objectDirectory, "pack", packs[0]!)));
+      assert.isFalse(yield* fs.exists(tempPack));
       assert.isFalse(yield* fs.exists(objectDirectory));
       assert.strictEqual(yield* fs.readFileString(sharedPack), "owned by another Git operation");
       if (stop !== "success")

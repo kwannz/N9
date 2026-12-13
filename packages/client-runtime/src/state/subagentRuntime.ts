@@ -329,6 +329,23 @@ export function projectedSubagentsToRuntime(
   });
 }
 
+/**
+ * A phase's settlement: once the run itself is terminal nothing in a phase can start again, so
+ * every phase — including one the plan declared but never admitted — is done. While the run is
+ * live a phase is pending until a member exists, running while any member is unsettled (a queued
+ * or idle member has not finished the phase), and done once every member is terminal.
+ */
+export function workflowPhaseState(input: {
+  readonly members: ReadonlyArray<Pick<RuntimeSubagent, "status">>;
+  readonly runSettled: boolean;
+}): "pending" | "running" | "done" {
+  if (input.runSettled) return "done";
+  if (input.members.length === 0) return "pending";
+  return input.members.some((member) => !isTerminalSubagentStatus(member.status))
+    ? "running"
+    : "done";
+}
+
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
   resolve: M = mFallback,
@@ -365,16 +382,13 @@ export function deriveWorkflowGroups(
       const phaseMembers = workflowMembers
         .filter((member) => member.phaseIndex === phase.index)
         .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
-      const hasActiveMember = phaseMembers.some(
-        // Idle members count as active for phase-liveness: a resumable Codex
-        // member has not finished the phase.
-        (member) => isActiveSubagentStatus(member.status) || member.status === "idle",
-      );
       const settledCount = phaseMembers.filter((member) =>
         isTerminalSubagentStatus(member.status),
       ).length;
-      const state: "pending" | "running" | "done" =
-        phaseMembers.length === 0 ? "pending" : hasActiveMember ? "running" : "done";
+      const state = workflowPhaseState({
+        members: phaseMembers,
+        runSettled: isTerminalSubagentStatus(workflow.status),
+      });
       return {
         index: phase.index,
         title: phase.title,

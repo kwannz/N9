@@ -52,6 +52,7 @@ import {
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as VcsDriver from "./VcsDriver.ts";
+import { mergePathCollisions } from "./MergePathCollisions.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export interface ExecuteGitInput {
@@ -512,6 +513,45 @@ const mergeVerified = (
         return commit;
       });
 
+      // 合并会写入的路径加上它们的每一层祖先目录：祖先目录作 pathspec 才能列出「本地忽略文件
+      // 正好是待合并目录的父级」这种 D/F 冲突，而前缀判定会把无关的忽略文件滤掉。
+      const readMergeIgnoredPaths = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+        const pathspecs = new Set<string>();
+        for (const path of paths) {
+          const parts = path.split("/");
+          for (let end = 1; end <= parts.length; end += 1) {
+            pathspecs.add(parts.slice(0, end).join("/"));
+          }
+        }
+        const entries = [...pathspecs];
+        const ignoredPaths: string[] = [];
+        for (let offset = 0; offset < entries.length; offset += 100) {
+          const ignored = yield* run(
+            "GitVcsDriver.merge.ignoredPaths",
+            [
+              "ls-files",
+              "--others",
+              "--ignored",
+              "--exclude-standard",
+              "-z",
+              "--",
+              ...entries.slice(offset, offset + 100),
+            ],
+            true,
+          );
+          if (ignored.exitCode !== 0) {
+            return {
+              failure: ignored.stderr.trim() || "git ls-files failed",
+              exitCode: ignored.exitCode,
+            };
+          }
+          for (const ignoredPath of splitNullSeparatedGitStdoutPaths(ignored)) {
+            if (ignoredPath !== "") ignoredPaths.push(ignoredPath);
+          }
+        }
+        return ignoredPaths;
+      });
+
       const branch = yield* run(
         "GitVcsDriver.merge.branch",
         ["symbolic-ref", "--quiet", "--short", "HEAD"],
@@ -617,31 +657,24 @@ const mergeVerified = (
       const changedPaths = splitNullSeparatedGitStdoutPaths(changedResult).filter(
         (changedPath) => changedPath !== "",
       );
-      for (let offset = 0; offset < changedPaths.length; offset += 100) {
-        const chunk = changedPaths.slice(offset, offset + 100);
-        const ignored = yield* run(
+      // 逐个路径查忽略文件只能发现同一路径；本地的忽略目录（或文件）与合并写出的文件
+      // （或目录）互为前缀时，Git 一样会静默覆盖或删除，所以把祖先目录也当作 pathspec。
+      const localIgnored = yield* readMergeIgnoredPaths(changedPaths);
+      if (!Array.isArray(localIgnored)) {
+        return yield* commandError(
           "GitVcsDriver.merge.ignoredPaths",
-          ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...chunk],
-          true,
+          localIgnored.failure,
+          localIgnored.exitCode,
         );
-        if (ignored.exitCode !== 0) {
-          return yield* commandError(
-            "GitVcsDriver.merge.ignoredPaths",
-            ignored.stderr.trim() || "git ls-files failed",
-            ignored.exitCode,
-          );
-        }
-        const collisions = splitNullSeparatedGitStdoutPaths(ignored).filter(
-          (ignoredPath) => ignoredPath !== "",
-        );
-        if (collisions.length > 0) {
-          return yield* new GitMergeRefusedError({
-            reason: `The merge would overwrite ignored local files: ${collisions.slice(0, 5).join(", ")}.`,
-            cwd: input.cwd,
-            source: input.source,
-            expected,
-          });
-        }
+      }
+      const collisions = mergePathCollisions(changedPaths, localIgnored);
+      if (collisions.length > 0) {
+        return yield* new GitMergeRefusedError({
+          reason: `The merge would overwrite ignored local files: ${collisions.slice(0, 5).join(", ")}.`,
+          cwd: input.cwd,
+          source: input.source,
+          expected,
+        });
       }
 
       const message =
@@ -2779,6 +2812,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           onSpawn,
         });
         yield* restoreAll;
+        // Restoring a nested workspace away can remove its directory itself, and every later
+        // command runs from that cwd: recreate it before probing what restore left behind.
+        yield* recreateWorkspace;
         // restore writes and removes in one pass in index order, so on a case-insensitive volume
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
         // the checkpoint, so a second pass only writes back what is missing.

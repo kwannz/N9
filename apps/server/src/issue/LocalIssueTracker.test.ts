@@ -2,6 +2,8 @@
 // 边界：用内存 SQLite 走真实迁移与驱动；不涉网络、不启动服务。
 // 不变量（I18）：被接受的依赖图恒无环；就绪恒等于（自身状态，阻塞项状态）的纯函数结果。
 import { assert, describe, it } from "@effect/vitest";
+import * as fc from "fast-check";
+import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
@@ -15,6 +17,7 @@ import {
   LOCAL_ISSUE_TRACKER_HOST,
   LOCAL_ISSUE_TRACKER_KIND,
   make,
+  parseLocalIssueUrl,
 } from "./LocalIssueTracker.ts";
 
 const CWD = "/workspace/app";
@@ -360,3 +363,76 @@ it.effect("matches issue bodies only when a query is present", () =>
     }),
   ),
 );
+
+describe("local issue URL parsing", () => {
+  const projectId = fc
+    .array(fc.constantFrom("app", "dir with space", "雪", "a/b", "../etc", "%20"), {
+      minLength: 1,
+      maxLength: 3,
+    })
+    .map((parts) => parts.join("/"));
+  const issueNumber = fc.integer({ min: 1, max: 1_000_000 });
+
+  it("∀ project and number: the URL a created issue returns parses back to its key", () => {
+    fc.assert(
+      fc.property(projectId, issueNumber, (project, number) => {
+        const url = `t4://local/${encodeURIComponent(project)}/${number}`;
+        expect(parseLocalIssueUrl(url)).toEqual({ projectId: project, key: String(number) });
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ text: parsing never throws, and only local issue URLs parse", () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 60 }), (text) => {
+        const parsed = parseLocalIssueUrl(text);
+        if (parsed === null) return;
+        expect(parsed.key).toMatch(/^[1-9]\d*$/u);
+        expect(text.toLowerCase().startsWith("t4://local/")).toBe(true);
+      }),
+      { numRuns: 300 },
+    );
+    for (const invalid of [
+      "",
+      "t4://local/project",
+      "t4://local/project/0",
+      "t4://local/project/01",
+      "t4://local/project/-1",
+      "https://local/project/1",
+      "t4://elsewhere/project/1",
+    ]) {
+      expect(parseLocalIssueUrl(invalid)).toBeNull();
+    }
+  });
+});
+
+describe("local issue readiness", () => {
+  const state = fc.constantFrom(...LOCAL_ISSUE_STATES);
+  const blockerState = fc.constantFrom(...LOCAL_ISSUE_STATES);
+
+  it("∀ states: ready iff this issue is open Todo and every blocker is closed", () => {
+    fc.assert(
+      fc.property(state, fc.array(blockerState, { maxLength: 4 }), (own, blockers) => {
+        const blockedBy = blockers.map((entry) => ({ state: entry }));
+        expect(isLocalIssueReady(own, blockedBy)).toBe(
+          own.category === "open" &&
+            own.name === "Todo" &&
+            blockers.every((entry) => entry.category === "closed"),
+        );
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ states: reopening a blocker never cascades into this issue's own state", () => {
+    fc.assert(
+      fc.property(state, (own) => {
+        // 上游重新打开只让它自己不再就绪：下游的就绪是纯派生，不会被写回或连带改变。
+        const reopened = [{ state: LOCAL_ISSUE_STATES[0]! }];
+        expect(isLocalIssueReady(own, reopened)).toBe(false);
+      }),
+      { numRuns: 100 },
+    );
+  });
+});

@@ -8935,7 +8935,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeId: resume.taskId,
                 strength: "strong",
               },
-              canStopProviderNativeWorkflows: true,
+              canStopProviderNativeWorkflows:
+                ClaudeProviderCapabilitiesV2.subagents.canStopProviderNativeWorkflows,
               prompt: "",
               title: resume.title,
               model: null,
@@ -9167,7 +9168,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeId: memberKey,
                 strength: "strong" as const,
               },
-              canStopProviderNativeWorkflows: true,
+              canStopProviderNativeWorkflows:
+                ClaudeProviderCapabilitiesV2.subagents.canStopProviderNativeWorkflows,
               prompt,
               title: member.label,
               model,
@@ -9684,7 +9686,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeId: input.taskId,
                 strength: "strong" as const,
               },
-              canStopProviderNativeWorkflows: true,
+              canStopProviderNativeWorkflows:
+                ClaudeProviderCapabilitiesV2.subagents.canStopProviderNativeWorkflows,
               prompt: input.prompt ?? "",
               title: input.title ?? null,
               model: input.model ?? null,

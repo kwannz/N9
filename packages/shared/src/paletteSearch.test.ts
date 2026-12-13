@@ -232,8 +232,9 @@ describe("scoreThreadSearch", () => {
         thread("T4 Connect Tunnel Lifecycle Review", { projectTitle: "t4code" }),
       ])[0],
     ).toBe("T4 Connect Tunnel Lifecycle Review");
+    // 查询是品牌短名 "t4"：分支前缀与项目名里也能命中它，但标题里的整词应当排前面。
     expect(
-      rankTitles("t4code", [
+      rankTitles("t4", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "t4code", branch: "t4code/sidebar" }),
         thread("T4 vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],

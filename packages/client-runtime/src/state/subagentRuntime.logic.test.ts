@@ -5,6 +5,7 @@
  *          且 Ultracode 开启时永不显示。
  */
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,17 +13,20 @@ import {
   WORKFLOW_LARGE_RUN_TOKEN_THRESHOLD,
   WORKFLOW_MEMBER_PAGE_SIZE,
   canRestartWorkflowAgent,
+  deriveWorkflowGroups,
   canStopWorkflowAgent,
   countWorkflowAgents,
   deriveWorkflowRunSummaries,
   estimateWorkflowTokens,
   filterWorkflowGroup,
+  isTerminalSubagentStatus,
   isUltracodeEnabled,
   projectedSubagentsToRuntime,
   summarizeWorkflowGroup,
   workflowAgentFilterGroup,
   workflowLargeRunNotice,
   workflowMemberWindow,
+  workflowPhaseState,
   workflowRunControls,
   type RuntimeSubagent,
   type RuntimeSubagentStatus,
@@ -454,5 +458,106 @@ describe("dynamic workflow projection", () => {
     ]);
     expect(stopped?.paused).toBe(false);
     expect(running?.paused).toBe(false);
+  });
+});
+
+describe("workflow phase settlement", () => {
+  const status = fc.constantFrom<RuntimeSubagentStatus>(
+    "pending",
+    "running",
+    "waiting",
+    "idle",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+  );
+  const memberStatuses = fc.array(status, { maxLength: 6 });
+
+  it("∀ phase: a settled run settles every phase, so nothing reads as still pending", () => {
+    fc.assert(
+      fc.property(memberStatuses, (statuses) => {
+        expect(
+          workflowPhaseState({
+            members: statuses.map((entry) => ({ status: entry })),
+            runSettled: true,
+          }),
+        ).toBe("done");
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ phase: state is done exactly when the run is settled or every member is", () => {
+    fc.assert(
+      fc.property(memberStatuses, fc.boolean(), (statuses, runSettled) => {
+        const members = statuses.map((entry) => ({ status: entry }));
+        const state = workflowPhaseState({ members, runSettled });
+        const allSettled = statuses.every((entry) => isTerminalSubagentStatus(entry));
+        expect(state === "done").toBe(runSettled || (statuses.length > 0 && allSettled));
+        if (statuses.length === 0 && !runSettled) expect(state).toBe("pending");
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ phase: settling a member never walks the phase backwards", () => {
+    const rank = { pending: 0, running: 1, done: 2 } as const;
+    fc.assert(
+      fc.property(memberStatuses, fc.nat({ max: 5 }), (statuses, rawIndex) => {
+        if (statuses.length === 0) return;
+        const index = rawIndex % statuses.length;
+        const before = statuses.map((entry) => ({ status: entry }));
+        const after = statuses.map((entry, position) =>
+          position === index ? { status: "cancelled" as const } : { status: entry },
+        );
+        const previous = rank[workflowPhaseState({ members: before, runSettled: false })];
+        const next =
+          rank[
+            workflowPhaseState({
+              members: after,
+              runSettled: before.every((entry) => isTerminalSubagentStatus(entry.status)),
+            })
+          ];
+        expect(next).toBeGreaterThanOrEqual(previous);
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it("settles a declared phase the plan never admitted once the run ends", () => {
+    const group = (coordinatorStatus: RuntimeSubagentStatus) =>
+      deriveWorkflowGroups([
+        workflow({ status: coordinatorStatus, phases: [{ index: 1, title: "Alpha" }] }),
+      ])[0]!;
+    expect(group("running").phases.map((phase) => phase.state)).toEqual(["pending"]);
+    expect(group("completed").phases.map((phase) => phase.state)).toEqual(["done"]);
+    expect(group("cancelled").phases.map((phase) => phase.state)).toEqual(["done"]);
+    expect(summarizeWorkflowGroup(group("failed"))).toMatchObject({
+      phasesDone: 1,
+      phaseCount: 1,
+    });
+  });
+
+  it("counts done phases against the declared plan for every run summary", () => {
+    fc.assert(
+      fc.property(fc.array(status, { minLength: 1, maxLength: 4 }), (statuses) => {
+        const summary = summarizeWorkflowGroup(
+          groupOf({
+            phases: statuses.map((state, index) => ({
+              index,
+              title: `Phase ${index}`,
+              members: [member(`agent-${index}`, state, { phaseIndex: index })],
+              state: workflowPhaseState({ members: [{ status: state }], runSettled: false }),
+            })),
+          }),
+        );
+        expect(summary.phasesDone).toBeLessThanOrEqual(summary.phaseCount);
+        expect(summary.phasesDone).toBe(
+          statuses.filter((state) => isTerminalSubagentStatus(state)).length,
+        );
+      }),
+      { numRuns: 100 },
+    );
   });
 });
