@@ -338,11 +338,15 @@ export function preflight(source: string, options: PreflightOptions = {}): Prefl
     });
   }
 
+  // 用空格等长替换 `export ` 区间时必须保留换行：`export\nconst meta` 与跨行注释
+  // 都是合法模块写法，吃掉换行会让 QuickJS 报错行号整体前移。
+  const blankedExport =
+    first.type === "ExportNamedDeclaration"
+      ? source.slice(metaStart, declaration.start).replace(/[^\r\n]/gu, " ")
+      : "";
   const body =
     first.type === "ExportNamedDeclaration"
-      ? source.slice(0, metaStart) +
-        " ".repeat(declaration.start - metaStart) +
-        source.slice(declaration.start)
+      ? source.slice(0, metaStart) + blankedExport + source.slice(declaration.start)
       : source;
 
   return { meta, body, filename, metaStart, metaEnd };

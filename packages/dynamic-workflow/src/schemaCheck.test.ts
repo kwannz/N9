@@ -55,6 +55,26 @@ it("accepts satisfiable schemas", () => {
   ).not.toThrow();
 });
 
+it("does not accept an own __proto__ key through the prototype chain", () => {
+  const schema = {
+    type: "object",
+    properties: { a: { type: "string" } },
+    additionalProperties: false,
+  };
+  expect(validateJsonSchema(schema, JSON.parse('{"a":"x","__proto__":{"evil":1}}')).valid).toBe(
+    false,
+  );
+  expect(validateJsonSchema(schema, { a: "x" })).toEqual({ valid: true });
+  expect(() =>
+    assertAgentSchema({
+      type: "object",
+      properties: {},
+      required: ["__proto__"],
+      additionalProperties: false,
+    }),
+  ).toThrow(/ruled out/);
+});
+
 it("requires an object root for agent schemas", () => {
   expect(() => assertAgentSchema({ type: "string" })).toThrow(/object at the root/);
   expect(() => assertAgentSchema(null)).toThrow(/object literal/);

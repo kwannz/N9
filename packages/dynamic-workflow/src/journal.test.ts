@@ -51,6 +51,15 @@ it("canonicalizes signatures independent of key order", () => {
   expect(() => canonicalJson({ fn: () => 1 })).toThrow(/not JSON serializable/);
 });
 
+it("keeps own __proto__ keys so different args cannot collide on one signature", () => {
+  const withProto = JSON.parse('{"__proto__":{"payload":"A"},"keep":1}') as Record<string, unknown>;
+  expect(canonicalJson(withProto)).toBe('{"__proto__":{"payload":"A"},"keep":1}');
+  expect(workflowSignature("w", withProto as never)).not.toBe(workflowSignature("w", { keep: 1 }));
+  expect(agentSignature("p", JSON.parse('{"__proto__":{"x":1}}'))).not.toBe(
+    agentSignature("p", {}),
+  );
+});
+
 it("drives the run lifecycle through allowed transitions only", () => {
   const lifecycle = new RunLifecycle();
   const transitions: string[] = [];

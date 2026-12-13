@@ -192,6 +192,102 @@ it("replays cached usage into the budget, so a resume cannot spend past the cap"
   }
 });
 
+it("lets cached concurrent calls hit the log after a replayed sibling spends the budget", async () => {
+  const source = script(`return await parallel([() => agent("a"), () => agent("b")])`);
+  const first = await runWorkflow({
+    script: source,
+    budgetTotal: 10,
+    agentPort: {
+      async agent(request) {
+        return { status: "ok", value: `echo:${request.prompt}`, usage: { totalTokens: 10 } };
+      },
+    },
+  });
+  expect(first.status).toBe("completed");
+  expect(first.value).toEqual(["echo:a", "echo:b"]);
+
+  const neverCalled = {
+    async agent() {
+      throw new Error("the agent port must not run during replay");
+    },
+  };
+  const replay = await runWorkflow({
+    script: source,
+    budgetTotal: 10,
+    replayJournal: first.journal,
+    agentPort: neverCalled,
+  });
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+});
+
+it("accounts nested workflow usage when its cached entry is replayed", async () => {
+  const innerScript = `export const meta = { name: "inner", description: "inner" }\nreturn await agent("nested")`;
+  const source = script(`let error = null
+try { await workflow("inner", {}) } catch (caught) { error = caught.message }
+try { await agent("post") } catch (caught) { error = caught.message }
+return { error }`);
+  const first = await runWorkflow({
+    script: source,
+    budgetTotal: 10,
+    agentPort: {
+      async agent(request) {
+        return { status: "ok", value: request.prompt, usage: { totalTokens: 10 } };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return { script: innerScript };
+      },
+    },
+  });
+  expect(first.status).toBe("completed");
+  expect((first.value as { error: string | null }).error).toMatch(/budget exhausted/);
+
+  const replayCalls: string[] = [];
+  const replay = await runWorkflow({
+    script: source,
+    budgetTotal: 10,
+    replayJournal: first.journal,
+    agentPort: {
+      async agent(request) {
+        replayCalls.push(request.prompt);
+        return { status: "ok", value: request.prompt, usage: { totalTokens: 10 } };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+  });
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+  expect(replayCalls).toEqual([]);
+});
+
+it("does not dispatch a queued agent once another call spent the budget", async () => {
+  const started: string[] = [];
+  const result = await runWorkflow({
+    script: script(`const first = agent("a")
+const second = agent("b")
+const a = await first.catch(() => null)
+const b = await second.catch(() => null)
+return [a, b]`),
+    budgetTotal: 5,
+    maxConcurrency: 1,
+    agentPort: {
+      async agent(request) {
+        started.push(request.prompt);
+        return { status: "ok", value: request.prompt, usage: { totalTokens: 5 } };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(started).toEqual(["a"]);
+  expect(result.value).toEqual(["a", null]);
+});
+
 function nestedScript(input: {
   readonly parentParallel: number;
   readonly nestedParallel: number;

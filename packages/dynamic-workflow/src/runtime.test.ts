@@ -786,3 +786,191 @@ it("disposes every interpreter cleanly across repeated runs", async () => {
     expect(result.value).toBe(`echo:run-${index}`);
   }
 });
+
+it("fails a too-deep return value cleanly instead of aborting the interpreter", async () => {
+  const result = await runWorkflow({
+    script: script(`let value = []
+for (let index = 0; index < 5000; index += 1) value = [value]
+return value`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/nested too deeply/);
+  expect(result.error?.message).not.toMatch(/Aborted|Assertion failed/);
+
+  const after = await runWorkflow({
+    script: script(`return "still-alive"`),
+    agentPort: textPort().port,
+  });
+  expect(after.status).toBe("completed");
+  expect(after.value).toBe("still-alive");
+});
+
+it("fails a too-deep thrown value cleanly instead of aborting the interpreter", async () => {
+  const result = await runWorkflow({
+    script: script(`let value = []
+for (let index = 0; index < 5000; index += 1) value = [value]
+throw value`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/nested too deeply/);
+  expect(result.error?.message).not.toMatch(/Aborted|Assertion failed/);
+});
+
+it("reads a proxied batch length once so parallel() and pipeline() stay capped", async () => {
+  const parallel = await runWorkflow({
+    script: script(`let reads = 0
+const items = new Proxy([], { get(target, key) {
+  if (key === "length") { reads += 1; return reads === 1 ? 4096 : 200000 }
+  if (typeof key === "string" && /^[0-9]+$/.test(key)) return () => 1
+  return target[key]
+} })
+return await parallel(items)`),
+    agentPort: textPort().port,
+  });
+  expect(parallel.status).toBe("completed");
+  expect((parallel.value as unknown[]).length).toBe(4096);
+
+  const pipeline = await runWorkflow({
+    script: script(`let reads = 0
+const items = new Proxy([], { get(target, key) {
+  if (key === "length") { reads += 1; return reads === 1 ? 4096 : 200000 }
+  if (typeof key === "string" && /^[0-9]+$/.test(key)) return Number(key)
+  return target[key]
+} })
+return await pipeline(items, (value) => value + 1)`),
+    agentPort: textPort().port,
+  });
+  expect(pipeline.status).toBe("completed");
+  expect((pipeline.value as unknown[]).length).toBe(4096);
+});
+
+it("replays calls whose group number shifts with agent completion timing", async () => {
+  const source = script(`const batch = parallel([() => agent("a")])
+const early = await agent("early")
+const x = await agent("x")
+await batch
+return { early, x }`);
+  const first = await runWorkflow({
+    script: source,
+    agentPort: textPort().port,
+    maxConcurrency: 1,
+  });
+  expect(first.status).toBe("completed");
+  const replayCalls = textPort();
+  const replay = await runWorkflow({
+    script: source,
+    replayJournal: first.journal,
+    agentPort: replayCalls.port,
+    maxConcurrency: 1,
+  });
+  expect(replay.status).toBe("completed");
+  expect(replayCalls.calls).toEqual([]);
+  expect(replay.value).toEqual(first.value);
+});
+
+it("replays a completed workflow() without rerunning later parent agents", async () => {
+  const innerScript = `export const meta = { name: "inner", description: "inner" }\nreturn await agent("inner-agent")`;
+  const source = script(`const nested = await workflow("inner", {})
+const after = await agent("after")
+return { nested, after }`);
+  const first = await runWorkflow({
+    script: source,
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load() {
+        return { script: innerScript };
+      },
+    },
+  });
+  expect(first.status).toBe("completed");
+  const replay = await runWorkflow({
+    script: source,
+    replayJournal: first.journal,
+    agentPort: {
+      async agent() {
+        throw new Error("the agent port must not run during replay");
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+  });
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+});
+
+it("does not let a parent agent reuse a cached nested agent with the same prompt", async () => {
+  const innerScript = `export const meta = { name: "inner", description: "inner" }\nreturn await agent("same")`;
+  const source = script(`const nested = await workflow("inner", {})
+const parent = await agent("same")
+return { nested, parent }`);
+  const loadWorkflow = {
+    async load() {
+      return { script: innerScript };
+    },
+  };
+  let calls = 0;
+  const first = await runWorkflow({
+    script: source,
+    agentPort: {
+      async agent(request) {
+        calls += 1;
+        return { status: "ok", value: `call${calls}:${request.prompt}` };
+      },
+    },
+    loadWorkflow,
+  });
+  expect(first.status).toBe("completed");
+  expect(first.value).toEqual({ nested: "call1:same", parent: "call2:same" });
+  const replay = await runWorkflow({
+    script: source,
+    replayJournal: first.journal,
+    agentPort: {
+      async agent() {
+        throw new Error("the agent port must not run during replay");
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+  });
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+});
+
+it("interrupts a run whose guest replaces Promise settling instead of waiting forever", async () => {
+  const thenHijack = await runWorkflow({
+    script: script(`Promise.prototype.then = function () { return this }; return "stubbed"`),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: 20,
+  });
+  expect(thenHijack.status).toBe("failed");
+  expect(thenHijack.error?.message).toMatch(/interrupt/);
+
+  const resolveHijack = await runWorkflow({
+    script: script(`Promise.resolve = () => ({ then() {} }); return "stubbed"`),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: 20,
+  });
+  expect(resolveHijack.status).toBe("failed");
+  expect(resolveHijack.error?.message).toMatch(/interrupt/);
+});
+
+it("keeps script line numbers when the meta export spans lines", async () => {
+  const result = await runWorkflow({
+    script: `export
+const meta = { name: "test-workflow", description: "test workflow" }
+const value = 1
+throw new Error("boom")`,
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.line).toBe(4);
+  expect(result.error?.message).toBe("boom");
+});

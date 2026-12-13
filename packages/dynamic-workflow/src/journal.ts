@@ -64,7 +64,11 @@ function normalizeJson(value: unknown, path: string): JsonValue {
         return value.map((item, index) => normalizeJson(item, `${path}[${index}]`));
       }
       const record = value as Record<string, unknown>;
-      const normalized: Record<string, JsonValue> = {};
+      // 普通 `{}` 在 key 为 own "__proto__" 时会走原型 setter，签名会丢掉该键并造成碰撞。
+      const normalized: Record<string, JsonValue> = Object.create(null) as Record<
+        string,
+        JsonValue
+      >;
       for (const key of Object.keys(record).sort()) {
         const item = record[key];
         if (item === undefined) continue;

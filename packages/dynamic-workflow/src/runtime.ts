@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- 看门狗需要真实墙钟唤醒宿主等待，本文件刻意不依赖 Effect runtime。
 /**
  * 职责：在 QuickJS-WASM 隔离解释器里执行 workflow 脚本，把 agent()/parallel()/pipeline()/workflow()
  * 接到注入的宿主端口，并按启动顺序写入重放日志。
@@ -30,7 +31,7 @@ import {
   type JournalEntry,
   type RunLifecycleState,
 } from "./journal.ts";
-import { ReplayCursor } from "./replay.ts";
+import { ReplayCursor, isNestedGroupOf, nestedGroupFor } from "./replay.ts";
 import { assertAgentSchema, validateJsonSchema } from "./schemaCheck.ts";
 import type {
   AgentOptions,
@@ -49,6 +50,11 @@ const PRELUDE_FILENAME = "prelude.js";
 const DEFAULT_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
 /** 访客代码在没有任何宿主回调落地时最多连续执行的时间；超过即判定为失控循环。 */
 const DEFAULT_IDLE_EXECUTION_LIMIT_MS = 10_000;
+/**
+ * QTS_Dump 在宿主 C 栈上递归序列化，嵌套约 4000 层就会抛 RangeError 并让 JS_FreeRuntime 断言；
+ * 序列化前用访客侧的迭代遍历把深层/循环值挡在 dump 之外，保证运行时总能干净 dispose。
+ */
+const MAX_SERIALIZED_DEPTH = 1000;
 
 // oxlint-disable-next-line effecttsgo/global-date -- 解释器中断钩子需要单调墙钟，这里不在 Effect fiber 内
 const monotonicNow = (): number => Date.now();
@@ -153,10 +159,67 @@ function lineFromStack(stack: string): number | undefined {
   return Number.isInteger(line) ? line : undefined;
 }
 
-function describeError(context: QuickJSContext, handle: QuickJSHandle): DynamicWorkflowError {
-  const dumped: unknown = context.dump(handle);
-  if (typeof dumped === "object" && dumped !== null && !Array.isArray(dumped)) {
-    const record = dumped as Record<string, unknown>;
+interface DumpResult {
+  readonly ok: true;
+  readonly value: unknown;
+}
+
+interface DumpFailure {
+  readonly ok: false;
+  readonly reason: "too-deep" | "unserializable";
+}
+
+/**
+ * 用 prelude 里的迭代 depthOf 先量深度；浅值仍走原生 dump（保留 BigInt/undefined 等语义），
+ * 深层或循环值不进入 QuickJS 的 C 栈递归，返回可上报的失败而不是 WASM abort。
+ */
+function dumpHandle(
+  context: QuickJSContext,
+  handle: QuickJSHandle,
+  depthOf: QuickJSHandle | null,
+): DumpResult | DumpFailure {
+  if (depthOf !== null) {
+    try {
+      const checked = context.callFunction(depthOf, context.undefined, handle);
+      if (isFail(checked)) {
+        checked.error.dispose();
+        return { ok: false, reason: "unserializable" };
+      }
+      const depth = context.getNumber(checked.value);
+      checked.value.dispose();
+      // depth === -1 表示检测到环；浅环交给 dump 自己处理（原生 dump 能安全地转成字符串）。
+      if (Number.isFinite(depth) && depth > MAX_SERIALIZED_DEPTH) {
+        return { ok: false, reason: "too-deep" };
+      }
+    } catch {
+      return { ok: false, reason: "unserializable" };
+    }
+  }
+  try {
+    return { ok: true, value: context.dump(handle) };
+  } catch {
+    return { ok: false, reason: "unserializable" };
+  }
+}
+
+function describeError(
+  context: QuickJSContext,
+  handle: QuickJSHandle,
+  depthOf: QuickJSHandle | null,
+): DynamicWorkflowError {
+  const dumped = dumpHandle(context, handle, depthOf);
+  if (!dumped.ok) {
+    return {
+      name: "Error",
+      message:
+        dumped.reason === "too-deep"
+          ? "workflow error value is nested too deeply to inspect"
+          : "workflow script failed",
+    };
+  }
+  const value = dumped.value;
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
     const name = typeof record.name === "string" ? record.name : "Error";
     const message = typeof record.message === "string" ? record.message : "workflow script failed";
     const line = typeof record.stack === "string" ? lineFromStack(record.stack) : undefined;
@@ -164,7 +227,7 @@ function describeError(context: QuickJSContext, handle: QuickJSHandle): DynamicW
   }
   return {
     name: "Error",
-    message: typeof dumped === "string" ? dumped : "workflow script failed",
+    message: typeof value === "string" ? value : "workflow script failed",
   };
 }
 
@@ -280,10 +343,28 @@ class BroadcastNotifier {
     }
   }
 
-  async wait(at: number): Promise<void> {
+  async wait(at: number, timeoutMs?: number): Promise<void> {
     if (this.generationCount > at) return;
     await new Promise<void>((resolve) => {
-      this.waiters.add({ at, resolve });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waiter = {
+        at,
+        resolve: () => {
+          if (timer !== undefined) clearTimeout(timer);
+          resolve();
+        },
+      };
+      if (timeoutMs !== undefined) {
+        // 这个定时器必须让事件循环保持存活：否则只剩本次运行在等待时，进程会先退出而不是被看门狗中断。
+        timer = setTimeout(
+          () => {
+            this.waiters.delete(waiter);
+            resolve();
+          },
+          Math.max(1, timeoutMs),
+        );
+      }
+      this.waiters.add(waiter);
     });
   }
 }
@@ -424,6 +505,8 @@ interface SharedRun {
   };
   readonly groups: { next: number };
   readonly concurrency: number;
+  /** 墙钟截止时刻（绝对时间）；undefined 表示调用方没给 deadlineMs。模块加载后写入。 */
+  deadlineAt: number | undefined;
   /** 最近一次宿主回调落地或访客会话开始的时刻，供失控循环看门狗使用。 */
   readonly progress: { lastHostSettleAt: number };
 }
@@ -436,13 +519,6 @@ interface GuestOutcome {
 
 function isRunStopped(shared: SharedRun): boolean {
   return shared.lifecycle.state === "stopped";
-}
-
-function allocateGroup(shared: SharedRun, unitDepth: number, unitGroup: number | null): number {
-  if (unitDepth > 0 && unitGroup !== null) return unitGroup;
-  const group = shared.groups.next;
-  shared.groups.next += 1;
-  return group;
 }
 
 function replayEnvelope(entry: JournalEntry): string {
@@ -470,7 +546,11 @@ class GuestSession {
   private readonly runtime: QuickJSRuntime;
   private readonly shared: SharedRun;
   private readonly depth: number;
+  /** 嵌套会话的日志分组以触发的 workflow 条目 seq 为命名空间；顶层会话为 null。 */
+  private readonly nestedSeq: number | null;
+  private nestedGroupIndex = 0;
   private collector: QuickJSHandle | null = null;
+  private depthOf: QuickJSHandle | null = null;
   private unitDepth = 0;
   private unitGroup: number | null = null;
 
@@ -479,11 +559,13 @@ class GuestSession {
     runtime: QuickJSRuntime,
     shared: SharedRun,
     depth: number,
+    nestedSeq: number | null,
   ) {
     this.context = context;
     this.runtime = runtime;
     this.shared = shared;
     this.depth = depth;
+    this.nestedSeq = nestedSeq;
   }
 
   static create(
@@ -491,8 +573,9 @@ class GuestSession {
     runtime: QuickJSRuntime,
     shared: SharedRun,
     depth: number,
+    nestedSeq: number | null,
   ): GuestSession {
-    const session = new GuestSession(context, runtime, shared, depth);
+    const session = new GuestSession(context, runtime, shared, depth, nestedSeq);
     session.installHostFunctions();
     return session;
   }
@@ -501,6 +584,10 @@ class GuestSession {
     if (this.collector !== null) {
       this.collector.dispose();
       this.collector = null;
+    }
+    if (this.depthOf !== null) {
+      this.depthOf.dispose();
+      this.depthOf = null;
     }
     this.context.dispose();
   }
@@ -577,93 +664,171 @@ class GuestSession {
       type: "global",
     });
     if (isFail(result)) {
-      const error = describeError(this.context, result.error);
+      const error = describeError(this.context, result.error, null);
       result.error.dispose();
       throw new Error(`${error.name}: ${error.message}`);
     }
-    this.collector = result.value;
+    const collector = this.context.getProp(result.value, "0");
+    const depthOf = this.context.getProp(result.value, "1");
+    result.value.dispose();
+    this.collector = collector;
+    this.depthOf = depthOf;
   }
 
   private async evaluateScript(body: string): Promise<GuestOutcome> {
     const source = `(async () => {"use strict";${body}\n})()`;
     const evaluation = this.context.evalCode(source, SCRIPT_FILENAME, { type: "global" });
     if (isFail(evaluation)) {
-      const error = describeError(this.context, evaluation.error);
+      const error = describeError(this.context, evaluation.error, this.depthOf);
       evaluation.error.dispose();
       return { error, unhandled: [] };
     }
     const promiseHandle = evaluation.value;
-    const resultPromise = this.context.resolvePromise(promiseHandle);
-    let settled = false;
-    let resolved: Awaited<ReturnType<QuickJSContext["resolvePromise"]>> | undefined;
-    let rejected: unknown;
-    void resultPromise.then(
-      (result) => {
-        settled = true;
-        resolved = result;
-      },
-      (error: unknown) => {
-        settled = true;
-        rejected = error;
-      },
-    );
+    try {
+      const resultPromise = this.context.resolvePromise(promiseHandle);
+      let settled = false;
+      let resolved: Awaited<ReturnType<QuickJSContext["resolvePromise"]>> | undefined;
+      let rejected: unknown;
+      void resultPromise.then(
+        (result) => {
+          settled = true;
+          resolved = result;
+        },
+        (error: unknown) => {
+          settled = true;
+          rejected = error;
+        },
+      );
 
-    let jobError: DynamicWorkflowError | undefined;
-    while (!settled) {
-      const generation = this.shared.notifier.generation;
-      const jobs = this.runtime.executePendingJobs();
-      if (isFail(jobs)) {
-        jobError = describeError(jobs.error.context, jobs.error);
-        jobs.error.dispose();
-        break;
-      }
-      if (jobs.value > 0) this.shared.notifier.notify();
-      await Promise.resolve();
-      if (settled) break;
-      if (isRunStopped(this.shared)) {
-        // 停止后继续把已入队的 rejection 传播完，避免遗留未处置的 QuickJS handle。
-        if (!this.runtime.hasPendingJob()) break;
-        continue;
-      }
-      await this.shared.notifier.wait(generation);
-    }
-
-    let outcome: GuestOutcome;
-    if (settled && resolved !== undefined) {
-      if (isFail(resolved)) {
-        const error = describeError(this.context, resolved.error);
-        resolved.error.dispose();
-        outcome = { error, unhandled: [] };
-      } else {
-        const dumped: unknown = this.context.dump(resolved.value);
-        resolved.value.dispose();
-        if (dumped === undefined) {
-          outcome = { unhandled: [] };
-        } else if (isJsonValue(dumped)) {
-          outcome = { value: dumped, unhandled: [] };
-        } else {
-          outcome = {
-            error: { name: "Error", message: "workflow return value is not JSON-serializable" },
-            unhandled: [],
-          };
+      let jobError: DynamicWorkflowError | undefined;
+      while (!settled) {
+        const generation = this.shared.notifier.generation;
+        const jobs = this.runtime.executePendingJobs();
+        if (isFail(jobs)) {
+          jobError = describeError(jobs.error.context, jobs.error, this.depthOf);
+          jobs.error.dispose();
+          break;
         }
+        if (jobs.value > 0) this.shared.notifier.notify();
+        await Promise.resolve();
+        if (settled) break;
+        if (isRunStopped(this.shared)) {
+          // 停止后继续把已入队的 rejection 传播完，避免遗留未处置的 QuickJS handle。
+          if (!this.runtime.hasPendingJob()) break;
+          continue;
+        }
+        // 访客改写 Promise 时宿主可能永远等不到 settle；没有待宿主任务就按看门狗中断。
+        if (this.shouldInterruptHost()) {
+          jobError = { name: "InternalError", message: "interrupted" };
+          break;
+        }
+        await this.shared.notifier.wait(generation, this.hostWaitTimeoutMs(monotonicNow()));
       }
-    } else if (jobError !== undefined) {
-      outcome = { error: jobError, unhandled: [] };
-    } else if (rejected !== undefined) {
-      outcome = {
-        error: { name: "Error", message: errorMessage(rejected) },
-        unhandled: [],
-      };
-    } else {
-      outcome = { unhandled: [] };
+
+      let outcome: GuestOutcome;
+      if (settled && resolved !== undefined) {
+        if (isFail(resolved)) {
+          const error = describeError(this.context, resolved.error, this.depthOf);
+          resolved.error.dispose();
+          outcome = { error, unhandled: [] };
+        } else {
+          const dumped = dumpHandle(this.context, resolved.value, this.depthOf);
+          resolved.value.dispose();
+          if (!dumped.ok) {
+            outcome = {
+              error: {
+                name: "Error",
+                message:
+                  dumped.reason === "too-deep"
+                    ? "workflow return value is nested too deeply to serialize"
+                    : "workflow return value is not JSON-serializable",
+              },
+              unhandled: [],
+            };
+          } else if (dumped.value === undefined) {
+            outcome = { unhandled: [] };
+          } else if (isJsonValue(dumped.value)) {
+            outcome = { value: dumped.value, unhandled: [] };
+          } else {
+            outcome = {
+              error: { name: "Error", message: "workflow return value is not JSON-serializable" },
+              unhandled: [],
+            };
+          }
+        }
+      } else if (jobError !== undefined) {
+        outcome = { error: jobError, unhandled: [] };
+      } else if (rejected !== undefined) {
+        outcome = {
+          error: { name: "Error", message: errorMessage(rejected) },
+          unhandled: [],
+        };
+      } else {
+        outcome = { unhandled: [] };
+      }
+      return outcome;
+    } finally {
+      promiseHandle.dispose();
     }
-    promiseHandle.dispose();
-    return outcome;
+  }
+
+  private hostWorkPending(): boolean {
+    return this.shared.scheduler.size > 0 || this.shared.hostTasks.size > 0;
+  }
+
+  /** 没有待宿主任务时，按空闲/墙钟截止时间安排一次唤醒，用来发现永远不会 settle 的宿主等待。 */
+  private hostWaitTimeoutMs(now: number): number | undefined {
+    if (this.shared.lifecycle.state === "paused" || this.hostWorkPending()) return undefined;
+    const idleLimit = this.shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
+    const idleIn = this.shared.progress.lastHostSettleAt + idleLimit - now;
+    const deadlineIn =
+      this.shared.deadlineAt === undefined
+        ? Number.POSITIVE_INFINITY
+        : this.shared.deadlineAt - now;
+    const wait = Math.min(idleIn, deadlineIn);
+    return Number.isFinite(wait) ? Math.max(1, wait) : undefined;
+  }
+
+  private shouldInterruptHost(): boolean {
+    if (this.shared.lifecycle.state === "paused" || this.hostWorkPending()) return false;
+    const idleLimit = this.shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
+    return shouldInterruptGuest({
+      now: monotonicNow(),
+      lastHostSettleAt: this.shared.progress.lastHostSettleAt,
+      idleLimitMs: idleLimit,
+      deadline: this.shared.deadlineAt,
+    });
   }
 
   private nextGroup(): number {
-    return allocateGroup(this.shared, this.unitDepth, this.unitGroup);
+    if (this.unitDepth > 0 && this.unitGroup !== null) return this.unitGroup;
+    if (this.nestedSeq !== null) {
+      const group = nestedGroupFor(this.nestedSeq, this.nestedGroupIndex);
+      this.nestedGroupIndex += 1;
+      return group;
+    }
+    const group = this.shared.groups.next;
+    this.shared.groups.next += 1;
+    return group;
+  }
+
+  private takeAgentCall(line: number): void {
+    try {
+      this.shared.counter.take();
+    } catch (error) {
+      throw new Error(`${errorMessage(error)}${lineSuffix(line)}`, { cause: error });
+    }
+  }
+
+  private budgetError(): string | undefined {
+    const budget = this.shared.budget;
+    if (budget.total !== null && budget.unenforceable) {
+      return `workflow budget cannot be enforced: the provider reported no token usage for ${UNREPORTED_BUDGET_CALL_LIMIT} agent calls; remove the +${budget.total} instruction or use a provider that reports usage`;
+    }
+    if (budget.total !== null && budget.spent >= budget.total) {
+      return `workflow budget exhausted: spent ${budget.spent} of ${budget.total} tokens`;
+    }
+    return undefined;
   }
 
   private handleAgent(payloadHandle: QuickJSHandle): QuickJSHandle {
@@ -675,39 +840,23 @@ class GuestSession {
         throw new Error(`${errorMessage(error)}${lineSuffix(payload.line)}`, { cause: error });
       }
     }
-    try {
-      this.shared.counter.take();
-    } catch (error) {
-      throw new Error(`${errorMessage(error)}${lineSuffix(payload.line)}`, { cause: error });
-    }
-    const budget = this.shared.budget;
-    if (budget.total !== null && budget.unenforceable) {
-      throw new Error(
-        `workflow budget cannot be enforced: the provider reported no token usage for ${UNREPORTED_BUDGET_CALL_LIMIT} agent calls; remove the +${budget.total} instruction or use a provider that reports usage${lineSuffix(payload.line)}`,
-      );
-    }
-    if (budget.total !== null && budget.spent >= budget.total) {
-      throw new Error(
-        `workflow budget exhausted: spent ${budget.spent} of ${budget.total} tokens${lineSuffix(payload.line)}`,
-      );
-    }
-
     const group = this.nextGroup();
     const signature = agentSignature(payload.prompt, payload.options);
-    const claim = this.shared.replay.claim(group, "agent", signature);
-    const entry = this.shared.journal.begin({
-      group,
-      kind: "agent",
-      signature,
-      prompt: payload.prompt,
-      options: payload.options,
-      ...(claim.hit ? { replayed: true } : {}),
-    });
-    this.emitJournal(entry);
-    const deferred = this.context.newPromise();
+    // 先认领缓存再查预算：命中的是旧运行已经花过的调用，预算守卫不能把它二次拒绝。
+    const claim = this.shared.replay.claim("agent", signature);
 
     if (claim.hit) {
+      this.takeAgentCall(payload.line);
       const cached = claim.entry;
+      const entry = this.shared.journal.begin({
+        group,
+        kind: "agent",
+        signature,
+        prompt: payload.prompt,
+        options: payload.options,
+        replayed: true,
+      });
+      this.emitJournal(entry);
       this.shared.journal.complete(entry, {
         outcome: cached.outcome ?? "ok",
         ...(cached.result === undefined ? {} : { result: cached.result }),
@@ -717,12 +866,27 @@ class GuestSession {
       // A resumed run keeps spending the tokens its replayed calls already spent (I36).
       this.addUsage(cached.usage);
       this.emitJournal(entry);
+      const deferred = this.context.newPromise();
       const value = this.context.newString(replayEnvelope(cached));
       deferred.resolve(value);
       value.dispose();
       return deferred.handle;
     }
 
+    // 被预算拒绝的调用不占用 1000 次调用配额，保持与脚本 prelude 守卫时代一致的计数语义。
+    const budgetError = this.budgetError();
+    if (budgetError !== undefined) throw new Error(`${budgetError}${lineSuffix(payload.line)}`);
+    this.takeAgentCall(payload.line);
+
+    const entry = this.shared.journal.begin({
+      group,
+      kind: "agent",
+      signature,
+      prompt: payload.prompt,
+      options: payload.options,
+    });
+    this.emitJournal(entry);
+    const deferred = this.context.newPromise();
     const job: AgentJobState = {
       settled: false,
       deferred,
@@ -743,6 +907,12 @@ class GuestSession {
 
   private async runAgent(job: AgentJobState): Promise<void> {
     if (job.settled) return;
+    // 排队期间其他代理可能已耗尽预算；真正派出前再查一次，避免排队调用越过上限。
+    const budgetError = this.budgetError();
+    if (budgetError !== undefined) {
+      this.settleAgent(job, { status: "error", message: budgetError });
+      return;
+    }
     safeHook(() =>
       this.shared.hooks.onAgentStart?.({
         prompt: job.request.prompt,
@@ -858,7 +1028,7 @@ class GuestSession {
 
     const group = this.nextGroup();
     const signature = workflowSignature(payload.ref, payload.args);
-    const claim = this.shared.replay.claim(group, "workflow", signature);
+    const claim = this.shared.replay.claim("workflow", signature);
     const entry = this.shared.journal.begin({
       group,
       kind: "workflow",
@@ -872,10 +1042,14 @@ class GuestSession {
 
     if (claim.hit) {
       const cached = claim.entry;
+      // 嵌套脚本不会重跑：旧日志里属于这次子运行的条目整体消费掉，父脚本后续调用才不会错位。
+      this.shared.replay.consumeNested(cached.seq);
       this.shared.journal.complete(entry, {
         outcome: "ok",
         ...(cached.result === undefined ? {} : { result: cached.result }),
+        ...(cached.usage === undefined ? {} : { usage: cached.usage }),
       });
+      this.addUsage(cached.usage);
       this.emitJournal(entry);
       const value = this.context.newString(replayEnvelope(cached));
       deferred.resolve(value);
@@ -927,6 +1101,7 @@ class GuestSession {
         payload.args,
         this.depth + 1,
         false,
+        entry.seq,
       );
       if (isSettled() || isRunStopped(this.shared)) return;
       if (outcome.error !== undefined) {
@@ -936,9 +1111,12 @@ class GuestSession {
         this.rejectDeferred(deferred, message);
         return;
       }
+      // workflow 条目带上整棵子运行的用量，续跑命中时由 addUsage 补记，预算才不会漏账。
+      const usage = this.nestedUsage(entry.seq);
       this.shared.journal.complete(entry, {
         outcome: "ok",
         ...(outcome.value === undefined ? {} : { result: outcome.value }),
+        ...(usage === undefined ? {} : { usage }),
       });
       this.emitJournal(entry);
       this.resolveDeferred(
@@ -954,6 +1132,17 @@ class GuestSession {
       this.emitJournal(entry);
       this.rejectDeferred(deferred, message);
     }
+  }
+
+  private nestedUsage(seq: number): AgentUsage | undefined {
+    let total = 0;
+    let reported = false;
+    for (const nested of this.shared.journal.entries) {
+      if (!isNestedGroupOf(nested.group, seq) || nested.usage === undefined) continue;
+      reported = true;
+      total += usageTokens(nested.usage);
+    }
+    return reported ? { totalTokens: total } : undefined;
   }
 
   private handleBeginUnit(
@@ -1107,14 +1296,7 @@ function buildPreludeSource(args: JsonValue): string {
     }
     return JSON.stringify(out);
   }
-  function budgetGuard() {
-    var budget = currentBudget();
-    if (budget.total !== null && budget.spent >= budget.total) {
-      throw new Error("workflow budget exhausted: spent " + budget.spent + " of " + budget.total + " tokens");
-    }
-  }
   globalThis.agent = function agent(prompt, options) {
-    budgetGuard();
     var payload = JSON.stringify({
       prompt: String(prompt),
       options: options === undefined ? {} : options,
@@ -1161,12 +1343,17 @@ function buildPreludeSource(args: JsonValue): string {
   }
   globalThis.parallel = function parallel(thunks) {
     if (!Array.isArray(thunks)) throw new TypeError("parallel() expects an array of thunks");
-    if (thunks.length > maxItems) {
-      throw new Error("parallel() received " + thunks.length + " items; the limit is " + maxItems + " items per call");
+    // Proxy 的 length 可以每次读取都不同：只读一次并固定下来，否则上限检查形同虚设。
+    var count = thunks.length;
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+      throw new TypeError("parallel() length must be a non-negative integer");
     }
-    var unit = host.beginUnit("parallel", JSON.stringify({ count: thunks.length }));
-    var results = new Array(thunks.length);
-    var work = runPool(thunks.length, async function (index) {
+    if (count > maxItems) {
+      throw new Error("parallel() received " + count + " items; the limit is " + maxItems + " items per call");
+    }
+    var unit = host.beginUnit("parallel", JSON.stringify({ count: count }));
+    var results = new Array(count);
+    var work = runPool(count, async function (index) {
       try {
         var thunk = thunks[index];
         if (typeof thunk !== "function") throw new TypeError("parallel() item " + index + " is not a function");
@@ -1186,12 +1373,16 @@ function buildPreludeSource(args: JsonValue): string {
     for (var s = 0; s < stages.length; s += 1) {
       if (typeof stages[s] !== "function") throw new TypeError("pipeline() stage " + s + " is not a function");
     }
-    if (items.length > maxItems) {
-      throw new Error("pipeline() received " + items.length + " items; the limit is " + maxItems + " items per call");
+    var count = items.length;
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+      throw new TypeError("pipeline() length must be a non-negative integer");
     }
-    var unit = host.beginUnit("pipeline", JSON.stringify({ count: items.length, stages: stages.length }));
-    var results = new Array(items.length);
-    var work = runPool(items.length, async function (index) {
+    if (count > maxItems) {
+      throw new Error("pipeline() received " + count + " items; the limit is " + maxItems + " items per call");
+    }
+    var unit = host.beginUnit("pipeline", JSON.stringify({ count: count, stages: stages.length }));
+    var results = new Array(count);
+    var work = runPool(count, async function (index) {
       try {
         var previous = items[index];
         for (var s = 0; s < stages.length; s += 1) {
@@ -1274,7 +1465,37 @@ function buildPreludeSource(args: JsonValue): string {
     writable: false,
     configurable: false
   });
-  return collectUnhandled;
+  // 宿主在 dump 前用它量嵌套深度：迭代遍历，深值在进入 QTS_Dump 的 C 递归前就被判定。
+  // 闭包在脚本运行前捕获内建函数，脚本改写 Set/Object.keys/Array.isArray 也绕不过深度检查。
+  var depthSet = Set;
+  var depthKeys = Object.keys;
+  var depthIsArray = Array.isArray;
+  function depthOf(root) {
+    var max = 0;
+    var stack = [[root, 1, false]];
+    var active = new depthSet();
+    while (stack.length > 0) {
+      var item = stack.pop();
+      var value = item[0];
+      var depth = item[1];
+      if (item[2]) { active.delete(value); continue; }
+      if (depth > max) max = depth;
+      if (max > ${MAX_SERIALIZED_DEPTH}) return max;
+      if (value !== null && typeof value === "object") {
+        if (active.has(value)) return -1;
+        active.add(value);
+        stack.push([value, depth, true]);
+        if (depthIsArray(value)) {
+          for (var i = 0; i < value.length; i += 1) stack.push([value[i], depth + 1, false]);
+        } else {
+          var keys = depthKeys(value);
+          for (var j = 0; j < keys.length; j += 1) stack.push([value[keys[j]], depth + 1, false]);
+        }
+      }
+    }
+    return max;
+  }
+  return [collectUnhandled, depthOf];
 })()
 `;
 }
@@ -1303,13 +1524,14 @@ async function executeGuestScript(
   args: JsonValue,
   depth: number,
   finalize: boolean,
+  nestedSeq: number | null,
 ): Promise<GuestOutcome> {
   // 每个访客会话（含嵌套 workflow）都重新获得完整的同步执行预算。
   shared.progress.lastHostSettleAt = monotonicNow();
   const context = runtime.newContext();
   let session: GuestSession | undefined;
   try {
-    session = GuestSession.create(context, runtime, shared, depth);
+    session = GuestSession.create(context, runtime, shared, depth, nestedSeq);
     let outcome = await session.run(body, args);
     if (finalize) {
       // A pause landing here must not strand launched work: wait for a resume or stop instead of
@@ -1372,20 +1594,21 @@ async function executeRun(
     }
     runtime = module.newRuntime();
     runtime.setMemoryLimit(shared.options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES);
-    // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
-    // 即使调用方没给墙钟截止时间，也要用“无宿主回调落地”的看门狗兜底：脚本纯同步死循环
-    // 会在 10 秒内被中断，而不是冻结整个服务进程；等待 agent 的时间不计入这个窗口。
-    const deadline =
+    // 截止时间从解释器就绪开始算，WASM 模块首次加载不计入调用方的 deadlineMs。
+    shared.deadlineAt =
       shared.options.deadlineMs === undefined
         ? undefined
         : monotonicNow() + shared.options.deadlineMs;
+    // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
+    // 即使调用方没给墙钟截止时间，也要用“无宿主回调落地”的看门狗兜底：脚本纯同步死循环
+    // 会在 10 秒内被中断，而不是冻结整个服务进程；等待 agent 的时间不计入这个窗口。
     const idleLimit = shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
     runtime.setInterruptHandler(() =>
       shouldInterruptGuest({
         now: monotonicNow(),
         lastHostSettleAt: shared.progress.lastHostSettleAt,
         idleLimitMs: idleLimit,
-        deadline,
+        deadline: shared.deadlineAt,
       }),
     );
     const outcome = await executeGuestScript(
@@ -1395,6 +1618,7 @@ async function executeRun(
       shared.options.args ?? null,
       0,
       true,
+      null,
     );
     const stopped = isRunStopped(shared);
     if (stopped) {
@@ -1472,6 +1696,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     },
     groups: { next: 0 },
     concurrency,
+    deadlineAt: undefined,
     progress: { lastHostSettleAt: monotonicNow() },
   };
 }

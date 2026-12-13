@@ -96,6 +96,24 @@ it("keeps the body the same length and line count, only blanking the export keyw
   expect(result.body).not.toContain("export");
 });
 
+it("preserves line breaks when blanking a meta export that spans lines", () => {
+  const source = `export
+const meta = { name: "probe", description: "probe" }
+const value = 1;
+throw new Error("boom")`;
+  const result = preflight(source);
+  expect(result.body.length).toBe(source.length);
+  expect(result.body.split("\n")).toHaveLength(source.split("\n").length);
+
+  const commented = `export/*
+a
+b */const meta = { name: "probe", description: "probe" }
+return 1`;
+  const commentedResult = preflight(commented);
+  expect(commentedResult.body).toHaveLength(commented.length);
+  expect(commentedResult.body.split("\n")).toHaveLength(commented.split("\n").length);
+});
+
 it("requires a meta declaration even when the body is valid JavaScript", () => {
   try {
     preflight(`const meta = 1;`);

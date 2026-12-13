@@ -303,7 +303,10 @@ function analyze(schema: unknown, path: string): Analysis {
   }
   if (schema.additionalProperties === false) {
     for (const key of required) {
-      if (propertySchemas === undefined || propertySchemas[key] === undefined) {
+      if (
+        propertySchemas === undefined ||
+        !Object.prototype.hasOwnProperty.call(propertySchemas, key)
+      ) {
         return {
           impossible: true,
           path: `${path}.required`,
@@ -475,7 +478,11 @@ function validate(schema: unknown, value: unknown, path: string): SchemaValidati
     }
     const properties = isRecord(schema.properties) ? schema.properties : undefined;
     for (const [key, item] of Object.entries(value)) {
-      const propertySchema = properties?.[key];
+      // `properties[key]` 会沿原型链查到 Object.prototype：own "__proto__" 会被误判为已声明。
+      const propertySchema =
+        properties !== undefined && Object.prototype.hasOwnProperty.call(properties, key)
+          ? properties[key]
+          : undefined;
       if (propertySchema !== undefined) {
         const result = validate(propertySchema, item, `${path}.${key}`);
         if (!result.valid) return result;
