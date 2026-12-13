@@ -51,6 +51,10 @@ export interface T4HarnessExtensionContext {
   readonly cwd: string;
   readonly signal: AbortSignal;
   readonly ui: T4HarnessExtensionUi;
+  /** Pi 的会话管理器；重建/分叉后 session id 变化，用于绑定审批文案。 */
+  readonly sessionManager?:
+    | { readonly getSessionId?: (() => string | undefined) | undefined }
+    | undefined;
 }
 
 export interface T4HarnessToolCallEvent {
@@ -231,6 +235,9 @@ function projectRulesPath(env: Readonly<Record<string, string | undefined>>, cwd
     : expandPath(configured, cwd);
 }
 
+/** 进程内运行时世代：每次 Pi 进程/扩展加载新建，重启后旧审批文案不可能重现。 */
+const RUNTIME_GENERATION = NodeCrypto.randomBytes(6).toString("hex");
+
 /**
  * 截断的长输入必须带上完整内容的摘要：T4 的「本会话始终允许」按审批文案去重，
  * 只保留前 4000 字符会让共享前缀、不同尾部的两次调用得到同一张审批卡。
@@ -247,22 +254,28 @@ function toolInputSummary(input: unknown): string {
   return `${text.slice(0, 4_000)}\n... truncated (full input sha256: ${digest})`;
 }
 
-/** 不可逆与受保护路径的每次审批都带唯一序号，防止 T4 的「本会话始终允许」按文案去重后自动放行。 */
+/**
+ * 不可逆与受保护路径的每次审批都带唯一序号与运行时世代：T4 的「本会话始终允许」按文案去重，
+ * 而 Pi 进程重启、扩展重载、会话重建后序号会归零；世代一换，旧文案就不能再自动放行。
+ */
 function approvalDetail(
   input: unknown,
   reasonDetail: string,
   irreversibleRequest: number | undefined,
   protectedPathRequest: number | undefined,
+  requestGeneration: string,
 ): string {
   const summary = toolInputSummary(input);
   const lines = [summary];
   if (reasonDetail.length > 0) lines.push(reasonDetail);
   if (irreversibleRequest !== undefined) {
-    lines.push(`Irreversible operation #${irreversibleRequest}: approval is required every time.`);
+    lines.push(
+      `Irreversible operation #${irreversibleRequest} [request ${requestGeneration}]: approval is required every time.`,
+    );
   }
   if (protectedPathRequest !== undefined) {
     lines.push(
-      `Protected path approval #${protectedPathRequest}: approval is required every time.`,
+      `Protected path approval #${protectedPathRequest} [request ${requestGeneration}]: approval is required every time.`,
     );
   }
   return lines.join("\n\n");
@@ -275,15 +288,31 @@ export interface T4HarnessPermissionEnforcer {
   ): Promise<T4HarnessToolCallResult>;
   /** 当前目录下合并后的规则；供隐藏整工具 deny 使用。 */
   rulesFor(cwd: string): Promise<ReadonlyArray<PermissionRule>>;
+  /** 会话重建/切换/分叉时调用：序号继续单调，世代标签换新。 */
+  beginSession(input?: { readonly sessionId?: string | undefined }): void;
 }
 
-/** 构造一次会话的判定器；序号与策略缓存都按实例隔离。 */
+/** 构造一次会话的判定器；序号与世代都按实例隔离。 */
 export function createT4HarnessPermissionEnforcer(
   rawOptions: T4HarnessPermissionsOptions = {},
 ): T4HarnessPermissionEnforcer {
   const options = resolveOptions(rawOptions);
   let irreversibleCount = 0;
   let protectedPathCount = 0;
+  let sessionEpoch = 0;
+  let sessionTag = "";
+
+  const requestGeneration = (): string =>
+    `${RUNTIME_GENERATION}${sessionTag === "" ? "" : `-${sessionTag}`}-${sessionEpoch}`;
+
+  const beginSession = (input: { readonly sessionId?: string | undefined } = {}): void => {
+    sessionEpoch += 1;
+    const sessionId = input.sessionId;
+    sessionTag =
+      sessionId === undefined || sessionId.length === 0
+        ? ""
+        : NodeCrypto.createHash("sha256").update(sessionId).digest("hex").slice(0, 4);
+  };
 
   const check = async (
     event: T4HarnessToolCallEvent,
@@ -349,7 +378,13 @@ export function createT4HarnessPermissionEnforcer(
       try {
         approved = await ctx.ui.confirm(
           `Allow ${event.toolName}?`,
-          approvalDetail(event.input, detail, irreversibleRequest, protectedPathRequest),
+          approvalDetail(
+            event.input,
+            detail,
+            irreversibleRequest,
+            protectedPathRequest,
+            requestGeneration(),
+          ),
           { signal: ctx.signal },
         );
       } catch {
@@ -364,7 +399,7 @@ export function createT4HarnessPermissionEnforcer(
       try {
         const approved = await ctx.ui.confirm(
           `Allow ${event.toolName}?`,
-          toolInputSummary(event.input),
+          `${toolInputSummary(event.input)}\n\nRequest ${requestGeneration()}: this approval cannot be reused.`,
           { signal: ctx.signal },
         );
         return approved
@@ -385,7 +420,7 @@ export function createT4HarnessPermissionEnforcer(
     return [...policy.managed, ...policy.user, ...tighteningRules(project)];
   };
 
-  return { check, rulesFor };
+  return { check, rulesFor, beginSession };
 }
 
 /** 把规则里整工具 deny 的工具从 Pi 的活动工具列表移除；没有该 API 时静默跳过。 */
@@ -413,6 +448,15 @@ async function hideDeniedTools(
   if (kept.length !== active.length) pi.setActiveTools(kept);
 }
 
+/** Pi 没有独立的 switch/fork 事件：它们以 session_start 的 reason 出现，其余在这里覆盖。 */
+const SESSION_LIFECYCLE_EVENTS = [
+  "session_start",
+  "session_shutdown",
+  "session_before_switch",
+  "session_before_fork",
+  "session_tree",
+] as const;
+
 export function registerT4HarnessPermissions(
   pi: T4HarnessExtensionApi,
   options: T4HarnessPermissionsOptions = {},
@@ -421,6 +465,13 @@ export function registerT4HarnessPermissions(
   pi.on("tool_call", (event, ctx) => {
     return enforcer.check(event as T4HarnessToolCallEvent, ctx);
   });
+  // 每个会话生命周期事件都换新世代：序号继续单调，旧审批文案无法在新会话里复用。
+  const beginSession = (_event: never, ctx: T4HarnessExtensionContext): void => {
+    enforcer.beginSession({ sessionId: ctx.sessionManager?.getSessionId?.() });
+  };
+  for (const event of SESSION_LIFECYCLE_EVENTS) {
+    pi.on(event, beginSession);
+  }
   pi.on("session_start", (_event, ctx) => hideDeniedTools(pi, enforcer, ctx.cwd));
   pi.on("model_select", (_event, ctx) => hideDeniedTools(pi, enforcer, ctx.cwd));
 }

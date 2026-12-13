@@ -22,6 +22,7 @@ import {
   T4_MCP_URL_ENV,
   T4_PERMISSIONS_ACTIVE_GLOBAL,
   T4_PI_MCP_EXTENSION_PATH_ENV,
+  T4_PREPARED_COMPACTION_USED_GLOBAL,
   t4ExtensionEnv,
   t4HarnessPermissionsLoaded,
 } from "./constants.ts";
@@ -187,7 +188,13 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   pi.on("session_compact", () => {
     preparedCompaction = undefined;
   });
+  // The harness compaction binding loads after this extension and runs after this handler, so
+  // each emit must state whether this extension already produced the compaction.
+  const markPreparedCompactionUsed = (used: boolean): void => {
+    (globalThis as Record<string, unknown>)[T4_PREPARED_COMPACTION_USED_GLOBAL] = used;
+  };
   pi.on("session_before_compact", (event, ctx) => {
+    markPreparedCompactionUsed(false);
     const prepared = preparedCompaction;
     if (prepared === undefined || event.customInstructions) return;
     if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
@@ -211,6 +218,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     if (reserve === undefined || !Number.isFinite(reserve) || reserve < 0) return;
     // Written so a missing or non-numeric value never counts as fitting.
     if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    markPreparedCompactionUsed(true);
     return {
       compaction: {
         summary: prepared.summary,

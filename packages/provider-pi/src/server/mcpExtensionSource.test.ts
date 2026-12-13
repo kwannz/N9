@@ -1,4 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+// 职责：守住注入 Pi 的扩展产物：命令、审批回退、技能展开与产物的可加载边界。
+// 边界：只读生成产物与假 Pi API；不启动真实 Pi、不连 MCP。
+// 不变量：产物与源码同步、只有 default 导出、不含机器路径或 T4 运行时导入。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -1002,4 +1005,13 @@ it("keeps the generated extension source in sync with src/extension", () => {
     cwd: repoRoot,
     stdio: "pipe",
   });
+});
+
+it("keeps the injected extension self-contained with one default export", () => {
+  const source = PI_T4_MCP_EXTENSION_SOURCE;
+  // Pi 只认 default export；被改名或丢失时整个桥不再加载。
+  assert.match(source, /export default async function [A-Za-z0-9_$]+\(/u);
+  assert.isFalse(/^\/\/ node_modules\//mu.test(source));
+  assert.isFalse(/^import .*@t4tools\//mu.test(source));
+  assert.isFalse(/\/Users\/|\/tmp\/|\/home\//u.test(source));
 });

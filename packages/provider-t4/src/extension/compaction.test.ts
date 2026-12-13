@@ -9,6 +9,8 @@ import {
   type BranchEntryLike,
 } from "@t4tools/harness-core/compaction";
 
+import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@t4tools/provider-pi/extension/constants";
+
 import t4HarnessCompactionExtension, {
   type T4HarnessCompactionContext,
   type T4HarnessCompactionEvent,
@@ -106,10 +108,42 @@ function fakePi(): {
   };
 }
 
+function t4CompactionDetails(details: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(details) || !isRecord(details.t4Compaction)) return undefined;
+  return details.t4Compaction;
+}
+
 function overflowInDetails(details: unknown): string | undefined {
-  if (!isRecord(details) || !Array.isArray(details.t4Compaction)) return undefined;
-  const first = details.t4Compaction[0];
+  const attempts = t4CompactionDetails(details)?.attempts;
+  if (!Array.isArray(attempts)) return undefined;
+  const first = attempts[0];
   return isRecord(first) && typeof first.overflow === "string" ? first.overflow : undefined;
+}
+
+function fakeModelRegistry(reply: {
+  readonly text?: string;
+  readonly stopReason?: string;
+  readonly errorMessage?: string;
+}) {
+  const calls: Array<{ readonly maxTokens: number; readonly systemPrompt: string }> = [];
+  return {
+    calls,
+    registry: {
+      complete: async (
+        _model: unknown,
+        context: { readonly systemPrompt: string },
+        options: { readonly maxTokens: number },
+      ) => {
+        calls.push({ maxTokens: options.maxTokens, systemPrompt: context.systemPrompt });
+        return {
+          content: reply.text === undefined ? [] : [{ type: "text", text: reply.text }],
+          ...(reply.stopReason === undefined ? {} : { stopReason: reply.stopReason }),
+          ...(reply.errorMessage === undefined ? {} : { errorMessage: reply.errorMessage }),
+          usage: { input: 1, output: 1 },
+        };
+      },
+    },
+  };
 }
 
 describe("Pi compaction binding", () => {
@@ -142,6 +176,74 @@ describe("Pi compaction binding", () => {
     });
     expect(await handler()(event(), { model: { contextWindow: 1_000 } })).toBeUndefined();
     expect(summarizeCalls).toBe(0);
+  });
+
+  it("uses the host model hook when no summarizer is injected", async () => {
+    const { pi, handler } = fakePi();
+    const summary = [
+      "## Goal",
+      "Refactor `src/http/client.ts`.",
+      "## Progress",
+      "Read and edited.",
+      "## Files",
+      "- src/http/client.ts",
+      "## Constraints",
+      "- Do not change `requestWithRetry`; the `Retry-After` header must keep working.",
+      "## Next steps",
+      "Run the tests.",
+    ].join("\n");
+    const fake = fakeModelRegistry({ text: summary });
+    t4HarnessCompactionExtension(pi);
+    const result = await handler()(event(), {
+      model: { provider: "t4-harness", id: "deepseek-flash", contextWindow: 1_000 },
+      modelRegistry: fake.registry,
+    });
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]?.systemPrompt).toContain("compact a coding agent");
+    expect(result?.compaction?.summary).toBe(summary);
+    const details = t4CompactionDetails(result?.compaction?.details);
+    expect(details?.summarySource).toBe("model");
+    expect(details?.tokensBefore).toBe(900);
+    expect(details?.estimatedTokensAfter).toBeGreaterThan(0);
+    expect(details?.model).toBe("t4-harness/deepseek-flash");
+  });
+
+  it("throws on a host summary that ended in an error and falls back deterministically", async () => {
+    const { pi, handler } = fakePi();
+    const fake = fakeModelRegistry({
+      stopReason: "error",
+      errorMessage: "400 context_length_exceeded",
+    });
+    t4HarnessCompactionExtension(pi);
+    const result = await handler()(event(), {
+      model: { provider: "t4-harness", id: "deepseek-flash", contextWindow: 1_000 },
+      modelRegistry: fake.registry,
+    });
+    const details = t4CompactionDetails(result?.compaction?.details);
+    expect(details?.summarySource).toBe("deterministic");
+    expect(overflowInDetails(result?.compaction?.details)).toBe("context-length-exceeded");
+  });
+
+  it("defers when the base extension accepted a prepared compaction this emit", async () => {
+    const { pi, handler } = fakePi();
+    const fake = fakeModelRegistry({ text: "## Goal\nunused" });
+    t4HarnessCompactionExtension(pi);
+    const signal = globalThis as Record<string, unknown>;
+    try {
+      signal[T4_PREPARED_COMPACTION_USED_GLOBAL] = true;
+      expect(
+        await handler()(event(), { model: { contextWindow: 1_000 }, modelRegistry: fake.registry }),
+      ).toBeUndefined();
+      expect(fake.calls).toHaveLength(0);
+
+      signal[T4_PREPARED_COMPACTION_USED_GLOBAL] = false;
+      expect(
+        await handler()(event(), { model: { contextWindow: 1_000 }, modelRegistry: fake.registry }),
+      ).toBeDefined();
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      delete signal[T4_PREPARED_COMPACTION_USED_GLOBAL];
+    }
   });
 
   it("cancels with a notice when the base exceeds the threshold", async () => {

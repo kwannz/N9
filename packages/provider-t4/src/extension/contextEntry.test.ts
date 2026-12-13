@@ -1,22 +1,59 @@
 // 职责：上下文入口的两个纯辅助：appContext 文件命名与 tool_result 目标路径提取。
-// 边界：不启动 Pi；只测命名与事件字段映射。
-// 不变量：不同线程 ID 永不映射到同一文件；文件工具的 input 路径总能被取到。
-
+// 边界：不启动 Pi；只测命名、分段拼装的容错与事件字段映射。
+// 不变量：不同线程 ID 永不映射到同一文件；任一段抛错都不得丢掉其余段。
 import { describe, expect, it } from "vite-plus/test";
 
-import { appContextFilePath, toolResultFilePath } from "./contextEntry.ts";
+import { appContextFilePath, assembleSystemPrompt, toolResultFilePath } from "./contextEntry.ts";
 
 describe("appContextFilePath", () => {
   it("keeps distinct thread ids in distinct files", () => {
     const slash = appContextFilePath("/ctx", "thread/a");
     const underscore = appContextFilePath("/ctx", "thread_a");
-    expect(slash).toBe("/ctx/thread%2Fa.json");
-    expect(underscore).toBe("/ctx/thread_a.json");
-    expect(slash).not.toBe(underscore);
+    expect(slash).toMatch(/^\/ctx\/dGhyZWFkL2E\.[0-9a-f]{8}\.json$/u);
+    expect(underscore).not.toBe(slash);
   });
 
   it("escapes path separators instead of letting them traverse", () => {
-    expect(appContextFilePath("/ctx", "../other")).toBe("/ctx/..%2Fother.json");
+    const path = appContextFilePath("/ctx", "../other");
+    expect(path).toMatch(/^\/ctx\/[A-Za-z0-9_.-]+\.json$/u);
+    expect(path).not.toContain("..json");
+    expect(path).not.toContain("../");
+  });
+
+  it("omits the path without both a directory and a thread id", () => {
+    expect(appContextFilePath(undefined, "thread")).toBeUndefined();
+    expect(appContextFilePath("/ctx", undefined)).toBeUndefined();
+    expect(appContextFilePath("  ", "thread")).toBeUndefined();
+    expect(appContextFilePath("/ctx", " ")).toBeUndefined();
+  });
+});
+
+describe("assembleSystemPrompt", () => {
+  it("keeps identity and appContext when another part throws", () => {
+    const assembled = assembleSystemPrompt({
+      systemPrompt: "base",
+      prefix: () => {
+        throw new Error("prefix broke");
+      },
+      instructions: () => "instructions",
+      appContext: () => "app context",
+    });
+    expect(assembled).toBe("base\n\ninstructions\n\napp context");
+  });
+
+  it("skips empty parts and drops a fully broken turn to undefined", () => {
+    expect(assembleSystemPrompt({ systemPrompt: "base", prefix: () => "  " })).toBe("base");
+    expect(
+      assembleSystemPrompt({
+        systemPrompt: undefined,
+        prefix: () => {
+          throw new Error("prefix broke");
+        },
+        appContext: () => {
+          throw new Error("appContext broke");
+        },
+      }),
+    ).toBe("");
   });
 });
 

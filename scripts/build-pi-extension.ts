@@ -12,7 +12,7 @@ const ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta
 const ENTRY = NodePath.join(ROOT, "packages/provider-pi/src/extension/index.ts");
 const OUTPUT = NodePath.join(ROOT, "packages/provider-pi/src/extension/piT4Extension.generated.ts");
 /** T4 Harness bindings injected after the base bridge, in load order. */
-const HARNESS_ENTRIES: ReadonlyArray<readonly [name: string, entry: string]> = [
+export const HARNESS_ENTRIES: ReadonlyArray<readonly [name: string, entry: string]> = [
   ["t4-harness-tool-contract.mjs", "packages/provider-t4/src/extension/toolContract.ts"],
   ["t4-harness-compaction.mjs", "packages/provider-t4/src/extension/compaction.ts"],
   ["t4-harness-context.mjs", "packages/provider-t4/src/extension/contextEntry.ts"],
@@ -35,9 +35,12 @@ const INLINE_CONSTANTS: Record<string, ReadonlyArray<string>> = {
   "@t4tools/provider-core/server/runtimeInstructions": ["PULL_REQUEST_LINKING_INSTRUCTIONS"],
   "@t4tools/shared/composerInlineTokens": ["SKILL_TRAILING_PUNCTUATION"],
   "@t4tools/shared/markdownLinks": ["SCRIPT_PUNCTUATION"],
-  // Permissions only needs the global name; importing the module normally drags the
+  // Permissions only needs the global names; importing the module normally drags the
   // provider-core, markdown and Effect graph into the harness extension.
-  "@t4tools/provider-pi/extension/constants": ["T4_PERMISSIONS_ACTIVE_GLOBAL"],
+  "@t4tools/provider-pi/extension/constants": [
+    "T4_PERMISSIONS_ACTIVE_GLOBAL",
+    "T4_PREPARED_COMPACTION_USED_GLOBAL",
+  ],
 };
 
 function serializeConstant(value: unknown): string {

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake endpoint and the real Pi binary are the fixture.
-// 职责：用本地假端点与真实 Pi 进程证明 I27：内核只使用实例配置的密钥，忽略环境里的同厂商密钥。
+// 职责：用本地假端点与真实 Pi 进程证明 I27 与 models.json 窗口：实例密钥优先、窗口按模型族写入。
 // 边界：假端点是唯一网络目标；不读 .env，不使用真实凭据，不启动 T4 服务。
-// 不变量：环境里所有厂商密钥为 K1、实例密钥为 K2 时，假端点只收到 K2；换成 K1 后回放成功。
+// 不变量：环境密钥为 K1、实例密钥为 K2 时假端点只收到 K2；每次 Pi 运行都有超时与 SIGKILL 兜底。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -21,6 +21,7 @@ import { writeT4HarnessModelsConfig } from "./modelsConfig.ts";
 const ENV_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"];
 const ENV_KEY_VALUE = "K1-env-value";
 const INSTANCE_KEY_VALUE = "K2-instance-value";
+const PI_RUN_TIMEOUT_MS = 120_000;
 
 const piBinary = process.env.T4_PI_BIN ?? "pi";
 const piAvailable = (() => {
@@ -36,14 +37,18 @@ const piAvailable = (() => {
 
 const decodeSettings = Schema.decodeSync(T4HarnessSettings);
 
-function makeSettings(apiKey: string, baseUrl: string) {
+function makeSettings(
+  apiKey: string,
+  baseUrl: string,
+  customModels: ReadonlyArray<string> = ["test-model"],
+) {
   return decodeSettings({
     enabled: true,
     binaryPath: piBinary,
     baseUrl,
     protocol: "openai-chat",
     apiKey,
-    customModels: ["test-model"],
+    customModels: [...customModels],
   });
 }
 
@@ -84,10 +89,29 @@ async function makeFakeEndpoint(input: { readonly body: string; readonly accepte
   };
 }
 
+interface PiRunResult {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** spawn 的 timeout 用 SIGKILL 结束子进程；据此区分超时与自身崩溃。 */
+function timedOut(result: PiRunResult): boolean {
+  return result.code === null && result.signal === "SIGKILL";
+}
+
+/** 断言失败时带 stderr 摘要：Pi 的启动/鉴权错误只会出现在 stderr。 */
+function describeRun(result: PiRunResult): string {
+  return `exit=${String(result.code)} signal=${String(result.signal)} timedOut=${timedOut(result)}\nstderr: ${result.stderr.slice(0, 800)}`;
+}
+
 async function runPi(input: {
   readonly agentDir: string;
   readonly cwd: string;
-}): Promise<{ readonly code: number | null; readonly stdout: string; readonly stderr: string }> {
+  readonly model?: string;
+  readonly timeoutMs?: number;
+}): Promise<PiRunResult> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(
       piBinary,
@@ -96,7 +120,7 @@ async function runPi(input: {
         "--provider",
         "t4-harness",
         "--model",
-        "test-model",
+        input.model ?? "test-model",
         "--no-session",
         "--no-tools",
         "--no-extensions",
@@ -110,6 +134,9 @@ async function runPi(input: {
         cwd: input.cwd,
         // A piped stdin makes print mode wait for EOF instead of running the prompt argument.
         stdio: ["ignore", "pipe", "pipe"],
+        // 超时由 Node 直接 SIGKILL，避免测试里出现真实计时器等待。
+        timeout: input.timeoutMs ?? PI_RUN_TIMEOUT_MS,
+        killSignal: "SIGKILL",
         env: {
           ...process.env,
           PI_CODING_AGENT_DIR: input.agentDir,
@@ -131,8 +158,18 @@ async function runPi(input: {
       stderr += chunk;
     });
     child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stdout, stderr }));
+    child.once("close", (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
+}
+
+async function readModelsConfig(agentDir: string): Promise<{
+  readonly models: ReadonlyArray<{ readonly id: string; readonly contextWindow?: number }>;
+}> {
+  const raw = await NodeFSP.readFile(NodePath.join(agentDir, "models.json"), "utf8");
+  const parsed = JSON.parse(raw) as {
+    providers: Record<string, { models: ReadonlyArray<{ id: string; contextWindow?: number }> }>;
+  };
+  return { models: parsed.providers["t4-harness"]?.models ?? [] };
 }
 
 describe("T4 Harness endpoint replay", () => {
@@ -159,7 +196,11 @@ describe("T4 Harness endpoint replay", () => {
               makeSettings(INSTANCE_KEY_VALUE, endpoint.url),
             );
             const rejected = yield* Effect.promise(() => runPi({ agentDir, cwd: workspace }));
-            assert.isNotTrue(rejected.code === 0, "a key the endpoint rejects must fail the run");
+            assert.isNotTrue(
+              rejected.code === 0,
+              `a key the endpoint rejects must fail the run: ${describeRun(rejected)}`,
+            );
+            assert.isFalse(timedOut(rejected), describeRun(rejected));
             assert.isAtLeast(endpoint.requests.length, 1);
             assert.isTrue(
               endpoint.requests.every((request) => request.key === INSTANCE_KEY_VALUE),
@@ -172,10 +213,61 @@ describe("T4 Harness endpoint replay", () => {
             endpoint.requests.length = 0;
             yield* writeT4HarnessModelsConfig(agentDir, makeSettings(ENV_KEY_VALUE, endpoint.url));
             const accepted = yield* Effect.promise(() => runPi({ agentDir, cwd: workspace }));
-            assert.equal(accepted.code, 0, accepted.stderr.slice(0, 500));
+            assert.equal(accepted.code, 0, describeRun(accepted));
             assert.isAtLeast(endpoint.requests.length, 1);
             assert.equal(endpoint.requests.at(-1)?.key, ENV_KEY_VALUE);
             assert.include(accepted.stdout, "ok");
+          }),
+          Effect.promise(async () => {
+            await endpoint.close();
+            await NodeFSP.rm(workspace, { recursive: true, force: true });
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(!piAvailable)(
+    "writes the model context window and runs the configured model through Pi",
+    () =>
+      Effect.gen(function* () {
+        const fixture = JSON.parse(
+          yield* Effect.promise(() =>
+            NodeFSP.readFile(new URL("../../fixtures/openai_chat.json", import.meta.url), "utf8"),
+          ),
+        ) as { body: string };
+        const workspace = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-harness-window-workspace-")),
+        );
+        const agentDir = NodePath.join(workspace, "agent");
+        const endpoint = yield* Effect.promise(() =>
+          makeFakeEndpoint({ body: fixture.body, acceptedKey: INSTANCE_KEY_VALUE }),
+        );
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* writeT4HarnessModelsConfig(
+              agentDir,
+              makeSettings(INSTANCE_KEY_VALUE, endpoint.url, [
+                "deepseek-flash",
+                "vendor/unknown-model",
+              ]),
+            );
+
+            const models = (yield* Effect.promise(() => readModelsConfig(agentDir))).models;
+            assert.deepStrictEqual(
+              models.map((model) => model.id),
+              ["deepseek-flash", "vendor/unknown-model"],
+            );
+            // 已知模型族写入窗口；未知模型不写，让 Pi 保持自己的 128000 默认。
+            assert.equal(models[0]?.contextWindow, 128_000);
+            assert.isUndefined(models[1]?.contextWindow);
+
+            const run = yield* Effect.promise(() =>
+              runPi({ agentDir, cwd: workspace, model: "deepseek-flash" }),
+            );
+            assert.equal(run.code, 0, describeRun(run));
+            assert.isAtLeast(endpoint.requests.length, 1);
+            assert.equal(endpoint.requests.at(-1)?.key, INSTANCE_KEY_VALUE);
+            assert.include(run.stdout, "ok");
           }),
           Effect.promise(async () => {
             await endpoint.close();

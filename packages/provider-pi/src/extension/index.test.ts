@@ -12,7 +12,11 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   stripFrontmatter: (text: string) => ({ body: text, frontmatter: {} }),
 }));
 
-import { T4_PERMISSIONS_ACTIVE_GLOBAL } from "./constants.ts";
+import {
+  PI_T4_PREPARED_COMPACTION_COMMAND,
+  T4_PERMISSIONS_ACTIVE_GLOBAL,
+  T4_PREPARED_COMPACTION_USED_GLOBAL,
+} from "./constants.ts";
 import t4McpExtension from "./index.ts";
 
 const signal = globalThis as Record<string, unknown>;
@@ -27,15 +31,18 @@ interface ConfirmCall {
 
 function makeApi() {
   const handlers = new Map<string, Handler>();
+  const commands = new Map<string, (args: string) => unknown>();
   const api = {
     on: (event: string, handler: Handler) => {
       handlers.set(event, handler);
     },
-    registerCommand: () => {},
+    registerCommand: (name: string, options: { readonly handler: (args: string) => unknown }) => {
+      commands.set(name, options.handler);
+    },
     getCommands: () => [],
     getAllTools: () => [],
   } as unknown as ExtensionApi;
-  return { api, handlers };
+  return { api, handlers, commands };
 }
 
 function makeContext(confirmCalls: Array<ConfirmCall>) {
@@ -75,10 +82,12 @@ beforeEach(() => {
   delete process.env.T4_MCP_BEARER_TOKEN;
   process.env.T4_PI_RUNTIME_MODE = "approval-required";
   delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
+  delete signal[T4_PREPARED_COMPACTION_USED_GLOBAL];
 });
 
 afterEach(() => {
   delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
+  delete signal[T4_PREPARED_COMPACTION_USED_GLOBAL];
   for (const [name, value] of [
     ["T4_MCP_URL", savedEnv.url],
     ["T4_MCP_BEARER_TOKEN", savedEnv.token],
@@ -87,6 +96,50 @@ afterEach(() => {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
+});
+
+describe("prepared compaction hand-off", () => {
+  const prepared = {
+    sessionFile: "/tmp/t4-session.jsonl",
+    model: "t4-harness/deepseek-flash",
+    leafId: "e2",
+    summary: "## Goal\nkeep it short",
+    firstKeptEntryId: "e0",
+    tokensBefore: 100,
+    estimatedTokensAfter: 10,
+  };
+  const event = {
+    branchEntries: [{ id: "e0", type: "message" }, { id: "e1" }, { id: "e2" }],
+    preparation: { tokensBefore: 120, settings: { reserveTokens: 10 } },
+  };
+  const ctx = {
+    model: { provider: "t4-harness", id: "deepseek-flash", contextWindow: 1_000 },
+    sessionManager: { getSessionFile: () => prepared.sessionFile },
+  };
+  const encoded = Buffer.from(JSON.stringify(prepared), "utf8").toString("base64");
+
+  it("marks the emit as used only when the prepared copy fits", async () => {
+    const { api, handlers, commands } = makeApi();
+    await t4McpExtension(api);
+    await commands.get(PI_T4_PREPARED_COMPACTION_COMMAND)!(encoded);
+
+    const result = await handlers.get("session_before_compact")!(event as never, ctx as never);
+    expect(result).toMatchObject({ compaction: { summary: prepared.summary } });
+    expect(signal[T4_PREPARED_COMPACTION_USED_GLOBAL]).toBe(true);
+  });
+
+  it("clears the mark on every emit that cannot use the prepared copy", async () => {
+    const { api, handlers, commands } = makeApi();
+    await t4McpExtension(api);
+    await commands.get(PI_T4_PREPARED_COMPACTION_COMMAND)!(encoded);
+    signal[T4_PREPARED_COMPACTION_USED_GLOBAL] = true;
+
+    const otherModel = { ...ctx, model: { ...ctx.model, id: "deepseek-v4-pro" } };
+    expect(
+      await handlers.get("session_before_compact")!(event as never, otherModel as never),
+    ).toBeUndefined();
+    expect(signal[T4_PREPARED_COMPACTION_USED_GLOBAL]).toBe(false);
+  });
 });
 
 describe("base extension approval fallback across reloads", () => {
