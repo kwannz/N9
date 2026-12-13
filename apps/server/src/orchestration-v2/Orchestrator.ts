@@ -15545,6 +15545,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const providerSessionId = providerThread.providerSessionId;
+    // 能力位只说明驱动“应该会停”；会话没有实现 stopSubagent 时，效果会先发成功回执再失败，
+    // 用户看到 Stop 无效。这里在派发前就拒绝，与工作流级 stop 的 unsupported 判定一致。
+    const liveSession = yield* providerSessions
+      .get(providerSessionId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(liveSession) || liveSession.value.stopSubagent === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The requested native subagent cannot be stopped on this run.",
+      });
+    }
     const nativeTaskId = subagent.nativeTaskRef.nativeId;
     const now = yield* DateTime.now;
     yield* emit(
