@@ -1,10 +1,10 @@
 // 职责：内置 figure-it-out playbook：框定 → 设计阶段 → 循环单元 → 交回，两个框定门禁由人确认。
-// 边界：只组合 process 契约与 runner；循环单元重跑同一度量命令。
-// 不变量：完成谓词与阶段列表未经人确认不得开工；度量在噪声底内不得判为保留。
+// 边界：只组合 process 契约与 runner；循环单元重跑同一度量命令，引擎比较前后数值。
+// 不变量：完成谓词与阶段列表未经人确认不得开工；噪声底内的差值不得判为保留。
 
 import * as Schema from "effect/Schema";
 
-import type { PhaseDefinition } from "../../process/phase.ts";
+import { measurementGap, type PhaseDefinition } from "../../process/phase.ts";
 import {
   FIGURE_DESIGN_BRIEF,
   FIGURE_FRAME_BRIEF,
@@ -23,8 +23,17 @@ const Design = submission({
   phases: Schema.Array(Schema.String),
 });
 
+const Measurement = Schema.Struct({
+  values: Schema.Array(Schema.Number),
+  runs: Schema.Number,
+  spread: Schema.Number,
+  noiseFloor: Schema.Number,
+});
+
 const Loop = submission({
   hypothesis: Schema.String,
+  baseline: Measurement,
+  remeasure: Measurement,
   decision: Schema.Literals(["keep", "revert", "inconclusive"]),
 });
 
@@ -71,6 +80,11 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     onExhausted: "escalate-model",
     inconclusiveWhen: (submitted) =>
       (submitted as unknown as { decision?: string }).decision === "inconclusive",
+    // 模型提交 keep 但前后中位数落在噪声底内时，引擎仍把这一轮判成缺口。
+    inconclusiveAgainst: (_submissions, current) => {
+      const claim = current as unknown as { baseline?: unknown; remeasure?: unknown };
+      return measurementGap(claim.baseline, claim.remeasure);
+    },
   },
   {
     id: "handoff",

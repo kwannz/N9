@@ -1,24 +1,9 @@
 ------------------------------ MODULE recursive ------------------------------
 (*
-  P52 递归研发（recursive-dev）的抽象规格。
-
-  与 apps/server/src/workflows/builtin/recursiveDev.ts 的对应关系：
-  - depth 对应 run 的 depth；Decompose 只在 depth < MaxDepth 时发生，对应分解超限被拒；
-  - tasks 是已派发的任务数（含冲突解决任务），对应每棵递归树的预算，MaxTasks 默认 30；
-  - journal 记录已完成的副作用步骤；Replay 对应崩溃后的重放，不产生新的副作用；
-  - verified / merged 记录验证提交号与实际合并提交号，对应 I9；
-  - merging 记录每个父节点同时进行的合并数，对应 I19 的「同一父节点至多一个合并」；
-  - hooks 恒为 0：Merge 从不执行仓库 hooks。
-
-  不变量（TLC 应无反例，或每个反例都能在真实代码上重放）：
-  - TaskBound (I19)：tasks <= MaxTasks；
-  - DepthBound (I19)：depth <= MaxDepth；
-  - OneMergePerParent (I19)：每个父节点同时至多一个合并；
-  - ReplayIsIdempotent (I19)：副作用计数等于 journal 中对应键的数量，重放 N 次等于 1 次；
-  - MergeEqualsVerified (I9)：merged 的提交号恒等于 verified 记录的提交号；
-  - NoHooks (I9)：hooks = 0，且任何步骤都不改变它。
-
-  一组可用的 TLC 常量：MaxTasks = 5, MaxDepth = 3, MaxCommits = 2, MaxParents = 2。
+  职责：P52 递归研发的抽象规格，覆盖分解、预算、验证/合并与崩溃重放。
+  边界：与 recursiveDev.ts 对应；不建模真实 git/子代理，只建模副作用与 journal 的顺序。
+  不变量：TaskBound/DepthBound/OneMergePerParent/ReplayIsIdempotent/MergeEqualsVerified/NoHooks。
+  可检常量：MaxTasks = 5, MaxDepth = 3, MaxCommits = 2, MaxParents = 2。
 *)
 
 EXTENDS Naturals, FiniteSets
@@ -29,12 +14,14 @@ TaskIds == 1..MaxTasks
 ParentIds == 0..MaxParents
 Commits == 1..MaxCommits
 None == 0
-Kinds == {"dispatch", "issue", "resolve", "merge"}
-EffectKeys == (Kinds \X TaskIds) \cup ({"verify"} \X TaskIds \X Commits)
+\* 验证键不带提交号：提交号维度会把 journal 的状态空间放大到无法检验，
+\* 而幂等性只关心“这一步是否已经落账”。
+Kinds == {"dispatch", "issue", "resolve", "verify", "merge"}
+EffectKeys == Kinds \X TaskIds
 
-VARIABLES tasks, issues, merges, hooks, depth, verified, merged, merging, journal
+VARIABLES tasks, issues, merges, hooks, depth, verified, merged, merging, journal, unlogged
 
-vars == <<tasks, issues, merges, hooks, depth, verified, merged, merging, journal>>
+vars == <<tasks, issues, merges, hooks, depth, verified, merged, merging, journal, unlogged>>
 
 Init ==
   /\ tasks = 0
@@ -46,21 +33,31 @@ Init ==
   /\ merged = [t \in TaskIds |-> None]
   /\ merging = [p \in ParentIds |-> 0]
   /\ journal = {}
+  /\ unlogged = {}
 
-(* 派发一个叶子任务；journal 里已有这个键时重放不会再派发。 *)
-Dispatch(t) ==
+(* 派发一个叶子任务；journal 里已有这个键时重放不会再派发。
+   journaled = FALSE 表示崩溃：“副作用已落但 journal 未写”，Replay 负责补写。 *)
+Dispatch(t, journaled) ==
   /\ t \in TaskIds
   /\ tasks < MaxTasks
+  /\ unlogged = {}
   /\ <<"dispatch", t>> \notin journal
-  /\ journal' = journal \cup {<<"dispatch", t>>}
+  /\ (IF journaled
+        THEN journal' = journal \cup {<<"dispatch", t>>}
+        ELSE journal' = journal)
+  /\ unlogged' = IF journaled THEN {} ELSE {<<"dispatch", t>>}
   /\ tasks' = tasks + 1
   /\ UNCHANGED <<issues, merges, hooks, depth, verified, merged, merging>>
 
 (* 每个子任务建本地 issue；重放不重复建。 *)
-CreateIssue(t) ==
+CreateIssue(t, journaled) ==
   /\ t \in TaskIds
+  /\ unlogged = {}
   /\ <<"issue", t>> \notin journal
-  /\ journal' = journal \cup {<<"issue", t>>}
+  /\ (IF journaled
+        THEN journal' = journal \cup {<<"issue", t>>}
+        ELSE journal' = journal)
+  /\ unlogged' = IF journaled THEN {} ELSE {<<"issue", t>>}
   /\ issues' = issues + 1
   /\ UNCHANGED <<tasks, merges, hooks, depth, verified, merged, merging>>
 
@@ -68,26 +65,34 @@ CreateIssue(t) ==
 Decompose ==
   /\ depth < MaxDepth
   /\ depth' = depth + 1
-  /\ UNCHANGED <<tasks, issues, merges, hooks, verified, merged, merging, journal>>
+  /\ UNCHANGED <<tasks, issues, merges, hooks, verified, merged, merging, journal, unlogged>>
 
-Verify(t, c) ==
+Verify(t, c, journaled) ==
   /\ t \in TaskIds
   /\ c \in Commits
   /\ merged[t] = None
-  /\ <<"verify", t, c>> \notin journal
-  /\ journal' = journal \cup {<<"verify", t, c>>}
+  /\ unlogged = {}
+  /\ <<"verify", t>> \notin journal
+  /\ (IF journaled
+        THEN journal' = journal \cup {<<"verify", t>>}
+        ELSE journal' = journal)
+  /\ unlogged' = IF journaled THEN {} ELSE {<<"verify", t>>}
   /\ verified' = [verified EXCEPT ![t] = c]
   /\ UNCHANGED <<tasks, issues, merges, hooks, depth, merged, merging>>
 
 (* 冲突 -> 解决者代理 -> 再验证：解决任务计入 tasks，并写回新的验证提交号。
    只在该任务尚未合并时发生，所以 I9 的 merged = verified 不会被改写。 *)
-Resolve(t, c) ==
+Resolve(t, c, journaled) ==
   /\ t \in TaskIds
   /\ c \in Commits
   /\ tasks < MaxTasks
   /\ merged[t] = None
+  /\ unlogged = {}
   /\ <<"resolve", t>> \notin journal
-  /\ journal' = journal \cup {<<"resolve", t>>}
+  /\ (IF journaled
+        THEN journal' = journal \cup {<<"resolve", t>>}
+        ELSE journal' = journal)
+  /\ unlogged' = IF journaled THEN {} ELSE {<<"resolve", t>>}
   /\ tasks' = tasks + 1
   /\ verified' = [verified EXCEPT ![t] = c]
   /\ UNCHANGED <<issues, merges, hooks, depth, merged, merging>>
@@ -96,16 +101,20 @@ BeginMerge(p) ==
   /\ p \in ParentIds
   /\ merging[p] = 0
   /\ merging' = [merging EXCEPT ![p] = 1]
-  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, journal>>
+  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, journal, unlogged>>
 
 (* 合并的提交号只取自 verified；hooks 保持不变（从不执行）。 *)
-Merge(p, t) ==
+Merge(p, t, journaled) ==
   /\ p \in ParentIds
   /\ t \in TaskIds
   /\ merging[p] = 1
   /\ verified[t] # None
+  /\ unlogged = {}
   /\ <<"merge", t>> \notin journal
-  /\ journal' = journal \cup {<<"merge", t>>}
+  /\ (IF journaled
+        THEN journal' = journal \cup {<<"merge", t>>}
+        ELSE journal' = journal)
+  /\ unlogged' = IF journaled THEN {} ELSE {<<"merge", t>>}
   /\ merged' = [merged EXCEPT ![t] = verified[t]]
   /\ merges' = merges + 1
   /\ hooks' = hooks
@@ -115,21 +124,27 @@ EndMerge(p) ==
   /\ p \in ParentIds
   /\ merging[p] = 1
   /\ merging' = [merging EXCEPT ![p] = 0]
-  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, journal>>
+  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, journal, unlogged>>
 
-(* 崩溃后重放已 journal 的步骤：所有副作用计数与 journal 都不变。 *)
+(* 崩溃后重放“副作用已落但 journal 未写”的步骤：只补写 journal，不重复副作用。 *)
 Replay ==
-  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, merging, journal>>
+  /\ unlogged # {}
+  /\ journal' = journal \cup unlogged
+  /\ unlogged' = {}
+  /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, merging>>
 
 Next ==
-  \/ \E t \in TaskIds : Dispatch(t) \/ CreateIssue(t)
+  \/ \E t \in TaskIds, journaled \in BOOLEAN :
+       Dispatch(t, journaled) \/ CreateIssue(t, journaled)
   \/ Decompose
-  \/ \E t \in TaskIds, c \in Commits : Verify(t, c) \/ Resolve(t, c)
+  \/ \E t \in TaskIds, c \in Commits, journaled \in BOOLEAN :
+       Verify(t, c, journaled) \/ Resolve(t, c, journaled)
   \/ \E p \in ParentIds : BeginMerge(p) \/ EndMerge(p)
-  \/ \E p \in ParentIds, t \in TaskIds : Merge(p, t)
+  \/ \E p \in ParentIds, t \in TaskIds, journaled \in BOOLEAN :
+       Merge(p, t, journaled)
   \/ Replay
 
-FairDispatch == \E t \in TaskIds : Dispatch(t)
+FairDispatch == \E t \in TaskIds : Dispatch(t, TRUE)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(FairDispatch)
 
@@ -143,6 +158,8 @@ TypeOK ==
   /\ merged \in [TaskIds -> Commits \cup {None}]
   /\ merging \in [ParentIds -> 0..1]
   /\ journal \in SUBSET EffectKeys
+  /\ unlogged \in SUBSET EffectKeys
+  /\ Cardinality(unlogged) <= 1
 
 TaskBound ==
   tasks <= MaxTasks
@@ -153,11 +170,14 @@ DepthBound ==
 OneMergePerParent ==
   \A p \in ParentIds : merging[p] <= 1
 
+(* 已落地的副作用：journal 中的键，加上崩溃窗口里尚未写日志的那一个。 *)
+Landed == journal \cup unlogged
+
 ReplayIsIdempotent ==
-  /\ tasks = Cardinality({k \in journal : k[1] = "dispatch"})
-      + Cardinality({k \in journal : k[1] = "resolve"})
-  /\ issues = Cardinality({k \in journal : k[1] = "issue"})
-  /\ merges = Cardinality({k \in journal : k[1] = "merge"})
+  /\ tasks = Cardinality({k \in Landed : k[1] = "dispatch"})
+      + Cardinality({k \in Landed : k[1] = "resolve"})
+  /\ issues = Cardinality({k \in Landed : k[1] = "issue"})
+  /\ merges = Cardinality({k \in Landed : k[1] = "merge"})
 
 MergeEqualsVerified ==
   \A t \in TaskIds : merged[t] # None => merged[t] = verified[t]

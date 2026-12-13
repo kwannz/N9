@@ -8,7 +8,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { agent } from "../api.ts";
-import { NO_CROSS_VENDOR_DIVERSITY, type InterrogationCheck } from "../process/gates.ts";
+import {
+  NO_CROSS_VENDOR_DIVERSITY,
+  UNKNOWN_VENDOR,
+  type InterrogationCheck,
+} from "../process/gates.ts";
 import { Verdict } from "../process/phase.ts";
 import { type InRun, workflow } from "../workflow.ts";
 
@@ -236,7 +240,8 @@ const vendorsOf = (reviewers: ReadonlyArray<ModelRef>): ReadonlyArray<string> =>
   const vendors = new Set<string>();
   for (const reviewer of reviewers) {
     const vendor = reviewer.vendor.trim().toLowerCase();
-    if (vendor !== "") vendors.add(vendor);
+    // 端点与模型都认不出时厂商是 unknown；它不能凑出“跨厂商”多样性。
+    if (vendor !== "" && vendor !== UNKNOWN_VENDOR) vendors.add(vendor);
   }
   return [...vendors].sort();
 };

@@ -1,6 +1,6 @@
 // 职责：用假代理守住 interrogate：无命令丢弃、未复现计入 Dropped、同根因合并、跨厂商标注。
 // 边界：不启动 workflow 引擎、不建 worktree、不发模型请求；只调用 runInterrogate 与纯函数。
-// 核心不变量：只有被验证者明确复现的发现存活；同厂商结果 INCONCLUSIVE。
+// 核心不变量：只有被验证者明确复现的发现存活；单厂商照常裁决并标注，unknown 不算多样性。
 
 import { assert, it } from "@effect/vitest";
 import { isRuntimeModeAbove } from "@t4tools/contracts";
@@ -352,6 +352,25 @@ it.effect("D17: judges a same-vendor review normally and notes the missing diver
     assert.strictEqual(result.verdict, "VERIFIED");
     assert.strictEqual(result.note, NO_CROSS_VENDOR_DIVERSITY);
     assert.deepStrictEqual(result.reviewers.vendors, ["anthropic"]);
+  }),
+);
+
+it.effect("does not count an unknown vendor as cross-vendor diversity", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({ reports: [{ findings: [] }, { findings: [] }] });
+    const result = yield* runInterrogate(
+      payload({
+        reviewers: [
+          { vendor: "unknown", instanceId: "a", model: "local-coder" },
+          { vendor: "UNKNOWN", instanceId: "b", model: "local-coder" },
+        ],
+      }),
+      executor,
+    );
+
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.deepStrictEqual(result.reviewers.vendors, []);
+    assert.strictEqual(result.note, NO_CROSS_VENDOR_DIVERSITY);
   }),
 );
 

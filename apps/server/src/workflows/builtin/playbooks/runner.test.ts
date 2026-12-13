@@ -6,8 +6,14 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as fc from "fast-check";
 
-import type { PhaseDefinition, PhaseSubmission } from "../../process/phase.ts";
+import {
+  evaluateGate,
+  NO_CROSS_VENDOR_DIVERSITY,
+  type InterrogationCheck,
+} from "../../process/gates.ts";
+import { measurementGap, type PhaseDefinition, type PhaseSubmission } from "../../process/phase.ts";
 import type { UltracodeArenaSummary } from "../../process/ultracode.ts";
 import {
   PROCESS_DELIVERY,
@@ -16,12 +22,15 @@ import {
   type PhaseAttemptInput,
   type ProcessExecutor,
   type ProcessPlaybookSpec,
+  interrogationConclusive,
   pauseArrival,
   phaseReturns,
   runProcess,
   submission,
   verificationLaunch,
 } from "./runner.ts";
+import { figureItOut } from "./figureItOut.ts";
+import { perfIssue } from "./perfIssue.ts";
 
 const returns = phaseReturns(submission({}));
 
@@ -927,3 +936,351 @@ it("tells a crash replay apart from a resumed pause", () => {
   assert.isTrue(pauseArrival({ arrivals: 1, pauses: 2 }, 2).pause);
   assert.isFalse(pauseArrival({ arrivals: 1, pauses: 2 }, 3).pause);
 });
+
+it("never counts an unknown vendor as cross-vendor diversity (D17)", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.constantFrom("unknown", "UNKNOWN", " unknown ", "deepseek", "anthropic"), {
+        minLength: 1,
+        maxLength: 4,
+      }),
+      (vendors) => {
+        const judged = evaluateGate(
+          { kind: "interrogate", reviewers: 2 },
+          { summary: "Done." },
+          {
+            interrogation: {
+              reviewers: vendors.length,
+              vendors,
+              findings: 0,
+              verdict: "VERIFIED",
+            },
+          },
+        );
+        const known = new Set(
+          vendors
+            .map((vendor) => vendor.trim().toLowerCase())
+            .filter((vendor) => vendor !== "" && vendor !== "unknown"),
+        );
+        assert.strictEqual(judged.verdict, "VERIFIED");
+        if (known.size < 2) {
+          assert.include(judged.detail ?? "", NO_CROSS_VENDOR_DIVERSITY);
+        } else {
+          assert.notInclude(judged.detail ?? "", NO_CROSS_VENDOR_DIVERSITY);
+        }
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
+it("treats exactly the conclusive interrogation reports as decided", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 0, max: 3 }),
+      fc.option(fc.constantFrom("VERIFIED", "NOT VERIFIED", "INCONCLUSIVE"), { nil: undefined }),
+      fc.integer({ min: 0, max: 3 }),
+      (reviewers, verdict, findings) => {
+        const report = {
+          reviewers,
+          vendors: ["deepseek"],
+          findings,
+          ...(verdict === undefined ? {} : { verdict }),
+        } as InterrogationCheck;
+        const judged = evaluateGate(
+          { kind: "interrogate", reviewers: 2 },
+          { summary: "Done." },
+          { interrogation: report },
+        );
+        // 结论只由“至少一席完成 + 有明确裁决”决定；缺口绝不静默通过。
+        assert.strictEqual(interrogationConclusive(report), judged.verdict !== "INCONCLUSIVE");
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
+it.effect("accepts a one-seat conclusive interrogation without asking a person (D17)", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: {
+        reviewers: 1,
+        vendors: ["deepseek"],
+        findings: 0,
+        verdict: "VERIFIED",
+        note: "No cross-vendor diversity was established.",
+      },
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+        },
+        "run-one-seat",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.isFalse(state.log.some((line) => line.startsWith("gate:")));
+    assert.deepStrictEqual(
+      state.inputs.map((input) => input.name.split("/")[1]),
+      ["adversarial"],
+    );
+  }),
+);
+
+it.effect("hands a zero-seat interrogation to a person instead of deadlocking", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: {
+        reviewers: 0,
+        vendors: [],
+        findings: 0,
+        verdict: "INCONCLUSIVE",
+        note: "The interrogation completed no reviewer, so there is no finding to judge.",
+      },
+      gateAnswers: ["approve"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+        },
+        "run-zero-seat",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
+  }),
+);
+
+it.effect("hands an empty interrogation report to a person", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: {} as InterrogationCheck,
+      gateAnswers: ["approve"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+        },
+        "run-empty-report",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
+  }),
+);
+
+it.effect("hands a report with no verdict to a person", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 },
+      gateAnswers: ["approve"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-missing-verdict",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
+  }),
+);
+
+const medianOfSorted = (values: ReadonlyArray<number>): number => {
+  const sorted = [...values].toSorted((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle] ?? 0;
+  const lower = sorted[middle - 1];
+  return sorted.length % 2 === 1 ? upper : ((lower ?? upper) + upper) / 2;
+};
+
+it("flags exactly the remeasurements inside max(noise floors) (P31-b11)", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.integer({ min: -1000, max: 1000 }), { minLength: 1, maxLength: 9 }),
+      fc.array(fc.integer({ min: -1000, max: 1000 }), { minLength: 1, maxLength: 9 }),
+      fc.integer({ min: 0, max: 50 }),
+      fc.integer({ min: 0, max: 50 }),
+      (baseline, remeasure, baselineNoise, remeasureNoise) => {
+        const gap = measurementGap(
+          { values: baseline, noiseFloor: baselineNoise, spread: 1 },
+          { values: remeasure, noiseFloor: remeasureNoise, spread: 1 },
+        );
+        const floor = Math.max(baselineNoise, remeasureNoise);
+        const inside = Math.abs(medianOfSorted(remeasure) - medianOfSorted(baseline)) <= floor;
+        assert.strictEqual(gap !== undefined, inside);
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+it.effect("ignores a model that claims a within-noise remeasure improved (P31-b11)", () =>
+  Effect.gen(function* () {
+    const baseline: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Baseline.",
+        values: [100, 100, 100],
+        runs: 3,
+        spread: 2,
+        noiseFloor: 2,
+        commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const fix: PhaseAttempt = {
+      outcome: "done",
+      value: { summary: "Fixed.", mechanism: "cache", commit: "abc123" } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const remeasure: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Claimed faster.",
+        values: [101, 101, 101],
+        runs: 3,
+        spread: 2,
+        noiseFloor: 2,
+        inconclusive: false,
+        commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [baseline, fix, remeasure],
+      verifications: [
+        { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+        { scripts: [{ scriptId: "test", exitCode: 0 }] },
+        { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+      ],
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(spec(perfIssue.phases), payload, "run-perf-noise", executor),
+    );
+    assert.isTrue(Exit.isFailure(exit));
+    // 模型自称 inconclusive:false 也没用：引擎比较中位数后停在复测阶段。
+    assert.deepStrictEqual(
+      state.inputs.map((input) => input.name.split("/")[1]),
+      ["baseline", "fix", "remeasure"],
+    );
+    assert.isTrue(state.log.some((line) => line.startsWith("human:human/remeasure")));
+  }),
+);
+
+it.effect("advances when the remeasure clears the noise floor (P31-b11)", () =>
+  Effect.gen(function* () {
+    const baseline: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Baseline.",
+        values: [100, 100, 100],
+        runs: 3,
+        spread: 2,
+        noiseFloor: 2,
+        commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const fix: PhaseAttempt = {
+      outcome: "done",
+      value: { summary: "Fixed.", mechanism: "cache", commit: "abc123" } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const remeasure: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Faster.",
+        values: [130, 130, 130],
+        runs: 3,
+        spread: 2,
+        noiseFloor: 2,
+        inconclusive: false,
+        commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const report: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Report.",
+        report: "metric: ms, baseline: 100, noise floor: 2, spread: 2.",
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [baseline, fix, remeasure, report],
+      verifications: [
+        { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+        { scripts: [{ scriptId: "test", exitCode: 0 }] },
+        { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+      ],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(spec(perfIssue.phases), payload, "run-perf-clear", executor),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.deepStrictEqual(
+      state.inputs.map((input) => input.name.split("/")[1]),
+      ["baseline", "fix", "remeasure", "report"],
+    );
+  }),
+);
+
+it.effect("ignores a keep decision whose remeasure stays inside the noise floor (P31-b11)", () =>
+  Effect.gen(function* () {
+    const loop = figureItOut.phases.find((candidate) => candidate.id === "loop");
+    if (loop === undefined) throw new Error("figure-it-out has no loop phase");
+    const attempt: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Tried a cache.",
+        hypothesis: "Caching removes the repeat.",
+        baseline: { values: [200, 200, 200], runs: 3, spread: 4, noiseFloor: 5 },
+        remeasure: { values: [203, 203, 203], runs: 3, spread: 4, noiseFloor: 5 },
+        decision: "keep",
+        commands: [{ name: "measure", command: "pnpm bench", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [attempt],
+      verifications: [{ reruns: [{ command: "pnpm bench", exitCode: 0 }] }],
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(spec([loop]), payload, "run-figure-noise", executor),
+    );
+    assert.isTrue(Exit.isFailure(exit));
+    assert.isTrue(state.log.some((line) => line.startsWith("human:human/loop")));
+  }),
+);

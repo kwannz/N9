@@ -1,6 +1,7 @@
 // 职责：把 ProcessPlaybookSpec 跑成 workflow：投递阶段消息、判门禁、按阶梯升级并记录运行日志。
 // 边界：只依赖 workflow 原语（agent/ask/step/store）；外部核查与人工答案经 ProcessExecutor 注入。
-// 不变量：阶段投递一律 queue（one-at-a-time）；只有全部门禁 VERIFIED 才前进；Stop 暂停不自动续跑。
+// 不变量：阶段投递一律 queue；只有全部门禁 VERIFIED 才前进；单席/单厂商照常裁决并标注；
+// 评审缺口、噪声底内复测与用户 Stop 都交人工，绝不静默通过也绝不死锁。
 
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
@@ -294,11 +295,20 @@ const evidenceOf = (submission: PhaseSubmission | undefined): ReadonlyArray<Evid
   submission?.evidence ?? [];
 
 /**
- * 需要人工裁决的门禁；对抗评审给出结论后就不再问人。评审本身没完成（INCONCLUSIVE）
- * 仍是缺口，和没有评审结果一样落到人工，绝不静默通过也绝不让阶段永远卡住。
+ * 需要人工裁决的门禁。只有“至少一席完成且有结论”的评审才算跑过；0 席、缺失或
+ * INCONCLUSIVE 都是缺口，和没有评审结果一样落到人工，绝不静默通过也绝不让阶段永远卡住。
  */
 const humanGates = (gates: ReadonlyArray<Gate>, interrogated: boolean): ReadonlyArray<Gate> =>
   gates.filter((gate) => gate.kind === "human" || (gate.kind === "interrogate" && !interrogated));
+
+/**
+ * 评审是否真的给出了裁决。1 席或单厂商仍可裁决（D17 只标注多样性），但 0 席、
+ * 缺裁决或 INCONCLUSIVE 是缺口，必须交给人工。
+ */
+export const interrogationConclusive = (report: InterrogationCheck | undefined): boolean =>
+  report !== undefined &&
+  report.reviewers > 0 &&
+  (report.verdict === "VERIFIED" || report.verdict === "NOT VERIFIED");
 
 const gateTitle = (gate: Gate): string =>
   gate.kind === "human"
@@ -491,7 +501,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   // 只有真正重新投递阶段消息才递增：用户 Stop 后重跑核查不重复派发阶段。
   let phaseRound = 0;
   // 每个阶段最近一次提交。arena 需要 design 的产出；暂停后重试也不重复投递。
-  const submissions = new Map<number, PhaseSubmission>();
+  const submissions = new Map<string, PhaseSubmission>();
   // 上一轮未通过的原因；纠正时附在指令后，点名要修的问题。
   let correctionNote: string | undefined;
   // 通过重跑门禁的命令；崩溃重放时试着与裁决都来自 journal，重算结果相同。
@@ -525,7 +535,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       fresh = undefined;
       // 不要声称回到主模型却继续在升级线程上跑。
       thread = primaryThread;
-      submissions.delete(state.current);
+      if (phase !== undefined) submissions.delete(phase.id);
       correctionNote = undefined;
       phaseRound += 1;
       yield* executor.journal({
@@ -539,7 +549,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const phase = activePhases[state.current];
     if (phase === undefined) break;
     const name = `phase/${phase.id}/${phaseRound}`;
-    const lastSubmission = submissions.get(state.current);
+    const lastSubmission = submissions.get(phase.id);
     const handoff: HandoffContext = {
       ...(payload.task === undefined ? {} : { task: payload.task }),
       ...(lastSubmission === undefined ? {} : { lastSubmission }),
@@ -555,9 +565,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const baseBrief =
       taskSection === undefined ? instructionBrief : `${taskSection}\n\n${instructionBrief}`;
     // arena 候选需要用户任务与 design 阶段的产出，而不是只有静态阶段指令。
-    const design = submissions.get(
-      activePhases.findIndex((candidate) => candidate.id === "design"),
-    );
+    const designId = activePhases.find((candidate) => candidate.id === "design")?.id;
+    const design = designId === undefined ? undefined : submissions.get(designId);
     const arenaTask = [
       payload.task,
       design === undefined ? undefined : `Design phase result:\n${design.summary}`,
@@ -644,7 +653,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
     const submitted =
       lastSubmission ?? (attempt?.outcome === "done" ? readSubmission(attempt.value) : undefined);
-    if (submitted !== undefined) submissions.set(state.current, submitted);
+    if (submitted !== undefined) submissions.set(phase.id, submitted);
     const sameCommands = sameCommandsOf(phase, boundCommands);
     // 服务端给了评审者与基线就真跑对抗评审；空列表不能起评审（载荷要求至少一席），退回人工裁决。
     const interrogationOutcome =
@@ -686,19 +695,12 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       continue;
     }
     const verification = verificationChecks(verificationOutcome);
-    const inconclusiveInterrogation =
-      interrogation !== undefined && interrogation.verdict === "INCONCLUSIVE";
+    const conclusiveInterrogation = interrogationConclusive(interrogation);
     // 没有提交就没有可确认的东西：只对完整的阶段提交问人。
     let humanApproved = submitted !== undefined;
-    const human = humanGates(
-      phase.gates,
-      interrogation !== undefined && !inconclusiveInterrogation,
-    );
+    const human = humanGates(phase.gates, conclusiveInterrogation);
     // 交给人工的缺口不再作为评审结论参与判定，人工的回答就是这道门禁的裁决。
-    const interrogationForGate =
-      interrogation === undefined || (inconclusiveInterrogation && human.length > 0)
-        ? undefined
-        : interrogation;
+    const interrogationForGate = conclusiveInterrogation ? interrogation : undefined;
     const checks: GateChecks = {
       ...verification,
       ...(interrogationForGate === undefined ? {} : { interrogation: interrogationForGate }),
@@ -725,7 +727,9 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
             human: {
               verified: humanApproved,
               detail: humanApproved
-                ? inconclusiveInterrogation && interrogation?.note !== undefined
+                ? interrogation !== undefined &&
+                  !conclusiveInterrogation &&
+                  interrogation.note !== undefined
                   ? `A person approved this gate despite an inconclusive interrogation: ${interrogation.note}`
                   : "A person approved this gate."
                 : "A person rejected this gate.",
@@ -734,9 +738,18 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     });
     bindVerifiedCommands(boundCommands, phase, submitted, verdicts);
     yield* executor.journal({ name: `gate/${phase.id}/${attemptNo}`, value: verdicts });
-    // A submission that declares itself inconclusive cannot pass, whatever its gates say.
-    if (submitted !== undefined && phase.inconclusiveWhen?.(submitted) === true) {
-      state = { ...state, status: "awaiting-human" };
+    // 模型自报的结论与引擎的数值裁决都不能单独放行：任一缺口都停到人工。
+    const measuredGap =
+      submitted === undefined ? undefined : phase.inconclusiveAgainst?.(submissions, submitted);
+    if (
+      submitted !== undefined &&
+      (phase.inconclusiveWhen?.(submitted) === true || measuredGap !== undefined)
+    ) {
+      state = {
+        ...state,
+        status: "awaiting-human",
+        ...(measuredGap === undefined ? {} : { pauseReason: measuredGap }),
+      };
       yield* executor.journal({
         name: `state/${phase.id}/${attemptNo}/inconclusive`,
         value: state,
@@ -769,7 +782,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
           ? []
           : [`Surviving findings:\n${surviving.map((finding) => `- ${finding}`).join("\n")}`]),
       ].join("\n");
-      submissions.delete(state.current);
+      submissions.delete(phase.id);
       phaseRound += 1;
     } else if (advanced.outcome === "advance" || advanced.outcome === "complete") {
       fresh = undefined;

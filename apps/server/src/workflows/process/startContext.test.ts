@@ -5,9 +5,15 @@
 
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { enrichProcessStart, ProcessStartRefused, type ProcessStartLookup } from "./startGuards.ts";
+import {
+  enrichProcessStart,
+  ProcessStartRefused,
+  type ProcessStartLookup,
+  reviewerVendor,
+} from "./startGuards.ts";
 import {
   withProcessStartFields,
   withServerReviewers,
@@ -194,6 +200,11 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
   latestUserTask: () => Effect.succeed("Fix the rate-limit bug."),
   providerSnapshot: (instanceId) =>
     Effect.succeed({
+      driver: instanceId === "claude" ? "anthropic" : "deepseek",
+      auth: {
+        endpoint:
+          instanceId === "claude" ? "https://api.anthropic.com" : "https://api.deepseek.com",
+      },
       models:
         instanceId === "claude" ? [{ slug: "work-a" }, { slug: "work-b" }] : [{ slug: "deepseek" }],
     }),
@@ -561,6 +572,129 @@ describe("process start guards", () => {
       );
       expect(asked?.protocol).toBe("openai-chat");
       expect(asked?.baseUrl).toBe("https://api.deepseek.com");
+    }),
+  );
+});
+
+const reviewersOf = (enriched: { readonly payload: unknown }) => {
+  const payload = enriched.payload as {
+    readonly reviewers?: ReadonlyArray<{
+      readonly vendor: string;
+      readonly instanceId: string;
+      readonly model: string;
+    }>;
+  };
+  return payload.reviewers ?? [];
+};
+
+describe("process reviewer vendor (D17)", () => {
+  const FIRST_PARTY = [
+    ["api.deepseek.com", "deepseek"],
+    ["api.anthropic.com", "anthropic"],
+    ["api.openai.com", "openai"],
+  ] as const;
+
+  it("maps a first-party endpoint host to its vendor whatever the model says", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...FIRST_PARTY), fc.string(), ([host, vendor], model) => {
+        expect(reviewerVendor(`https://${host}/v1/chat`, model)).toBe(vendor);
+        expect(reviewerVendor(`HTTPS://${host.toUpperCase()}:443/v1`, model)).toBe(vendor);
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("uses the normalized host for an unrecognised endpoint and never a driver name", () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[a-z][a-z0-9-]{0,12}\.example$/u),
+        fc.constantFrom("local-coder", "work-a", "model-x", "mystery"),
+        (host, model) => {
+          expect(reviewerVendor(`https://${host}:8443/v1`, model)).toBe(host);
+          expect(reviewerVendor(undefined, model)).toBe("unknown");
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  effectIt.effect("gives two drivers on one endpoint one vendor, whatever the model", () =>
+    Effect.gen(function* () {
+      const cases = fc.sample(
+        fc.record({
+          host: fc.constantFrom("api.deepseek.com", "api.anthropic.com", "gpu-box.internal"),
+          model: fc.constantFrom("deepseek-flash", "claude-opus", "local-coder", "work-a"),
+        }),
+        { numRuns: 60 },
+      );
+      for (const { host, model } of cases) {
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "pi", model },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              providerInstances: {
+                pi: { driver: "pi" },
+                t4: {
+                  driver: "t4",
+                  config: { baseUrl: `https://${host}/v1`, protocol: "openai" },
+                },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed({
+                driver: instanceId === "pi" ? "pi" : "t4",
+                auth: { endpoint: `https://${host}/v1` },
+                models: [{ slug: model }],
+              }),
+          }),
+        );
+        const reviewers = reviewersOf(enriched);
+        expect(reviewers).toHaveLength(2);
+        expect(reviewers[0]?.vendor).toBe(reviewers[1]?.vendor);
+      }
+    }),
+  );
+
+  effectIt.effect("keeps a built-in default instance as a seat without a settings entry", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          threadShell: () =>
+            Effect.succeed({
+              projectId: "project-1",
+              runtimeMode: "approval-required",
+              branch: "fix/rate-limit",
+              worktreePath: null,
+              modelSelection: { instanceId: "builtin-pi", model: "deepseek-flash" },
+            }),
+          settings: Effect.succeed({
+            roleModels: "",
+            workflowsEnabled: true,
+            providerInstances: {},
+          }),
+          providerSnapshot: () =>
+            Effect.succeed({
+              driver: "pi",
+              auth: { endpoint: "https://api.deepseek.com" },
+              models: [{ slug: "deepseek-flash" }, { slug: "deepseek-pro" }],
+            }),
+        }),
+      );
+      expect(reviewersOf(enriched)).toEqual([
+        { vendor: "deepseek", instanceId: "builtin-pi", model: "deepseek-flash" },
+        { vendor: "deepseek", instanceId: "builtin-pi", model: "deepseek-pro" },
+      ]);
     }),
   );
 });
