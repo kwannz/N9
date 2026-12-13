@@ -1,4 +1,5 @@
 import { Editor, getSchemaByResolvedExtensions, Node, resolveExtensions } from "@tiptap/core";
+import { hasUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
 import StarterKit from "@tiptap/starter-kit";
 import { TaskList } from "@tiptap/extension-task-list";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -275,6 +276,21 @@ describe("composer rich text document model", () => {
         );
       }
     }
+  });
+
+  it("fences inline code containing backticks so keywords stay code", () => {
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "a`bc ultracode: audit", marks: [{ type: "code" }] }],
+        },
+      ],
+    });
+    const map = serializeEditorDoc(doc);
+    expect(map.value).toBe("``a`bc ultracode: audit``");
+    expect(hasUltracodeKeyword(map.value)).toBe(false);
   });
 
   it.each([

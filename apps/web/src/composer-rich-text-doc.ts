@@ -1430,16 +1430,26 @@ function appendInlineRuns(
       return;
     }
     const marks = orderedMarks[index]!;
+    const source = child.isText ? child.text! : readAtomSource(child);
+    // CommonMark：代码段自身含 N 个连续反引号时必须用 N+1 个围栏，否则服务端会在内容里的
+    // 反引号处提前闭合，把代码里的关键词当成正文授权。
+    const codeFence = marks.includes("code")
+      ? "`".repeat(Math.max(0, ...(source.match(/`+/gu) ?? []).map((run) => run.length)) + 1)
+      : "`";
+    const padCode = source.startsWith("`") || source.endsWith("`") ? " " : "";
+    const openDelimiter = (mark: RichTextMark) =>
+      mark === "code" ? codeFence + padCode : RICH_TEXT_DELIMITERS[mark];
+    const closeDelimiter = (mark: RichTextMark) =>
+      mark === "code" ? padCode + codeFence : RICH_TEXT_DELIMITERS[mark];
     const open = marks
       .slice(commonLength(marks, orderedMarks[index - 1] ?? []))
-      .map((mark) => RICH_TEXT_DELIMITERS[mark])
+      .map(openDelimiter)
       .join("");
     const close = marks
       .slice(commonLength(marks, orderedMarks[index + 1] ?? []))
       .toReversed()
-      .map((mark) => RICH_TEXT_DELIMITERS[mark])
+      .map(closeDelimiter)
       .join("");
-    const source = child.isText ? child.text! : readAtomSource(child);
     const docLen = child.isText ? source.length : 1;
     const mdText = open + source + close;
     acc.runs.push({
