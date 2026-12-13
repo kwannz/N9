@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { refuseHumanConsentPick } from "../../delegatedTaskModes.ts";
+import { preserveHumanConsent, refuseHumanConsentPick } from "../../delegatedTaskModes.ts";
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
@@ -36,6 +36,25 @@ it.effect("refuses an agent-driven consent option change but allows repeating th
     yield* refuseHumanConsentPick({ picked: [{ id: "effort", value: "high" }], held: [] });
   }),
 );
+
+it("keeps a held consent option when a configure call omits it", () => {
+  const held = [
+    { id: "ultracode", value: true },
+    { id: "effort", value: "high" },
+  ];
+  expect(preserveHumanConsent([{ id: "effort", value: "low" }], held)).toEqual([
+    { id: "effort", value: "low" },
+    { id: "ultracode", value: true },
+  ]);
+  // Naming the option is the agent's (rejected) change path, not an omission we silently undo.
+  expect(preserveHumanConsent([{ id: "ultracode", value: false }], held)).toEqual([
+    { id: "ultracode", value: false },
+  ]);
+  expect(preserveHumanConsent(undefined, held)).toEqual([{ id: "ultracode", value: true }]);
+  expect(preserveHumanConsent([{ id: "effort", value: "low" }], undefined)).toEqual([
+    { id: "effort", value: "low" },
+  ]);
+});
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {
   expect(normalizeAnswerKeys({ '"0"': "Allow" }, new Set(["0"]))).toEqual({ "0": "Allow" });

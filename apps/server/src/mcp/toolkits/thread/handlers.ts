@@ -26,6 +26,7 @@ import {
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  preserveHumanConsent,
   refuseHumanConsentPick,
 } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
@@ -340,16 +341,35 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
+        const heldOptions =
+          thread.modelSelection.instanceId === modelSelection.instanceId
+            ? thread.modelSelection.options
+            : undefined;
         yield* refuseHumanConsentPick({
           picked: modelSelection.options,
-          held:
-            thread.modelSelection.instanceId === modelSelection.instanceId
-              ? thread.modelSelection.options
-              : undefined,
+          held: heldOptions,
         });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        // 省略 consent 选项等于清掉它；代理的配置调用只保留人此前给出的值。
+        const options =
+          preserveHumanConsent(modelSelection.options, heldOptions) ?? modelSelection.options;
+        const selection =
+          options === modelSelection.options
+            ? modelSelection
+            : options === undefined
+              ? { instanceId: modelSelection.instanceId, model: modelSelection.model }
+              : {
+                  instanceId: modelSelection.instanceId,
+                  model: modelSelection.model,
+                  options,
+                };
+        const type = modelSelectionCommandType(thread.providerInstanceId, selection);
         const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .dispatch({
+            type,
+            threadId: thread.id,
+            commandId: yield* newCommandId(),
+            modelSelection: selection,
+          })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),

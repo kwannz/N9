@@ -152,6 +152,21 @@ export function refuseHumanConsentPick(input: {
       );
 }
 
+/**
+ * 人的常设许可不会因为一次未提及它的配置而被清掉：省略等于删除，同样需要人的客户端来做。
+ * 已持有的 consent 选项在 picked 未提及时原样保留。
+ */
+export const preserveHumanConsent = (
+  picked: ReadonlyArray<ProviderOptionSelection> | undefined,
+  held: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined => {
+  const consent = held?.filter((selection) => HUMAN_CONSENT_OPTION_IDS.has(selection.id)) ?? [];
+  if (consent.length === 0) return picked;
+  const pickedIds = new Set((picked ?? []).map((selection) => selection.id));
+  const missing = consent.filter((selection) => !pickedIds.has(selection.id));
+  return missing.length === 0 ? picked : [...(picked ?? []), ...missing];
+};
+
 /** `options` without the agent's own mode, for work that starts where only full access may pick one. */
 export const withoutAgentModePicks = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
