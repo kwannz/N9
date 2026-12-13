@@ -73,6 +73,7 @@ Decompose ==
 Verify(t, c) ==
   /\ t \in TaskIds
   /\ c \in Commits
+  /\ merged[t] = None
   /\ <<"verify", t, c>> \notin journal
   /\ journal' = journal \cup {<<"verify", t, c>>}
   /\ verified' = [verified EXCEPT ![t] = c]

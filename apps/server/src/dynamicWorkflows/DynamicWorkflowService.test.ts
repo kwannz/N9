@@ -437,7 +437,13 @@ it.live("caps every agent at the initiating thread's runtime mode", () =>
     for (const runtimeMode of RuntimeMode.literals) {
       yield* withHarness({ runtimeMode }, (h) =>
         Effect.gen(function* () {
-          const started = yield* startInline(h.service, script(["one"]));
+          // 脚本显式请求最宽的模式；生产必须仍把它截到发起线程的上限。
+          const source = [
+            'export const meta = { name: "audit", description: "check things" };',
+            'const a0 = await agent("one", { runtimeMode: "full-access" });',
+            "return [a0];",
+          ].join("\n");
+          const started = yield* startInline(h.service, source);
           if (started.status === "awaiting_approval") {
             yield* h.service.approve({ runId: started.runId });
           }
@@ -487,18 +493,22 @@ it.live("accepts a script inside the workspace and refuses a symlink that escape
 it.live("replays the finished prefix on resume and reruns from the first changed prompt", () =>
   withHarness({}, (h) =>
     Effect.gen(function* () {
-      const first = yield* startInline(h.service, script(["one", "two", "three"]));
+      const first = yield* startInline(h.service, script(["one", "two", "three", "four"]));
       yield* awaitTerminal(h, first.runId);
-      assert.strictEqual(h.state.starts.length, 3);
+      assert.strictEqual(h.state.starts.length, 4);
 
       h.state.starts.length = 0;
       const resumed = yield* h.service.resume({
         runId: first.runId,
-        script: script(["one", "two", "three changed"]),
+        script: script(["one", "two", "three changed", "four"]),
       });
       yield* awaitTerminal(h, resumed.runId);
-      assert.strictEqual(h.state.starts.length, 1, "only the changed third agent reruns");
-      assert.strictEqual(h.state.starts[0]?.prompt, "three changed");
+      // 第 3 条提示词变化后缓存关闭：第 3 条与它之后的第 4 条都要重跑。
+      assert.strictEqual(h.state.starts.length, 2, "the changed third and everything after reruns");
+      assert.deepStrictEqual(
+        h.state.starts.map((start) => start.prompt),
+        ["three changed", "four"],
+      );
       const detail = yield* h.service.get({ runId: resumed.runId });
       assert.strictEqual(detail.run.resumeOfRunId, first.runId);
     }),

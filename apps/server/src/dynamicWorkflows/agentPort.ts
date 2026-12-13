@@ -4,7 +4,7 @@
  * 不变量：子线程运行模式恒等于发起线程的模式（I32）；停滞最多重来 5 次；用量上限最多等两次；
  *          结构化校验最多尝试 maxSchemaAttempts 次；停止信号到达后先中断子线程再按 null 返回。
  */
-import { isRuntimeModeAbove, type RuntimeMode } from "@t4tools/contracts";
+import { RuntimeMode, isRuntimeModeAbove } from "@t4tools/contracts";
 import type {
   AgentOptions,
   AgentOutcome,
@@ -288,6 +288,14 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       input.request.options.model === undefined
         ? options.model
         : { instanceId: options.model.instanceId, model: input.request.options.model };
+    // 脚本可以请求更宽的模式，但永远被发起线程的上限截住（I32）；非法值按未请求处理。
+    const requestedMode = input.request.options.runtimeMode;
+    const scriptMode =
+      typeof requestedMode === "string" &&
+      (RuntimeMode.literals as ReadonlyArray<string>).includes(requestedMode)
+        ? (requestedMode as RuntimeMode)
+        : undefined;
+    const runtimeMode = cappedRuntimeMode(options.runtimeMode, scriptMode);
     let modelFallback = false;
     while (true) {
       if (input.request.signal.aborted) return { kind: "aborted" as const };
@@ -297,7 +305,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
           : input.request.options.isolation === "worktree"
             ? {
                 workspace: { type: "worktree" as const, baseRef: options.branch ?? "HEAD" },
-                runtimeMode: options.runtimeMode,
+                runtimeMode,
               }
             : { workspace: { type: "root" as const }, runtimeMode: options.runtimeMode };
       const started = yield* Effect.result(
