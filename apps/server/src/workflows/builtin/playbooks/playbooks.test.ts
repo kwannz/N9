@@ -2,6 +2,8 @@
 // 边界：只读定义数据，不跑 workflow、不调用模型。
 // 核心不变量：playbook 名字唯一；阶段序列与 plan 3.2 一致；interrogate 保持为真实门禁。
 
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { evaluateGate } from "../../process/gates.ts";
@@ -18,6 +20,13 @@ const EXPECTED: Readonly<Record<string, ReadonlyArray<string>>> = {
   "process-prototype": ["frame", "build", "suggest"],
   "process-figure-it-out": ["frame", "design-phases", "loop", "handoff"],
 };
+
+// Compiling a decoder per call is wasteful; the feature phases are fixed at module load.
+const FEATURE_PHASE_DECODERS = new Map(
+  (PROCESS_PLAYBOOKS.find((playbook) => playbook.name === "process-feature")?.phases ?? []).map(
+    (phase) => [phase.id, Schema.decodeUnknownOption(phase.returns)] as const,
+  ),
+);
 
 describe("first batch of playbooks", () => {
   it("ships exactly seven playbooks with the planned phase sequences", () => {
@@ -103,6 +112,48 @@ describe("first batch of playbooks", () => {
       for (const phase of playbook.phases) {
         expect(PROCESS_MODEL_VISIBLE_TEXT).toContain(phase.brief.trim());
       }
+    }
+  });
+
+  it("rejects empty or under-specified feature submissions", () => {
+    const decode = (phaseId: string, value: unknown) => {
+      const decoder = FEATURE_PHASE_DECODERS.get(phaseId);
+      expect(decoder, phaseId).toBeDefined();
+      return decoder!(value);
+    };
+    // 计划要求设计阶段给出两种候选形态；一个候选不足以比较取舍。
+    expect(
+      Option.isNone(
+        decode("design", {
+          summary: "Design.",
+          dataShape: "rows",
+          candidates: ["only one candidate"],
+          tradeoffs: "smaller surface",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Option.isSome(
+        decode("design", {
+          summary: "Design.",
+          dataShape: "rows",
+          candidates: ["one table", "two tables"],
+          tradeoffs: "smaller surface",
+        }),
+      ),
+    ).toBe(true);
+    // 实现阶段必须真的报出提交，空串说明它没有可验证的产出。
+    expect(Option.isNone(decode("implement", { summary: "Done.", commit: "" }))).toBe(true);
+    // 验证阶段必须报告观察到的表面、场景与结果，空数组等于什么都没验证。
+    for (const empty of ["surfaces", "scenarios", "observations"] as const) {
+      const submission = {
+        summary: "Verified.",
+        surfaces: ["web"],
+        scenarios: ["open the page"],
+        observations: ["it renders"],
+        [empty]: [],
+      };
+      expect(Option.isNone(decode("verify", submission)), empty).toBe(true);
     }
   });
 });

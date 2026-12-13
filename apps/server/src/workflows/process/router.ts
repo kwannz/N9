@@ -176,18 +176,21 @@ export const routeExplicitCommand = (
 };
 
 /**
- * 读一次分类结果：枚举外或（Ultracode 下）direct 返回 undefined，表示这次尝试无效。
- * 异步调用方用它与 routeAskHuman 组成与 routeTask 相同的重试规则。
+ * 读一次分类结果：枚举外返回 undefined，表示这次尝试无效。Ultracode 下第一次取 direct
+ * 也算无效，给分类器一次改选流程的机会；最后一次仍取 direct 则按合法路由放行，普通回合
+ * 必须能收到人的消息，不能被“问人”吞掉。异步调用方用它与 routeAskHuman 组成与
+ * routeTask 相同的重试规则。
  */
 export const routeReadAttempt = (
   task: string,
   raw: unknown,
   options?: RouteOptions | ProcessModeTier,
+  finalAttempt = false,
 ): RouteDecision | undefined => {
   const routeOptions = routeOptionsOf(options);
   const route = readRoute(raw);
   if (route === undefined) return undefined;
-  if (routeOptions.avoidDirect === true && route === "direct") return undefined;
+  if (routeOptions.avoidDirect === true && route === "direct" && !finalAttempt) return undefined;
   return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
 };
 
@@ -209,10 +212,9 @@ export const routeAskHuman = (
 };
 
 /**
- * 一次分类尝试返回 unknown；非法枚举或抛错都算一次无效尝试。
- * 第二次仍无效就停下问人，绝不把无法识别的任务塞进某个流程。
+ * 一次分类尝试返回 unknown；非法枚举或抛错都算无效，第二次仍无效就问人。
  * `tier` 是该线程当前模型的准入档位；C 档在路由到任何流程时被拒绝。
- * `avoidDirect` 下 direct 同样算无效，重试一次后仍取 direct 也问人而不是照收。
+ * `avoidDirect` 下第一次 direct 算无效，重试后仍取 direct 则按普通回合放行。
  */
 export const routeTask = (
   text: string,
@@ -230,7 +232,7 @@ export const routeTask = (
     } catch {
       raw = undefined;
     }
-    const decision = routeReadAttempt(task, raw, routeOptions);
+    const decision = routeReadAttempt(task, raw, routeOptions, attempt === 2);
     if (decision !== undefined) return decision;
   }
   return routeAskHuman(task, routeOptions);

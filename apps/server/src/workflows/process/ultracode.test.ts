@@ -224,7 +224,7 @@ describe("feature phase expansion", () => {
 });
 
 describe("ultracode routing", () => {
-  it("does not take direct for a substantive task", () => {
+  it("retries once, then falls back to a normal turn when the answer stays direct", () => {
     const attempts: Array<number> = [];
     const decision = routeTask(
       "rework the checkout flow",
@@ -235,11 +235,13 @@ describe("ultracode routing", () => {
       { avoidDirect: true },
     );
     expect(attempts).toEqual([1, 2]);
-    expect(decision.kind).toBe("ask-human");
-    if (decision.kind === "ask-human") {
-      expect(decision.reason).toContain("Ultracode");
-      expect(decision.reason).toContain("direct");
-    }
+    // direct is a legal enum answer (plan D7): once the retry also reads direct, the message
+    // must run as an ordinary turn instead of being dropped for a person to re-send.
+    expect(decision).toEqual({
+      kind: "classified",
+      route: "direct",
+      task: "rework the checkout flow",
+    });
   });
 
   it("takes a valid process route from the second attempt", () => {

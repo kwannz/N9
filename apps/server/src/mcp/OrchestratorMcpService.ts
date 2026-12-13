@@ -625,22 +625,28 @@ const PROCESS_PLAYBOOK_WORKFLOWS: ReadonlySet<string> = new Set([
 
 /**
  * A thread is in process mode when it is a step of a built-in process run, or when it is the
- * run's subject thread and that process run is still open. The primary path runs the playbook
- * on the person's own thread and never stamps `workflowRun` there, so the subject lookup is
- * what makes the worker contract and role mapping apply where the run really executes.
+ * run's subject and that process run is still open. The primary path runs the playbook on the
+ * person's own thread without stamping `workflowRun`, so the subject lookup is what makes the
+ * worker contract and role mapping apply there. An ended run's stamp does not count.
  */
 const threadInProcessMode = Effect.fn("OrchestratorMcpService.threadInProcessMode")(
   function* (thread: {
     readonly id: ThreadId;
-    readonly workflowRun?: { readonly workflow: string } | undefined;
+    readonly workflowRun?: { readonly workflow: string; readonly runId: string } | undefined;
   }) {
+    const workflows = yield* Effect.serviceOption(Workflows.Workflows);
     if (
       thread.workflowRun !== undefined &&
       PROCESS_PLAYBOOK_WORKFLOWS.has(thread.workflowRun.workflow)
     ) {
-      return true;
+      if (Option.isNone(workflows)) return true;
+      const stillRunning = yield* workflows.value.get(thread.workflowRun.runId).pipe(
+        Effect.map((view) => view.run.endedAt === null),
+        // An unreadable run (pruned, or living in a linked environment) keeps the stamp's say.
+        Effect.orElseSucceed(() => true),
+      );
+      if (stillRunning) return true;
     }
-    const workflows = yield* Effect.serviceOption(Workflows.Workflows);
     if (Option.isNone(workflows)) return false;
     const about = yield* workflows.value
       .about({ subject: thread.id })
@@ -3500,12 +3506,27 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // A linked environment builds its own child prompt, so the worker contract must
-        // travel in the task text; role-to-target mapping stays a local-process concern.
+        // travel in the task text. The role table maps to a model this environment advertises;
+        // its project-enablement check belongs to the linked environment, so skip it here.
         const remoteCaller = yield* loadThreadCaller(callerScope, "delegate_task");
         const remoteProcessMode = yield* threadInProcessMode(remoteCaller.parent.thread);
+        const remoteRoleResolution = remoteProcessMode
+          ? yield* roleModelTarget({
+              parent: remoteCaller.parent,
+              role: input.role,
+              target: input.target,
+              providers: yield* loadProviders,
+              skipProjectEnablementFilter: true,
+            })
+          : { target: undefined, declaration: undefined };
+        const remoteTarget =
+          remoteRoleResolution.target === undefined
+            ? input.target
+            : { ...input.target, ...remoteRoleResolution.target };
         const remoteInput = remoteProcessMode
           ? {
               ...input,
+              target: remoteTarget,
               task: `${WORKER_CONTRACT_TEXT}\n\n${taskPrompt(input)}`,
               role: undefined,
             }
@@ -3514,11 +3535,21 @@ const make = Effect.gen(function* () {
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...remoteInput,
           ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
+          target: { ...remoteTarget, environmentId },
         });
-        return yield* input.mode === "wait"
+        const taskResult = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
+        // The result is the only model-visible place for a role declaration.
+        return remoteRoleResolution.declaration === undefined
+          ? taskResult
+          : {
+              ...taskResult,
+              next:
+                taskResult.next === undefined
+                  ? remoteRoleResolution.declaration
+                  : `${taskResult.next}\n\n${remoteRoleResolution.declaration}`,
+            };
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (

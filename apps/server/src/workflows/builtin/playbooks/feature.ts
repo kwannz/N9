@@ -16,7 +16,8 @@ import { phaseReturns, submission } from "./runner.ts";
 
 const Design = submission({
   dataShape: Schema.String.check(Schema.isMinLength(1)),
-  candidates: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+  // The brief asks for two candidate shapes; one candidate has nothing to compare trade-offs against.
+  candidates: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMinLength(2)),
   tradeoffs: Schema.String.check(Schema.isMinLength(1)),
 });
 
@@ -30,13 +31,15 @@ const Throughput = submission({
 });
 
 const Implement = submission({
-  commit: Schema.String,
+  commit: Schema.String.check(Schema.isMinLength(1)),
 });
 
 const Verify = submission({
-  surfaces: Schema.Array(Schema.String),
-  scenarios: Schema.Array(Schema.String),
-  observations: Schema.Array(Schema.String),
+  surfaces: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMinLength(1)),
+  scenarios: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMinLength(1)),
+  observations: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(
+    Schema.isMinLength(1),
+  ),
 });
 
 const Report = submission({

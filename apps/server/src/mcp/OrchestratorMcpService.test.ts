@@ -4280,6 +4280,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       readonly processMode: boolean;
       /** The thread is the subject of an open process run, without a stamped `workflowRun`. */
       readonly activeProcessRun?: boolean | undefined;
+      /** The stamped step thread's run has ended, as it does once a playbook finishes. */
+      readonly stampedRunEnded?: boolean | undefined;
       readonly role?: DelegateRole | undefined;
       readonly roleModels?: string | undefined;
       readonly providers: ReadonlyArray<ServerProvider>;
@@ -4358,7 +4360,18 @@ describe("OrchestratorMcpService provider resolution", () => {
                     questions: [],
                   } as never),
               })
-            : Layer.empty;
+            : options.stampedRunEnded === true
+              ? Layer.mock(Workflows.Workflows)({
+                  get: () =>
+                    Effect.succeed({
+                      run: { endedAt: "2026-12-13T00:00:00.000Z" },
+                      steps: [],
+                      references: [],
+                      questions: [],
+                    } as never),
+                  about: () => Effect.succeed({ runs: [], questions: [] } as never),
+                })
+              : Layer.empty;
         return yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const result = yield* service.delegateTask(scope, {
@@ -4416,6 +4429,23 @@ describe("OrchestratorMcpService provider resolution", () => {
           providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
         });
         assert.equal(request.task, "Trace the flaky reconnect test.");
+      }),
+    );
+
+    it.effect("stays out of process mode once a stamped step thread's run has ended", () =>
+      Effect.gen(function* () {
+        // A step thread keeps `workflowRun` for good, so the stamp alone must not keep
+        // injecting the worker contract and role mapping after its playbook finished.
+        const { request } = yield* runDelegation({
+          processMode: true,
+          stampedRunEnded: true,
+          role: "implementation",
+          roleModels: "feature, refactoring: gpt-5.5\n",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.5"])],
+        });
+        assert.isFalse(request.task.startsWith(WORKER_CONTRACT.text));
+        assert.notInclude(request.task, WORKER_CONTRACT.text);
+        assert.equal(request.modelSelection.model, "gpt-5.4");
       }),
     );
 
@@ -4517,6 +4547,143 @@ describe("OrchestratorMcpService provider resolution", () => {
           providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
         });
         assert.equal(request.modelSelection.model, "gpt-5.4");
+        assert.include(result.next ?? "", "no roleModels model enabled for this project");
+      }),
+    );
+
+    /**
+     * Runs one linked-environment delegation and returns the input it handed to
+     * `RemoteDelegation.delegate` plus the tool result. The remote task is recorded on the
+     * parent projection so `readTask` finds it, as the real delegation does once the linked
+     * environment launched it.
+     */
+    const runLinkedDelegation = (options: {
+      readonly activeProcessRun: boolean;
+      readonly role?: DelegateRole | undefined;
+      readonly roleModels?: string | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly target: { readonly providerInstanceId?: ProviderInstanceId };
+    }) =>
+      Effect.gen(function* () {
+        const linkedEnvironmentId = EnvironmentId.make("environment:mcp-linked-role");
+        const remoteTaskId = NodeId.make("node:mcp-linked-role-task");
+        let delegated: unknown;
+        const parent = () =>
+          parentProjection([
+            {
+              id: remoteTaskId,
+              threadId: parentThreadId,
+              runId: parentRunId,
+              parentNodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              providerInstanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("remote"),
+              childThreadId: null,
+              model: "gpt-5.4",
+              status: "running",
+              result: null,
+              title: null,
+              remoteChild: {
+                environmentId: linkedEnvironmentId,
+                threadId: ThreadId.make("thread:mcp-linked-role-child"),
+                label: "Linked",
+                title: "Linked child",
+              },
+            },
+          ]);
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parent() : childProjection),
+          }),
+          ServerSettings.layerTest(
+            options.roleModels === undefined ? {} : { roleModels: options.roleModels },
+          ),
+          providerRegistryLayer(options.providers),
+          adapterRegistryLayer(options.providers.map((provider) => provider.instanceId)),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({
+            delegate: (_scope, input) =>
+              Effect.sync(() => {
+                delegated = input;
+                return { taskId: remoteTaskId };
+              }),
+            runStatus: () => Effect.succeed(null),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const workflows = options.activeProcessRun
+          ? Layer.mock(Workflows.Workflows)({
+              about: () =>
+                Effect.succeed({
+                  runs: [{ workflow: "process-bug-fix", endedAt: null }],
+                  questions: [],
+                } as never),
+            })
+          : Layer.empty;
+        return yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.delegateTask(scope, {
+            task: "Trace the flaky reconnect test.",
+            ...(options.role === undefined ? {} : { role: options.role }),
+            target: { environmentId: linkedEnvironmentId, ...options.target },
+            mode: "async",
+            clientRequestId: `linked-${options.activeProcessRun}-${options.role ?? "none"}-${options.roleModels ?? "none"}`,
+          });
+          return {
+            request: delegated as {
+              readonly task: string;
+              readonly role?: string;
+              readonly target: {
+                readonly providerInstanceId?: ProviderInstanceId;
+                readonly model?: string;
+              };
+            },
+            result,
+          };
+        }).pipe(
+          Effect.provide(
+            Layer.merge(layerOrchestratorService.pipe(Layer.provide(dependencies)), workflows),
+          ),
+        );
+      });
+
+    it.effect("maps a role's model and declares the fallback on a linked environment", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runLinkedDelegation({
+          activeProcessRun: true,
+          role: "review",
+          roleModels: "judgment and prose: gpt-5.6\n",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4", "gpt-5.6"])],
+          target: { providerInstanceId: codexInstanceId },
+        });
+        // The linked child runs where the role table says, not on the parent's model.
+        assert.equal(request.target.providerInstanceId, codexInstanceId);
+        assert.equal(request.target.model, "gpt-5.6");
+        // The kickoff already names the role; the remote side must not restate it.
+        assert.equal(request.role, undefined);
+        assert.include(result.next ?? "", 'used fallback role "judgment and prose"');
+        assert.include(result.next ?? "", "gpt-5.6");
+      }),
+    );
+
+    it.effect("tells the caller when a linked delegation cannot map the role", () =>
+      Effect.gen(function* () {
+        const { request, result } = yield* runLinkedDelegation({
+          activeProcessRun: true,
+          role: "design",
+          roleModels: "",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+          target: { providerInstanceId: codexInstanceId },
+        });
+        assert.equal(request.target.model, undefined);
         assert.include(result.next ?? "", "no roleModels model enabled for this project");
       }),
     );

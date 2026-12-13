@@ -183,9 +183,10 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
       }),
     );
     if (!raw.ok) break;
-    const decision = routeReadAttempt(task, raw.value, options);
+    const decision = routeReadAttempt(task, raw.value, options, attempt === 1);
     if (decision === undefined) continue;
     if (decision.kind !== "classified") return { kind: "dispatch" } as const;
+    // direct（含 Ultracode 下第二次仍取 direct）是合法路由：普通回合照常收到消息。
     if (decision.route === "direct") return { kind: "dispatch" } as const;
     const workflow = playbookNameFor(decision.route);
     if (workflow === undefined) return { kind: "dispatch" } as const;

@@ -225,12 +225,16 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("rejects direct under Ultracode and asks instead", () =>
+  effectIt.effect("lets direct through as an ordinary turn when Ultracode keeps seeing it", () =>
     Effect.gen(function* () {
+      // A trivial message ("thanks") classifies direct even under Ultracode. The retry is the
+      // Ultracode rule's one chance to pick a process; a second readable direct is still a legal
+      // enum answer and must reach the model rather than be dropped by an ask-human notice.
       const { deps, calls } = harness({ avoidDirect: true, answers: ["direct", "direct"] });
-      expect(yield* autoRouteMessage(message(), deps)).toMatchObject({ kind: "asked" });
+      expect(yield* autoRouteMessage(message(), deps)).toEqual({ kind: "dispatch" });
       expect(calls.classify).toBe(2);
       expect(calls.starts).toHaveLength(0);
+      expect(calls.notices).toHaveLength(0);
     }),
   );
 
