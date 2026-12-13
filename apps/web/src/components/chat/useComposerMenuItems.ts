@@ -121,6 +121,7 @@ export function useComposerMenuItems({
     environmentId,
     projectId,
     workingDirectory: gitCwd,
+    threadId: activeThreadId,
     enabled: composerTriggerKind === "slash-command",
   });
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";

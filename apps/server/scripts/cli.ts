@@ -88,6 +88,12 @@ const buildCmd = Command.make(
         }),
       );
 
+      // The built-in dynamic workflow script is read at runtime, not imported by the bundle.
+      const builtinSource = path.join(serverDir, "src/dynamicWorkflows/builtin/deepResearch.js");
+      const builtinTarget = path.join(serverDir, "dist/builtin/deepResearch.js");
+      yield* fs.makeDirectory(path.dirname(builtinTarget), { recursive: true });
+      yield* fs.copyFile(builtinSource, builtinTarget);
+
       const webDist = path.join(repoRoot, "apps/web/dist");
       const clientTarget = path.join(serverDir, "dist/client");
 

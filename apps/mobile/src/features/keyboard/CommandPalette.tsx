@@ -254,6 +254,7 @@ export function CommandPalette(props: {
     environmentId: activeThread?.environmentId ?? null,
     projectId: activeThread?.projectId ?? null,
     workingDirectory: activeThread?.worktreePath ?? null,
+    threadId: activeThread?.id ?? null,
     enabled: activeThread !== null,
   });
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });

@@ -17,6 +17,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [harness-prompt](harness-prompt/)                         | Whether path-gated rules stay dormant until a matching read, and whether reminders are followed.          |
 | [room-context](room-context/)                             | Whether a bot keeps its persona and resumes stored unfinished work after a clear, without inventing work. |
 | [dynamic-workflow-authoring](dynamic-workflow-authoring/) | Whether a model writes a runnable dynamic workflow from the authoring guide alone (probe C11).            |
+| [deep-research](deep-research/)                           | Whether `/deep-research` verifies claims, cites captured sources, and files unclear claims as unverified. |
 | [adversarial-review](adversarial-review/)                 | Whether a reviewer finds known defects and stays quiet on clean controls.                                 |
 
 ## Run an eval

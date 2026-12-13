@@ -740,6 +740,7 @@ function MenuPopover(props: {
     environmentId,
     projectId: props.projectId,
     workingDirectory: props.cwd,
+    threadId: props.threadRef.threadId,
     enabled: trigger.kind === "slash-command",
   });
   const pathEntries = usePathSearch(

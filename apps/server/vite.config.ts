@@ -131,7 +131,14 @@ export default mergeConfig(
                 useCodeCache: false,
                 // The bootstrap loads the embedded CLI with require(esm).
                 execArgv: ["--require-module"],
-                assets: cliAssets(cliAssetDir),
+                assets: {
+                  ...cliAssets(cliAssetDir),
+                  // The built-in deep-research workflow is a text asset, not a module chunk.
+                  "builtin/deepResearch.js": NodePath.join(
+                    import.meta.dirname,
+                    "src/dynamicWorkflows/builtin/deepResearch.js",
+                  ),
+                },
               },
             },
           }

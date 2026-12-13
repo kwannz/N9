@@ -220,6 +220,8 @@ export const DynamicWorkflowSavedListInput = Schema.Struct({
   projectId: Schema.optional(ProjectId),
   /** 线程的工作目录；取自项目根之外时服务端忽略。 */
   workingDirectory: Schema.optional(Schema.String),
+  /** 决定内置命令（如 `deep-research`）是否对这条线程可见；缺省时不提供内置命令。 */
+  threadId: Schema.optional(ThreadId),
 });
 export type DynamicWorkflowSavedListInput = typeof DynamicWorkflowSavedListInput.Type;
 

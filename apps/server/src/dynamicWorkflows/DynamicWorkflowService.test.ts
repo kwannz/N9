@@ -84,6 +84,7 @@ const shellOf = (input: {
 interface HarnessOptions {
   readonly runtimeMode?: RuntimeMode;
   readonly enabled?: boolean;
+  readonly providerDriver?: string;
 }
 
 interface Harness {
@@ -195,7 +196,7 @@ const withHarness = <A, E>(
                   providerThreads: [
                     {
                       id: "pt-1",
-                      driver: ProviderDriverKind.make("claude"),
+                      driver: ProviderDriverKind.make(options.providerDriver ?? "claude"),
                       appThreadId: shell.id,
                     },
                   ],
@@ -784,4 +785,80 @@ it.live("hides saved commands and refuses new saves once Labs is off", () =>
       }
     }),
   ),
+);
+
+it.live("内置命令 | offers deep-research only on providers with a web-search tool", () =>
+  withHarness({ providerDriver: "codex" }, (h) =>
+    Effect.gen(function* () {
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      const builtin = listed.workflows.find((entry) => entry.name === "deep-research");
+      assert.isDefined(builtin);
+      assert.strictEqual(builtin?.scope, "personal");
+      assert.include(builtin?.description ?? "", "verify");
+
+      // 没有线程就没有驱动可判定，内置命令不出现。
+      const anonymous = yield* h.service.savedList({});
+      assert.isFalse(anonymous.workflows.some((entry) => entry.name === "deep-research"));
+    }),
+  ),
+);
+
+it.live("内置命令 | hides deep-research and refuses to start it without a web-search tool", () =>
+  withHarness({ providerDriver: "pi" }, (h) =>
+    Effect.gen(function* () {
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      assert.isFalse(listed.workflows.some((entry) => entry.name === "deep-research"));
+
+      const started = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), name: "deep-research" }),
+      );
+      assert.strictEqual(started._tag, "Failure");
+      if (started._tag === "Failure") {
+        const failure = started.failure as DynamicWorkflowFailure;
+        assert.strictEqual(failure.reason, "disabled");
+        assert.include(failure.message, "web-search");
+      }
+      assert.strictEqual(h.state.starts.length, 0);
+    }),
+  ),
+);
+
+it.live("内置命令 | hides deep-research when Labs is off", () =>
+  withHarness({ providerDriver: "codex" }, (h) =>
+    Effect.gen(function* () {
+      yield* Ref.set(h.enabled, false);
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      assert.deepStrictEqual(listed.workflows, []);
+    }),
+  ),
+);
+
+it.live(
+  "内置命令 | runs deep-research by name through the approval card with structured args",
+  () =>
+    withHarness({ providerDriver: "codex", runtimeMode: "approval-required" }, (h) =>
+      Effect.gen(function* () {
+        const started = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "deep-research",
+          args: { question: "What is the capital of Australia?" },
+        });
+        assert.strictEqual(started.status, "awaiting_approval");
+        assert.strictEqual(started.approval?.name, "deep-research");
+        assert.deepStrictEqual(
+          started.approval?.phases.map((phase) => phase.title),
+          ["Plan", "Research", "Verify", "Report"],
+        );
+        // 审批前不启动任何脚本代理。
+        assert.strictEqual(h.state.starts.length, 0);
+
+        yield* h.service.approve({ runId: started.runId });
+        yield* awaitTerminal(h, started.runId);
+        const detail = yield* h.service.get({ runId: started.runId });
+        assert.strictEqual(detail.run.status, "completed");
+        // 替身代理对带 schema 的调用回不合规的 {ok:true}，脚本把失败算作未核实，但仍报告问题本身。
+        assert.include(detail.resultText ?? "", "What is the capital of Australia?");
+        assert.strictEqual(h.state.runtimeModes.at(0), "approval-required");
+      }),
+    ),
 );

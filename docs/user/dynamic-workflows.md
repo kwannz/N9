@@ -71,6 +71,21 @@ Type `/name` in the composer, or pick it from the command palette, and type the 
 
 In Auto mode, approving a saved command with "always" remembers the project, command name, and a digest of the script. Changing one byte of the script asks again.
 
+## Built-in `/deep-research`
+
+Threads whose provider has a web-search tool also get one built-in command: `/deep-research <question>`. Type it in the composer at the start of a message, or pick it from the command palette. The agent passes the question to the built-in script as `args.question`, and the run starts from the normal approval card; the approval is not skipped.
+
+The script runs four phases:
+
+1. **Plan**: one agent splits the question into several distinct search angles.
+2. **Research**: one child thread per angle searches the web and records each claim with a source title, URL, and quote.
+3. **Verify**: an independent child agent checks every claim and votes support, refute, or unclear.
+4. **Report**: plain script code merges the results deterministically. Only claims voted support and backed by a captured http(s) URL appear in **Findings**, each with `[n]` citations into **Sources**. Claims whose verification was unclear, failed, or found no citable source are listed under **Unverified**; they are never described as disproven. Claims the verifier refuted stay out of the report.
+
+The command is offered only when the thread's provider genuinely exposes a web-search tool. Today that is Codex, OpenCode, Antigravity, and Muse. Claude threads use Claude Code's own native workflows and commands instead (see [providers-claude.md](providers-claude.md)); providers without a web-search tool do not show the command, and starting `deep-research` by name on one of them is refused before any child thread starts.
+
+**Cost.** One run starts 1 planning agent, up to 5 research agents, and up to 12 verifier agents. Each agent is a normal child thread and spends tokens on the thread's provider account. The caps keep a report bounded, but a run still costs several times an ordinary reply; the run card shows the agents and total tokens. The command is a research aid: spot-check important findings against their linked sources before relying on them.
+
 ## Limits
 
 - Concurrency defaults to `min(16, CPU cores - 2)`.

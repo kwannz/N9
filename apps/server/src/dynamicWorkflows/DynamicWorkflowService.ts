@@ -26,6 +26,7 @@ import {
   type DynamicWorkflowSaveResult,
   type DynamicWorkflowSavedListInput,
   type DynamicWorkflowSavedListResult,
+  type DynamicWorkflowSavedWorkflow,
   type DynamicWorkflowStartInput,
   type DynamicWorkflowStartResult,
   MessageId,
@@ -59,6 +60,12 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { approvalPolicy, largeRunReminder } from "./approval.ts";
+import {
+  builtinWorkflowSource,
+  DEEP_RESEARCH_NAME,
+  driverSupportsWebSearch,
+  isBuiltinWorkflowName,
+} from "./builtin.ts";
 import { ultracodeOptionSelected } from "./permissionSource.ts";
 import { makeAgentPort, type StartedTurn } from "./agentPort.ts";
 import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
@@ -260,15 +267,24 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
   } else if (input.script !== undefined) {
     source = input.script;
   } else if (input.name !== undefined) {
-    const saved = yield* Effect.tryPromise({
-      try: () =>
-        loadSavedWorkflow({
-          name: input.name as string,
-          locations: input.credentials.savedLocations,
-        }),
-      catch: savedWorkflowFailure,
+    // 内置命令优先于用户同名文件：内置实现是只读的，用户文件不能顶替它（I11 同理）。
+    const builtin = yield* Effect.try({
+      try: () => builtinWorkflowSource(input.name as string),
+      catch: (error) => failure("script-read", explain(error)),
     });
-    source = saved.source;
+    if (builtin !== undefined) {
+      source = builtin.source;
+    } else {
+      const saved = yield* Effect.tryPromise({
+        try: () =>
+          loadSavedWorkflow({
+            name: input.name as string,
+            locations: input.credentials.savedLocations,
+          }),
+        catch: savedWorkflowFailure,
+      });
+      source = saved.source;
+    }
   } else if (input.fallbackSource !== undefined) {
     source = input.fallbackSource;
   } else {
@@ -556,6 +572,41 @@ export const make = Effect.gen(function* () {
       ) ?? records.providerThreads.at(-1);
     return driverOrUnknown(providerThread?.driver);
   });
+
+  /**
+   * 线程当前的 provider 驱动：优先读线程 provider 实例的配置（线程一建立就知道），
+   * 读不到再退回已启动的 provider 线程记录。内置命令的可见性按它判断。
+   */
+  const driverForShell = Effect.fn("DynamicWorkflowService.driverForShell")(function* (
+    shell: OrchestrationV2ThreadShell,
+  ) {
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const configured = current?.providerInstances?.[shell.providerInstanceId]?.driver;
+    if (configured !== undefined) return driverOrUnknown(configured);
+    return yield* driverOf(shell.id, shell.activeProviderThreadId);
+  });
+
+  /** 内置命令的菜单项：线程存在、驱动声明了联网搜索工具、脚本可读时才返回。 */
+  const builtinEntryForThread = Effect.fn("DynamicWorkflowService.builtinEntryForThread")(
+    function* (threadId: ThreadId | undefined) {
+      if (threadId === undefined) return undefined;
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+      if (shell === null) return undefined;
+      const driver = yield* driverForShell(shell);
+      if (!driverSupportsWebSearch(driver)) return undefined;
+      const builtin = yield* Effect.try({
+        try: () => builtinWorkflowSource(DEEP_RESEARCH_NAME),
+        catch: (error) => failure("script-read", explain(error)),
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (builtin === undefined) return undefined;
+      return {
+        name: builtin.name,
+        description: builtin.description,
+        scope: "personal" as const,
+        path: builtin.scriptPath,
+      } satisfies DynamicWorkflowSavedWorkflow;
+    },
+  );
 
   const rootsOf = (shell: OrchestrationV2ThreadShell, projectRoot: string) => [
     projectRoot,
@@ -1013,6 +1064,16 @@ export const make = Effect.gen(function* () {
       );
     }
     const shell = yield* shellOf(input.parentThreadId);
+    if (input.name !== undefined && isBuiltinWorkflowName(input.name)) {
+      const driver = yield* driverForShell(shell);
+      if (!driverSupportsWebSearch(driver)) {
+        // 失败关闭：能力名单外的驱动按名称也起不了内置命令，不给菜单之外的绕过路径。
+        return yield* failure(
+          "disabled",
+          `The ${input.name} command needs a provider with a web-search tool; this thread's provider does not have one.`,
+        );
+      }
+    }
     const project = yield* projectOf(shell);
     yield* ensureDirectory(managedRoot);
     const runId = NodeCrypto.randomUUID();
@@ -1286,7 +1347,10 @@ export const make = Effect.gen(function* () {
       try: () => listSavedWorkflows(locations),
       catch: savedWorkflowFailure,
     });
-    return { workflows };
+    // 内置命令与保存命令并列：只有线程的驱动声明了联网搜索工具时才出现；读不到脚本就隐藏。
+    const builtin = yield* builtinEntryForThread(input.threadId);
+    if (builtin === undefined) return { workflows };
+    return { workflows: [builtin, ...workflows.filter((entry) => entry.name !== builtin.name)] };
   });
 
   /** 把一次运行的脚本保存为命令；项目级写穿符号链接会被拒绝（I34）。 */

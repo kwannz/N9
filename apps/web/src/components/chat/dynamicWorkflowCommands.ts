@@ -13,6 +13,7 @@ import {
   type DynamicWorkflowSavedWorkflow,
   type EnvironmentId,
   type ProjectId,
+  type ThreadId,
 } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -50,6 +51,8 @@ export function useSavedWorkflowCommands(target: {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly workingDirectory: string | null;
+  /** 当前线程；内置命令（如 `/deep-research`）只对具备联网搜索工具的线程返回。 */
+  readonly threadId?: ThreadId | null;
   /** 输入框只在 `/` 菜单打开时查询，避免每次挂载都多一个 RPC。 */
   readonly enabled?: boolean;
 }): {
@@ -66,6 +69,9 @@ export function useSavedWorkflowCommands(target: {
             ...(target.workingDirectory === null
               ? {}
               : { workingDirectory: target.workingDirectory }),
+            ...(target.threadId === null || target.threadId === undefined
+              ? {}
+              : { threadId: target.threadId }),
           },
         }),
   );

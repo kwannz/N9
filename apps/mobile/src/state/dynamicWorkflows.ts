@@ -10,6 +10,7 @@ import {
   type DynamicWorkflowSavedWorkflow,
   type EnvironmentId,
   type ProjectId,
+  type ThreadId,
 } from "@t4tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -37,6 +38,7 @@ function savedWorkflowCommandsAtom(target: {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly workingDirectory: string | null;
+  readonly threadId?: ThreadId | null;
   readonly enabled: boolean;
 }): Atom.Atom<AsyncResult.AsyncResult<SavedListResult, unknown>> {
   if (!target.enabled || target.environmentId === null) return EMPTY_SAVED_WORKFLOWS;
@@ -45,6 +47,9 @@ function savedWorkflowCommandsAtom(target: {
     input: {
       ...(target.projectId === null ? {} : { projectId: target.projectId }),
       ...(target.workingDirectory === null ? {} : { workingDirectory: target.workingDirectory }),
+      ...(target.threadId === null || target.threadId === undefined
+        ? {}
+        : { threadId: target.threadId }),
     },
   });
 }
@@ -53,6 +58,8 @@ export function useSavedWorkflowCommands(target: {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly workingDirectory: string | null;
+  /** 当前线程；内置命令（如 `/deep-research`）只对具备联网搜索工具的线程返回。 */
+  readonly threadId?: ThreadId | null;
   readonly enabled: boolean;
 }): {
   readonly workflows: ReadonlyArray<DynamicWorkflowSavedWorkflow>;

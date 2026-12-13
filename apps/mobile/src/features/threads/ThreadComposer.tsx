@@ -441,6 +441,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     environmentId: props.environmentId,
     projectId: project?.id ?? null,
     workingDirectory: props.selectedThread.worktreePath ?? null,
+    threadId: props.selectedThread.id,
     enabled: true,
   });
   const composerMenu = useComposerCommandMenu({
