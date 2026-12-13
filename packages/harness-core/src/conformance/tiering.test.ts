@@ -2,6 +2,7 @@
 // 边界：纯逻辑测试，不读存储；报告存储与传输在 provider-t4 的测试里。
 // 不变量：C1/C2/C3 失败即 C；不完整报告最高 B；C 档拒绝流程模式。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CONSERVATIVE_MECHANISMS, MODEL_MECHANISM_KEYS } from "../modelProfile.ts";
@@ -76,26 +77,31 @@ describe("tier rules", () => {
 
 describe("monotonicity: passing one more probe never lowers the tier", () => {
   it("holds for arbitrary verdict assignments, flips, and additions", () => {
-    const random = seededRandom(0x7e_2026);
-    for (let sample = 0; sample < 400; sample += 1) {
-      const verdicts = new Map<ProbeId, ProbeVerdict>();
-      for (const probe of PROBE_IDS) {
-        const roll = random();
-        if (roll < 0.2) continue; // 未运行
-        verdicts.set(probe, roll < 0.6 ? "pass" : "fail");
-      }
-      const before = tierFromResults(resultsFrom(verdicts));
-      for (const probe of PROBE_IDS) {
-        const next = new Map(verdicts);
-        next.set(probe, "pass");
-        const after = tierFromResults(resultsFrom(next));
-        expect(
-          TIER_RANK[after],
-          `flipping ${probe} to pass lowered ${before} -> ${after}`,
-        ).toBeGreaterThanOrEqual(TIER_RANK[before]);
-        expect(tierAtLeast(after, before)).toBe(true);
-      }
-    }
+    const assignment = fc.array(
+      fc.constantFrom<"missing" | "pass" | "fail">("missing", "pass", "fail"),
+      { minLength: PROBE_IDS.length, maxLength: PROBE_IDS.length },
+    );
+    fc.assert(
+      fc.property(assignment, (rolls) => {
+        const verdicts = new Map<ProbeId, ProbeVerdict>();
+        PROBE_IDS.forEach((probe, index) => {
+          const roll = rolls[index] ?? "missing";
+          if (roll !== "missing") verdicts.set(probe, roll);
+        });
+        const before = tierFromResults(resultsFrom(verdicts));
+        for (const probe of PROBE_IDS) {
+          const next = new Map(verdicts);
+          next.set(probe, "pass");
+          const after = tierFromResults(resultsFrom(next));
+          expect(
+            TIER_RANK[after],
+            `flipping ${probe} to pass lowered ${before} -> ${after}`,
+          ).toBeGreaterThanOrEqual(TIER_RANK[before]);
+          expect(tierAtLeast(after, before)).toBe(true);
+        }
+      }),
+      { numRuns: 400 },
+    );
   });
 });
 
