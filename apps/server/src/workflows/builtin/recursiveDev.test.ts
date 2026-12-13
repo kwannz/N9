@@ -723,31 +723,61 @@ const fakeAgents = () => {
 
 const fakeForge = () => {
   const titles: Array<string> = [];
+  const filed: Array<{ readonly key: string; readonly title: string; readonly body: string }> = [];
   let n = 0;
   let crashes = 0;
+  let crashesAfter = 0;
   return {
     service: WorkflowForge.of({
       ...unavailable,
       issues: {
         ...unavailable.issues,
+        // 像本地 tracker 一样按 free text 搜索正文，让幂等标记在重放时能被找回。
+        list: (query) =>
+          Effect.succeed(
+            filed
+              .filter((issue) => query.query === undefined || issue.body.includes(query.query))
+              .map((issue) => ({
+                key: issue.key,
+                displayKey: issue.key,
+                title: issue.title,
+                url: `https://local.example/issues/${issue.key}`,
+              })) as never,
+          ),
+        read: (issue) =>
+          Effect.succeed({
+            key: "key" in issue ? issue.key : "unknown",
+            body:
+              filed.find((entry) => entry.key === ("key" in issue ? issue.key : ""))?.body ?? "",
+          } as never),
         create: (input) => {
           if (crashes > 0) {
             crashes -= 1;
             return Effect.die(new Error("injected crash at the issue step"));
           }
-          titles.push(input.title);
           n += 1;
-          return Effect.succeed({
+          titles.push(input.title);
+          filed.push({ key: `LOCAL-${n}`, title: input.title, body: input.body ?? "" });
+          const created = {
             key: `LOCAL-${n}`,
             displayKey: `LOCAL-${n}`,
             url: `https://local.example/issues/${n}`,
-          });
+          };
+          // 崩溃落在 create 已提交、journal 尚未写入之间：重放必须找回这个 issue。
+          if (crashesAfter > 0) {
+            crashesAfter -= 1;
+            return Effect.die(new Error("injected crash after the issue was filed"));
+          }
+          return Effect.succeed(created);
         },
       },
     }),
     titles,
     crashOnce: () => {
       crashes += 1;
+    },
+    crashAfterOnce: () => {
+      crashesAfter += 1;
     },
   };
 };
@@ -894,6 +924,35 @@ it.effect("survives an engine restart while waiting for the final confirmation",
       },
       { issues: before.issues, implements: before.implements, merges: before.merges + 1 },
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("replays after a crash between filing an issue and its journal write", () =>
+  Effect.gen(function* () {
+    const { boot, agents, forge, git } = yield* engineHarness();
+    forge.crashAfterOnce();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("recursive-dev", payload(), {
+          idempotencyKey: "crash-after-issue",
+        });
+        yield* workflows.waitFor(runId, atQuestion("confirm/decompose"));
+        yield* workflows.answer(runId, "confirm/decompose", { choice: "approve" });
+        const paused = yield* workflows.waitFor(runId, (run) => run.status === "paused");
+        assert.include(paused.detail ?? "", "injected crash after the issue was filed");
+        yield* workflows.resume(runId);
+        yield* workflows.waitFor(runId, atQuestion("confirm/land"));
+        // 已提交的 issue 被标记找回，重放没有再建第三个。
+        assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+        assert.strictEqual(agents.implementStarts(), 2);
+        yield* workflows.answer(runId, "confirm/land", { choice: "approve" });
+        yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      }),
+    );
+    assert.deepStrictEqual(forge.titles.toSorted(), ["CLI flag", "Filter"]);
+    assert.strictEqual(agents.implementStarts(), 2);
+    assert.strictEqual(git.merges.length, 3);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

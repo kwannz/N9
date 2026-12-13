@@ -515,8 +515,18 @@ export interface RecursiveExecutor<R = never> {
   readonly child: (input: ChildInput) => Effect.Effect<ChildOutcome, never, R>;
 }
 
-/** 真实执行者：每一步都经 step/agent/ask/invoke，副作用由引擎 journal 保证只发生一次。 */
-export const realRecursiveExecutor = (payload: RecursivePayload): RecursiveExecutor<InRun> => {
+/**
+ * 建 issue 的幂等标记：run 内每个子任务的 issue 正文都带这一行，
+ * 崩溃重放时先按它找回已提交的 issue，而不是再建一个。
+ */
+export const issueMarkerOf = (runId: string, taskId: string) =>
+  `t4-recursive-dev-run-${runId}-task-${taskId}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+
+/** 真实执行者：每一步都经 step/agent/ask/invoke；建 issue 另带幂等标记，重放不重复创建。 */
+export const realRecursiveExecutor = (
+  payload: RecursivePayload,
+  runId: string,
+): RecursiveExecutor<InRun> => {
   const verifier = payload.reviewers[0];
   return {
     evaluate: (input) =>
@@ -638,20 +648,43 @@ export const realRecursiveExecutor = (payload: RecursivePayload): RecursiveExecu
           ),
         ),
       ),
-    createIssue: (input) =>
-      step(
+    createIssue: (input) => {
+      const marker = issueMarkerOf(runId, input.id);
+      return step(
         input.name,
         { returns: IssueOutcome },
-        Effect.flatMap(WorkflowForge, (forge) =>
-          forge.issues
-            .create({
+        Effect.gen(function* () {
+          const forge = yield* WorkflowForge;
+          // 崩溃可能落在 create 已提交、journal 尚未写入之间；正文里的标记让重放找回它。
+          const listed = yield* forge.issues
+            .list({
               project: payload.project,
-              title: input.title,
-              body: input.body,
+              state: "all",
+              query: marker,
+              sort: "updated",
+              limit: 10,
             })
-            .pipe(Effect.map((created) => ({ key: created.key, url: created.url }))),
-        ),
-      ),
+            .pipe(Effect.orElseSucceed(() => []));
+          const found = yield* Effect.forEach(listed, (issue) =>
+            forge.issues.read(issue).pipe(
+              Effect.map((detail) => ({ key: issue.key, url: issue.url, body: detail.body })),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          );
+          for (const existing of found) {
+            if (existing !== undefined && existing.body.includes(marker)) {
+              return { key: existing.key, url: existing.url };
+            }
+          }
+          const created = yield* forge.issues.create({
+            project: payload.project,
+            title: input.title,
+            body: `${input.body}\n\n<!-- ${marker} -->`,
+          });
+          return { key: created.key, url: created.url };
+        }),
+      );
+    },
     child: (input) =>
       invoke(input.name, recursiveDev, input.payload).pipe(
         Effect.map((result): ChildOutcome => {
@@ -1163,7 +1196,7 @@ export const runRecursiveDev = Effect.fn("recursiveDev.run")(function* <R>(
 
 /** 可替换执行者的定义工厂：引擎集成测试注入假执行者，产品用真实执行者。 */
 export const makeRecursiveDev = (
-  executorFor: (payload: RecursivePayload) => RecursiveExecutor<InRun>,
+  executorFor: (payload: RecursivePayload, runId: string) => RecursiveExecutor<InRun>,
 ) =>
   workflow(
     "recursive-dev",
@@ -1175,7 +1208,7 @@ export const makeRecursiveDev = (
       // 人工确认与失败后的处置都等人，不让时钟自动续跑。
       resumeAfter: [],
     },
-    (payload) => runRecursiveDev(payload, executorFor(payload)),
+    (payload, run) => runRecursiveDev(payload, executorFor(payload, run.id)),
   );
 
 export const recursiveDev = makeRecursiveDev(realRecursiveExecutor);
