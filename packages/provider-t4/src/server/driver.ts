@@ -237,7 +237,8 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           }),
       ),
     );
-    yield* fileSystem.makeDirectory(appContextDir, { recursive: true }).pipe(
+    const tempDir = pathService.join(appContextDir, "tmp");
+    yield* fileSystem.makeDirectory(tempDir, { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
@@ -250,8 +251,12 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
     );
     const processEnvironment = {
       ...(yield* mergeProviderInstanceEnvironment(environment, hostEnvironment)),
-      // T4 owns this path; an instance environment must not redirect it.
+      // T4 owns these paths; an instance environment must not redirect them.
       T4_HARNESS_APP_CONTEXT_DIR: appContextDir,
+      // Pi 内置工具把超长输出写到 os.tmpdir()；把子进程临时目录钉在 T4 状态目录内。
+      TMPDIR: tempDir,
+      TMP: tempDir,
+      TEMP: tempDir,
     };
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
