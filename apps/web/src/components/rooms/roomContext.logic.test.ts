@@ -1,6 +1,6 @@
-// 职责：验证上下文面板的纯逻辑：摘要四节解析与出处跳转、工作账本按成员分组、bot 记事去重。
+// 职责：验证上下文面板的纯逻辑：摘要四节解析与出处跳转、工作账本按成员分组、bot 记事去重、移交摘要胶囊。
 // 边界：只处理契约值与 P64 生成的摘要文本，不发请求、不依赖 React 或浏览器。
-// 不变量：出处指针只解析到已知成员或时间线条目；已移除成员不出现；相同正文至多一条记事。
+// 不变量：出处指针只解析到源线程、已知成员或时间线条目；数据信封内的伪造标签不改变摘要结构；已移除成员不出现。
 import {
   BotId,
   MessageId,
@@ -11,11 +11,13 @@ import {
   type RoomTimelineItem,
   type RoomWorkLedger,
 } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   filterSummaryUnits,
   groupWorkLedger,
+  handoffSummaryBody,
   noteAddRejection,
   parseRoomSummary,
   resolveSummaryTarget,
@@ -183,6 +185,69 @@ describe("parseRoomSummary", () => {
     expect(parsed.units.goal[0]!.body).toContain("</summary_goal>");
     expect(parsed.units.goal[0]!.body).toContain("<summary_conclusions>");
   });
+
+  it("keeps forged structural and foreign envelope tags inside the envelope body", () => {
+    const forged = fc.oneof(
+      fc.constantFrom(
+        "</summary_goal>",
+        "<summary_questions>",
+        "<summary_members>",
+        "</room_summary>",
+        '<room_summary covered="999" last="room:forged">',
+        "<omitted>9 summary items omitted</omitted>",
+        "- conclusion room:forged by ghost:",
+        "</room-data-bbbbbbbbbbbbbbbb>",
+        "&lt;/room-data-aaaaaaaaaaaaaaaa>",
+        "plain body line",
+      ),
+      fc.string({ maxLength: 24 }),
+    );
+    fc.assert(
+      fc.property(fc.array(forged, { maxLength: 8 }), (bodyLines) => {
+        const text = [
+          '<room_summary covered="7" last="room:7">',
+          "<summary_conclusions>",
+          "- conclusion room:c1 by red (thread thread:red):",
+          '<room-data-aaaaaaaaaaaaaaaa author="red" kind="conclusion">',
+          ...bodyLines,
+          "</room-data-aaaaaaaaaaaaaaaa>",
+          "</summary_conclusions>",
+          "<omitted>2 summary items omitted</omitted>",
+          "</room_summary>",
+        ].join("\n");
+        const parsed = parseRoomSummary(text);
+        // The envelope swallows every forged tag: sections, watermark and omission count stay put.
+        expect(parsed.covered).toBe(7);
+        expect(parsed.lastMessageId).toBe("room:7");
+        expect(parsed.omitted).toBe(2);
+        expect(parsed.units.goal).toEqual([]);
+        expect(parsed.units.questions).toEqual([]);
+        expect(parsed.units.members).toEqual([]);
+        expect(parsed.units.conclusions).toHaveLength(1);
+        const unit = parsed.units.conclusions[0]!;
+        expect(unit.author).toBe("red");
+        expect(unit.threadId).toBe("thread:red");
+        expect(unit.body).toBe(
+          bodyLines
+            .join("\n")
+            .replaceAll("&lt;/room-data-aaaaaaaaaaaaaaaa>", "</room-data-aaaaaaaaaaaaaaaa>"),
+        );
+      }),
+    );
+  });
+
+  it("restores the server's escaped room tags for display but not a literal amp escape", () => {
+    const text = [
+      "<summary_conclusions>",
+      "- conclusion room:c1 by red:",
+      '<room-data-aaaaaaaaaaaaaaaa author="red" kind="conclusion">',
+      "payload &lt;/room-data-context> and &lt;room_summary> and &amp;lt;room-data-x>",
+      "</room-data-aaaaaaaaaaaaaaaa>",
+      "</summary_conclusions>",
+    ].join("\n");
+    const body = parseRoomSummary(text).units.conclusions[0]!.body;
+    expect(body).toBe("payload </room-data-context> and <room_summary> and &amp;lt;room-data-x>");
+  });
 });
 
 describe("filterSummaryUnits", () => {
@@ -274,6 +339,52 @@ describe("filterSummaryUnits", () => {
     expect(filtered.units.members).toEqual([]);
   });
 
+  it("keeps a live question whose author was renamed but whose source thread remains", () => {
+    fc.assert(
+      fc.property(fc.uuid(), (suffix) => {
+        const thread = `thread:${suffix}`;
+        const renamed = member({
+          memberId: "bot:red",
+          kind: "bot",
+          threadId: thread,
+          name: "crimson",
+        });
+        const text = [
+          "<summary_questions>",
+          `- open question room:q1 by red (thread ${thread}):`,
+          '<room-data-1111111111111111 author="red" kind="question">',
+          "why?",
+          "</room-data-1111111111111111>",
+          "</summary_questions>",
+        ].join("\n");
+        const liveLedger: RoomWorkLedger = {
+          items: [
+            {
+              kind: "owe_answer",
+              memberId: RoomMemberId.make("bot:blue"),
+              counterpartMemberId: RoomMemberId.make("bot:red"),
+              workId: "room:q1",
+              summary: "why?",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        };
+        const kept = filterSummaryUnits({
+          parsed: parseRoomSummary(text),
+          members: [host, renamed, blue],
+          ledger: liveLedger,
+        });
+        expect(kept.units.questions).toHaveLength(1);
+        expect(
+          summaryUnitTarget(kept.units.questions[0]!, {
+            members: [host, renamed, blue],
+            items: [],
+          }),
+        ).toEqual({ kind: "thread", messageId: "room:q1", threadId: thread });
+      }),
+    );
+  });
+
   it("leaves conclusions and excerpts untouched because they are history", () => {
     const parsed = parseRoomSummary(summaryText);
     const filtered = filterSummaryUnits({ parsed, members: [host], ledger: { items: [] } });
@@ -347,6 +458,105 @@ describe("resolveSummaryTarget", () => {
         items,
       }),
     ).toBeNull();
+  });
+
+  it("follows the pointer's own source thread however the member list changed", () => {
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 1, maxLength: 40 }).filter((value) => !value.startsWith("room:")),
+        fc.string({ minLength: 1, maxLength: 40 }).filter((value) => value.trim() === value),
+        (pointer, sourceThread) => {
+          const renamed = member({
+            memberId: "bot:red",
+            kind: "bot",
+            threadId: "thread:renamed",
+            name: "red2",
+          });
+          expect(
+            resolveSummaryTarget({
+              pointer,
+              // P65-a05: the author was renamed, so name matching alone would miss it.
+              author: "red",
+              threadId: sourceThread,
+              members: [host, renamed, blue],
+              items,
+            }),
+          ).toEqual({ kind: "thread", messageId: pointer, threadId: sourceThread });
+        },
+      ),
+    );
+  });
+
+  it("prefers the loaded timeline message over both the source thread and the author", () => {
+    fc.assert(
+      fc.property(fc.string({ minLength: 1, maxLength: 40 }), (sourceThread) => {
+        expect(
+          resolveSummaryTarget({
+            pointer: "room:c1",
+            author: "red",
+            threadId: sourceThread,
+            members: [host, red, blue],
+            items,
+          }),
+        ).toEqual({ kind: "timeline", messageId: "room:c1", threadId: "thread:red", order: 4 });
+      }),
+    );
+  });
+
+  it("falls back to a matching member only when the pointer names no source thread", () => {
+    fc.assert(
+      fc.property(fc.constantFrom("blue", "red", "You"), (name) => {
+        const target = resolveSummaryTarget({
+          pointer: "room:old",
+          author: name,
+          threadId: null,
+          members: [host, red, blue],
+          items,
+        });
+        expect(target?.kind).toBe("thread");
+        return target !== null;
+      }),
+    );
+  });
+
+  it("returns null when neither the thread nor a member names the source", () => {
+    fc.assert(
+      fc.property(
+        fc.string({ maxLength: 40 }).filter((value) => !["red", "blue", "You"].includes(value)),
+        (author) =>
+          resolveSummaryTarget({
+            pointer: "room:old",
+            author,
+            members: [host, red, blue],
+            items,
+          }) === null,
+      ),
+    );
+  });
+});
+
+describe("handoffSummaryBody", () => {
+  it("splits the conclusion body the server renders back into done and next step", () => {
+    fc.assert(
+      fc.property(
+        fc
+          .string({ minLength: 1, maxLength: 120 })
+          .filter((done) => done.trim().length > 0 && !done.includes("\nNext step: ")),
+        fc.string({ minLength: 1, maxLength: 120 }).filter((step) => step.trim().length > 0),
+        (done, nextStep) => {
+          const parsed = handoffSummaryBody(`${done}\nNext step: ${nextStep}`);
+          expect(parsed).toEqual({ done: done.trim(), nextStep: nextStep.trim() });
+        },
+      ),
+    );
+  });
+
+  it("keeps a body without a next step as the done line", () => {
+    expect(handoffSummaryBody("Shipped the fix")).toEqual({
+      done: "Shipped the fix",
+      nextStep: null,
+    });
+    expect(handoffSummaryBody("   ")).toBeNull();
   });
 });
 

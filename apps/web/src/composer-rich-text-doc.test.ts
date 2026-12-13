@@ -1,5 +1,6 @@
 import { Editor, getSchemaByResolvedExtensions, Node, resolveExtensions } from "@tiptap/core";
 import { hasUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
+import * as fc from "fast-check";
 import StarterKit from "@tiptap/starter-kit";
 import { TaskList } from "@tiptap/extension-task-list";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -276,6 +277,66 @@ describe("composer rich text document model", () => {
         );
       }
     }
+  });
+
+  it("fences a code run split across styled children with the run's longest backticks", () => {
+    const codeRun = (parts: ReadonlyArray<readonly [string, ReadonlyArray<string>]>) =>
+      schema.node("doc", null, [
+        schema.node(
+          "paragraph",
+          null,
+          parts
+            .filter(([text]) => text.length > 0)
+            .map(([text, marks]) =>
+              schema.text(
+                text,
+                marks.map((name) => schema.mark(name)),
+              ),
+            ),
+        ),
+      ]);
+    fc.assert(
+      fc.property(
+        fc
+          .string({ unit: "grapheme-ascii", maxLength: 10 })
+          .filter((value) => !value.includes("`") && value.trim() === value),
+        fc
+          .string({ unit: "grapheme-ascii", maxLength: 10 })
+          .filter((value) => !value.includes("`") && value.trim() === value),
+        fc.integer({ min: 0, max: 4 }),
+        fc.integer({ min: 0, max: 4 }),
+        (head, tail, firstTicks, lastTicks) => {
+          const codeText = `${head}${"`".repeat(firstTicks)}${tail}${"`".repeat(lastTicks)}`;
+          fc.pre(codeText.length > 0);
+          const doc = codeRun([
+            [head, ["code", "bold"]],
+            [`${"`".repeat(firstTicks)}${tail}`, ["code"]],
+            ["`".repeat(lastTicks), ["code", "italic"]],
+          ]);
+          const value = serializeEditorDoc(doc).value;
+          // One code span for the whole run: both fences clear the run's longest backtick
+          // sequence, so an inner pair can never close the span early.
+          const longest = Math.max(firstTicks, lastTicks);
+          const fenceRuns = [...value.matchAll(/`+/gu)].map((match) => match[0].length);
+          expect(fenceRuns.filter((run) => run === longest + 1)).toHaveLength(2);
+          expect(fenceRuns.filter((run) => run > longest + 1)).toEqual([]);
+          expect(fenceRuns.filter((run) => run > longest && run <= longest + 1)).toHaveLength(2);
+        },
+      ),
+    );
+  });
+
+  it("keeps a keyword inside a split code run out of the ultracode rule", () => {
+    const doc = schema.node("doc", null, [
+      schema.node("paragraph", null, [
+        schema.text("a`", [schema.mark("code"), schema.mark("bold")]),
+        schema.text("ultracode: audit", [schema.mark("code")]),
+        schema.text("`b", [schema.mark("code"), schema.mark("italic")]),
+      ]),
+    ]);
+    const value = serializeEditorDoc(doc).value;
+    expect([...value.matchAll(/`+/gu)].map((match) => match[0].length)).toEqual([2, 1, 1, 2]);
+    expect(hasUltracodeKeyword(value)).toBe(false);
   });
 
   it("fences inline code containing backticks so keywords stay code", () => {

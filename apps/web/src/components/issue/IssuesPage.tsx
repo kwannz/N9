@@ -32,6 +32,7 @@ import {
   ClockIcon,
   LayersIcon,
   PenLineIcon,
+  PlusIcon,
   Plug2Icon,
   UserCheckIcon,
   UsersIcon,
@@ -50,6 +51,11 @@ import {
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
+import { NewIssueDialog } from "~/components/issue/NewIssueDialog";
+import {
+  creatableIssueScopes,
+  type CreatableIssueScope,
+} from "~/components/issue/issueWrite.logic";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
   issuePanelReference,
@@ -234,6 +240,7 @@ export function IssuesPage() {
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const [readyOnly, setReadyOnly] = useState(false);
+  const [newIssueOpen, setNewIssueOpen] = useState(false);
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
@@ -368,6 +375,19 @@ export function IssuesPage() {
     search.host,
     resolve,
   );
+
+  // Scopes whose tracker can create, from the listing's own answer; a write the viewer cannot make
+  // is still refused by the server, so this only keeps the dialog off hopeless scopes.
+  const creatableScopes = creatableIssueScopes({
+    answers: list.answers,
+    projects: projects.map((project) => ({
+      id: project.id,
+      title: project.title,
+      environmentId: project.environmentId,
+    })),
+  });
+  const scopeLabel = (scope: CreatableIssueScope): string =>
+    `${issueTrackerPresentation(scope.tracker).providerName} · ${scope.projectTitle} · ${scope.scope}`;
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
@@ -856,6 +876,12 @@ export function IssuesPage() {
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
                 ) : null}
+                {creatableScopes.length === 0 ? null : (
+                  <Button size="sm" onClick={() => setNewIssueOpen(true)}>
+                    <PlusIcon aria-hidden className="size-3.5" />
+                    <T>New issue</T>
+                  </Button>
+                )}
                 <Button
                   size="icon"
                   variant="outline"
@@ -983,6 +1009,24 @@ export function IssuesPage() {
           </RightPanelTabs>
         ) : null}
       </div>
+      <NewIssueDialog
+        open={newIssueOpen}
+        onOpenChange={setNewIssueOpen}
+        scopes={creatableScopes}
+        scopeLabel={scopeLabel}
+        onCreated={(scope, result) => {
+          list.refresh();
+          selectEntry({
+            environmentId: scope.environmentId,
+            projectId: scope.projectId,
+            tracker: scope.tracker,
+            ...(scope.host === undefined ? {} : { host: scope.host }),
+            scope: scope.scope,
+            key: result.key,
+            url: result.url,
+          });
+        }}
+      />
     </SidebarInset>
   );
 }

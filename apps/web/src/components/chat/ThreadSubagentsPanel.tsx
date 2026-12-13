@@ -1162,31 +1162,41 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
       return;
     }
     setStoppingId(actionKey);
+    // No try/finally: React Compiler cannot analyze that control flow, and every branch settles
+    // into the same cleanup after its await.
     const run = async () => {
-      try {
-        if (input.action === "pause") {
-          return await pauseWorkflowCommand({ environmentId, input: { runId: input.runId } });
-        }
-        if (input.action === "resume") {
-          return await resumePausedWorkflowCommand({
-            environmentId,
-            input: { runId: input.runId },
-          });
-        }
-        if (agentIndex === undefined) return undefined;
-        if (input.action === "stopAgent") {
-          return await stopWorkflowAgentCommand({
-            environmentId,
-            input: { runId: input.runId, agentIndex },
-          });
-        }
-        return await restartWorkflowAgentCommand({
+      if (input.action === "pause") {
+        const result = await pauseWorkflowCommand({
           environmentId,
-          input: { runId: input.runId, agentIndex },
+          input: { runId: input.runId },
         });
-      } finally {
         setStoppingId(null);
+        return result;
       }
+      if (input.action === "resume") {
+        const result = await resumePausedWorkflowCommand({
+          environmentId,
+          input: { runId: input.runId },
+        });
+        setStoppingId(null);
+        return result;
+      }
+      if (agentIndex === undefined) {
+        setStoppingId(null);
+        return undefined;
+      }
+      const result =
+        input.action === "stopAgent"
+          ? await stopWorkflowAgentCommand({
+              environmentId,
+              input: { runId: input.runId, agentIndex },
+            })
+          : await restartWorkflowAgentCommand({
+              environmentId,
+              input: { runId: input.runId, agentIndex },
+            });
+      setStoppingId(null);
+      return result;
     };
     void run().then((result) => {
       if (result === undefined || result._tag !== "Failure") return;

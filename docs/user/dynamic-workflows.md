@@ -35,7 +35,7 @@ Each thread has a **Process mode** toggle in its header, shown only while Workfl
 
 ## Approval
 
-Before a run starts its first child thread, T4 may show an approval card with the workflow's name, its phases, a large-run reminder, and the script. When it asks depends on the initiating thread's runtime mode:
+Before a run starts its first child thread, T4 may show an approval card with the workflow's name and description, its phases, a large-run reminder, its token budget, and the resolved source file when the run was started by name or path. The card shows that file's full path, so two commands with the same name in a project and in your personal folder are told apart before you approve. When it asks depends on the initiating thread's runtime mode:
 
 - **Supervised** and **Auto-accept edits**: every run asks.
 - **Auto**: only the first run of this script asks. Approving with "always" remembers the project path, workflow name, and a digest of the script; changing one byte asks again.
@@ -92,7 +92,7 @@ The script runs four phases:
 3. **Verify**: an independent child agent checks every claim and votes support, refute, or unclear.
 4. **Report**: plain script code merges the results deterministically. Only claims voted support and backed by a captured http(s) URL appear in **Findings**, each with `[n]` citations into **Sources**. Claims whose verification was unclear, failed, or found no citable source are listed under **Unverified**; they are never described as disproven. Claims the verifier refuted stay out of the report.
 
-The command is offered only when the thread's provider genuinely exposes a web-search tool. Today that is Codex, OpenCode, Antigravity, and Muse. Claude threads use Claude Code's own native workflows and commands instead (see [providers-claude.md](providers-claude.md)); providers without a web-search tool do not show the command, and starting `deep-research` by name on one of them is refused before any child thread starts.
+The command is offered only when the thread's provider genuinely exposes a web-search tool. Today that is Codex, OpenCode, Antigravity, Muse, and Claude Code (`claudeAgent`, including threads recorded under the older `claude` driver). Codex only qualifies while its `web_search` tool is not disabled in that instance's config. Providers without a web-search tool do not show the command, and starting `deep-research` by name on one of them is refused before any child thread starts.
 
 **Cost.** One run starts 1 planning agent, up to 5 research agents, and up to 12 verifier agents. Each agent is a normal child thread and spends tokens on the thread's provider account. The caps keep a report bounded, but a run still costs several times an ordinary reply; the run card shows the agents and total tokens. The command is a research aid: spot-check important findings against their linked sources before relying on them.
 
@@ -101,4 +101,5 @@ The command is offered only when the thread's provider genuinely exposes a web-s
 - Concurrency defaults to `min(16, CPU cores - 2)`.
 - A single `parallel` or `pipeline` takes at most 4096 items.
 - A run makes at most 1000 `agent()` calls.
+- A run makes at most 64 `workflow()` calls, and a run started by a nested `workflow()` call cannot start another nested run. A script may nest one level deep.
 - Scripts get no filesystem, network, process, or environment access. `Date.now()`, `Math.random()`, and a bare `new Date()` throw, so replay is deterministic.

@@ -1232,7 +1232,8 @@ export interface RichDocMap {
   readonly contextIds: ReadonlyArray<string>;
 }
 
-function readAtomSource(node: ProseMirrorNode): string {
+/** The text an inline atom stands for when the document is serialized to Markdown. */
+export function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
     case "composer-mention":
@@ -1416,6 +1417,33 @@ function appendInlineRuns(
     }
     orderedMarks[index] = [...retained, ...marks.filter((mark) => !retained.includes(mark))];
   }
+  // A contiguous code run may be split by bold/italic changes or extra text nodes. It serializes
+  // as one code span, so the fence must cover the whole run's backticks, not each node's own.
+  const codeSource = (node: ProseMirrorNode): string =>
+    node.isText ? node.text! : readAtomSource(node);
+  const isCodeNode = (node: ProseMirrorNode): boolean =>
+    node.marks.some((mark) => mark.type.name === "code");
+  const codeFenceLength = children.map(() => 1);
+  const codePadding = children.map(() => false);
+  for (let start = 0; start < children.length; start += 1) {
+    if (!isCodeNode(children[start]!)) continue;
+    let end = start;
+    let longestRun = 0;
+    while (end < children.length && isCodeNode(children[end]!)) {
+      for (const run of codeSource(children[end]!).match(/`+/gu) ?? []) {
+        longestRun = Math.max(longestRun, run.length);
+      }
+      end += 1;
+    }
+    const first = codeSource(children[start]!);
+    const last = codeSource(children[end - 1]!);
+    const padding = first.startsWith("`") || last.endsWith("`");
+    for (let index = start; index < end; index += 1) {
+      codeFenceLength[index] = longestRun + 1;
+      codePadding[index] = padding;
+    }
+    start = end - 1;
+  }
   const commonLength = (left: RichTextMark[], right: RichTextMark[]) => {
     let index = 0;
     while (index < left.length && left[index] === right[index]) index += 1;
@@ -1430,13 +1458,11 @@ function appendInlineRuns(
       return;
     }
     const marks = orderedMarks[index]!;
-    const source = child.isText ? child.text! : readAtomSource(child);
+    const source = codeSource(child);
     // CommonMark：代码段自身含 N 个连续反引号时必须用 N+1 个围栏，否则服务端会在内容里的
-    // 反引号处提前闭合，把代码里的关键词当成正文授权。
-    const codeFence = marks.includes("code")
-      ? "`".repeat(Math.max(0, ...(source.match(/`+/gu) ?? []).map((run) => run.length)) + 1)
-      : "`";
-    const padCode = source.startsWith("`") || source.endsWith("`") ? " " : "";
+    // 反引号处提前闭合，把代码里的关键词当成正文授权。同一段连续 code mark 共用一个围栏。
+    const codeFence = marks.includes("code") ? "`".repeat(codeFenceLength[index]!) : "`";
+    const padCode = marks.includes("code") && codePadding[index] ? " " : "";
     const openDelimiter = (mark: RichTextMark) =>
       mark === "code" ? codeFence + padCode : RICH_TEXT_DELIMITERS[mark];
     const closeDelimiter = (mark: RichTextMark) =>

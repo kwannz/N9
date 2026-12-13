@@ -1,6 +1,6 @@
-// 职责：验证房间合流时间线的去重与排序、@ 候选的过滤与补全，以及被移除成员的残留提案不显示。
+// 职责：验证房间合流时间线的去重与排序、乐观发言的合入、末尾条目的滚动键、@ 候选的过滤与补全，以及被移除成员的残留提案不显示。
 // 边界：只测纯逻辑；夹具是手写的最小契约值，不经过 RPC 或 React。
-// 不变量：同一消息与同一发言至多一条；条目按全局序稳定排列；候选只含名单里现存的 bot 成员。
+// 不变量：同一消息与同一发言至多一条；乐观消息不丢已有消息也不重复上屏；条目按全局序稳定排列；候选只含名单里现存的 bot 成员。
 import {
   BotId,
   MessageId,
@@ -9,6 +9,7 @@ import {
   ThreadId,
   type RoomMember,
   type RoomPendingDelivery,
+  type RoomTellHandoff,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
 import * as fc from "fast-check";
@@ -16,9 +17,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   completeMention,
+  handoffCapsuleFacts,
   mentionCandidates,
   mentionTokenAt,
+  mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  roomTimelineTailKey,
+  type OptimisticRoomMessage,
 } from "./roomTimeline.logic";
 
 const roomId = RoomId.make("room:test");
@@ -366,5 +371,186 @@ describe("completeMention", () => {
     expect(token).not.toBeNull();
     const completed = completeMention("ping @re", token!, "red");
     expect(completed).toEqual({ text: "ping @red ", caret: 10 });
+  });
+});
+
+const optimistic = (input: {
+  readonly localId: string;
+  readonly text: string;
+  readonly threadId?: string;
+  readonly authorName?: string;
+}): OptimisticRoomMessage => ({
+  localId: input.localId,
+  threadId: input.threadId ?? "thread:host",
+  author: { kind: "human", name: input.authorName ?? "You" },
+  text: input.text,
+  createdAt: "2026-01-01T00:00:01.000Z",
+});
+
+describe("mergeRoomOptimisticMessages", () => {
+  it("never drops a server message and never repeats a message id", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: fc.uuid(),
+            order: fc.integer({ min: 1, max: 10_000 }),
+            sequence: fc.integer({ min: 1, max: 10_000 }),
+          }),
+          { maxLength: 12 },
+        ),
+        fc.array(fc.record({ id: fc.uuid(), text: fc.string({ minLength: 1, maxLength: 80 }) }), {
+          maxLength: 6,
+        }),
+        (serverMessages, pendingMessages) => {
+          const items = serverMessages.map((entry) =>
+            message({
+              id: `room:${entry.id}`,
+              order: entry.order,
+              eventSequence: entry.sequence,
+              text: `server ${entry.id}`,
+            }),
+          );
+          const merged = mergeRoomOptimisticMessages(
+            items,
+            pendingMessages.map((entry) =>
+              optimistic({ localId: entry.id, text: `local ${entry.text}` }),
+            ),
+          );
+          const serverIds = new Set(
+            items.map((item) => (item.type === "message" ? item.messageId : "")),
+          );
+          for (const id of serverIds) {
+            expect(merged.some((item) => item.type === "message" && item.messageId === id)).toBe(
+              true,
+            );
+          }
+          const ids = merged.map((item) => (item.type === "message" ? item.messageId : ""));
+          expect(new Set(ids).size).toBe(ids.length);
+          expect(merged.length).toBeLessThanOrEqual(items.length + pendingMessages.length);
+          // Applying the same optimistic batch twice in a row renders the same rows.
+          expect(
+            mergeRoomOptimisticMessages(
+              items,
+              pendingMessages.map((entry) =>
+                optimistic({ localId: entry.id, text: `local ${entry.text}` }),
+              ),
+            ),
+          ).toEqual(merged);
+        },
+      ),
+    );
+  });
+
+  it("replaces an optimistic utterance once the server carries the same words", () => {
+    const items = [message({ id: "room:1", order: 1, eventSequence: 1, text: "ship it" })];
+    const merged = mergeRoomOptimisticMessages(items, [
+      optimistic({ localId: "a", text: "ship it" }),
+      optimistic({ localId: "b", text: "and then test" }),
+    ]);
+    expect(
+      merged.filter((item) => item.type === "message" && item.text === "ship it"),
+    ).toHaveLength(1);
+    expect(merged.map((item) => (item.type === "message" ? item.text : ""))).toEqual([
+      "ship it",
+      "and then test",
+    ]);
+  });
+
+  it("keeps the transient proposal tail while adding an optimistic message", () => {
+    const items = [
+      message({ id: "room:1", order: 1, eventSequence: 1, text: "hello" }),
+      proposal({ deliveryId: "room:p1", target: red.memberId, order: 2 }),
+    ];
+    const merged = mergeRoomOptimisticMessages(items, [optimistic({ localId: "a", text: "next" })]);
+    expect(merged.some((item) => item.type === "proposal")).toBe(true);
+    expect(merged.filter((item) => item.type === "message")).toHaveLength(2);
+    expect(merged[merged.length - 1]!.type).toBe("proposal");
+  });
+
+  it("leaves the timeline untouched when nothing is in flight or everything landed", () => {
+    const items = [
+      message({ id: "room:1", order: 1, eventSequence: 1, text: "hello", utteranceNumber: 1 }),
+    ];
+    expect(mergeRoomOptimisticMessages(items, [])).toBe(items);
+    expect(mergeRoomOptimisticMessages(items, [optimistic({ localId: "a", text: "hello" })])).toBe(
+      items,
+    );
+  });
+});
+
+describe("roomTimelineTailKey", () => {
+  it("changes with the tail's identity and order, and only then", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.integer({ min: 1, max: 100_000 }),
+        fc.integer({ min: 1, max: 100_000 }),
+        fc.integer({ min: 1, max: 100_000 }),
+        (id, order, otherOrder, sequence) => {
+          const first = message({ id: `room:${id}`, order, eventSequence: sequence, text: "tail" });
+          expect(roomTimelineTailKey([first])).toBe(roomTimelineTailKey([first]));
+          if (otherOrder !== order) {
+            const moved = message({
+              id: `room:${id}`,
+              order: otherOrder,
+              eventSequence: sequence,
+              text: "tail",
+            });
+            expect(roomTimelineTailKey([moved])).not.toBe(roomTimelineTailKey([first]));
+          }
+          const edited = message({
+            id: `room:${id}-edit`,
+            order,
+            eventSequence: sequence,
+            text: "tail",
+          });
+          expect(roomTimelineTailKey([edited])).not.toBe(roomTimelineTailKey([first]));
+        },
+      ),
+    );
+    expect(roomTimelineTailKey([])).toBe("empty");
+  });
+});
+
+describe("handoffCapsuleFacts", () => {
+  const handoff = (input: {
+    readonly fileCommits: ReadonlyArray<string>;
+    readonly openQuestions: ReadonlyArray<string>;
+  }): RoomTellHandoff => ({
+    done: "Did the thing",
+    evidence: [
+      ...input.fileCommits.map((commit) => ({ kind: "file" as const, path: "src/a.ts", commit })),
+      { kind: "url" as const, url: "https://example.com" },
+    ],
+    openQuestions: input.openQuestions,
+    nextStep: "Run the tests",
+  });
+
+  it("takes the short commit from the first file evidence and counts the rest", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.stringMatching(/^[0-9a-f]{40}$/u), { minLength: 1, maxLength: 4 }),
+        fc.array(fc.string({ minLength: 1, maxLength: 20 }), { maxLength: 4 }),
+        (commits, questions) => {
+          const facts = handoffCapsuleFacts(
+            handoff({ fileCommits: commits, openQuestions: questions }),
+          );
+          expect(facts.evidenceCount).toBe(commits.length + 1);
+          expect(facts.openAskCount).toBe(questions.length);
+          expect(facts.sha7).toBe(commits[0]!.slice(0, 7));
+        },
+      ),
+    );
+  });
+
+  it("reports no short commit when no file evidence exists", () => {
+    const facts = handoffCapsuleFacts({
+      done: "Reviewed",
+      evidence: [{ kind: "url", url: "https://example.com" }],
+      openQuestions: [],
+      nextStep: "Ship it",
+    });
+    expect(facts).toEqual({ evidenceCount: 1, openAskCount: 0, sha7: null });
   });
 });

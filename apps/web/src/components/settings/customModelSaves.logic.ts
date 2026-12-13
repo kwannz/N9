@@ -1,11 +1,15 @@
+// 职责：自定义模型「整表保存」的排队与回声收敛：保存按序落地，配置流回声只结算它自己及更早的保存。
+// 边界：只比较与裁剪保存队列，不发请求；模型条目由设置页提供。
+// 不变量：回声匹配最新的同键保存；外部改动会让在途保存标记为竞争；窗口变化也会改变键。
+
 import {
-  type CustomModelDefinition,
-  readCustomModelEntries,
-  toCustomModelSetting,
-} from "@t4tools/shared/model";
+  readCustomModelsWithWindow,
+  toCustomModelSettingWithWindow,
+  type CustomModelWithWindow,
+} from "./customModelEditor.logic";
 
 export interface CustomModelSave {
-  readonly models: ReadonlyArray<CustomModelDefinition>;
+  readonly models: ReadonlyArray<CustomModelWithWindow>;
   /** The models as the config stream will read them back once this save lands. */
   readonly key: string;
   /** The server accepted it; only its echo is outstanding. */
@@ -14,8 +18,9 @@ export interface CustomModelSave {
   readonly raced?: true;
 }
 
-export const customModelsKey = (models: ReadonlyArray<CustomModelDefinition>) =>
-  JSON.stringify(readCustomModelEntries(models.map(toCustomModelSetting)));
+/** Includes each entry's `contextWindow`, so changing only the window still counts as a change. */
+export const customModelsKey = (models: ReadonlyArray<CustomModelWithWindow>) =>
+  JSON.stringify(readCustomModelsWithWindow(models.map(toCustomModelSettingWithWindow)));
 
 /**
  * Saves land in order, so an echo settles its save and every one before. The latest match wins

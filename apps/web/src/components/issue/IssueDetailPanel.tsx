@@ -83,6 +83,7 @@ import {
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
 import { IssueCommentComposer } from "./IssueCommentComposer";
+import { IssueDependencies } from "./IssueDependencies";
 import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
@@ -941,6 +942,17 @@ export function IssueDetailPanel({
               ) : null}
             </span>
           </PullRequestMetaRow>
+          {detail.capabilities.dependencies === true ? (
+            <IssueDependencies
+              environmentId={environmentId}
+              reference={reference}
+              detail={detail}
+              allowed={canEdit}
+              disabledReason={
+                blocked ?? gt`Changing dependencies needs edit access on this tracker.`
+              }
+            />
+          ) : null}
         </div>
 
         {detail.linkedPullRequests.length > 0 ? (

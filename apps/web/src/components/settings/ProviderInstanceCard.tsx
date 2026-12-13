@@ -33,11 +33,6 @@ import {
   type ServerProviderModel,
 } from "@t4tools/contracts";
 
-import {
-  type CustomModelDefinition,
-  readCustomModelEntries,
-  toCustomModelSetting,
-} from "@t4tools/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -78,6 +73,11 @@ import {
   pendingCustomModelSaves,
   settleCustomModelSave,
 } from "./customModelSaves.logic";
+import {
+  readCustomModelsWithWindow,
+  toCustomModelSettingWithWindow,
+  type CustomModelWithWindow,
+} from "./customModelEditor.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
 import { T4HarnessConformanceSection } from "./T4HarnessConformanceSection";
 import { showsT4HarnessConformance } from "./T4HarnessConformanceSection.logic";
@@ -208,7 +208,7 @@ function nextConfigBlobWithValue(
 
 function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
-  readonly customModels: ReadonlyArray<CustomModelDefinition>;
+  readonly customModels: ReadonlyArray<CustomModelWithWindow>;
 }): ReadonlyArray<ServerProviderModel> {
   const liveCustomModelsBySlug = new Map(
     Arr.filterMap(input.liveModels ?? [], (model) =>
@@ -227,6 +227,7 @@ function deriveProviderModelsForDisplay(input: {
             isCustom: true,
             capabilities:
               entry.capabilities ?? liveCustomModelsBySlug.get(entry.slug)?.capabilities ?? null,
+            ...(entry.contextWindow === undefined ? {} : { contextWindow: entry.contextWindow }),
           },
         ],
   );
@@ -807,15 +808,15 @@ interface ProviderInstanceCardProps {
 
 const EMPTY_ACP_PROJECTS: NonNullable<ProviderInstanceCardProps["acpProjects"]> = [];
 const NO_SECRET_SOURCES: ReadonlyArray<SecretSource> = [];
-const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelDefinition> = [];
+const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelWithWindow> = [];
 
 /**
  * Every custom model save writes the whole list, so the next edit starts from the last list sent
  * until the config stream echoes it, which can land before or after the save's reply.
  */
 function useCustomModelSaves(
-  stored: ReadonlyArray<CustomModelDefinition>,
-  save: (next: ReadonlyArray<CustomModelDefinition>) => Promise<boolean>,
+  stored: ReadonlyArray<CustomModelWithWindow>,
+  save: (next: ReadonlyArray<CustomModelWithWindow>) => Promise<boolean>,
 ) {
   const [saves, setSaves] = useState<ReadonlyArray<CustomModelSave>>([]);
   const storedKey = customModelsKey(stored);
@@ -826,7 +827,7 @@ function useCustomModelSaves(
     setSaves((list) => pendingCustomModelSaves(list, storedKey));
   }
   const current = saves.at(-1)?.models ?? stored;
-  const update = useStableCallback(async (next: ReadonlyArray<CustomModelDefinition>) => {
+  const update = useStableCallback(async (next: ReadonlyArray<CustomModelWithWindow>) => {
     const sent: CustomModelSave = { models: next, key: customModelsKey(next) };
     setSaves((list) => [...list, sent]);
     const saved = await save(next);
@@ -971,12 +972,12 @@ export function ProviderInstanceCard({
   const [customModels, updateCustomModels] = useCustomModelSaves(
     instance.driver === "antigravity"
       ? NO_CUSTOM_MODELS
-      : readCustomModelEntries(storedCustomModels),
+      : readCustomModelsWithWindow(storedCustomModels),
     (next) => {
       const nextConfig = nextConfigBlobWithValue(
         instance.config,
         "customModels",
-        next.map(toCustomModelSetting),
+        next.map(toCustomModelSettingWithWindow),
       );
       const { config: _omit, ...rest } = instance;
       return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);

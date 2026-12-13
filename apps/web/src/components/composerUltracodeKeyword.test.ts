@@ -2,7 +2,7 @@
 // 边界：只构造 ProseMirror 文档并调用纯扫描函数，不挂载编辑器。
 // 不变量：范围使用文档位置且恰好覆盖 `ultracode:`；块边界按换行参与边界判定；代码里的同词返回空。
 
-import { getSchema } from "@tiptap/core";
+import { getSchema, Node } from "@tiptap/core";
 import { EditorState } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import * as fc from "fast-check";
@@ -10,7 +10,20 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { composerUltracodeKeywordRanges } from "./composerUltracodeKeyword.ts";
 
-const schema = getSchema([StarterKit]);
+const mention = Node.create({
+  name: "composer-mention",
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes: () => ({ source: { default: "" } }),
+});
+
+const schema = getSchema([StarterKit, mention]);
+
+const mentionThen = (source: string, following: string) =>
+  schema.nodeFromJSON(
+    paragraph({ type: "composer-mention", attrs: { source } }, { type: "text", text: following }),
+  );
 
 const paragraph = (...content: ReadonlyArray<Record<string, unknown>>) => ({
   type: "doc",
@@ -106,6 +119,70 @@ describe("composer ultracode keyword decorations", () => {
     });
     const from = 1 + "Before".length + 1;
     expect(composerUltracodeKeywordRanges(doc)).toEqual([{ from, to: from + 10 }]);
+  });
+
+  it("does not mark raw inline code in a plain-text document", () => {
+    fc.assert(
+      fc.property(
+        fc
+          .string({ unit: "grapheme-ascii", maxLength: 20 })
+          .filter((value) => !value.includes("`") && value.trim() === value),
+        (prefix) => {
+          const doc = schema.nodeFromJSON(
+            paragraph({ type: "text", text: `${prefix} \`ultracode: audit\` tail` }),
+          );
+          expect(composerUltracodeKeywordRanges(doc, true)).toEqual([]);
+        },
+      ),
+    );
+  });
+
+  it("does not mark a plain-text fenced block", () => {
+    const doc = schema.nodeFromJSON(
+      paragraph({ type: "text", text: "```\nultracode: audit\n```" }),
+    );
+    expect(composerUltracodeKeywordRanges(doc, true)).toEqual([]);
+  });
+
+  it("still marks a keyword beside raw inline code in plain text", () => {
+    const doc = schema.nodeFromJSON(paragraph({ type: "text", text: "`code` ultracode: audit" }));
+    expect(composerUltracodeKeywordRanges(doc, true)).toEqual([{ from: 8, to: 18 }]);
+  });
+
+  it("keeps a keyword glued to an atom chip out of the highlights", () => {
+    const doc = mentionThen("@red", "ultracode: audit");
+    expect(composerUltracodeKeywordRanges(doc)).toEqual([]);
+  });
+
+  it("does not include a chip in the range before a keyword it precedes", () => {
+    const doc = mentionThen("@red", " ultracode: audit");
+    const ranges = composerUltracodeKeywordRanges(doc);
+    expect(ranges).toEqual([{ from: 3, to: 13 }]);
+    const state = EditorState.create({ doc });
+    const deleted = state.apply(state.tr.delete(ranges[0]!.from, ranges[0]!.to)).doc;
+    expect(deleted.child(0).child(0).type.name).toBe("composer-mention");
+    expect(deleted.child(0).child(0).attrs.source).toBe("@red");
+    expect(deleted.child(0).textContent).toBe("  audit");
+  });
+
+  it("treats a chip's serialized source as the boundary before a keyword", () => {
+    fc.assert(
+      fc.property(
+        fc
+          .string({ unit: "grapheme-ascii", minLength: 1, maxLength: 12 })
+          .filter((source) => !/[\s`]/u.test(source) && !/ultracode:/iu.test(source)),
+        (source) => {
+          const doc = mentionThen(source, "ultracode: audit");
+          const glued = /[\p{L}\p{N}_]$/u.test(source);
+          const ranges = composerUltracodeKeywordRanges(doc);
+          expect(ranges).toEqual(glued ? [] : [{ from: 2, to: 12 }]);
+          if (ranges.length === 0) return;
+          const state = EditorState.create({ doc });
+          const deleted = state.apply(state.tr.delete(ranges[0]!.from, ranges[0]!.to)).doc;
+          expect(deleted.child(0).child(0).type.name).toBe("composer-mention");
+        },
+      ),
+    );
   });
 
   it("covers exactly the keyword wherever its paragraph starts for any preceding text", () => {

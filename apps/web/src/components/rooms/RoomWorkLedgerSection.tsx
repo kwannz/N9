@@ -1,6 +1,6 @@
 // 职责：按成员展示工作账本里的未完成事项：欠答复、等答复与收到的未回应移交。
 // 边界：只渲染服务端派生的 RoomWorkLedger；不在客户端推断谁欠谁。
-// 不变量：每个成员一组，组内按工作项顺序；没有未完成事项的成员不显示；被移除成员不会出现。
+// 不变量：账本未加载时不说“全都追平了”；没有未完成事项的成员不显示；被移除成员不会出现。
 import type { RoomMember, RoomWorkLedger, RoomWorkItem } from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 
@@ -11,6 +11,7 @@ const EMPTY_LEDGER: RoomWorkLedger = { items: [] };
 export function RoomWorkLedgerSection(props: {
   readonly ledger: RoomWorkLedger | null;
   readonly members: ReadonlyArray<RoomMember>;
+  readonly status: "loading" | "failed" | "ready";
 }) {
   const m = useMessages();
   const groups = groupWorkLedger(props.ledger ?? EMPTY_LEDGER, props.members);
@@ -27,11 +28,21 @@ export function RoomWorkLedgerSection(props: {
         <h3 className="font-medium text-sm">
           <T>Unfinished work</T>
         </h3>
-        <span className="text-xs text-muted-foreground">
-          {m(msg`${{ count: total }} open items`)}
-        </span>
+        {props.status === "ready" ? (
+          <span className="text-xs text-muted-foreground">
+            {m(msg`${{ count: total }} open items`)}
+          </span>
+        ) : null}
       </div>
-      {groups.length === 0 ? (
+      {props.status === "loading" ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>Loading unfinished work…</T>
+        </p>
+      ) : props.status === "failed" ? (
+        <p role="alert" className="text-xs text-destructive">
+          <T>Unfinished work could not be loaded.</T>
+        </p>
+      ) : groups.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           <T>Everyone is caught up.</T>
         </p>

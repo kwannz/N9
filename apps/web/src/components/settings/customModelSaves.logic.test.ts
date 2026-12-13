@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  customModelsKey,
   type CustomModelSave,
   pendingCustomModelSaves,
   settleCustomModelSave,
@@ -53,5 +54,18 @@ describe("pending custom model saves", () => {
     ],
   ])("%s", (_name, steps, pending) => {
     expect(replay("0", steps)).toEqual(pending);
+  });
+});
+
+describe("custom model save keys", () => {
+  it("counts a context window change as a change", () => {
+    const model = { slug: "my-model", name: "my-model", capabilities: null, contextWindow: 32_000 };
+    expect(customModelsKey([model])).not.toBe(
+      customModelsKey([{ ...model, contextWindow: 64_000 }]),
+    );
+    expect(customModelsKey([model])).not.toBe(
+      customModelsKey([{ slug: "my-model", name: "my-model", capabilities: null }]),
+    );
+    expect(customModelsKey([model])).toBe(customModelsKey([{ ...model }]));
   });
 });

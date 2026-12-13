@@ -51,6 +51,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -80,6 +81,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t4tools/client-runtime/workflows";
+import { workflowInterrogateFacts } from "./workflowInbox.logic";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -319,6 +321,7 @@ export function WorkflowRunFeed({
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
   const references = detail.data?.references ?? [];
+  const interrogate = workflowInterrogateFacts(run);
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
   const chip = (reference: WorkflowRunReference, small = false) => (
@@ -574,6 +577,31 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
+          {interrogate === null ? null : (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-muted-foreground">
+              <Badge variant="secondary" size="sm">
+                {m(msg`${{ count: interrogate.seats }} reviewer seats`)}
+              </Badge>
+              <Badge variant="success" size="sm">
+                {m(msg`${{ count: interrogate.survived }} findings confirmed`)}
+              </Badge>
+              {interrogate.dropped === 0 ? null : (
+                <Badge variant="outline" size="sm">
+                  {m(msg`${{ count: interrogate.dropped }} findings dropped`)}
+                </Badge>
+              )}
+              {interrogate.singleVendor ? (
+                <>
+                  <Badge variant="warning" size="sm">
+                    <T>Single-vendor review</T>
+                  </Badge>
+                  <span>
+                    <T>Every seat used the same vendor, so the review may share one blind spot.</T>
+                  </span>
+                </>
+              ) : null}
+            </div>
+          )}
           {references.length === 0 && referencesAfter === undefined ? null : (
             <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
               {references.length === 0 ? null : (

@@ -1,7 +1,12 @@
 import type { WorkflowRunsSnapshot } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";
+import {
+  workflowInboxNext,
+  workflowInboxRows,
+  workflowInterrogateFacts,
+} from "./workflowInbox.logic";
 
 const run = (runId: string, title: string, url: string) => ({
   runId,
@@ -79,5 +84,39 @@ describe("workflow inbox queue", () => {
     // The last row resolved: the nearest open one before it.
     expect(workflowInboxNext(rows, c, (key) => key === a)).toBe(a);
     expect(workflowInboxNext(rows, c, () => false)).toBeNull();
+  });
+});
+
+describe("workflowInterrogateFacts", () => {
+  it("counts seats, findings and distinct vendors without changing the run", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom("anthropic", "openai", "google", "local"), { maxLength: 8 }),
+        fc.nat({ max: 50 }),
+        fc.nat({ max: 50 }),
+        (vendorList, survived, dropped) => {
+          const facts = workflowInterrogateFacts({
+            interrogate: {
+              seats: vendorList.map((vendor) => ({ vendor })),
+              survived,
+              dropped,
+            },
+          });
+          const vendors = new Set(vendorList).size;
+          expect(facts).toEqual({
+            seats: vendorList.length,
+            survived,
+            dropped,
+            vendors,
+            singleVendor: vendors <= 1,
+          });
+          return facts !== null;
+        },
+      ),
+    );
+  });
+
+  it("reports nothing for a workflow that is not interrogate", () => {
+    expect(workflowInterrogateFacts({})).toBeNull();
   });
 });
