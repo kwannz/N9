@@ -1,9 +1,8 @@
 ------------------------------ MODULE room ------------------------------
-\* 职责：Bot 与 Room 路由的 TLA+ 规格，覆盖 I20（每条消息对每成员至多投递一次；每次人类发言后的
-\* bot 回合数不超上限且重启不重置；停止后迟到消息不再触发）与 I7（目标模式高于作者上限时只形成提议）。
+\* 职责：Bot 与 Room 路由的 TLA+ 规格：I20（每消息对每成员至多投递一次、每次人类发言后 bot 回合数不超
+\* 上限且重启不重置、停止后迟到消息不再触发）与 I7（目标模式高于作者上限时只形成提议）。
 \* 边界：只建模服务端单写者路由状态，不建模线程内容、数据库事务与 provider 执行。
-\* 运行：本机未安装 TLC；可用 tla2tools.jar 以如下常量运行：Member = {a, b}，Msg = {1, 2}，
-\* Mode = [a |-> 1, b |-> 3]，Ceiling = [1 |-> 1, 2 |-> 3]，HandoffLimit = 1，MaxMode = 3。
+\* 身份：投递键 <<kind, msg, member>> 对齐 roomRouter.roomDeliveryId 的 sourceKey+target；运行见 audit/tlc/room/MCroom.cfg。
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Member,        \* 房间成员（bot 线程）
@@ -46,15 +45,15 @@ HumanSpeak(msg) ==
   /\ handoff' = 0
   /\ UNCHANGED <<log, proposals>>
 
-\* 把人类发言投递给一个成员；同一 (消息, 成员) 至多一次。
+\* 把人类发言投递给一个成员；同一 ("human", 消息, 成员) 至多一次。
 \* 暂停后不得再投递：否则 Stop 之后仍能把一条已排队的发言写进 log（I20）。
 HumanDeliver(msg, member) ==
   /\ msg \in Msg
   /\ member \in Member
   /\ ~paused
   /\ lastHuman = msg
-  /\ <<msg, member>> \notin Delivered
-  /\ log' = Append(log, <<msg, member>>)
+  /\ <<"human", msg, member>> \notin Delivered
+  /\ log' = Append(log, <<"human", msg, member>>)
   /\ UNCHANGED <<epoch, paused, handoff, lastHuman, proposals>>
 
 \* bot 回合：ask/tell/answer 都走这里。目标模式高于作者上限时只记提议（I7），不投递。
@@ -64,9 +63,9 @@ BotTurn(msg, member) ==
   /\ member \in Member
   /\ ~paused
   /\ handoff < HandoffLimit
+  /\ <<"bot", msg, member>> \notin Delivered
   /\ IF Ceiling[msg] >= Mode[member]
-       THEN /\ <<msg, member>> \notin Delivered
-            /\ log' = Append(log, <<msg, member>>)
+       THEN /\ log' = Append(log, <<"bot", msg, member>>)
             /\ proposals' = proposals
             /\ handoff' = handoff + 1
             /\ paused' = (handoff + 1 >= HandoffLimit)
@@ -111,9 +110,9 @@ NoLateDeliveryWhilePaused == [][paused => UNCHANGED log]_vars
 ProposalOnlyWhenBroader ==
   \A p \in proposals : Mode[p.member] > p.ceiling
 
-\* I7：提议在其被接受前不得出现在投递日志中。
+\* I7：提议在其被接受前不得出现在投递日志中；只查 bot 键，人类同源投递不占用该身份。
 ProposalNotDelivered ==
-  \A p \in proposals : <<p.msg, p.member>> \notin Delivered
+  \A p \in proposals : <<"bot", p.msg, p.member>> \notin Delivered
 
 \* I20：重启只从表恢复 epoch / handoff / log，不重置上限；模型中的状态即全部持久状态。
 RestartKeepsCounters == UNCHANGED <<epoch, handoff, log, proposals>>
