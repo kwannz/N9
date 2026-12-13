@@ -49,6 +49,7 @@ import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  refuseHumanConsentPick,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -461,6 +462,14 @@ const launchesThread = McpToolAccess.startsThreads(
                 ? caller.modelSelection.options
                 : undefined,
           });
+          // Ultracode 是人的常设许可；代理不能通过 launch 给自己或新线程置位。
+          yield* refuseHumanConsentPick({
+            picked: requestedSelection.options,
+            held:
+              caller?.modelSelection.instanceId === instanceId
+                ? caller.modelSelection.options
+                : undefined,
+          });
           if (provider === undefined) return requestedSelection;
           const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
             provider,
@@ -772,6 +781,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           callerRuntimeMode: runtimeMode,
           picked: input.modelSelection.options,
           descriptors: providerOptionDescriptors(provider),
+          held: undefined,
+        });
+        yield* refuseHumanConsentPick({
+          picked: input.modelSelection.options,
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
