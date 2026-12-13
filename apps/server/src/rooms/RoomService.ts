@@ -599,17 +599,16 @@ const make = Effect.gen(function* () {
           }>`
               SELECT
                 m.payload_json AS payload_json,
-                (
-                  SELECT MIN(e.sequence)
-                  FROM orchestration_events e
-                  WHERE e.aggregate_kind = 'thread'
-                    AND e.stream_id = m.thread_id
-                    AND e.application_event_version = 2
-                    AND e.event_type = 'message.updated'
-                    AND json_extract(e.payload_json, '$.id') = m.message_id
-                ) AS event_sequence
+                MIN(e.sequence) AS event_sequence
               FROM orchestration_v2_projection_messages m
+              LEFT JOIN orchestration_events e
+                ON e.aggregate_kind = 'thread'
+                AND e.stream_id = m.thread_id
+                AND e.application_event_version = 2
+                AND e.event_type = 'message.updated'
+                AND json_extract(e.payload_json, '$.id') = m.message_id
               WHERE m.thread_id IN ${sql.in(threadIds)}
+              GROUP BY m.thread_id, m.message_id
               ORDER BY m.created_at, m.message_id
             `.pipe(Effect.mapError(toRoomError("read room messages")));
     const decoded = rows.flatMap((row): RoomTimelineRow[] => {

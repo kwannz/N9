@@ -227,6 +227,46 @@ describe("room rolling summary", () => {
     ),
   );
 
+  it.effect("rebuilds when an open ask closes even without new messages", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const messages = messagesFor({
+          messageCount: 20,
+          handoffEvery: 5,
+          questionEvery: 4,
+          text: "ask",
+        });
+        const ask = {
+          askId: "ask-1",
+          askerMemberId: RoomMemberId.make("bot:red"),
+          targetMemberId: RoomMemberId.make("bot:blue"),
+          epoch: 1,
+          sourceMessageId: MessageId.make("msg-0"),
+          question: "is the parser ready?",
+          createdAt: iso(1),
+        };
+        const first = yield* refreshRoomSummary({
+          ...summaryInput(messages, { openAsks: [ask] }),
+          generatedAt: "2026-12-13T01:00:00.000Z",
+        });
+        assert.isNotNull(first);
+        assert.include(first!.text, "is the parser ready?");
+        assert.deepStrictEqual(first!.openAskIds, ["ask-1"]);
+
+        // 没有新消息，但提问已关闭：摘要必须重建，不能继续列着已答提问。
+        const second = yield* refreshRoomSummary({
+          ...summaryInput(messages, { openAsks: [] }),
+          generatedAt: "2026-12-13T01:01:00.000Z",
+        });
+        assert.isNotNull(second);
+        assert.notInclude(second!.text, "is the parser ready?");
+        assert.deepStrictEqual(second!.openAskIds, []);
+        const stored = yield* readRoomSummary({ roomId: "room:daily" });
+        assert.deepStrictEqual(stored?.openAskIds, []);
+      }),
+    ),
+  );
+
   it.effect("triggers on new message count or bytes only, never on time", () =>
     Effect.sync(() => {
       const empty = roomSummaryTrigger({ previous: null, messageCount: 0, messageBytes: 0 });

@@ -92,6 +92,8 @@ export interface BuiltRoomSummary {
   readonly coveredMessageBytes: number;
   /** Message ids the summary text names; each one is in the room timeline. */
   readonly pointers: ReadonlyArray<string>;
+  /** 生成时仍开放的提问 id；提问关闭后即使没有新消息也要重建。 */
+  readonly openAskIds: ReadonlyArray<string>;
 }
 
 export interface RoomSummaryRefreshInput extends RoomSummaryInput {
@@ -428,6 +430,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     watermark,
     coveredMessageBytes,
     pointers,
+    openAskIds: input.openAsks.map((ask) => ask.askId).sort(),
   };
 }
 
@@ -439,6 +442,7 @@ interface SummaryRow {
   readonly covered_message_bytes: number;
   readonly summary_bytes: number;
   readonly pointers_json: string;
+  readonly open_ask_ids_json: string;
   readonly generated_at: string;
 }
 
@@ -456,7 +460,7 @@ export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<SummaryRow>`
     SELECT room_id, text, watermark_message_count, watermark_message_id, covered_message_bytes,
-           summary_bytes, pointers_json, generated_at
+           summary_bytes, pointers_json, open_ask_ids_json, generated_at
     FROM room_summaries WHERE room_id = ${input.roomId} LIMIT 1
   `;
   const row = rows[0];
@@ -471,6 +475,7 @@ export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
     },
     coveredMessageBytes: row.covered_message_bytes,
     pointers: pointersOfJson(row.pointers_json),
+    openAskIds: pointersOfJson(row.open_ask_ids_json),
     generatedAt: row.generated_at,
   };
 });
@@ -484,14 +489,15 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
   const { summary } = input;
   // Pointers are strings by construction; encoding them to JSON cannot fail.
   const pointersJson = yield* encodePointersJson(summary.pointers).pipe(Effect.orDie);
+  const openAskIdsJson = yield* encodePointersJson(summary.openAskIds).pipe(Effect.orDie);
   yield* sql`
     INSERT INTO room_summaries (
       room_id, text, watermark_message_count, watermark_message_id, covered_message_bytes,
-      summary_bytes, pointers_json, generated_at
+      summary_bytes, pointers_json, open_ask_ids_json, generated_at
     ) VALUES (
       ${summary.roomId}, ${summary.text}, ${summary.watermark.messageCount},
       ${summary.watermark.lastMessageId}, ${summary.coveredMessageBytes}, ${summary.bytes},
-      ${pointersJson}, ${input.generatedAt}
+      ${pointersJson}, ${openAskIdsJson}, ${input.generatedAt}
     )
     ON CONFLICT(room_id) DO UPDATE SET
       text = excluded.text,
@@ -500,6 +506,7 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
       covered_message_bytes = excluded.covered_message_bytes,
       summary_bytes = excluded.summary_bytes,
       pointers_json = excluded.pointers_json,
+      open_ask_ids_json = excluded.open_ask_ids_json,
       generated_at = excluded.generated_at
     WHERE excluded.watermark_message_count >= room_summaries.watermark_message_count
   `;
@@ -525,7 +532,13 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
     messageCount: input.messages.length,
     messageBytes,
   });
-  if (!trigger.needed) return previous;
+  const openAskIds = input.openAsks.map((ask) => ask.askId).sort();
+  const asksChanged =
+    previous !== null &&
+    (previous.openAskIds.length !== openAskIds.length ||
+      previous.openAskIds.some((askId, index) => askId !== openAskIds[index]));
+  // 提问被回答或被停止清除时可能没有新消息；未决问题变化同样要重建，避免旧摘要继续列出已答提问。
+  if (!trigger.needed && !asksChanged) return previous;
   const built = buildRoomSummary(input);
   yield* saveRoomSummary({ summary: built, generatedAt: input.generatedAt });
   return { ...built, generatedAt: input.generatedAt };
