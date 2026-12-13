@@ -1,0 +1,231 @@
+// 职责：P73-1 单元：停滞看门狗与用量上限等待的全称行为，全部用 TestClock 驱动。
+// 边界：只测策略层（stall.ts / usageLimit.ts / budget.ts / stagger.ts），不启动真实线程或 provider。
+// 不变量：不做真实等待；第 6 次停滞报 exhausted；工具调用期间不计窗口；第三次用量上限判失败；
+//          超过 24 小时的重置不等待。
+import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+
+import { parseBudgetInstruction, budgetTotalForMessages } from "./budget.ts";
+import {
+  MAX_STALL_RESTARTS,
+  STALL_FAILURE_REASONS,
+  resolveStallWindow,
+  stallExhaustedDetail,
+  stallFailureMessage,
+  superviseStall,
+  watchForStall,
+  type StallProbe,
+} from "./stall.ts";
+import { StaggerGate, staggerKey, driverSupportsPromptCache } from "./stagger.ts";
+import { MAX_USAGE_LIMIT_WAIT_MS, UsageLimitGate, planUsageLimitWait } from "./usageLimit.ts";
+
+const idle: StallProbe = { activity: false, waitingOnTool: false };
+
+it.effect("stalls only after a full window without activity or a tool call", () =>
+  Effect.gen(function* () {
+    const probe = yield* Ref.make<StallProbe>({ activity: true, waitingOnTool: false });
+    const fiber = yield* watchForStall({
+      windowMs: 1_000,
+      intervalMs: 100,
+      probe: Ref.get(probe),
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust(100);
+    assert.isUndefined(fiber.pollUnsafe());
+
+    yield* Ref.set(probe, idle);
+    yield* TestClock.adjust(900);
+    assert.isUndefined(fiber.pollUnsafe());
+    yield* TestClock.adjust(100);
+    assert.deepStrictEqual(yield* Fiber.join(fiber), "stalled");
+  }),
+);
+
+it.effect("does not count time spent waiting on the agent's own tool call", () =>
+  Effect.gen(function* () {
+    const probe = yield* Ref.make<StallProbe>({ activity: false, waitingOnTool: true });
+    const fiber = yield* watchForStall({
+      windowMs: 1_000,
+      intervalMs: 100,
+      probe: Ref.get(probe),
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    // Ten windows of tool time must not trip the watchdog.
+    yield* TestClock.adjust(10_000);
+    assert.isUndefined(fiber.pollUnsafe());
+
+    yield* Ref.set(probe, idle);
+    yield* TestClock.adjust(1_000);
+    assert.deepStrictEqual(yield* Fiber.join(fiber), "stalled");
+  }),
+);
+
+it.effect("counts activity as a reset, not as a stall", () =>
+  Effect.gen(function* () {
+    const probe = yield* Ref.make<StallProbe>(idle);
+    const fiber = yield* watchForStall({
+      windowMs: 500,
+      intervalMs: 100,
+      probe: Ref.get(probe),
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust(400);
+    assert.isUndefined(fiber.pollUnsafe());
+    yield* Ref.set(probe, { activity: true, waitingOnTool: false });
+    yield* TestClock.adjust(100);
+    assert.isUndefined(fiber.pollUnsafe());
+    yield* Ref.set(probe, idle);
+    yield* TestClock.adjust(500);
+    assert.deepStrictEqual(yield* Fiber.join(fiber), "stalled");
+  }),
+);
+
+it.effect("gives up after the sixth stalled attempt, not the fifth", () =>
+  Effect.gen(function* () {
+    const starts: number[] = [];
+    const stalls: number[] = [];
+    const result = yield* superviseStall({
+      windowMs: 1_000,
+      intervalMs: 100,
+      startAttempt: (restarts) =>
+        Effect.sync(() => {
+          starts.push(restarts);
+          return { run: Effect.never, probe: Effect.succeed(idle) };
+        }),
+      onStall: (event) =>
+        Effect.sync(() => {
+          stalls.push(event.attempt);
+        }),
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    // Six stalled attempts: the first plus the five allowed restarts.
+    yield* TestClock.adjust(6_000);
+    const settled = yield* Fiber.join(result);
+    assert.deepStrictEqual(settled, {
+      kind: "exhausted",
+      attempts: MAX_STALL_RESTARTS + 1,
+    });
+    assert.deepStrictEqual(starts, [0, 1, 2, 3, 4, 5]);
+    assert.deepStrictEqual(stalls, [1, 2, 3, 4, 5]);
+  }),
+);
+
+it.effect("returns the first non-stalled attempt and stops watching", () =>
+  Effect.gen(function* () {
+    const result = yield* superviseStall({
+      windowMs: 1_000,
+      intervalMs: 100,
+      startAttempt: () =>
+        Effect.succeed({ run: Effect.succeed("done"), probe: Effect.succeed(idle) }),
+      onStall: () => Effect.void,
+    });
+    assert.deepStrictEqual(result, { kind: "value", value: "done" });
+  }),
+);
+
+it("maps the three terminal reasons and the default window explicitly", () => {
+  assert.deepStrictEqual([...STALL_FAILURE_REASONS], ["stalled", "error", "usage_limit"]);
+  assert.strictEqual(resolveStallWindow(undefined), 120_000);
+  assert.strictEqual(resolveStallWindow(0), 0);
+  assert.strictEqual(resolveStallWindow(-5), 0);
+  assert.strictEqual(resolveStallWindow(2_500), 2_500);
+  const message = stallFailureMessage("stalled", stallExhaustedDetail(6, 2_000));
+  assert.match(message, /^stalled: .*6 attempts.*2000 ms/);
+});
+
+it.effect("waits through two usage limits and fails on the third", () =>
+  Effect.gen(function* () {
+    const gate = new UsageLimitGate();
+    for (let wait = 1; wait <= 2; wait += 1) {
+      const now = yield* Clock.currentTimeMillis;
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 60_000));
+      const fiber = yield* gate
+        .enter({ resetAt })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust(60_000);
+      const decision = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(decision, { kind: "retry", waited: true, resetAtMs: now + 60_000 });
+    }
+    assert.strictEqual(gate.waitsUsed, 2);
+    const third = yield* gate.enter({ resetAt: DateTime.formatIso(DateTime.makeUnsafe(0)) });
+    assert.strictEqual(third.kind, "fail");
+    if (third.kind === "fail") assert.match(third.reason, /already waited 2 times/);
+    assert.strictEqual(gate.waitsUsed, 2);
+  }),
+);
+
+it.effect("shares one wait between agents that hit the same reset", () =>
+  Effect.gen(function* () {
+    const gate = new UsageLimitGate();
+    const now = yield* Clock.currentTimeMillis;
+    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 30_000));
+    const first = yield* gate.enter({ resetAt }).pipe(Effect.forkChild({ startImmediately: true }));
+    const second = yield* gate
+      .enter({ resetAt })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust(30_000);
+    const decisions = [yield* Fiber.join(first), yield* Fiber.join(second)];
+    assert.strictEqual(decisions[0]?.kind, "retry");
+    assert.strictEqual(decisions[1]?.kind, "retry");
+    assert.strictEqual(gate.waitsUsed, 1);
+  }),
+);
+
+it.effect("does not wait for a missing or more-than-24h reset", () =>
+  Effect.gen(function* () {
+    const gate = new UsageLimitGate();
+    const missing = yield* gate.enter({ resetAt: null });
+    assert.strictEqual(missing.kind, "fail");
+    const now = yield* Clock.currentTimeMillis;
+    const far = DateTime.formatIso(DateTime.makeUnsafe(now + MAX_USAGE_LIMIT_WAIT_MS + 1));
+    const tooFar = yield* gate.enter({ resetAt: far });
+    assert.strictEqual(tooFar.kind, "fail");
+    if (tooFar.kind === "fail") assert.match(tooFar.reason, /more than 24 hours/);
+    assert.strictEqual(gate.waitsUsed, 0);
+    const plan = planUsageLimitWait({ waitsSoFar: 0, resetAt: far, nowMs: now });
+    assert.strictEqual(plan.kind, "fail");
+  }),
+);
+
+it.effect("waits zero time when the reset already passed", () =>
+  Effect.gen(function* () {
+    const gate = new UsageLimitGate();
+    const now = yield* Clock.currentTimeMillis;
+    const past = DateTime.formatIso(DateTime.makeUnsafe(now - 1));
+    const decision = yield* gate.enter({ resetAt: past });
+    assert.strictEqual(decision.kind, "retry");
+    assert.strictEqual(gate.waitsUsed, 1);
+  }),
+);
+
+it("parses +500k style budget instructions from the latest human message only", () => {
+  assert.strictEqual(parseBudgetInstruction("please keep it under +500k tokens"), 500_000);
+  assert.strictEqual(parseBudgetInstruction("+1.5m"), 1_500_000);
+  assert.strictEqual(parseBudgetInstruction("+200000"), 200_000);
+  assert.strictEqual(parseBudgetInstruction("no budget here"), null);
+  assert.strictEqual(parseBudgetInstruction("+0"), null);
+  assert.strictEqual(
+    budgetTotalForMessages([
+      { role: "user", text: "+999k", createdBy: "user" },
+      { role: "assistant", text: "+10m", createdBy: "agent" },
+    ]),
+    999_000,
+  );
+  assert.strictEqual(
+    budgetTotalForMessages([{ role: "user", text: "+10m", createdBy: "agent" }]),
+    null,
+  );
+});
+
+it("staggers only same-prefix agents, at most five seconds each", () => {
+  assert.isTrue(driverSupportsPromptCache("claudeAgent"));
+  assert.isFalse(driverSupportsPromptCache("codex"));
+  assert.strictEqual(staggerKey("same prefix"), "same prefix");
+  const gate = new StaggerGate({ enabled: true, stepMs: 1_000, maxDelayMs: 5_000 });
+  const delays = [0, 1, 2, 3, 4, 5, 6, 7].map(() => gate.schedule("same prefix", 1_000));
+  assert.deepStrictEqual(delays, [0, 1_000, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000]);
+  assert.strictEqual(gate.schedule("other prefix", 1_000), 0);
+  const disabled = new StaggerGate({ enabled: false });
+  assert.strictEqual(disabled.schedule("same prefix", 0), 0);
+});
