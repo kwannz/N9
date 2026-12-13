@@ -43,6 +43,21 @@ export function useRoomUndo(props: {
   // The same state the render reads, for the timer callback that must not capture a stale copy.
   const held = useRef<CoyoteUndoState<RoomUndoAction> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const send = (environmentId: EnvironmentId, roomId: RoomId, action: RoomUndoAction) =>
+    action.kind === "stop"
+      ? stop({ environmentId, input: { roomId } })
+      : action.kind === "removeMember"
+        ? removeMember({
+            environmentId,
+            input: { roomId, memberId: RoomMemberId.make(action.id) },
+          })
+        : removePin({ environmentId, input: { roomId, pinId: action.id } });
+  // 卸载收口要按最新一次的环境/房间提交，且弹不了 alert。
+  const commitRef = useRef({ environmentId: props.environmentId, roomId: props.roomId, send });
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 卸载清理提交的是最新一次的环境/房间
+  useEffect(() => {
+    commitRef.current = { environmentId: props.environmentId, roomId: props.roomId, send };
+  });
 
   const clearTimer = () => {
     if (timer.current === null) return;
@@ -52,25 +67,24 @@ export function useRoomUndo(props: {
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 4s 宽限期计时器是外部资源，卸载时必须撤掉
   useEffect(
     () => () => {
-      if (timer.current === null) return;
-      clearTimeout(timer.current);
-      timer.current = null;
+      if (timer.current !== null) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      // 卸载时还挂着动作：本地已经隐藏了，就得静默提交，否则界面和服务器永远对不上。
+      const current = held.current;
+      if (current === null || current.status !== "armed") return;
+      const elapsed = elapseRoomUndo(current, ROOM_UNDO_GRACE_MS);
+      held.current = null;
+      if (elapsed.commit === null) return;
+      const latest = commitRef.current;
+      void latest.send(latest.environmentId, latest.roomId, elapsed.commit);
     },
     [],
   );
 
   const commit = async (action: RoomUndoAction) => {
-    const result = await (action.kind === "stop"
-      ? stop({ environmentId: props.environmentId, input: { roomId: props.roomId } })
-      : action.kind === "removeMember"
-        ? removeMember({
-            environmentId: props.environmentId,
-            input: { roomId: props.roomId, memberId: RoomMemberId.make(action.id) },
-          })
-        : removePin({
-            environmentId: props.environmentId,
-            input: { roomId: props.roomId, pinId: action.id },
-          }));
+    const result = await send(props.environmentId, props.roomId, action);
     if (result._tag === "Failure") {
       Dialog.alert(
         action.kind === "stop"

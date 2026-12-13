@@ -6,7 +6,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
 import {
-  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
@@ -60,7 +60,7 @@ export function IssueCreateScreen() {
           (environment) =>
             environment.connected &&
             environment.issues &&
-            readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope),
+            readEnvironmentScope(environment.environmentId, AuthSourceControlWriteScope),
         )
         .map((environment) => String(environment.environmentId)),
     ),

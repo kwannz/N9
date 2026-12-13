@@ -63,6 +63,8 @@ export function useSubagentStop(props: {
       : props.childShell?.title?.trim() || gt`Subagent`);
   const stop = async () => {
     if (workflow && props.onWorkflowStop) {
+      // 撤回条自己管进度；这里不落回 idle 的话，撤销后 phase 卡在 confirming，Stop 永久禁用。
+      setPhase("idle");
       props.onWorkflowStop();
       return;
     }

@@ -3,6 +3,7 @@
  * 边界：不读 atom、不发 RPC、不碰 react-native；组件只负责订阅与渲染，判定都收在这里。
  * 核心不变量：Always 只随 canRemember 出现；可点必须同时具备展示性与权限；折叠不丢阶段。
  */
+import type { RuntimeSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
 import type {
   DynamicWorkflowApproval,
   DynamicWorkflowApprovalPhase,
@@ -43,6 +44,25 @@ export function isAwaitingWorkflowApproval(
     group.workflow.paused !== true &&
     subagent.progress === "awaiting approval" &&
     group.workflow.runHandles?.runId !== undefined
+  );
+}
+
+/**
+ * 这次 Stop 走 3.5s 暂停撤回条，还是直接停。只有应用侧、还在跑的运行才值得先暂停：
+ * 等审批/等输入时暂停会覆盖协调者自己的等待，已手动暂停的运行再撤就是误恢复。
+ */
+export function shouldUseWorkflowStopUndo(input: {
+  readonly origin: "provider_native" | "app_owned";
+  readonly runId: string | null | undefined;
+  readonly status: RuntimeSubagentStatus;
+  readonly paused?: boolean | undefined;
+}): boolean {
+  return (
+    input.origin === "app_owned" &&
+    input.runId != null &&
+    input.runId.length > 0 &&
+    input.status === "running" &&
+    input.paused !== true
   );
 }
 

@@ -48,6 +48,7 @@ import { showAlert } from "../../ui/uikit.ts";
 import {
   approvalButtonsFor,
   isAwaitingWorkflowApproval,
+  shouldUseWorkflowStopUndo,
   splitApprovalPhases,
 } from "./dynamicWorkflowCard.logic.ts";
 import {
@@ -136,7 +137,14 @@ export function ThreadWorkflowGroup(props: {
     environmentId: props.environmentId,
     subagent: props.subagent,
     stopTarget,
-    onWorkflowStop: stopUndo.request,
+    onWorkflowStop: shouldUseWorkflowStopUndo({
+      origin: props.subagent.origin,
+      runId: workflowRunId,
+      status: group.workflow.status,
+      paused,
+    })
+      ? stopUndo.request
+      : undefined,
   });
   // 撤回条开着时不再挂新的暂停：这一行的 Stop 先禁用，真停交给条上的 Stop now。
   const stopControl = stop === null || !stopUndo.pending ? stop : { ...stop, disabled: true };

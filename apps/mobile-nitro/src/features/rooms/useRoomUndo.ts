@@ -41,37 +41,52 @@ export function useRoomUndo(props: {
   // The same state the render reads, for the timer callback that must not capture a stale copy.
   const held = useRef<CoyoteUndoState<RoomUndoAction> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const send = (environmentId: EnvironmentId, roomId: RoomId, action: RoomUndoAction) =>
+    action.kind === "stop"
+      ? runAtomCommand(appAtomRegistry, roomEnvironment.stop, {
+          environmentId,
+          input: { roomId },
+        })
+      : action.kind === "removeMember"
+        ? runAtomCommand(appAtomRegistry, roomEnvironment.removeMember, {
+            environmentId,
+            input: { roomId, memberId: RoomMemberId.make(action.id) },
+          })
+        : runAtomCommand(appAtomRegistry, roomContextEnvironment.removePin, {
+            environmentId,
+            input: { roomId, pinId: action.id },
+          });
+  // 卸载收口要按最新一次的环境/房间提交，且弹不了 alert。
+  const commitRef = useRef({ environmentId: props.environmentId, roomId: props.roomId, send });
+  useEffect(() => {
+    commitRef.current = { environmentId: props.environmentId, roomId: props.roomId, send };
+  });
 
   const clearTimer = () => {
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
   };
-  // 4s 宽限期计时器是外部资源：卸载时必须撤掉。
+  // 4s 宽限期计时器是外部资源：卸载时撤掉；还挂着的动作当场静默提交。
   useEffect(
     () => () => {
-      if (timer.current === null) return;
-      clearTimeout(timer.current);
-      timer.current = null;
+      if (timer.current !== null) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      const current = held.current;
+      if (current === null || current.status !== "armed") return;
+      const elapsed = elapseRoomUndo(current, ROOM_UNDO_GRACE_MS);
+      held.current = null;
+      if (elapsed.commit === null) return;
+      const latest = commitRef.current;
+      void latest.send(latest.environmentId, latest.roomId, elapsed.commit);
     },
     [],
   );
 
   const commit = async (action: RoomUndoAction) => {
-    const result = await (action.kind === "stop"
-      ? runAtomCommand(appAtomRegistry, roomEnvironment.stop, {
-          environmentId: props.environmentId,
-          input: { roomId: props.roomId },
-        })
-      : action.kind === "removeMember"
-        ? runAtomCommand(appAtomRegistry, roomEnvironment.removeMember, {
-            environmentId: props.environmentId,
-            input: { roomId: props.roomId, memberId: RoomMemberId.make(action.id) },
-          })
-        : runAtomCommand(appAtomRegistry, roomContextEnvironment.removePin, {
-            environmentId: props.environmentId,
-            input: { roomId: props.roomId, pinId: action.id },
-          }));
+    const result = await send(props.environmentId, props.roomId, action);
     if (result._tag === "Failure") {
       await showAlert(
         action.kind === "stop"

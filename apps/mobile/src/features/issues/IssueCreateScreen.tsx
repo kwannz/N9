@@ -5,7 +5,7 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import {
-  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
@@ -67,7 +67,7 @@ export function IssueCreateScreen({ route }: StaticScreenProps<IssueCreateParams
       environment.connectionState === "connected" &&
       configs.get(environment.environmentId)?.environment.capabilities.issues === true,
   );
-  const permitted = useEnvironmentsWithScope(connected, AuthOrchestrationOperateScope);
+  const permitted = useEnvironmentsWithScope(connected, AuthSourceControlWriteScope);
   const targets = localCreateTargets({
     environments: connected.map((environment) => ({
       environmentId: String(environment.environmentId),

@@ -3,6 +3,7 @@
  * 边界：只测纯函数；不挂载组件、不连环境，文案以英文种子断言。
  * 核心不变量：visible 是原列表前缀且与 hiddenCount 守恒；无权限或未展示时按钮不可点；计数恒非负。
  */
+import type { RuntimeSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,10 +13,62 @@ import {
   formatInterrogateSummary,
   interrogateVendorCount,
   isAwaitingWorkflowApproval,
+  shouldUseWorkflowStopUndo,
   splitApprovalPhases,
 } from "./dynamicWorkflowCard.logic";
 
 const phase = (title: string) => ({ title });
+
+const STATUSES = [
+  "pending",
+  "running",
+  "waiting",
+  "idle",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+] as const satisfies ReadonlyArray<RuntimeSubagentStatus>;
+
+describe("shouldUseWorkflowStopUndo", () => {
+  it("arms the undo bar exactly for a live app-owned run with a run id and no manual pause", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.oneof(fc.constant(null), fc.constant(undefined), fc.string()),
+        fc.constantFrom(...STATUSES),
+        fc.boolean(),
+        (appOwned, runId, status, paused) => {
+          const undo = shouldUseWorkflowStopUndo({
+            origin: appOwned ? "app_owned" : "provider_native",
+            runId,
+            status,
+            paused,
+          });
+          expect(undo).toBe(
+            appOwned &&
+              runId !== null &&
+              runId !== undefined &&
+              runId.length > 0 &&
+              status === "running" &&
+              !paused,
+          );
+        },
+      ),
+    );
+  });
+
+  it("leaves waiting, awaiting approval and manually paused runs to the direct stop", () => {
+    const base = { origin: "app_owned" as const, runId: "run-1" };
+    expect(shouldUseWorkflowStopUndo({ ...base, status: "waiting" })).toBe(false);
+    expect(shouldUseWorkflowStopUndo({ ...base, status: "running", paused: true })).toBe(false);
+    expect(shouldUseWorkflowStopUndo({ ...base, runId: "", status: "running" })).toBe(false);
+    expect(
+      shouldUseWorkflowStopUndo({ origin: "provider_native", runId: "run-1", status: "running" }),
+    ).toBe(false);
+    expect(shouldUseWorkflowStopUndo({ ...base, status: "running", paused: false })).toBe(true);
+  });
+});
 
 describe("isAwaitingWorkflowApproval", () => {
   it("requires app_owned, waiting, unpaused, the awaiting marker and a run id", () => {

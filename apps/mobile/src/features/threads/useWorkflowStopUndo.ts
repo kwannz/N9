@@ -45,6 +45,24 @@ export function useWorkflowStopUndo(props: {
     null,
   );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopRun = (environmentId: EnvironmentId, threadId: ThreadId, subagentId: NodeId) =>
+    stopWorkflow({ environmentId, input: { threadId, subagentId } });
+  // 卸载收口要读最新一次的目标与命令，不能拿首个渲染的快照。
+  const stopInput = useRef({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    subagentId: props.subagentId,
+    stop: stopRun,
+  });
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 卸载清理要停的是最新一次的环境/线程/子代理
+  useEffect(() => {
+    stopInput.current = {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      subagentId: props.subagentId,
+      stop: stopRun,
+    };
+  });
 
   const clearTimer = () => {
     if (timer.current === null) return;
@@ -54,9 +72,18 @@ export function useWorkflowStopUndo(props: {
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 3.5s 宽限期计时器是外部资源，卸载时必须撤掉
   useEffect(
     () => () => {
-      if (timer.current === null) return;
-      clearTimeout(timer.current);
-      timer.current = null;
+      if (timer.current !== null) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      // 卸载时还停在“已暂停”：这次停止已经走了半步，不能再把运行丢在暂停态。直接停，不弹 alert。
+      const held = machine.current;
+      if (held === null || held.state.phase !== "paused") return;
+      const outcome = advanceWorkflowStop(held.state, "stop");
+      machine.current = { runId: held.runId, state: outcome.state };
+      if (outcome.effect !== "stop") return;
+      const input = stopInput.current;
+      void input.stop(input.environmentId, input.threadId, input.subagentId);
     },
     [],
   );
@@ -70,10 +97,7 @@ export function useWorkflowStopUndo(props: {
 
   const commitStop = () => {
     clearTimer();
-    void stopWorkflow({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, subagentId: props.subagentId },
-    }).then((result) => {
+    void stopRun(props.environmentId, props.threadId, props.subagentId).then((result) => {
       if (result._tag === "Failure") Dialog.alert(gt`Could not stop workflow`);
     });
   };
