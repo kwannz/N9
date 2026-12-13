@@ -169,6 +169,12 @@ export interface McpInvocationScope {
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
+  /**
+   * True when this thread may use T4's dynamic workflow tool: Labs → Workflows is on, the driver
+   * is not Claude (D14), and a T4 Harness model passed probe C11. `/mcp` computes it per request;
+   * unset means unavailable.
+   */
+  readonly dynamicWorkflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
   /** True while the calling thread is a member of a room; `/mcp` reads it per request. */

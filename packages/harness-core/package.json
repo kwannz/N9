@@ -11,6 +11,10 @@
       "types": "./src/conformance/probes.ts",
       "import": "./src/conformance/probes.ts"
     },
+    "./conformance/dynamicWorkflow": {
+      "types": "./src/conformance/dynamicWorkflow.ts",
+      "import": "./src/conformance/dynamicWorkflow.ts"
+    },
     "./conformance/tiering": {
       "types": "./src/conformance/tiering.ts",
       "import": "./src/conformance/tiering.ts"

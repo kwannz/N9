@@ -35,6 +35,9 @@ it.effect("agent context matches the committed budget", () =>
     const texts = yield* collectModelVisibleTexts;
     const measured = measureBudgetFromTexts(texts);
 
+    // P76-2: `mcpToolListWithDynamicWorkflowJsonBytes` is a deliberately raised, separate ceiling.
+    // It covers the thread that can see t4_dynamic_workflow (Labs on, non-Claude driver, C11 pass);
+    // threads that cannot see it keep the frozen mcpToolListJsonBytes unchanged.
     expect(
       measured,
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
@@ -42,6 +45,7 @@ it.effect("agent context matches the committed budget", () =>
       claudeSystemAppendBytes: budget.claudeSystemAppendBytes,
       codexAdditionalContextBytes: budget.codexAdditionalContextBytes,
       mcpToolListJsonBytes: budget.mcpToolListJsonBytes,
+      mcpToolListWithDynamicWorkflowJsonBytes: budget.mcpToolListWithDynamicWorkflowJsonBytes,
     });
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
@@ -69,8 +73,10 @@ it.effect("exports every registered model-visible source deterministically", () 
       "claude-system-append",
       "codex-additional-context",
       "compaction-summary-prompt",
+      "dynamic-workflow-guide",
       "harness-conformance-probes",
       "mcp-tool-list-json",
+      "mcp-tool-list-with-dynamic-workflow-json",
       "orchestration-instructions",
       "pi-injected-extension-instructions",
       "process-routing-prompt",
