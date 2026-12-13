@@ -93,6 +93,14 @@ export class Workflows extends Context.Service<
       },
     ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /**
+     * Whether any of `workflows` was already started under this key, or its pruned receipt remains.
+     * A caller that classifies before starting checks this so a transport retry does not do it twice.
+     */
+    readonly started: (
+      workflows: ReadonlyArray<string>,
+      idempotencyKey: string,
+    ) => Effect.Effect<boolean>;
+    /**
      * Say that something a run waits on happened. `delivered` woke a wait; `buffered` is kept for
      * a wait that has not opened yet, for `ttl` (seven days by default); `already_delivered` is a
      * retry of an id that already woke a wait, so it woke nothing.
@@ -224,6 +232,9 @@ const refuse = Effect.fn("Workflows.disabled")(function* () {
 /** The service with nothing registered and no engine behind it. */
 export const disabled = Workflows.of({
   start: refuse,
+  started: Effect.fn("Workflows.started")(function* () {
+    return yield* Effect.succeed(false);
+  }),
   signal: refuse,
   answer: refuse,
   resume: refuse,

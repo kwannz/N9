@@ -153,6 +153,20 @@ const verifiedAttempt = (): PhaseAttempt => ({
   thread: { threadId: "thread-1" },
 });
 
+it.effect("the first phase brief carries the server-supplied task", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({ attempts: [verifiedAttempt()] });
+    yield* runProcess(
+      spec([phase("work", [{ kind: "schema" }])]),
+      { ...payload, task: "Fix the checkout loop.", taskUnposted: true },
+      "run-task",
+      executor,
+    );
+    assert.include(state.inputs[0]?.brief ?? "", "User task:\nFix the checkout loop.");
+    assert.include(state.inputs[0]?.brief ?? "", "Brief for work.");
+  }),
+);
+
 it.effect("a fix reruns the command that reproduced the bug", () =>
   Effect.gen(function* () {
     const reproduced: PhaseAttempt = {

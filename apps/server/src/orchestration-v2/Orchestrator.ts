@@ -746,6 +746,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.group.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
+    case "thread.notice":
     case "thread.mark-unread":
     case "thread.metadata.update":
     case "thread.pull-request.link":
@@ -4612,6 +4613,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         lastVisitedAt: movesForward ? visitedAt.value : thread.lastVisitedAt,
         ...(opens ? { opens } : {}),
       },
+    });
+  });
+
+  /**
+   * A server-authored notice: a runless system notice in the timeline. It starts no provider turn,
+   * so the routing layer can ask a person to pick a process without dispatching their raw message.
+   */
+  const dispatchThreadNotice = Effect.fn("orchestrationV2.dispatch.threadNotice")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.notice" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["turnItems"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (projection.thread.deletedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is deleted.`,
+      });
+    }
+    const now = yield* DateTime.now;
+    const ordinal = projection.turnItems.reduce((max, item) => Math.max(max, item.ordinal), -1) + 1;
+    const item: Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }> = {
+      // The id follows the command, so a replay (or a retried routing decision) cannot add a second.
+      id: TurnItemId.make(`turn-item:thread-notice:${command.commandId}`),
+      threadId: command.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      type: "system_notice",
+      status: "completed",
+      title: command.title ?? null,
+      message: command.text,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      providerInstanceId: projection.thread.providerInstanceId,
+      occurredAt: now,
+      payload: item,
     });
   });
 
@@ -17848,6 +17904,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.visit":
         yield* dispatchThreadVisit(command, events);
+        break;
+      case "thread.notice":
+        yield* dispatchThreadNotice(command, events);
         break;
       case "thread.auto-settle": {
         // Recheck live state; changes and explicit overrides take precedence over the sweep snapshot.

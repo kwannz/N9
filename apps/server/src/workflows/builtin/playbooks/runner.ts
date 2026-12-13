@@ -88,6 +88,8 @@ const ProcessPayload = Schema.Struct({
   baseRef: Schema.optional(Schema.NonEmptyString),
   /** 发起这次流程的用户任务；服务端从线程的最新用户消息填入。 */
   task: Schema.optional(Schema.NonEmptyString),
+  /** 自动路由没有先把任务发成聊天消息，所以每个阶段指令都自带任务原文。 */
+  taskUnposted: Schema.optional(Schema.Boolean),
   /** 换更强模型时新线程的检出；服务端按流程线程的 worktree/分支填入。 */
   workspace: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
 });
@@ -484,8 +486,16 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       ...(payload.task === undefined ? {} : { task: payload.task }),
       ...(lastSubmission === undefined ? {} : { lastSubmission }),
     };
-    const baseBrief =
+    // 自动路由不会先把人的消息发成普通回合，所以阶段指令必须自带任务原文；
+    // 显式命令的消息已在对话里，行为保持不变。
+    const taskSection =
+      payload.taskUnposted !== true || payload.task === undefined || payload.task.trim() === ""
+        ? undefined
+        : `User task:\n${payload.task}`;
+    const instructionBrief =
       fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
+    const baseBrief =
+      taskSection === undefined ? instructionBrief : `${taskSection}\n\n${instructionBrief}`;
     // arena 候选需要用户任务与 design 阶段的产出，而不是只有静态阶段指令。
     const design = submissions.get(
       activePhases.findIndex((candidate) => candidate.id === "design"),
@@ -493,7 +503,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const arenaTask = [
       payload.task,
       design === undefined ? undefined : `Design phase result:\n${design.summary}`,
-      baseBrief,
+      // 任务已在 arenaTask 首段；用不含任务段的指令，避免重复。
+      instructionBrief,
     ]
       .filter((part): part is string => part !== undefined && part.trim() !== "")
       .join("\n\n");

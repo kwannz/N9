@@ -1604,6 +1604,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** 流程模式默认对所有线程开启；线程上可改路由或关闭（反向状态）。 */
   processModeDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** 按线程覆盖流程模式；缺省跟 processModeDefault，显式 false 长期关闭该线程的路由。 */
+  processModeByThread: Schema.Record(ThreadId, Schema.Boolean).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   /** pstack 角色模型表，每角色一行，沿用 pstack 的 `role: model` 格式。 */
   roleModels: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2332,6 +2336,8 @@ export const ServerSettingsPatch = Schema.Struct({
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   t4HarnessEnabled: Schema.optionalKey(Schema.Boolean),
+  /** 按线程覆盖流程模式；键值合并，未列出的线程跟 processModeDefault。 */
+  processModeByThread: Schema.optionalKey(Schema.Record(ThreadId, Schema.Boolean)),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   backgroundActivity: Schema.optionalKey(

@@ -56,6 +56,24 @@ describe("dynamic workflow permission settings", () => {
   });
 });
 
+describe("process mode settings", () => {
+  it("defaults routing on and keeps no per-thread overrides", () => {
+    const settings = decodeServerSettings({});
+    expect(settings.processModeDefault).toBe(true);
+    expect(settings.processModeByThread).toEqual({});
+    expect(DEFAULT_SERVER_SETTINGS.processModeByThread).toEqual({});
+  });
+
+  it("decodes per-thread overrides and rejects non-boolean values", () => {
+    expect(
+      decodeServerSettingsPatch({ processModeByThread: { "thread-1": false, "thread-2": true } }),
+    ).toEqual({ processModeByThread: { "thread-1": false, "thread-2": true } });
+    expect(() =>
+      decodeServerSettingsPatch({ processModeByThread: { "thread-1": "off" } }),
+    ).toThrow();
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

@@ -105,16 +105,16 @@ const reviewersFor = (
   return reviewers;
 };
 
-const ultracodeActive = (
-  selection: ProcessStartModelSelection | undefined,
-  settings: ProcessStartSettings | null,
-  capabilities: ModelCapabilities | null | undefined,
-  options: ReadonlyArray<{ readonly id: string; readonly value: unknown }> | undefined,
-): boolean =>
+/** Ultracode 画像是否活跃；路由的 avoidDirect 与启动载荷的 ultracode 必须用同一判定。 */
+export const ultracodeActive = (input: {
+  readonly capabilities: ModelCapabilities | null | undefined;
+  readonly options: ReadonlyArray<{ readonly id: string; readonly value: unknown }> | undefined;
+  readonly workflowsEnabled: boolean;
+}): boolean =>
   ultracodeProfile({
-    capabilities,
-    options: options as never,
-    workflowsEnabled: settings?.workflowsEnabled ?? false,
+    capabilities: input.capabilities,
+    options: input.options as never,
+    workflowsEnabled: input.workflowsEnabled,
   }).kind === "active";
 
 /**
@@ -123,7 +123,12 @@ const ultracodeActive = (
  */
 export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   I extends ProcessStartInput,
->(input: I, lookup: ProcessStartLookup): Effect.fn.Return<I, ProcessStartRefused> {
+>(
+  input: I,
+  lookup: ProcessStartLookup,
+  /** 服务端自己发起流程时消息尚未入线程：用它替代最新的用户消息作为任务。 */
+  options?: { readonly task?: string },
+): Effect.fn.Return<I, ProcessStartRefused> {
   if (!input.workflow.startsWith("process-")) return input;
   const payload = input.payload as Record<string, unknown> | null;
   const thread = payload?.thread as { readonly threadId?: unknown } | undefined;
@@ -141,7 +146,10 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   }
   const settings = yield* lookup.settings;
   const project = yield* lookup.projectShell(shell.projectId);
-  const task = yield* lookup.latestUserTask(shell.projectId, threadId);
+  const task =
+    options?.task === undefined
+      ? yield* lookup.latestUserTask(shell.projectId, threadId)
+      : options.task;
   let enriched = withProcessStartFields(input, shell, project, {
     ...(task === undefined ? {} : { task }),
     ...(settings === null ? {} : { roleModels: settings.roleModels }),
@@ -152,7 +160,11 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   const model = snapshot?.models.find((candidate) => candidate.slug === selection?.model);
   enriched = withServerUltracode(
     enriched,
-    ultracodeActive(selection, settings, model?.capabilities, selection?.options),
+    ultracodeActive({
+      capabilities: model?.capabilities,
+      options: selection?.options,
+      workflowsEnabled: settings?.workflowsEnabled ?? false,
+    }),
   );
 
   const reviewers = reviewersFor(selection, settings);
@@ -196,6 +208,7 @@ export class ProcessStartGuards extends Context.Service<
   {
     readonly enrich: <I extends ProcessStartInput>(
       input: I,
+      options?: { readonly task?: string },
     ) => Effect.Effect<I, ProcessStartRefused>;
   }
 >()("t4/workflows/process/startGuards/ProcessStartGuards") {}
@@ -307,8 +320,9 @@ export const makeProcessStartGuards = (lookup: ProcessStartLookup): ProcessStart
   ProcessStartGuards.of({
     enrich: Effect.fn("ProcessStartGuards.enrich")(function* <I extends ProcessStartInput>(
       input: I,
+      options?: { readonly task?: string },
     ) {
-      return yield* enrichProcessStart(input, lookup);
+      return yield* enrichProcessStart(input, lookup, options);
     }),
   });
 

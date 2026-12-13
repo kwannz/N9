@@ -112,7 +112,7 @@ type T4HarnessTargetResolution =
  * 解析一个 T4 Harness 实例的端点身份。非 T4 Harness 驱动、Labs 关闭、实例停用、
  * 端点缺失或模型不在实例配置里都拒绝，避免把密钥发给未登记的端点。
  */
-function resolveT4HarnessProbeTarget(input: {
+export function resolveT4HarnessProbeTarget(input: {
   readonly settings: Pick<ServerSettings, "t4HarnessEnabled" | "providerInstances">;
   readonly instanceId: ProviderInstanceId;
   readonly model: string;

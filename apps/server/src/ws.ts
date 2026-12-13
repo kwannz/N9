@@ -138,6 +138,7 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  type ProviderInstanceId,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -171,7 +172,19 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
-import { lookupFromServices, makeProcessStartGuards } from "./workflows/process/startGuards.ts";
+import {
+  autoRouteMessage,
+  type AutoRouteDeps,
+  type AutoRouteSettings,
+  type PostNoticeInput,
+  type StartProcessInput,
+} from "./workflows/process/autoRoute.ts";
+import { makeProcessClassifier } from "./workflows/process/classifier.ts";
+import {
+  lookupFromServices,
+  makeProcessStartGuards,
+  ultracodeActive,
+} from "./workflows/process/startGuards.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -2177,7 +2190,96 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       // 流程启动的富化与准入只有这一条服务端管线；MCP 与 CLI 也走同一个服务。
-      const processStartGuards = yield* Effect.map(lookupFromServices(), makeProcessStartGuards);
+      const processStartLookup = yield* lookupFromServices();
+      const processStartGuards = makeProcessStartGuards(processStartLookup);
+      const autoRouteSettings = serverSettings.getSettings.pipe(
+        Effect.map((settings): AutoRouteSettings => ({
+          processModeDefault: settings.processModeDefault,
+          processModeByThread: settings.processModeByThread,
+          workflowsEnabled: settings.workflowsEnabled,
+        })),
+        Effect.orElseSucceed((): AutoRouteSettings | null => null),
+      );
+      // 自动路由的分类器与 Ultracode 判定读同一份设置、线程壳与实例快照。
+      const autoRouteDeps: AutoRouteDeps<
+        | Workflows.WorkflowError
+        | Orchestrator.OrchestratorV2Error
+        | ThreadManagementService.ThreadManagementProviderInstanceDisabledError
+      > = {
+        hasReceipt: threadManagement.hasReceipt,
+        workflowStarted: workflows.started,
+        settings: autoRouteSettings,
+        classifier: Effect.fn("ws.autoRoute.classifier")(function* (threadId) {
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          if (settings === null) return null;
+          const shell = yield* processStartLookup.threadShell(threadId);
+          const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
+          return makeProcessClassifier(settings, preferred) ?? null;
+        }),
+        thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
+          const shell = yield* processStartLookup.threadShell(threadId);
+          if (shell === null) return null;
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          const selection = shell.modelSelection;
+          const snapshot =
+            selection === undefined
+              ? null
+              : yield* processStartLookup.providerSnapshot(selection.instanceId);
+          const capabilities = snapshot?.models.find(
+            (model) => model.slug === selection?.model,
+          )?.capabilities;
+          return {
+            avoidDirect: ultracodeActive({
+              capabilities,
+              options: selection?.options,
+              workflowsEnabled: settings?.workflowsEnabled ?? false,
+            }),
+          };
+        }),
+        activeProcessRun: (threadId) =>
+          workflows.about({ subject: threadId }).pipe(
+            Effect.map(({ runs }) =>
+              runs.some((run) => run.workflow.startsWith("process-") && run.endedAt === null),
+            ),
+            Effect.orElseSucceed(() => false),
+          ),
+        latestSequence: applicationEvents.latestApplicationSequence.pipe(
+          Effect.orElseSucceed(() => 0),
+        ),
+        startProcess: Effect.fn("ws.autoRoute.startProcess")(function* (input: StartProcessInput) {
+          const enriched = yield* processStartGuards
+            .enrich(
+              {
+                workflow: input.workflow,
+                payload: { thread: { threadId: input.threadId }, taskUnposted: true },
+                idempotencyKey: input.idempotencyKey,
+              },
+              { task: input.task },
+            )
+            .pipe(
+              Effect.map((value) => ({ ok: true as const, value })),
+              Effect.catchTags({
+                ProcessStartRefused: (error) =>
+                  Effect.succeed({ ok: false as const, reason: error.reason }),
+              }),
+            );
+          if (!enriched.ok) return { kind: "refused", reason: enriched.reason } as const;
+          const started = yield* workflows.start(enriched.value.workflow, enriched.value.payload, {
+            idempotencyKey: enriched.value.idempotencyKey,
+          });
+          return { kind: "started", runId: started.runId } as const;
+        }),
+        postNotice: (input: PostNoticeInput) =>
+          threadManagement
+            .dispatch({
+              type: "thread.notice",
+              commandId: input.commandId,
+              threadId: input.threadId,
+              title: input.title,
+              text: input.text,
+            })
+            .pipe(Effect.map((result) => ({ sequence: result.sequence }))),
+      };
       const admissionRevision = yield* Effect.serviceOption(
         DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
       );
@@ -2767,25 +2869,36 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
-                  ).pipe(Effect.provide(intakeContext)),
+                  Effect.gen(function* () {
+                    // 普通人类消息先做一次自动路由；被接管的命令不再落成普通回合。
+                    const routed = yield* autoRouteMessage(command, autoRouteDeps);
+                    if (routed.kind !== "dispatch") {
+                      return { sequence: routed.sequence, routed: true as const };
+                    }
+                    return yield* (
+                      command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
+                        : ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.withCreationProvenance(command, {
+                              createdBy: "user",
+                              creationSource:
+                                ("creationSource" in command
+                                  ? command.creationSource
+                                  : undefined) ?? "web",
+                            }),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          )
+                    ).pipe(Effect.provide(intakeContext));
+                  }),
                 )
                 .pipe(
                   Effect.tap((result) =>
-                    result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                    "routed" in result || result.replayed
+                      ? Effect.void
+                      : recordClientCommandAnalytics(command),
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {

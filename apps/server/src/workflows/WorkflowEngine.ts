@@ -1535,6 +1535,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   return Workflows.of({
     start,
+    started: Effect.fn("Workflows.started")(function* (workflows, idempotencyKey) {
+      return yield* store.runSeenForAny(workflows, idempotencyKey);
+    }),
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(

@@ -258,6 +258,17 @@ describe("process start guards", () => {
     }),
   );
 
+  effectIt.effect("uses the server-supplied task when the message is not in the thread yet", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({ latestUserTask: () => Effect.die("the dispatched message does not exist yet") }),
+        { task: "Fix the checkout loop." },
+      );
+      expect(enriched.payload).toMatchObject({ task: "Fix the checkout loop." });
+    }),
+  );
+
   effectIt.effect("refuses a model the conformance report rates C", () =>
     Effect.gen(function* () {
       const failure = yield* Effect.flip(

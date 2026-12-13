@@ -158,6 +158,56 @@ export interface RouteOptions {
   readonly tier?: ProcessModeTier;
 }
 
+const routeOptionsOf = (options?: RouteOptions | ProcessModeTier): RouteOptions =>
+  typeof options === "string" ? { tier: options } : (options ?? {});
+
+/** 显式命令优先；没有命令时返回 undefined，交给分类。 */
+export const routeExplicitCommand = (
+  task: string,
+  options?: RouteOptions | ProcessModeTier,
+): RouteDecision | undefined => {
+  const explicit = parseProcessCommand(task);
+  return explicit === undefined
+    ? undefined
+    : routeAdmitted(
+        { kind: "explicit", route: explicit.route, task: explicit.task },
+        routeOptionsOf(options).tier,
+      );
+};
+
+/**
+ * 读一次分类结果：枚举外或（Ultracode 下）direct 返回 undefined，表示这次尝试无效。
+ * 异步调用方用它与 routeAskHuman 组成与 routeTask 相同的重试规则。
+ */
+export const routeReadAttempt = (
+  task: string,
+  raw: unknown,
+  options?: RouteOptions | ProcessModeTier,
+): RouteDecision | undefined => {
+  const routeOptions = routeOptionsOf(options);
+  const route = readRoute(raw);
+  if (route === undefined) return undefined;
+  if (routeOptions.avoidDirect === true && route === "direct") return undefined;
+  return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
+};
+
+export type AskHumanDecision = Extract<RouteDecision, { readonly kind: "ask-human" }>;
+
+/** 两次都没有合法枚举时停下问人，不猜流程。 */
+export const routeAskHuman = (
+  task: string,
+  options?: RouteOptions | ProcessModeTier,
+): AskHumanDecision => {
+  const avoidDirect = routeOptionsOf(options).avoidDirect === true;
+  return {
+    kind: "ask-human",
+    task,
+    reason: avoidDirect
+      ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${PROCESS_ROUTES.filter((route) => route !== "direct").join(", ")}.`
+      : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`,
+  };
+};
+
 /**
  * 一次分类尝试返回 unknown；非法枚举或抛错都算一次无效尝试。
  * 第二次仍无效就停下问人，绝不把无法识别的任务塞进某个流程。
@@ -170,16 +220,9 @@ export const routeTask = (
   options?: RouteOptions | ProcessModeTier,
 ): RouteDecision => {
   const task = text.trim();
-  const routeOptions: RouteOptions =
-    typeof options === "string" ? { tier: options } : (options ?? {});
-  const explicit = parseProcessCommand(task);
-  if (explicit !== undefined) {
-    return routeAdmitted(
-      { kind: "explicit", route: explicit.route, task: explicit.task },
-      routeOptions.tier,
-    );
-  }
-  const avoidDirect = routeOptions.avoidDirect === true;
+  const routeOptions = routeOptionsOf(options);
+  const explicit = routeExplicitCommand(task, routeOptions);
+  if (explicit !== undefined) return explicit;
   for (const attempt of [1, 2] as const) {
     let raw: unknown;
     try {
@@ -187,18 +230,10 @@ export const routeTask = (
     } catch {
       raw = undefined;
     }
-    const route = readRoute(raw);
-    if (route !== undefined && !(avoidDirect && route === "direct")) {
-      return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
-    }
+    const decision = routeReadAttempt(task, raw, routeOptions);
+    if (decision !== undefined) return decision;
   }
-  return {
-    kind: "ask-human",
-    task,
-    reason: avoidDirect
-      ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${PROCESS_ROUTES.filter((route) => route !== "direct").join(", ")}.`
-      : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`,
-  };
+  return routeAskHuman(task, routeOptions);
 };
 
 /** 分类由设置里 `judgment and prose` 角色的模型执行；没有配置时回退到固定顺序。 */

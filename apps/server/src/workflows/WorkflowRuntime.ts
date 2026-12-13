@@ -717,6 +717,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     start: Effect.fn("Workflows.start")(function* (...input) {
       return yield* (yield* current).start(...input);
     }),
+    started: Effect.fn("Workflows.started")(function* (...input) {
+      return yield* (yield* current).started(...input);
+    }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
       return yield* (yield* current).signal(...input);
     }),
@@ -1007,6 +1010,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
       return yield* (yield* current).start(...input);
+    }),
+    started: Effect.fn("Workflows.started")(function* (...input) {
+      return yield* (yield* current).started(...input);
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
       return yield* (yield* current).signal(...input);

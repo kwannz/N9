@@ -59,6 +59,28 @@ const withStore = <A, E>(
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
+it.effect("finds a run under a key among candidate workflows", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      assert.isFalse(
+        yield* store.runSeenForAny(["process-feature", "process-bug-fix"], "auto-key"),
+      );
+      yield* store.runStarted({
+        runId: "r-auto",
+        workflow: "process-bug-fix",
+        version: 1,
+        engineTag: "process-bug-fix@1",
+        idempotencyKey: "auto-key",
+        input: {},
+      });
+      assert.isTrue(yield* store.runSeenForAny(["process-feature", "process-bug-fix"], "auto-key"));
+      assert.isFalse(yield* store.runSeenForAny(["process-feature"], "auto-key"));
+      assert.isFalse(yield* store.runSeenForAny([], "auto-key"));
+    }),
+  ),
+);
+
 it.effect("a run still waits while one of the things it started side by side is out", () =>
   withStore(
     Effect.gen(function* () {

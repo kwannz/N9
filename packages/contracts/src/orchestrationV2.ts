@@ -4292,6 +4292,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
+  /**
+   * A server-authored notice shown in the thread without starting a turn. Internal so no client
+   * can put words in the server's mouth; the routing layer posts the ask-human prompt with it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.notice"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    title: Schema.optional(TrimmedNonEmptyString),
+    text: TrimmedNonEmptyString,
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.workspace.move"),
     commandId: CommandId,
