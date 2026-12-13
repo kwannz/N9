@@ -41,9 +41,8 @@ interface UsageSequence {
 function makeUsageSequence(seed: number): UsageSequence {
   const random = seededRandom(seed);
   const count = 1 + Math.floor(random() * 8);
-  const usages = Array.from({ length: count }, () =>
-    random() < 0.2 ? undefined : Math.floor(random() * 6),
-  );
+  // 有预算的运行必须拿到用量；无用量路径由下方专门的用例覆盖。
+  const usages = Array.from({ length: count }, () => Math.floor(random() * 6));
   const totals = [3, 7, 11, 17, 23];
   return {
     usages,
@@ -120,7 +119,7 @@ it("reports budget.total null when the provider reports no usage and no instruct
   expect(value.remaining).toBeNull();
   expect(value.outcomes.every((outcome) => outcome.ok)).toBe(true);
 
-  // A configured instruction without reported usage keeps the cap but never spends against it.
+  // 声明了预算却拿不到用量：连续三次后 fail closed，而不是让循环跑到 agent 调用上限。
   for (let seed = 1; seed <= 8; seed += 1) {
     const count = 1 + (seed % 5);
     const result = await runWorkflow({
@@ -129,7 +128,7 @@ it("reports budget.total null when the provider reports no usage and no instruct
       agentPort: usagePort(new Array(count).fill(undefined)).port,
     });
     const capped = result.value as {
-      outcomes: Array<{ ok: boolean }>;
+      outcomes: Array<{ ok: boolean; message?: string }>;
       total: number | null;
       spent: number;
       remaining: number | null;
@@ -137,10 +136,15 @@ it("reports budget.total null when the provider reports no usage and no instruct
     expect(capped.total, `seed ${seed}`).toBe(3);
     expect(capped.spent, `seed ${seed}`).toBe(0);
     expect(capped.remaining, `seed ${seed}`).toBe(3);
+    // 第 1–3 次调用拿到无用量结果并触发标记；第 4 次起在入口被拒。
+    const expectedFailures = Math.max(0, count - 3);
     expect(
-      capped.outcomes.every((outcome) => outcome.ok),
+      capped.outcomes.filter((outcome) => !outcome.ok),
       `seed ${seed}`,
-    ).toBe(true);
+    ).toHaveLength(expectedFailures);
+    for (const failure of capped.outcomes.filter((outcome) => !outcome.ok)) {
+      expect(failure.message ?? "", `seed ${seed}`).toMatch(/cannot be enforced/);
+    }
   }
 });
 

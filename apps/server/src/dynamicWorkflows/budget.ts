@@ -12,6 +12,12 @@ const BUDGET_INSTRUCTION = /(?:^|[^\w.+])\+(\d+(?:\.\d+)?)\s?([kmb])?\b/gi;
 
 const MULTIPLIERS: Record<string, number> = { k: 1_000, m: 1_000_000, b: 1_000_000_000 };
 
+/** 无单位时也接受的裸 token 数下限；`+1 同意` 之类的普通语气词不算指令。 */
+export const MIN_BARE_BUDGET_TOKENS = 10_000;
+
+/** 小额的裸数字只有在正文明确提到 token/budget/预算时才算指令。 */
+const BUDGET_KEYWORD = /\b(?:tokens?|budget)\b|预算/iu;
+
 /** `+500k`、`+1.5m`、`+200000` 都算；取文本里最后一个指令，便于用户改写。 */
 export const parseBudgetInstruction = (text: string): number | null => {
   let total: number | null = null;
@@ -20,7 +26,10 @@ export const parseBudgetInstruction = (text: string): number | null => {
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const multiplier = match[2] === undefined ? 1 : (MULTIPLIERS[match[2].toLowerCase()] ?? 1);
     const tokens = Math.floor(amount * multiplier);
-    if (tokens > 0) total = Math.min(tokens, MAX_BUDGET_TOKENS);
+    const bareSmall =
+      match[2] === undefined && tokens < MIN_BARE_BUDGET_TOKENS && !BUDGET_KEYWORD.test(text);
+    if (tokens <= 0 || bareSmall) continue;
+    total = Math.min(tokens, MAX_BUDGET_TOKENS);
   }
   return total;
 };

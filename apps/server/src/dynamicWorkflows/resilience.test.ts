@@ -205,6 +205,14 @@ it("parses +500k style budget instructions from the latest human message only", 
   assert.strictEqual(parseBudgetInstruction("+200000"), 200_000);
   assert.strictEqual(parseBudgetInstruction("no budget here"), null);
   assert.strictEqual(parseBudgetInstruction("+0"), null);
+  // 普通语气词不能被当成预算：无单位的小数字不算指令。
+  assert.strictEqual(parseBudgetInstruction("+1 同意这个方案"), null);
+  assert.strictEqual(parseBudgetInstruction("版本 +2 修好了"), null);
+  assert.strictEqual(parseBudgetInstruction("+9999"), null);
+  assert.strictEqual(parseBudgetInstruction("+10000"), 10_000);
+  // 小额裸数字仅在正文点名 token/budget 时生效（测试与小预算场景）。
+  assert.strictEqual(parseBudgetInstruction("+10 tokens"), 10);
+  assert.strictEqual(parseBudgetInstruction("预算 +10"), 10);
   assert.strictEqual(
     budgetTotalForMessages([
       { role: "user", text: "+999k", createdBy: "user" },

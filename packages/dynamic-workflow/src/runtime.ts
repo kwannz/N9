@@ -162,6 +162,9 @@ function lineSuffix(line: number): string {
   return line > 0 ? ` (script line ${line})` : "";
 }
 
+/** 声明了预算却连续这么多次拿不到用量时，视为预算不可执行（fail closed）。 */
+const UNREPORTED_BUDGET_CALL_LIMIT = 3;
+
 function usageTokens(usage: AgentUsage | undefined): number {
   if (usage === undefined) return 0;
   if (usage.totalTokens !== undefined) return usage.totalTokens;
@@ -392,7 +395,12 @@ interface SharedRun {
   readonly hostTasks: HostTaskRegistry;
   readonly notifier: BroadcastNotifier;
   readonly abort: AbortController;
-  readonly budget: { total: number | null; spent: number };
+  readonly budget: {
+    total: number | null;
+    spent: number;
+    unreported: number;
+    unenforceable: boolean;
+  };
   readonly groups: { next: number };
   readonly concurrency: number;
 }
@@ -650,6 +658,11 @@ class GuestSession {
       throw new Error(`${errorMessage(error)}${lineSuffix(payload.line)}`, { cause: error });
     }
     const budget = this.shared.budget;
+    if (budget.total !== null && budget.unenforceable) {
+      throw new Error(
+        `workflow budget cannot be enforced: the provider reported no token usage for ${UNREPORTED_BUDGET_CALL_LIMIT} agent calls; remove the +${budget.total} instruction or use a provider that reports usage${lineSuffix(payload.line)}`,
+      );
+    }
     if (budget.total !== null && budget.spent >= budget.total) {
       throw new Error(
         `workflow budget exhausted: spent ${budget.spent} of ${budget.total} tokens${lineSuffix(payload.line)}`,
@@ -975,7 +988,20 @@ class GuestSession {
   }
 
   private addUsage(usage: AgentUsage | undefined): void {
-    this.shared.budget.spent += usageTokens(usage);
+    const budget = this.shared.budget;
+    const tokens = usageTokens(usage);
+    budget.spent += tokens;
+    if (budget.total === null) return;
+    if (tokens > 0) {
+      budget.unreported = 0;
+      return;
+    }
+    // 有预算却连续拿不到用量时，预算形同虚设；fail closed，别让循环跑到 agent 调用上限。
+    budget.unreported += 1;
+    if (budget.unreported >= UNREPORTED_BUDGET_CALL_LIMIT) {
+      // 不在宿主回调里抛错（会让脚本侧的 Promise 悬空）；标记后由下一次 agent() 的入口守卫生效。
+      budget.unenforceable = true;
+    }
   }
 
   private emitJournal(entry: JournalEntry): void {
@@ -1351,7 +1377,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     hostTasks: new HostTaskRegistry(),
     notifier: new BroadcastNotifier(),
     abort: new AbortController(),
-    budget: { total: options.budgetTotal ?? null, spent: 0 },
+    budget: { total: options.budgetTotal ?? null, spent: 0, unreported: 0, unenforceable: false },
     groups: { next: 0 },
     concurrency,
   };
