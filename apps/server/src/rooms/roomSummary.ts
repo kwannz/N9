@@ -59,6 +59,14 @@ export interface RoomSummaryWatermark {
   readonly lastMessageId: string | null;
 }
 
+/** Cheap, index-derived revision of the room timeline; equal values mean no rebuild is needed. */
+export interface RoomTimelineFingerprint {
+  readonly messageCount: number;
+  readonly maxSequence: number;
+  readonly humanCount: number;
+  readonly lastHumanMessageId: string | null;
+}
+
 export interface RoomSummaryCoverage {
   readonly messageCount: number;
   readonly messageBytes: number;
@@ -88,6 +96,8 @@ export interface RoomSummaryInput {
   readonly openTells: ReadonlyArray<RoomOpenTell>;
   readonly messages: ReadonlyArray<RoomSummaryMessage>;
   readonly pins: ReadonlyArray<RoomPin>;
+  /** Optional because pure rebuilds do not have a database; omitted means "unknown". */
+  readonly timelineFingerprint?: RoomTimelineFingerprint;
   readonly maxBytes?: number;
 }
 
@@ -96,6 +106,8 @@ export interface BuiltRoomSummary {
   readonly text: string;
   readonly bytes: number;
   readonly watermark: RoomSummaryWatermark;
+  /** Coverage of the store the summary was built from; lets delivery skip a rebuild. */
+  readonly timelineFingerprint: RoomTimelineFingerprint;
   /** UTF-8 bytes of every covered message; the trigger compares the next batch against it. */
   readonly coveredMessageBytes: number;
   /** 覆盖窗口的首条消息 id；它消失就说明窗口已平移，必须重建（I40）。 */
@@ -114,6 +126,8 @@ export interface BuiltRoomSummary {
 
 export interface RoomSummaryRefreshInput extends RoomSummaryInput {
   readonly generatedAt: string;
+  /** Skip the batching/state triggers; a forced caller knows the stored text is stale. */
+  readonly force?: boolean;
 }
 
 export interface StoredRoomSummary extends BuiltRoomSummary {
@@ -473,6 +487,12 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     text: fitted.text,
     bytes: utf8Bytes(fitted.text),
     watermark,
+    timelineFingerprint: input.timelineFingerprint ?? {
+      messageCount: input.messages.length,
+      maxSequence: 0,
+      humanCount: 0,
+      lastHumanMessageId: null,
+    },
     coveredMessageBytes,
     coveredFirstMessageId,
     coveredMessageIdsHash,
@@ -503,24 +523,48 @@ const encodePointersJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Arra
 const pointersOfJson = (raw: string): ReadonlyArray<string> =>
   Option.getOrElse(decodePointersJson(raw), () => []);
 
-/** The stored state key lists open items, pins and the covered window; bare values are legacy ask ids. */
+/** The stored state key lists open items, pins, the covered window and timeline revision. */
 const stateKeysOfJson = (raw: string) => {
   const askIds: Array<string> = [];
   const openTellIds: Array<string> = [];
   const pinIds: Array<string> = [];
   let coveredFirstMessageId: string | null = null;
   let coveredMessageIdsHash = "";
+  let timelineCount = 0;
+  let timelineSequence = 0;
+  let humanCount = 0;
+  let lastHumanMessageId: string | null = null;
   for (const token of pointersOfJson(raw)) {
     if (token.startsWith("window-first:")) {
       coveredFirstMessageId = token.slice("window-first:".length) || null;
     } else if (token.startsWith("window-ids:")) {
       coveredMessageIdsHash = token.slice("window-ids:".length);
+    } else if (token.startsWith("timeline-count:")) {
+      timelineCount = Number(token.slice("timeline-count:".length)) || 0;
+    } else if (token.startsWith("timeline-seq:")) {
+      timelineSequence = Number(token.slice("timeline-seq:".length)) || 0;
+    } else if (token.startsWith("human-count:")) {
+      humanCount = Number(token.slice("human-count:".length)) || 0;
+    } else if (token.startsWith("human-last:")) {
+      lastHumanMessageId = decodeURIComponent(token.slice("human-last:".length)) || null;
     } else if (token.startsWith("tell:")) openTellIds.push(token.slice("tell:".length));
     else if (token.startsWith("pin:")) pinIds.push(token.slice("pin:".length));
     else if (token.startsWith("ask:")) askIds.push(token.slice("ask:".length));
     else askIds.push(token);
   }
-  return { openAskIds: askIds, openTellIds, pinIds, coveredFirstMessageId, coveredMessageIdsHash };
+  return {
+    openAskIds: askIds,
+    openTellIds,
+    pinIds,
+    coveredFirstMessageId,
+    coveredMessageIdsHash,
+    timelineFingerprint: {
+      messageCount: timelineCount,
+      maxSequence: timelineSequence,
+      humanCount,
+      lastHumanMessageId,
+    },
+  };
 };
 
 export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
@@ -550,6 +594,40 @@ export const readRoomSummary = Effect.fn("roomSummary.read")(function* (input: {
   };
 });
 
+/** Single-flight gate for detached rebuilds; the owner deletes the key when its fiber settles. */
+export function claimSummaryRebuild(inFlight: Set<string>, roomId: string): boolean {
+  if (inFlight.has(roomId)) return false;
+  inFlight.add(roomId);
+  return true;
+}
+
+/**
+ * True when a stored summary already covers exactly this timeline revision and open-work set.
+ * Callers pass sorted id arrays; this is the cheap gate before reading any message payloads.
+ */
+export function summaryMatchesInputs(
+  previous: StoredRoomSummary,
+  input: {
+    readonly timelineFingerprint: RoomTimelineFingerprint;
+    readonly openAskIds: ReadonlyArray<string>;
+    readonly openTellIds: ReadonlyArray<string>;
+    readonly pinIds: ReadonlyArray<string>;
+  },
+): boolean {
+  const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+    left.length === right.length && left.every((id, index) => id === right[index]);
+  return (
+    previous.timelineFingerprint.messageCount === input.timelineFingerprint.messageCount &&
+    previous.timelineFingerprint.maxSequence === input.timelineFingerprint.maxSequence &&
+    previous.timelineFingerprint.humanCount === input.timelineFingerprint.humanCount &&
+    previous.timelineFingerprint.lastHumanMessageId ===
+      input.timelineFingerprint.lastHumanMessageId &&
+    sameIds(previous.openAskIds, input.openAskIds) &&
+    sameIds(previous.openTellIds, input.openTellIds) &&
+    sameIds(previous.pinIds, input.pinIds)
+  );
+}
+
 /**
  * The upsert refuses to move the watermark backwards, so an older rebuild cannot overwrite a
  * newer one; a rebuild for a timeline that shrank (ring rotation, member removal) passes `force`.
@@ -572,6 +650,12 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
       ? []
       : [`window-first:${summary.coveredFirstMessageId}`]),
     `window-ids:${summary.coveredMessageIdsHash}`,
+    `timeline-count:${summary.timelineFingerprint.messageCount}`,
+    `timeline-seq:${summary.timelineFingerprint.maxSequence}`,
+    `human-count:${summary.timelineFingerprint.humanCount}`,
+    ...(summary.timelineFingerprint.lastHumanMessageId === null
+      ? []
+      : [`human-last:${encodeURIComponent(summary.timelineFingerprint.lastHumanMessageId)}`]),
   ]).pipe(Effect.orDie);
   const force = input.force === true ? 1 : 0;
   yield* sql`
@@ -654,12 +738,12 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
       (previous.coveredFirstMessageId !== null &&
         !messageIds.has(previous.coveredFirstMessageId)) ||
       previous.pointers.some((pointer) => !messageIds.has(pointer)));
-  if (!trigger.needed && !stateChanged && !staleWindow) return previous;
+  if (input.force !== true && !trigger.needed && !stateChanged && !staleWindow) return previous;
   const built = buildRoomSummary(input);
   yield* saveRoomSummary({
     summary: built,
     generatedAt: input.generatedAt,
-    force: staleWindow,
+    force: input.force === true || staleWindow,
   });
   return { ...built, generatedAt: input.generatedAt };
 });

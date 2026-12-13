@@ -25,6 +25,8 @@ export interface RoomProjectionInput {
   readonly members: ReadonlyArray<RoomMember>;
   readonly state: RoomRouteState;
   readonly rows: ReadonlyArray<RoomTimelineRow>;
+  /** Runs already owned by this room; a cursor window may not carry their dispatch rows. */
+  readonly runIds?: ReadonlySet<string>;
 }
 
 function roomStoppedNotice(handoffCount: number): string {
@@ -58,7 +60,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     });
   }
 
-  const roomRunIds = new Set<string>();
+  const roomRunIds = new Set<string>(input.runIds ?? []);
   for (const { message } of input.rows) {
     const marker = roomMarkerOf(message.context);
     if (marker === null || marker.roomId !== input.room.id) continue;

@@ -24,7 +24,6 @@ import {
   type RoomPostMessageInput,
   type RoomPostMessageResult,
   type RoomSummary,
-  type RoomTellHandoff,
   type RoomTellInput,
   type RoomTimeline,
   type RoomToolResult,
@@ -37,6 +36,7 @@ import {
   RoomOpenAsk,
   RoomOpenTell,
   RoomPendingDelivery as RoomPendingDeliverySchema,
+  RoomTellHandoff,
   RoomHumanUtterance,
   RoomErrorCode,
   RoomBotNote,
@@ -59,6 +59,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as KeyedLock from "@t4tools/shared/KeyedLock";
 import type { OrchestrationMessageContext } from "@t4tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree.
+import * as NodeChildProcess from "node:child_process";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   acceptProposal,
@@ -98,9 +100,22 @@ import {
   ROOM_PINS_MAX_BYTES,
   type RoomPinRejection,
 } from "./roomPins.ts";
-import { readRoomSummary, refreshRoomSummary } from "./roomSummary.ts";
+import {
+  claimSummaryRebuild,
+  readRoomSummary,
+  refreshRoomSummary,
+  summaryMatchesInputs,
+  type StoredRoomSummary,
+} from "./roomSummary.ts";
+import {
+  isCausalAnswer,
+  isProposalAcceptable,
+  latestTimelineSequence,
+  membershipsForObservedRun,
+} from "./roomTimelineIndex.ts";
 
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
+const handoffDecode = Schema.decodeUnknownOption(RoomTellHandoff);
 
 const BOT_NAME = /^[A-Za-z0-9_-]{1,40}$/u;
 /** `@everyone` addresses the room; a bot with this name could never be addressed individually. */
@@ -249,12 +264,15 @@ const busyRunStatuses = new Set(["preparing", "queued", "starting", "running", "
 export interface RoomAssistantObservation {
   readonly type: "assistant_message";
   readonly threadId: ThreadId;
+  /** The run that produced the text; resolves the owning room on a shared member thread. */
+  readonly runId?: string | null;
   readonly text: string;
 }
 
 export interface RoomRunTerminalObservation {
   readonly type: "run_terminal";
   readonly threadId: ThreadId;
+  readonly runId?: string | null;
 }
 
 export interface RoomServiceShape {
@@ -356,6 +374,62 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<string>();
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
+  const countTellCorrection = (key: string): number => {
+    const corrections = (tellCorrections.get(key) ?? 0) + 1;
+    tellCorrections.set(key, corrections);
+    if (tellCorrections.size > 500) tellCorrections.clear();
+    return corrections;
+  };
+  // Missing commits stay uncached: a fetch during the conversation may make the same evidence valid.
+  const verifiedCommits = new Map<string, "exists" | "unavailable">();
+
+  /**
+   * A file handoff proves a committed tree. Without a project worktree there is nothing to ask git,
+   * so the already-validated 40-hex form is the best available guarantee.
+   */
+  const commitExists = Effect.fn("RoomService.commitExists")(function* (
+    projectId: string,
+    commit: string,
+  ) {
+    if (!/^[0-9a-f]{40}$/u.test(commit)) return false;
+    const rows = yield* sql<{ readonly workspace_root: string }>`
+      SELECT workspace_root FROM projection_projects
+      WHERE project_id = ${projectId} AND deleted_at IS NULL
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const root = rows[0]?.workspace_root;
+    if (root === undefined) return true;
+    const key = `${root}\u0000${commit}`;
+    if (verifiedCommits.has(key)) return true;
+    const outcome = yield* Effect.promise(
+      () =>
+        new Promise<"exists" | "missing" | "unavailable">((resolve) => {
+          NodeChildProcess.execFile(
+            "git",
+            ["-C", root, "cat-file", "-e", `${commit}^{commit}`],
+            { timeout: 2_000 },
+            (error, _stdout, stderr) => {
+              if (error === null) return resolve("exists");
+              const message = String(stderr);
+              if (
+                /not a git repository|No such file or directory|ENOENT|spawn git/i.test(message)
+              ) {
+                return resolve("unavailable");
+              }
+              if (/Not a valid object name|could not get object info|bad object/i.test(message)) {
+                return resolve("missing");
+              }
+              resolve("unavailable");
+            },
+          );
+        }),
+    );
+    if (outcome !== "missing") {
+      if (verifiedCommits.size > 512) verifiedCommits.clear();
+      verifiedCommits.set(key, outcome);
+    }
+    return outcome !== "missing";
+  });
 
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(`room:${roomId}`, effect);
@@ -592,48 +666,121 @@ const make = Effect.gen(function* () {
   /** The room timeline plus each delivered tell's structured handoff, read from its marker. */
   const readRoomTimeline = Effect.fn("RoomService.readRoomTimeline")(function* (
     loaded: LoadedRoom,
+    options: {
+      readonly afterSequence?: number;
+      readonly limit?: number;
+    } = {},
   ) {
     const threadIds = loaded.members.map((member) => member.threadId);
+    const afterSequence = options.afterSequence;
     const rows =
       threadIds.length === 0
         ? []
-        : yield* sql<{
-            readonly payload_json: string;
-            readonly event_sequence: number | null;
-          }>`
-              SELECT
-                m.payload_json AS payload_json,
-                MIN(e.sequence) AS event_sequence
-              FROM orchestration_v2_projection_messages m
-              LEFT JOIN orchestration_events e
-                ON e.aggregate_kind = 'thread'
-                AND e.stream_id = m.thread_id
-                AND e.application_event_version = 2
-                AND e.event_type = 'message.updated'
-                AND json_extract(e.payload_json, '$.id') = m.message_id
-              WHERE m.thread_id IN ${sql.in(threadIds)}
-              GROUP BY m.thread_id, m.message_id
-              ORDER BY m.created_at, m.message_id
-            `.pipe(Effect.mapError(toRoomError("read room messages")));
+        : yield* (
+            afterSequence === undefined
+              ? sql<{
+                  readonly payload_json: string;
+                  readonly event_sequence: number;
+                }>`
+                  SELECT payload_json, event_sequence FROM (
+                    SELECT
+                      m.payload_json AS payload_json,
+                      i.event_sequence AS event_sequence,
+                      i.message_id AS message_id
+                    FROM room_timeline_messages i
+                    JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+                    WHERE i.room_id = ${loaded.room.id}
+                      AND i.thread_id IN ${sql.in(threadIds)}
+                    ORDER BY i.event_sequence DESC, i.message_id DESC
+                    LIMIT ${options.limit ?? -1}
+                  )
+                  ORDER BY event_sequence, message_id
+                `
+              : sql<{
+                  readonly payload_json: string;
+                  readonly event_sequence: number;
+                }>`
+                  SELECT payload_json, event_sequence FROM (
+                    SELECT
+                      m.payload_json AS payload_json,
+                      i.event_sequence AS event_sequence,
+                      i.message_id AS message_id
+                    FROM room_timeline_messages i
+                    JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+                    WHERE i.room_id = ${loaded.room.id}
+                      AND i.thread_id IN ${sql.in(threadIds)}
+                      AND i.event_sequence > ${afterSequence}
+                    ORDER BY i.event_sequence ASC, i.message_id ASC
+                    LIMIT ${options.limit ?? -1}
+                  )
+                  ORDER BY event_sequence, message_id
+                `
+          ).pipe(Effect.mapError(toRoomError("read room messages")));
     const decoded = rows.flatMap((row): RoomTimelineRow[] => {
       const message = decodeProjectionMessage(row.payload_json);
       if (message === null) return [];
-      return [{ message, eventSequence: row.event_sequence ?? 0 }];
+      return [{ message, eventSequence: row.event_sequence }];
     });
     const handoffs = new Map<string, RoomTellHandoff>();
     for (const { message } of decoded) {
       const handoff = roomMarkerOf(message.context)?.handoff;
       if (handoff !== undefined) handoffs.set(message.id, handoff);
     }
+    // A cursor response carries only utterances above the cursor; the full read keeps the ring.
+    const state =
+      afterSequence === undefined
+        ? loaded.state
+        : {
+            ...loaded.state,
+            humanUtterances: loaded.state.humanUtterances.filter(
+              (utterance) => utterance.eventSequence > afterSequence,
+            ),
+          };
+    // The index only contains rows owned by this room, so the window's own run ids are enough
+    // to admit assistant replies whose dispatch row fell outside a cursor window.
+    const runIds = new Set(
+      decoded.flatMap(({ message }) => (message.runId === null ? [] : [message.runId])),
+    );
+    const items = projectRoomTimeline({
+      room: loaded.room,
+      members: loaded.members,
+      state,
+      rows: decoded,
+      runIds,
+    });
     return {
-      items: projectRoomTimeline({
-        room: loaded.room,
-        members: loaded.members,
-        state: loaded.state,
-        rows: decoded,
-      }),
+      items,
       handoffs,
+      latestSequence: latestTimelineSequence(items, afterSequence ?? 0),
     };
+  });
+
+  /** Count + high-water event sequence; equal values mean the summary's message window is unchanged. */
+  const timelineFingerprintFor = Effect.fn("RoomService.timelineFingerprintFor")(function* (
+    loaded: LoadedRoom,
+  ) {
+    const [row] = yield* sql<{
+      readonly message_count: number;
+      readonly max_sequence: number;
+    }>`
+      SELECT COUNT(*) AS message_count, COALESCE(MAX(event_sequence), 0) AS max_sequence
+      FROM room_timeline_messages
+      WHERE room_id = ${loaded.room.id}
+    `.pipe(Effect.mapError(toRoomError("read the room timeline watermark")));
+    return {
+      messageCount: Number(row?.message_count ?? 0),
+      maxSequence: Number(row?.max_sequence ?? 0),
+      humanCount: loaded.state.humanUtterances.length,
+      lastHumanMessageId:
+        loaded.state.humanUtterances[loaded.state.humanUtterances.length - 1]?.messageId ?? null,
+    };
+  });
+
+  /** The state inputs the summary fingerprint compares; sorted so storage order is irrelevant. */
+  const summaryStateOf = (loaded: LoadedRoom, pins: ReadonlyArray<RoomPin>) => ({
+    openAskIds: loaded.state.openAsks.map((ask) => ask.askId).sort(),
+    openTellIds: loaded.state.openTells.map((tell) => tell.tellId).sort(),
+    pinIds: pins.map((pin) => pin.pinId).sort(),
   });
 
   /**
@@ -644,7 +791,26 @@ const make = Effect.gen(function* () {
     loaded: LoadedRoom,
     pins: ReadonlyArray<RoomPin>,
     ledger: RoomWorkLedger,
+    options: { readonly force?: boolean } = {},
   ) {
+    const stateIds = summaryStateOf(loaded, pins);
+    const fingerprint = yield* timelineFingerprintFor(loaded);
+    const previous = yield* provideSql(readRoomSummary({ roomId: loaded.room.id })).pipe(
+      Effect.mapError(toRoomError("read the room summary")),
+      Effect.orElseSucceed(() => null),
+    );
+    // Dispatch is the hot path: an unchanged revision reuses the stored row without touching
+    // any message payload. Mutations that can change text without moving the watermark force it.
+    if (
+      previous !== null &&
+      options.force !== true &&
+      summaryMatchesInputs(previous, {
+        timelineFingerprint: fingerprint,
+        ...stateIds,
+      })
+    ) {
+      return previous;
+    }
     const timeline = yield* readRoomTimeline(loaded);
     const summaryMessages = timeline.items.flatMap((item) => {
       if (item.type !== "message") return [];
@@ -683,10 +849,52 @@ const make = Effect.gen(function* () {
         openTells: loaded.state.openTells,
         messages: summaryMessages,
         pins,
+        timelineFingerprint: fingerprint,
         generatedAt: yield* nowIso,
+        ...(options.force === true ? { force: true } : {}),
       }),
     );
   });
+
+  // One in-flight rebuild per room; daemon fibers are bounded by this set and release on failure.
+  const summaryRebuilds = new Set<string>();
+  const scheduleSummaryRebuild = Effect.fn("RoomService.scheduleSummaryRebuild")(function* (
+    roomId: RoomId,
+  ) {
+    const shouldStart = yield* Effect.sync(() => claimSummaryRebuild(summaryRebuilds, roomId));
+    if (!shouldStart) return;
+    yield* Effect.forkDetach(
+      lockRoom(
+        roomId,
+        Effect.gen(function* () {
+          const current = yield* loadRoom(roomId).pipe(Effect.option);
+          if (Option.isNone(current)) return;
+          const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+            Effect.mapError(toRoomError("read room pins")),
+            Effect.orElseSucceed(() => []),
+          );
+          yield* refreshSummaryForRoom(
+            current.value,
+            pins,
+            deriveWorkLedger(current.value.state),
+          ).pipe(Effect.ignore);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => summaryRebuilds.delete(roomId))), Effect.ignore),
+    ).pipe(Effect.asVoid);
+  });
+
+  /** Mutations and tool calls prepare the summary before draining; delivery only reuses it. */
+  const ensureSummaryBeforeDelivery = Effect.fn("RoomService.ensureSummaryBeforeDelivery")(
+    function* (loaded: LoadedRoom, options: { readonly force?: boolean } = {}) {
+      const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
+        Effect.mapError(toRoomError("read room pins")),
+        Effect.orElseSucceed(() => []),
+      );
+      yield* refreshSummaryForRoom(loaded, pins, deriveWorkLedger(loaded.state), options).pipe(
+        Effect.ignore,
+      );
+    },
+  );
 
   /**
    * Generates the deterministic context block for one delivery from stored state. Pointers name
@@ -696,6 +904,8 @@ const make = Effect.gen(function* () {
     loaded: LoadedRoom,
     member: RoomMember,
     entry: RoomPendingDelivery,
+    pins: ReadonlyArray<RoomPin>,
+    summary: StoredRoomSummary | null,
   ) {
     const botResult =
       member.botId === null ? null : yield* loadBot(member.botId).pipe(Effect.option);
@@ -709,15 +919,7 @@ const make = Effect.gen(function* () {
     const ledger = deriveWorkLedger(loaded.state);
     const nameOf = (memberId: string) =>
       loaded.members.find((candidate) => candidate.memberId === memberId)?.name ?? memberId;
-    const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
-      Effect.mapError(toRoomError("read room pins")),
-      Effect.orElseSucceed(() => []),
-    );
-    // A summary failure never blocks delivery: the block then carries no summary and the next
-    // delivery retries the deterministic rebuild (I40). This covers the room timeline read too.
-    const summary = yield* refreshSummaryForRoom(loaded, pins, ledger).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    // A missing summary never blocks delivery; the caller schedules a background rebuild (I40).
     // Only delivered deliveries have a message in a member thread; pending ones must not be
     // offered as pointers (I41).
     const delivered = new Set(loaded.state.delivered);
@@ -872,7 +1074,28 @@ const make = Effect.gen(function* () {
             (candidate) => candidate.kind === "bot" && candidate.botId === author.botId,
           )
         : undefined;
-    const block = yield* buildRoomContextBlock(loaded, member, entry);
+    const pins = yield* provideSql(readRoomPins({ roomId: loaded.room.id })).pipe(
+      Effect.mapError(toRoomError("read room pins")),
+      Effect.orElseSucceed(() => []),
+    );
+    const summary = yield* provideSql(readRoomSummary({ roomId: loaded.room.id })).pipe(
+      Effect.mapError(toRoomError("read the room summary")),
+      Effect.orElseSucceed(() => null),
+    );
+    if (summary !== null) {
+      const fingerprint = yield* timelineFingerprintFor(loaded);
+      if (
+        !summaryMatchesInputs(summary, {
+          timelineFingerprint: fingerprint,
+          ...summaryStateOf(loaded, pins),
+        })
+      ) {
+        // The delivery keeps the last good summary and a detached fiber catches up under the room
+        // lock; the hot path never reads the whole timeline.
+        yield* scheduleSummaryRebuild(loaded.room.id);
+      }
+    }
+    const block = yield* buildRoomContextBlock(loaded, member, entry, pins, summary);
     const countersEffect = readMemberSessionCounters({
       roomId: loaded.room.id,
       memberId: member.memberId,
@@ -888,7 +1111,7 @@ const make = Effect.gen(function* () {
       observedCompaction: signals.observedCompaction,
       counters,
     });
-    yield* threads
+    const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`room:${entry.deliveryId}`),
@@ -904,6 +1127,32 @@ const make = Effect.gen(function* () {
         ...(authorMember === undefined ? {} : { senderThreadId: authorMember.threadId }),
       })
       .pipe(Effect.mapError(toRoomError("deliver a room message")));
+    // Register the run immediately so a fast assistant reply on a shared thread resolves to this
+    // room even before the projection/event trigger has settled.
+    const messageEvent = dispatched.storedEvents.find(
+      (stored) =>
+        stored.event.type === "message.updated" && stored.event.payload.id === entry.deliveryId,
+    );
+    if (messageEvent?.event.type === "message.updated") {
+      const runId = messageEvent.event.payload.runId;
+      if (runId !== null) {
+        yield* sql`
+          INSERT OR IGNORE INTO room_timeline_run_owners (thread_id, run_id, room_id, created_at)
+          VALUES (${member.threadId}, ${runId}, ${loaded.room.id}, ${DateTime.formatIso(messageEvent.event.payload.createdAt)})
+        `.pipe(Effect.mapError(toRoomError("register a room run")));
+        yield* sql`
+          INSERT INTO room_timeline_messages (
+            room_id, message_id, thread_id, run_id, role, event_sequence, created_at
+          ) VALUES (
+            ${loaded.room.id}, ${entry.deliveryId}, ${member.threadId}, ${runId}, 'user',
+            ${messageEvent.sequence}, ${DateTime.formatIso(messageEvent.event.payload.createdAt)}
+          )
+          ON CONFLICT(room_id, message_id) DO UPDATE SET
+            event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
+            run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id)
+        `.pipe(Effect.mapError(toRoomError("index a room delivery")));
+      }
+    }
     // A rotation happens now, not when the entry was queued: recording the enqueue time would make a
     // compaction that completed during the member's turn look newer than the rotation and rotate
     // every remaining queued entry again.
@@ -990,9 +1239,9 @@ const make = Effect.gen(function* () {
         Effect.mapError(toRoomError("read room pins")),
         Effect.orElseSucceed(() => []),
       );
-      yield* refreshSummaryForRoom({ ...loaded, state }, pins, deriveWorkLedger(state)).pipe(
-        Effect.ignore,
-      );
+      yield* refreshSummaryForRoom({ ...loaded, state }, pins, deriveWorkLedger(state), {
+        force: true,
+      }).pipe(Effect.ignore);
     }
     return state;
   });
@@ -1095,21 +1344,40 @@ const make = Effect.gen(function* () {
         if (target.memberId === author.memberId) {
           return yield* fail("invalid_request", "A bot cannot ask or hand off to itself.");
         }
-        const handoff = tool === "tell" ? (input as RoomTellInput).handoff : undefined;
+        const correctionKey = `${roomId}:${input.threadId}`;
+        let handoff: RoomTellHandoff | undefined;
+        if (tool === "tell") {
+          const decoded = handoffDecode((input as RoomTellInput).handoff);
+          if (Option.isNone(decoded)) {
+            const corrections = countTellCorrection(correctionKey);
+            return yield* fail(
+              "invalid_request",
+              `Correction ${corrections}: a handoff must include done, nextStep and at least one evidence pointer.`,
+            );
+          }
+          handoff = decoded.value;
+        }
         if (handoff !== undefined) {
           const memberThreads = new Set(loaded.routeMembers.map((member) => member.threadId));
           const outside = handoff.evidence.filter(
             (evidence) => evidence.kind === "message" && !memberThreads.has(evidence.threadId),
           );
-          const correctionKey = `${roomId}:${input.threadId}`;
-          if (outside.length > 0) {
-            const corrections = (tellCorrections.get(correctionKey) ?? 0) + 1;
-            tellCorrections.set(correctionKey, corrections);
-            if (tellCorrections.size > 500) tellCorrections.clear();
-            return yield* fail(
-              "invalid_request",
-              `Correction ${corrections}: a handoff's evidence pointers must name messages in this room's member threads. Every other member can only read what the room timeline shows.`,
-            );
+          let problem: string | null =
+            outside.length === 0
+              ? null
+              : "a handoff's evidence pointers must name messages in this room's member threads. Every other member can only read what the room timeline shows.";
+          if (problem === null) {
+            for (const evidence of handoff.evidence) {
+              if (evidence.kind !== "file") continue;
+              if (!(yield* commitExists(loaded.room.projectId, evidence.commit))) {
+                problem = `commit ${evidence.commit} for ${evidence.path} does not exist in this project's repository. Commit the evidence before handing it off.`;
+                break;
+              }
+            }
+          }
+          if (problem !== null) {
+            const corrections = countTellCorrection(correctionKey);
+            return yield* fail("invalid_request", `Correction ${corrections}: ${problem}`);
           }
           tellCorrections.delete(correctionKey);
         }
@@ -1166,6 +1434,7 @@ const make = Effect.gen(function* () {
             { ...loaded, state: routed.state },
             pausedPins,
             deriveWorkLedger(routed.state),
+            { force: true },
           ).pipe(Effect.ignore);
           return yield* fail("limit", "This room reached its handoff limit. Reply to continue.");
         }
@@ -1195,6 +1464,7 @@ const make = Effect.gen(function* () {
             });
           }
         }
+        yield* ensureSummaryBeforeDelivery({ ...loaded, state: routed.state });
         const drained = yield* drainRoom(
           { ...loaded, state: routed.state },
           createdAt,
@@ -1423,13 +1693,30 @@ const make = Effect.gen(function* () {
         yield* sql`
           DELETE FROM room_members WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
         `.pipe(Effect.mapError(toRoomError("remove a room member")));
+        // The timeline index is derived; drop this thread's rows so a removed member cannot keep
+        // appearing in reads or keep answering through a stale run owner.
+        yield* sql`
+          DELETE FROM room_timeline_messages
+          WHERE room_id = ${input.roomId} AND thread_id = ${member.threadId}
+        `.pipe(Effect.mapError(toRoomError("remove a room member's timeline rows")));
+        yield* sql`
+          DELETE FROM room_timeline_run_owners
+          WHERE room_id = ${input.roomId} AND thread_id = ${member.threadId}
+        `.pipe(Effect.mapError(toRoomError("remove a room member's run owners")));
+        const removedBotId = member.botId;
         const nextState: RoomRouteState = {
           ...loaded.state,
           // Drop the member's outgoing proposals too: a removed member cannot keep waiting on a
           // human click, and accepting one would wake the target on a non-member's behalf.
           pending: loaded.state.pending.filter(
             (entry) =>
-              entry.targetMemberId !== input.memberId && entry.senderMemberId !== input.memberId,
+              entry.targetMemberId !== input.memberId &&
+              entry.senderMemberId !== input.memberId &&
+              !(
+                removedBotId !== null &&
+                entry.author.kind === "bot" &&
+                entry.author.botId === removedBotId
+              ),
           ),
           openAsks: loaded.state.openAsks.filter(
             (ask) => ask.askerMemberId !== input.memberId && ask.targetMemberId !== input.memberId,
@@ -1447,9 +1734,9 @@ const make = Effect.gen(function* () {
           Effect.mapError(toRoomError("read room pins")),
           Effect.orElseSucceed(() => []),
         );
-        yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state)).pipe(
-          Effect.ignore,
-        );
+        yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state), {
+          force: true,
+        }).pipe(Effect.ignore);
         return yield* getRoom(input.roomId);
       }),
     );
@@ -1511,6 +1798,7 @@ const make = Effect.gen(function* () {
             "Too many deliveries are queued for this room. Wait for the room to catch up, then post again.",
           );
         }
+        yield* ensureSummaryBeforeDelivery({ ...loaded, state: routed.state });
         const drained = yield* drainRoom({ ...loaded, state: routed.state }, createdAt);
         const queued = drained.pending
           .filter((entry) => entry.kind === "human" && entry.epoch === drained.epoch)
@@ -1537,9 +1825,9 @@ const make = Effect.gen(function* () {
           Effect.mapError(toRoomError("read room pins")),
           Effect.orElseSucceed(() => []),
         );
-        yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next)).pipe(
-          Effect.ignore,
-        );
+        yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next), {
+          force: true,
+        }).pipe(Effect.ignore);
         return yield* getRoom(roomId);
       }),
     );
@@ -1551,6 +1839,8 @@ const make = Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
         const now = yield* nowIso;
         const next = resumeRoom(loaded.state);
+        // Resume changes the stored summary's status line even when no new message arrived.
+        yield* ensureSummaryBeforeDelivery({ ...loaded, state: next }, { force: true });
         yield* drainRoom({ ...loaded, state: next }, now);
         return yield* getRoom(roomId);
       }),
@@ -1564,6 +1854,16 @@ const make = Effect.gen(function* () {
         const proposal = loaded.state.pending.find(
           (entry) => entry.deliveryId === input.deliveryId && entry.status === "proposal",
         );
+        // A proposal written before member removal may still sit in an older state row. Refuse it
+        // and persist the pruned queue so a retry cannot wake a target on a non-member's behalf.
+        if (proposal !== undefined && !isProposalAcceptable(proposal, loaded.members)) {
+          const pruned: RoomRouteState = {
+            ...loaded.state,
+            pending: loaded.state.pending.filter((entry) => entry.deliveryId !== input.deliveryId),
+          };
+          yield* saveRouteState(pruned, yield* nowIso);
+          return yield* fail("not_found", "That proposal's author is no longer in this room.");
+        }
         const accepted = acceptProposal(loaded.state, input.deliveryId);
         if (accepted.refusal !== null) {
           if (accepted.refusal === "limit") {
@@ -1589,6 +1889,7 @@ const make = Effect.gen(function* () {
           });
         }
         yield* saveRouteState(accepted.state, now);
+        yield* ensureSummaryBeforeDelivery({ ...loaded, state: accepted.state });
         yield* drainRoom({ ...loaded, state: accepted.state }, now);
         return yield* getRoom(input.roomId);
       }),
@@ -1598,12 +1899,23 @@ const make = Effect.gen(function* () {
     input: import("@t4tools/contracts").RoomTimelineInput,
   ) {
     const loaded = yield* loadRoom(input.roomId);
-    const { items } = yield* readRoomTimeline(loaded);
+    // A cursor caller gets every row above it by default; a window caller gets the newest page.
+    const limit =
+      input.limit ?? (input.afterSequence === undefined ? DEFAULT_TIMELINE_LIMIT : undefined);
+    const { items, latestSequence } = yield* readRoomTimeline(loaded, {
+      ...(input.afterSequence === undefined ? {} : { afterSequence: input.afterSequence }),
+      ...(limit === undefined ? {} : { limit }),
+    });
     return {
       room: loaded.room,
       members: loaded.members,
       state: summaryOf(loaded).state,
-      items: tailRoomTimeline(items, input.limit ?? DEFAULT_TIMELINE_LIMIT),
+      // Cursor pages are already bounded oldest-first; tailing them would skip the oldest rows.
+      items:
+        limit === undefined || input.afterSequence !== undefined
+          ? items
+          : tailRoomTimeline(items, limit),
+      latestSequence,
     } satisfies RoomTimeline;
   });
 
@@ -1818,8 +2130,39 @@ const make = Effect.gen(function* () {
     }>`
         SELECT room_id, member_id FROM room_members WHERE thread_id = ${input.threadId}
       `.pipe(Effect.mapError(toRoomError("read a member thread")));
-    // A thread can be a member of several rooms (uniqueness is per room), and every room with open
-    // work for it needs the observation; resolving only one membership starves the others.
+    const runId = input.runId ?? null;
+    // A thread can be a member of several rooms (uniqueness is per room). With a run id, only its
+    // registered owner may consume the observation; broadcasting would leak one room's answer.
+    const ownedRoomId =
+      input.type === "run_terminal" || runId === null
+        ? null
+        : yield* sql<{ readonly room_id: string }>`
+              SELECT room_id FROM room_timeline_run_owners
+              WHERE thread_id = ${input.threadId} AND run_id = ${runId}
+              LIMIT 1
+            `.pipe(
+            Effect.mapError(toRoomError("read a room run owner")),
+            Effect.flatMap((owner) =>
+              owner.length > 0
+                ? Effect.succeed(owner[0]!.room_id)
+                : sql<{ readonly room_id: string }>`
+                      SELECT DISTINCT room_id FROM room_timeline_messages
+                      WHERE thread_id = ${input.threadId} AND run_id = ${runId}
+                    `.pipe(
+                    Effect.mapError(toRoomError("read a room run owner fallback")),
+                    // An ambiguous legacy fallback has no safe room; dropping beats guessing.
+                    Effect.map((rows) => (rows.length === 1 ? rows[0]!.room_id : null)),
+                  ),
+            ),
+          );
+    const observedMembership =
+      input.type === "run_terminal"
+        ? membership
+        : runId === null
+          ? membershipsForObservedRun(membership, null, (row) => row.room_id)
+          : ownedRoomId === null
+            ? []
+            : membershipsForObservedRun(membership, ownedRoomId, (row) => row.room_id);
     const observeInRoom = (roomId: RoomId, memberId: RoomMemberId) =>
       lockRoom(
         roomId,
@@ -1865,6 +2208,7 @@ const make = Effect.gen(function* () {
                 { ...loaded, state: closedState },
                 pins,
                 deriveWorkLedger(closedState),
+                { force: true },
               ).pipe(Effect.ignore);
             }
             return;
@@ -1907,6 +2251,7 @@ const make = Effect.gen(function* () {
             `.pipe(Effect.mapError(toRoomError("pause a room")));
             return;
           }
+          yield* ensureSummaryBeforeDelivery({ ...loaded, state: routed.state });
           yield* drainRoom(
             { ...loaded, state: routed.state },
             createdAt,
@@ -1914,7 +2259,7 @@ const make = Effect.gen(function* () {
           );
         }),
       );
-    for (const row of membership) {
+    for (const row of observedMembership) {
       yield* observeInRoom(RoomId.make(row.room_id), RoomMemberId.make(row.member_id));
     }
   });
@@ -1931,20 +2276,50 @@ const make = Effect.gen(function* () {
     for (const ask of loaded.state.openAsks) {
       const target = loaded.members.find((member) => member.memberId === ask.targetMemberId);
       if (target === undefined) continue;
-      const rows = yield* sql<{ readonly payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_messages
-        WHERE thread_id = ${target.threadId} AND role = 'assistant' AND streaming = 0
-        ORDER BY created_at DESC, message_id DESC
+      const [delivery] = yield* sql<{ readonly event_sequence: number }>`
+        SELECT event_sequence FROM room_timeline_messages
+        WHERE room_id = ${loaded.room.id} AND message_id = ${ask.askId}
+        LIMIT 1
+      `.pipe(Effect.mapError(toRoomError("read a delivered ask's sequence")));
+      // Legacy rows may predate F008; without a delivery sequence only a strictly newer
+      // timestamp can be causal. Equal timestamps are not proof of delivery order.
+      const askDeliveredSequence = delivery?.event_sequence ?? null;
+      const rows = yield* sql<{
+        readonly payload_json: string;
+        readonly event_sequence: number | null;
+        readonly run_id: string | null;
+      }>`
+        SELECT m.payload_json, i.event_sequence, m.run_id
+        FROM orchestration_v2_projection_messages m
+        LEFT JOIN room_timeline_messages i
+          ON i.room_id = ${loaded.room.id} AND i.message_id = m.message_id
+        LEFT JOIN room_timeline_run_owners owner
+          ON owner.thread_id = m.thread_id AND owner.run_id = m.run_id
+        WHERE m.thread_id = ${target.threadId}
+          AND m.role = 'assistant'
+          AND m.streaming = 0
+          AND (m.run_id IS NULL OR owner.room_id IS NULL OR owner.room_id = ${loaded.room.id})
+        ORDER BY m.created_at DESC, m.message_id DESC
         LIMIT ${RECOVERY_LOOKBACK_MESSAGES}
       `.pipe(Effect.mapError(toRoomError("read a member's recent answers")));
       for (const row of rows) {
         const message = decodeProjectionMessage(row.payload_json);
         if (message === null) continue;
-        const createdAt = DateTime.formatIso(message.createdAt);
-        if (createdAt < ask.createdAt) continue;
+        const answerEventSequence = row.event_sequence ?? null;
+        if (
+          !isCausalAnswer({
+            answerEventSequence,
+            askDeliveredSequence,
+            answerCreatedAt: DateTime.formatIso(message.createdAt),
+            askCreatedAt: ask.createdAt,
+          })
+        ) {
+          continue;
+        }
         yield* observeMemberMessage({
           type: "assistant_message",
           threadId: target.threadId,
+          runId: row.run_id ?? message.runId,
           text: message.text,
         });
         break;
@@ -1965,6 +2340,7 @@ const make = Effect.gen(function* () {
       const recovered = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
       if (Option.isNone(recovered)) continue;
       const now = yield* nowIso;
+      yield* ensureSummaryBeforeDelivery(recovered.value).pipe(Effect.ignore);
       yield* drainRoom(recovered.value, now).pipe(Effect.ignore);
     }
     const afterSequence = yield* currentEventSequence;
@@ -1977,11 +2353,16 @@ const make = Effect.gen(function* () {
           return observeMemberMessage({
             type: "assistant_message",
             threadId,
+            runId: message.runId,
             text: message.text,
           });
         }
         if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
-          return observeMemberMessage({ type: "run_terminal", threadId });
+          return observeMemberMessage({
+            type: "run_terminal",
+            threadId,
+            runId: event.payload.id,
+          });
         }
         return Effect.void;
       }),
