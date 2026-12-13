@@ -11,8 +11,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { runMigrations } from "../persistence/Migrations.ts";
-import { buildRoomSummary } from "./roomSummary.ts";
+import { runMigrations } from "../src/persistence/Migrations.ts";
+import { buildRoomSummary } from "../src/rooms/roomSummary.ts";
 
 const RUNS = 31;
 const WARMUPS = 3;

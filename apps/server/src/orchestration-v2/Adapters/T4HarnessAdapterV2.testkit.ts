@@ -28,9 +28,9 @@ import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 
-export const T4_HARNESS_REPLAY_PROTOCOL = "pi.rpc-jsonl";
+const T4_HARNESS_REPLAY_PROTOCOL = "pi.rpc-jsonl";
 /** A recorded value that must not be compared: the harness rewrites these paths per run. */
-export const T4_HARNESS_REPLAY_ANY = "<any>";
+const T4_HARNESS_REPLAY_ANY = "<any>";
 
 export const T4HarnessReplayTranscript = Schema.Struct({
   provider: Schema.Literal(T4_HARNESS_DRIVER_KIND),
@@ -41,8 +41,7 @@ export const T4HarnessReplayTranscript = Schema.Struct({
   entries: Schema.Array(ProviderReplayEntry),
 });
 export type T4HarnessReplayTranscript = typeof T4HarnessReplayTranscript.Type;
-export const decodeT4HarnessReplayTranscript =
-  Schema.decodeUnknownEffect(T4HarnessReplayTranscript);
+const decodeT4HarnessReplayTranscript = Schema.decodeUnknownEffect(T4HarnessReplayTranscript);
 
 class T4HarnessReplayTranscriptDecodeError extends Schema.TaggedError<T4HarnessReplayTranscriptDecodeError>()(
   "T4HarnessReplayTranscriptDecodeError",
@@ -270,7 +269,7 @@ function makeReplaySpawner(
   );
 }
 
-export const T4_HARNESS_REPLAY_INSTANCE_ID = ProviderInstanceId.make("t4");
+const T4_HARNESS_REPLAY_INSTANCE_ID = ProviderInstanceId.make("t4");
 export const T4_HARNESS_REPLAY_MODEL_SELECTION = {
   instanceId: T4_HARNESS_REPLAY_INSTANCE_ID,
   model: "t4-harness/deepseek-v4-flash",

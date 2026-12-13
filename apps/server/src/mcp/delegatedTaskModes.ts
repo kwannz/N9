@@ -134,7 +134,7 @@ export function refuseAgentModePick(input: {
 const HUMAN_CONSENT_OPTION_IDS: ReadonlySet<string> = new Set(["ultracode"]);
 
 /** Ultracode's old spelling: an effort level that ran at xhigh and meant the same standing consent. */
-export const LEGACY_ULTRACODE_EFFORT = "ultracode";
+const LEGACY_ULTRACODE_EFFORT = "ultracode";
 
 /**
  * 归一化旧档位别名：`effort: "ultracode"` 与布尔 `ultracode` 是同一条人的常设许可。
