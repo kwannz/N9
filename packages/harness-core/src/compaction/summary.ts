@@ -30,6 +30,9 @@ const REQUIRED_SUMMARY_SECTIONS = [
 /** 标识符要求的上限，防止一次压缩要求摘要塞进整棵目录树。 */
 const MAX_REQUIRED_IDENTIFIERS = 200;
 
+/** 至少继承一轮的历史条目：当轮没提文件时，上一轮的文件仍是唯一上下文。 */
+const MIN_INHERITED_ENTRIES = 8;
+
 const MAX_CONSTRAINTS = 50;
 const BACKTICK_PATTERN = /`([^`\n]{2,120})`/g;
 const PATH_PATTERN =
@@ -273,6 +276,81 @@ function firstLine(text: string, maxChars: number): string {
   return line.length > maxChars ? `${line.slice(0, maxChars)}...` : line;
 }
 
+/** 前序摘要里能跨轮复用的内容；Progress 与 Next steps 属于当轮，不搬。 */
+interface PreviousSummarySections {
+  readonly goal?: string | undefined;
+  readonly files: ReadonlyArray<string>;
+  readonly constraints: ReadonlyArray<string>;
+}
+
+const GOAL_LABEL_PATTERN = /^goal\s*:/iu;
+const SUMMARY_SECTION_LABEL_PATTERN = /^(?:files|constraints)\s*:$/iu;
+
+const SUMMARY_SECTION_HEADINGS = new Set([
+  "goal",
+  "progress",
+  "files",
+  "constraints",
+  "next steps",
+  "earlier summary",
+]);
+
+/**
+ * 按章节解析前序摘要。旧版把前序摘要整段塞在 "## Earlier summary" 下，
+ * 嵌套标题会重新切换当前章节，所以同名字段合并而不是再包一层信封。
+ */
+function previousSummarySections(summary: string): PreviousSummarySections {
+  const files: Array<string> = [];
+  const constraints: Array<string> = [];
+  let goal: string | undefined;
+  let section: string | undefined;
+  for (const line of summary.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    const heading = normalizedHeading(trimmed);
+    if (SUMMARY_SECTION_HEADINGS.has(heading)) {
+      section = heading;
+      continue;
+    }
+    // 本模块自己渲染的 “Earlier summary” 块用标签行而不是标题，避免下一轮再嵌套。
+    if (section === "earlier summary") {
+      if (GOAL_LABEL_PATTERN.test(trimmed)) {
+        goal ??= trimmed.slice(trimmed.indexOf(":") + 1).trim();
+        continue;
+      }
+      if (SUMMARY_SECTION_LABEL_PATTERN.test(trimmed)) {
+        section = normalizedHeading(trimmed);
+        continue;
+      }
+    }
+    if (section === "goal") {
+      // 旧版把当前 Goal 放在 "## Earlier summary" 之后：最后一个 Goal 才是当前目标。
+      goal = trimmed;
+      continue;
+    }
+    if (!trimmed.startsWith("- ")) continue;
+    // 空章节占位符不是文件也不是约束，带进下一轮只会越积越多。
+    const value = trimmed.slice(2).trim();
+    if (EMPTY_SECTION_VALUES.has(value)) continue;
+    if (section === "files") files.push(value);
+    else if (section === "constraints") constraints.push(value);
+  }
+  return { goal, files, constraints };
+}
+
+const EMPTY_SECTION_VALUES = new Set(["(none recorded)", "(not recorded)"]);
+
+const dedupe = (values: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(values)];
+
+/**
+ * 跨轮继承的历史条目配额：与当轮规模同阶（至少一轮余量），且不超过标识符硬上限的剩余额度。
+ * 历史只是提示，超出配额的部分重读就能拿回；否则每轮的新路径会永久并进摘要，体积随轮数线性膨胀。
+ */
+export function inheritedEntryQuota(currentCount: number): number {
+  const sameOrder = Math.max(currentCount, MIN_INHERITED_ENTRIES);
+  return Math.min(sameOrder, Math.max(0, MAX_REQUIRED_IDENTIFIERS - currentCount));
+}
+
 /**
  * 确定性摘要：不调用模型，按固定章节引用目标、进展、文件、约束与下一步。
  * 它兜底模型摘要不可用或审计不通过的情形，并保证所有必需标识符逐字出现。
@@ -280,8 +358,10 @@ function firstLine(text: string, maxChars: number): string {
 export function deterministicSummary(input: {
   readonly messages: ReadonlyArray<AgentMessageLike>;
   readonly requiredIdentifiers: ReadonlyArray<string>;
-  /** 上一次的摘要；第二次压缩起必须把其中的目标、文件与约束带过来。 */
+  /** 上一次的摘要；配额内的目标、文件与约束会带过来，超出配额的历史丢弃（重读即可拿回）。 */
   readonly previousSummary?: string;
+  /** 手工 /compact 的聚焦要求；兜底路径也要透传，否则用户的重点在摘要里消失。 */
+  readonly customInstructions?: string;
 }): string {
   const userMessages = input.messages.filter(
     (message) => message.role === "user" && messageText(message).trim().length > 0,
@@ -289,33 +369,59 @@ export function deterministicSummary(input: {
   const assistantMessages = input.messages.filter(
     (message) => message.role === "assistant" && messageText(message).trim().length > 0,
   );
-  const goal = firstLine(messageText(userMessages[0] ?? { role: "user" }), 240) || "(not recorded)";
+  const previous =
+    input.previousSummary === undefined
+      ? undefined
+      : previousSummarySections(input.previousSummary);
+  const goal =
+    firstLine(messageText(userMessages[0] ?? { role: "user" }), 240) ||
+    previous?.goal ||
+    "(not recorded)";
   const progress =
     assistantMessages
       .slice(-4)
       .map((message) => firstLine(messageText(message), 160))
       .filter((line) => line.length > 0)
       .join(" | ") || "(not recorded)";
-  const constraints = extractUserConstraints(input.messages);
   const nextStep =
     firstLine(messageText(userMessages.at(-1) ?? { role: "user" }), 240) ||
     "Continue from the last user request.";
+  const focus =
+    input.customInstructions === undefined ? undefined : firstLine(input.customInstructions, 240);
+  const carriedConstraints = dedupe([
+    ...extractUserConstraints(input.messages),
+    ...(previous?.constraints ?? []),
+  ]).slice(0, MAX_CONSTRAINTS);
+  // 聚焦要求排在用户约束之后，并且永远不因为封顶被挤掉。
+  const constraints =
+    focus === undefined || focus.length === 0 || carriedConstraints.includes(focus)
+      ? carriedConstraints
+      : [...carriedConstraints, focus];
 
-  const files = input.requiredIdentifiers.filter((identifier) => pathLike(identifier));
-  const constraintLines =
-    constraints.length > 0 ? constraints.map((line) => `- ${line}`) : ["- (none recorded)"];
   const prose = [goal, progress, nextStep, ...constraints].join("\n");
+  // 本轮必需的路径必须全留；历史路径只在配额内补齐，配额用尽就丢（重读即可拿回）。
+  const requiredFiles = dedupe(input.requiredIdentifiers.filter(pathLike));
+  const inheritedFiles = dedupe(previous?.files ?? [])
+    .filter((file) => pathLike(file) && !requiredFiles.includes(file))
+    .slice(0, inheritedEntryQuota(requiredFiles.length));
+  const files = [...requiredFiles, ...inheritedFiles];
+  // 前序摘要只剩一行 Goal：Files/Constraints 已按配额合进主章节，再放一份就能绕开上限。
+  const earlier: Array<string> = [];
+  if (previous?.goal !== undefined && previous.goal !== goal)
+    earlier.push(`Goal: ${previous.goal}`);
+  const earlierText = earlier.join("\n");
   const missing = input.requiredIdentifiers.filter(
-    (identifier) => !files.includes(identifier) && !prose.includes(identifier),
+    (identifier) =>
+      !files.includes(identifier) &&
+      !prose.includes(identifier) &&
+      !earlierText.includes(identifier),
   );
   const fileLines =
     files.length > 0 || missing.length > 0
       ? [...files, ...missing].map((identifier) => `- ${identifier}`)
       : ["- (not recorded)"];
 
-  const previous = input.previousSummary?.trim() ?? "";
   return [
-    ...(previous.length === 0 ? [] : ["## Earlier summary", previous, ""]),
     "## Goal",
     goal,
     "",
@@ -326,9 +432,10 @@ export function deterministicSummary(input: {
     ...fileLines,
     "",
     "## Constraints",
-    ...constraintLines,
+    ...(constraints.length > 0 ? constraints.map((line) => `- ${line}`) : ["- (none recorded)"]),
     "",
     "## Next steps",
     nextStep,
+    ...(earlier.length === 0 ? [] : ["", "## Earlier summary", ...earlier]),
   ].join("\n");
 }

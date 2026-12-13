@@ -193,6 +193,7 @@ export async function loadInstructionTree(
   }
 
   const sections: InstructionSection[] = [];
+  // 读失败的真实路径也算访问过：同一文件最多尝试一次，否则多个 @path 会重复读同一个缺失文件。
   const visited = new Set<string>();
   const stack = new Set<string>();
 
@@ -217,6 +218,7 @@ export async function loadInstructionTree(
       return;
     }
     if (visited.has(realPath)) return;
+    visited.add(realPath);
 
     let content: string;
     try {
@@ -225,7 +227,6 @@ export async function loadInstructionTree(
       diagnostics.push({ path: requestedPath, code: "missing" });
       return;
     }
-    visited.add(realPath);
     stack.add(realPath);
     sections.push({ path: requestedPath, realPath, content, depth });
 

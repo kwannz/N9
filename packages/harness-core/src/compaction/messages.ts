@@ -6,7 +6,9 @@ import {
   CHARS_PER_TOKEN,
   IMAGE_TOKEN_ESTIMATE,
   MESSAGE_OVERHEAD_TOKENS,
+  MESSAGE_STRUCTURAL_TOKENS,
   TOOL_CALL_OVERHEAD_TOKENS,
+  TOOL_CALL_STRUCTURAL_TOKENS,
   estimateTokens,
   isRecord,
   safeJson,
@@ -108,6 +110,17 @@ export function estimateMessageTokens(message: AgentMessageLike): number {
 export function estimateMessagesTokens(messages: ReadonlyArray<AgentMessageLike>): number {
   let total = 0;
   for (const message of messages) total += estimateMessageTokens(message);
+  return total;
+}
+
+/** 一条消息的结构开销下限：消息包装加每个工具调用的骨架。 */
+export function estimateMessageStructureTokens(message: AgentMessageLike): number {
+  return MESSAGE_STRUCTURAL_TOKENS + TOOL_CALL_STRUCTURAL_TOKENS * messageToolCalls(message).length;
+}
+
+export function estimateMessagesStructureTokens(messages: ReadonlyArray<AgentMessageLike>): number {
+  let total = 0;
+  for (const message of messages) total += estimateMessageStructureTokens(message);
   return total;
 }
 

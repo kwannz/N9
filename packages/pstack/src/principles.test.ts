@@ -4,12 +4,15 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { EXPECTED_PRINCIPLE_COUNT } from "../../../scripts/sync-pstack.ts";
 import { PRINCIPLES, parsePrinciple } from "./principles.ts";
 
 describe("pstack principle parser", () => {
   it("parses all 24 vendored principle leaves", () => {
-    expect(PRINCIPLES).toHaveLength(24);
-    expect(new Set(PRINCIPLES.map((principle) => principle.id)).size).toBe(24);
+    expect(PRINCIPLES).toHaveLength(EXPECTED_PRINCIPLE_COUNT);
+    expect(new Set(PRINCIPLES.map((principle) => principle.id)).size).toBe(
+      EXPECTED_PRINCIPLE_COUNT,
+    );
     for (const principle of PRINCIPLES) {
       expect(principle.id, principle.id).toMatch(/^principle-/u);
       expect(principle.title.length, principle.id).toBeGreaterThan(0);

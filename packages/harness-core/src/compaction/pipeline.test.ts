@@ -5,6 +5,7 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
+import { estimateTokens } from "./estimate.ts";
 import type { AgentMessageLike } from "./messages.ts";
 import {
   type CompactionPipelineInput,
@@ -414,5 +415,133 @@ describe("I17: retries strictly lower the estimated token count", () => {
         expect(current?.estimatedTokensAfter).toBeLessThan(previous?.estimatedTokensAfter ?? 0);
       }
     }
+  });
+});
+
+describe("P22: structural overhead and long compaction chains", () => {
+  const readCall = (id: string, path: string) => ({
+    id,
+    name: "read",
+    arguments: { path },
+  });
+
+  it("fails fast when the structure alone exceeds the base limit", async () => {
+    // 投影总量被钳到 0 时，消息与工具调用的结构仍占真实窗口；不能因为相减为 0 就放行。
+    const calls = Array.from({ length: 200 }, (_, index) =>
+      readCall(`c${index}`, `src/f${index}.ts`),
+    );
+    const branch: ReadonlyArray<BranchEntryLike> = [
+      entry("e0", assistant("Reading every handler.", calls)),
+      entry("e1", user("Done.")),
+    ];
+    const summarize = countingSummarize(() => ({ text: validSummary() }));
+    const outcome = await runCompactionPipeline(
+      {
+        contextWindow: 1_000,
+        reserveTokens: 200,
+        tokensBefore: 1,
+        firstKeptEntryId: "e1",
+        branchEntries: branch,
+        messagesToSummarize: [branch[0]!.message as AgentMessageLike],
+        turnPrefixMessages: [],
+      },
+      summarize.summarize,
+    );
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("base-over-threshold");
+    expect(outcome.attempts).toHaveLength(0);
+    expect(summarize.calls()).toBe(0);
+  });
+
+  it("never estimates the after-state below the kept structure floor", async () => {
+    const calls = Array.from({ length: 40 }, (_, index) => ({
+      id: `c${index}`,
+      name: "read",
+      arguments: { path: `src/http/handler-${index}.ts`, note: "y".repeat(400) },
+    }));
+    const branch: ReadonlyArray<BranchEntryLike> = [
+      entry("e0", assistant("Reading all handlers.", calls)),
+      entry("e1", user("Done.")),
+    ];
+    // tokensBefore 低于本模块的保守投影，相减会钳到 0；结构下限仍是 8+12*40+8 个令牌。
+    const outcome = await runCompactionPipeline({
+      contextWindow: 8_000,
+      reserveTokens: 2_000,
+      tokensBefore: 4_500,
+      firstKeptEntryId: "e1",
+      branchEntries: branch,
+      messagesToSummarize: [branch[0]!.message as AgentMessageLike],
+      turnPrefixMessages: [],
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const structureFloor = 8 + 12 * 40 + 8;
+    expect(outcome.estimatedTokensAfter).toBeGreaterThanOrEqual(structureFloor);
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+  });
+
+  it("keeps 20 rounds with fresh files inside the usable window", async () => {
+    const contextWindow = 8_000;
+    const reserveTokens = 3_500;
+    const tokensBefore = 1_500;
+    let previousSummary: string | undefined;
+    const summaryTokens: Array<number> = [];
+
+    for (let round = 1; round <= 20; round++) {
+      const label = String(round).padStart(2, "0");
+      const files = Array.from(
+        { length: 8 },
+        (_, index) => `src/routes/round-${label}/handler-${index}.ts`,
+      );
+      const branch: ReadonlyArray<BranchEntryLike> = [
+        entry(
+          `u${label}`,
+          user(
+            `Round ${label}: audit ${files.map((file) => `\`${file}\``).join(", ")}; verify \`Retry-After\`.`,
+          ),
+        ),
+        entry(
+          `a${label}`,
+          assistant(
+            "Reading the handlers.",
+            files.slice(0, 4).map((file, index) => readCall(`c${label}-${index}`, file)),
+          ),
+        ),
+        entry(`r${label}`, toolResult(`c${label}-0`, "x".repeat(2_000))),
+        entry(`k${label}`, user(`Continue round ${label}.`)),
+      ];
+      const outcome = await runCompactionPipeline({
+        contextWindow,
+        reserveTokens,
+        tokensBefore,
+        firstKeptEntryId: `k${label}`,
+        branchEntries: branch,
+        messagesToSummarize: branch
+          .slice(0, 3)
+          .flatMap((item) => (item.message === undefined ? [] : [item.message])),
+        turnPrefixMessages: [],
+        ...(previousSummary === undefined ? {} : { previousSummary }),
+      });
+      expect(outcome.ok, `round ${round}`).toBe(true);
+      if (!outcome.ok) return;
+      expect(
+        outcome.attempts.every((attempt) => attempt.failure === undefined),
+        `round ${round}`,
+      ).toBe(true);
+      expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+      expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(tokensBefore);
+      // 每轮都读新的 8 个路径：摘要令牌数必须在配额内封顶，而且从第二轮起不再增长。
+      summaryTokens.push(estimateTokens(outcome.summary));
+      expect(estimateTokens(outcome.summary), `round ${round}`).toBeLessThanOrEqual(600);
+      expect(outcome.summary.match(/## Earlier summary/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+      for (const file of files) expect(outcome.summary, `round ${round}`).toContain(file);
+      previousSummary = outcome.summary;
+    }
+
+    // 前几轮把历史配额填满，之后每轮摘要逐字节稳定（旧实现这里会一直线性增长）。
+    const tail = summaryTokens.slice(4);
+    expect(new Set(tail).size, summaryTokens.join(",")).toBe(1);
+    expect(previousSummary).toContain("Retry-After");
   });
 });

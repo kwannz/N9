@@ -5,6 +5,7 @@
 
 import {
   type AgentMessageLike,
+  estimateMessageStructureTokens,
   estimateMessageTokens,
   messageToolCalls,
   toolResultId,
@@ -28,6 +29,16 @@ export function entryTokens(entry: BranchEntryLike): number {
 export function estimateEntriesTokens(entries: ReadonlyArray<BranchEntryLike>): number {
   let total = 0;
   for (const entry of entries) total += entryTokens(entry);
+  return total;
+}
+
+/** 条目区的结构开销下限；与消息估算同口径，供压缩底座兜住相减钳位。 */
+export function estimateEntriesStructureTokens(entries: ReadonlyArray<BranchEntryLike>): number {
+  let total = 0;
+  for (const entry of entries) {
+    const message = entryMessage(entry);
+    if (message !== undefined) total += estimateMessageStructureTokens(message);
+  }
   return total;
 }
 

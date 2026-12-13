@@ -1,64 +1,55 @@
 // 职责：守住能力画像的边界：只暴露机制开关，默认表对模型族稳定，I24 属性成立。
 // 边界：纯逻辑测试，不读网络与文件系统。
-// 不变量：画像不含阶段/门禁字段；任意画像下，阶段与门禁的裁决序列完全一致。
+// 不变量：任何模型名与机制输入下，画像只带机制开关；copyMechanisms 不增键、不改值。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   CONSERVATIVE_MECHANISMS,
   DEFAULT_MODEL_PROFILES,
   MODEL_MECHANISM_KEYS,
-  type ConformanceTier,
-  type ModelMechanisms,
-  type ModelProfile,
   copyMechanisms,
   defaultProfileForModel,
+  type ModelMechanisms,
 } from "./modelProfile.ts";
 
-/** 固定种子的 xorshift32，给属性测试提供可复现的任意输入。 */
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 0x100000000;
-  };
-}
+const THINKING_ROUND_TRIPS = ["signed", "encrypted", "none"] as const;
+const REASONING_MAPPINGS = ["effort", "budget", "none"] as const;
 
-const pick = <T>(random: () => number, values: ReadonlyArray<T>): T =>
-  values[Math.floor(random() * values.length)]!;
-
-const arbitraryMechanisms = (random: () => number): ModelMechanisms => ({
-  parallelToolCalls: random() < 0.5,
-  chunkedWrites: random() < 0.5,
-  recordDeniedRetries: random() < 0.5,
-  classifiedOverflowErrors: random() < 0.5,
-  thinkingRoundTrip: pick(random, ["signed", "encrypted", "none"] as const),
-  cacheControl: random() < 0.5,
-  contextWindow: pick(random, [8_192, 32_768, 128_000, 200_000, 1_000_000]),
-  maxOutputTokens: pick(random, [1_024, 4_096, 8_192, 32_000]),
-  reasoning: pick(random, ["effort", "budget", "none"] as const),
+const mechanismsArb: fc.Arbitrary<ModelMechanisms> = fc.record({
+  parallelToolCalls: fc.boolean(),
+  chunkedWrites: fc.boolean(),
+  recordDeniedRetries: fc.boolean(),
+  classifiedOverflowErrors: fc.boolean(),
+  thinkingRoundTrip: fc.constantFrom(...THINKING_ROUND_TRIPS),
+  cacheControl: fc.boolean(),
+  contextWindow: fc.integer({ min: 1, max: 2_000_000 }),
+  maxOutputTokens: fc.integer({ min: 1, max: 200_000 }),
+  reasoning: fc.constantFrom(...REASONING_MAPPINGS),
 });
 
-const arbitraryProfile = (random: () => number): ModelProfile => {
-  const tier: ConformanceTier | undefined = pick(random, ["A", "B", "C", undefined] as const);
-  return {
-    model: pick(random, ["claude-sonnet", "gpt-6", "deepseek-flash", "unknown-model"]),
-    ...(tier === undefined ? {} : { tier }),
-    mechanisms: arbitraryMechanisms(random),
-    checkedAt: "2026-12-13T00:00:00.000Z",
-  };
-};
+const modelArb = fc.string({ maxLength: 40 });
 
-/** 与 process/phase.ts 同形的参考实现；刻意不接收画像，以固定阶段与门禁序列。 */
-const PROCESS_PLAN = {
-  phases: ["reproduce", "locate", "fix", "report"] as const,
-  gates: [["schema", "evidence"], ["rerun"], ["rerun", "script"], ["schema", "lint"]] as const,
-};
+const KNOWN_FAMILIES = ["claude", "anthropic", "gpt", "deepseek", "gemini"] as const;
+const UNKNOWN_MODEL_FRAGMENTS = [...KNOWN_FAMILIES, "openai", "google", "o3", "o4"] as const;
 
-const gateSequence = (verdicts: ReadonlyArray<string>) =>
-  verdicts.map((verdict, index) => `${PROCESS_PLAN.phases[index]}:${verdict}`);
+const unknownModelArb = fc.string({ minLength: 1, maxLength: 24 }).filter((name) => {
+  const lowered = name.toLowerCase();
+  return UNKNOWN_MODEL_FRAGMENTS.every((fragment) => !lowered.includes(fragment));
+});
+
+/** 随机大小写与空白包装已知族名，用来验证匹配与输入格式无关。 */
+const casedFamilyArb = fc
+  .tuple(fc.constantFrom(...KNOWN_FAMILIES), fc.nat({ max: 3 }), fc.nat({ max: 4 }))
+  .map(([family, spaces, seed]) => {
+    const cased = [...family]
+      .map((letter, index) => ((index + seed) % 2 === 0 ? letter : letter.toUpperCase()))
+      .join("");
+    return `${" ".repeat(spaces)}vendor-${cased}-suffix${" ".repeat(spaces)}`;
+  });
+
+const selectorsOf = (value: object): ReadonlyArray<string> => Object.keys(value).sort();
 
 describe("model profile defaults", () => {
   it("matches known families and falls back conservatively", () => {
@@ -79,38 +70,80 @@ describe("model profile defaults", () => {
 
   it("copies exactly the declared mechanism keys", () => {
     const copy = copyMechanisms(CONSERVATIVE_MECHANISMS);
-    expect(Object.keys(copy).sort()).toEqual([...MODEL_MECHANISM_KEYS].sort());
+    expect(selectorsOf(copy)).toEqual([...MODEL_MECHANISM_KEYS].sort());
+  });
+
+  it("matches a family the same way for any casing and padding", () => {
+    fc.assert(
+      fc.property(casedFamilyArb, (model) => {
+        const mechanisms = defaultProfileForModel(model).mechanisms;
+        const expected = DEFAULT_MODEL_PROFILES.find((entry) =>
+          entry.matches.some((match) => model.toLowerCase().includes(match)),
+        );
+        expect(mechanisms).toEqual(expected?.mechanisms ?? CONSERVATIVE_MECHANISMS);
+      }),
+    );
+  });
+
+  it("falls back to the conservative mechanisms for every unknown model name", () => {
+    fc.assert(
+      fc.property(unknownModelArb, (model) => {
+        expect(defaultProfileForModel(model).mechanisms).toEqual(CONSERVATIVE_MECHANISMS);
+      }),
+    );
   });
 });
 
 describe("I24: the profile only changes mechanisms", () => {
-  it("exposes no phase or gate field for any generated profile", () => {
-    const random = seededRandom(0x24_2026);
-    const forbidden = new Set(["phase", "phases", "gate", "gates", "route", "verdict", "stage"]);
-    for (let sample = 0; sample < 500; sample += 1) {
-      const profile = arbitraryProfile(random);
-      for (const key of Object.keys(profile.mechanisms)) {
-        expect(MODEL_MECHANISM_KEYS).toContain(key);
-        expect(forbidden.has(key)).toBe(false);
-      }
-      expect(Object.keys(profile).sort()).toEqual(
-        (profile.tier === undefined
-          ? ["checkedAt", "mechanisms", "model"]
-          : ["checkedAt", "mechanisms", "model", "tier"]
-        ).sort(),
-      );
-    }
+  const forbidden = ["phase", "phases", "gate", "gates", "route", "verdict", "stage"];
+
+  it("copies exactly the declared mechanism values and drops everything else", () => {
+    fc.assert(
+      fc.property(mechanismsArb, fc.dictionary(fc.string(), fc.string()), (mechanisms, extra) => {
+        const smuggled = { ...mechanisms, ...extra } as ModelMechanisms;
+        const copy = copyMechanisms(smuggled);
+        expect(selectorsOf(copy)).toEqual([...MODEL_MECHANISM_KEYS].sort());
+        for (const key of MODEL_MECHANISM_KEYS) {
+          expect(copy[key]).toEqual(mechanisms[key]);
+          expect(forbidden).not.toContain(key);
+        }
+      }),
+    );
   });
 
-  it("produces the same stage and gate decisions for every profile", () => {
-    const random = seededRandom(0x24_2027);
-    const verdicts = ["VERIFIED", "NOT VERIFIED", "VERIFIED", "VERIFIED", "INCONCLUSIVE"] as const;
-    const expected = gateSequence(verdicts.slice(0, PROCESS_PLAN.phases.length));
-    for (let sample = 0; sample < 500; sample += 1) {
-      const profile = arbitraryProfile(random);
-      // 画像不进入流程裁决：同一组门禁裁决在任何画像下得到同一序列。
-      expect(gateSequence(verdicts.slice(0, PROCESS_PLAN.phases.length))).toEqual(expected);
-      expect(profile.mechanisms.contextWindow).toBeGreaterThan(0);
-    }
+  it("builds profiles without a phase or gate field for every model name", () => {
+    fc.assert(
+      fc.property(modelArb, (model) => {
+        const profile = defaultProfileForModel(model);
+        expect(selectorsOf(profile)).toEqual(["mechanisms", "model"]);
+        expect(selectorsOf(profile.mechanisms)).toEqual([...MODEL_MECHANISM_KEYS].sort());
+        for (const key of selectorsOf(profile.mechanisms)) expect(forbidden).not.toContain(key);
+        expect(profile.model).toBe(model.trim());
+        expect(profile.tier).toBeUndefined();
+        expect(profile.checkedAt).toBeUndefined();
+      }),
+    );
+  });
+
+  it("gives every profile usable mechanism bounds instead of stage switches", () => {
+    fc.assert(
+      fc.property(modelArb, mechanismsArb, (model, mechanisms) => {
+        const profile = defaultProfileForModel(model);
+        expect(profile.mechanisms.contextWindow).toBeGreaterThan(0);
+        expect(profile.mechanisms.maxOutputTokens).toBeGreaterThan(0);
+        expect(copyMechanisms(mechanisms).contextWindow).toBe(mechanisms.contextWindow);
+        expect(copyMechanisms(mechanisms).maxOutputTokens).toBe(mechanisms.maxOutputTokens);
+      }),
+    );
+  });
+
+  it("is idempotent, so a profile cannot drift when it is copied again", () => {
+    fc.assert(
+      fc.property(modelArb, (model) => {
+        const first = defaultProfileForModel(model).mechanisms;
+        expect(copyMechanisms(first)).toEqual(first);
+        expect(defaultProfileForModel(model).mechanisms).toEqual(first);
+      }),
+    );
   });
 });

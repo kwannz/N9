@@ -2,6 +2,7 @@
 // 边界：纯文本测试，不调用模型；确定性摘要必须同输入逐字节相同。
 // 不变量：审计只依赖摘要文本与必需标识符；确定性摘要覆盖全部必需标识符与固定章节。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AgentMessageLike } from "./messages.ts";
@@ -12,8 +13,10 @@ import {
   extractKeyIdentifiers,
   extractUserConstraints,
   hasSummarySection,
+  inheritedEntryQuota,
   serializeMessagesForSummary,
 } from "./summary.ts";
+import { estimateTokens } from "./estimate.ts";
 import { COMPACTION_SUMMARY_PROMPT } from "./prompt.ts";
 
 const user = (text: string): AgentMessageLike => ({
@@ -143,6 +146,103 @@ describe("deterministic summary", () => {
     expect(first).toContain("Retry-After");
   });
 
+  it("passes the manual compaction focus through to the deterministic summary", () => {
+    const messages: ReadonlyArray<AgentMessageLike> = [user("Continue the retry refactor.")];
+    const identifiers = extractKeyIdentifiers(messages);
+    const focus = "Focus on `src/http/client.ts` and the Retry-After delay.";
+    const summary = deterministicSummary({
+      messages,
+      requiredIdentifiers: identifiers,
+      customInstructions: focus,
+    });
+    expect(summary).toContain(focus);
+    expect(auditSummary({ summary, requiredIdentifiers: identifiers }).ok).toBe(true);
+  });
+
+  it("keeps re-compaction summaries flat instead of nesting the previous envelope", () => {
+    const identifiers = ["src/http/client.ts", "Retry-After", "requestWithRetry"];
+    let summary = "";
+    const lengths: Array<number> = [];
+    for (let round = 0; round < 20; round++) {
+      // 目标每轮都变，约束逐字不变：只有历史目标会多出一行，约束靠去重收敛。
+      const messages: ReadonlyArray<AgentMessageLike> = [
+        user(`Round ${round}: fix \`src/http/client.ts\` and the \`Retry-After\` header.`),
+        user("Do not change the public API of `requestWithRetry`."),
+      ];
+      summary = deterministicSummary({
+        messages,
+        requiredIdentifiers: identifiers,
+        ...(round === 0 ? {} : { previousSummary: summary }),
+      });
+      lengths.push(summary.length);
+      expect(auditSummary({ summary, requiredIdentifiers: identifiers }).ok, `round ${round}`).toBe(
+        true,
+      );
+      expect(
+        summary.match(/## Earlier summary/gu)?.length ?? 0,
+        `round ${round}`,
+      ).toBeLessThanOrEqual(1);
+    }
+    // 每轮的目标都换，前序摘要仍只多一行 Goal；长度从两位数轮次起逐字节稳定。
+    expect(new Set(lengths.slice(11)).size).toBe(1);
+    expect(summary.length).toBeLessThanOrEqual(1_200);
+    expect(summary.match(/## Goal/gu)).toHaveLength(1);
+  });
+
+  it("bounds the inherited file list when every round touches new files", () => {
+    const filesForRound = (label: string): ReadonlyArray<string> =>
+      Array.from({ length: 8 }, (_, index) => `src/routes/round-${label}/handler-${index}.ts`);
+    const tokens: Array<number> = [];
+    let summary = "";
+    for (let round = 1; round <= 25; round++) {
+      const label = String(round).padStart(2, "0");
+      const files = filesForRound(label);
+      const messages: ReadonlyArray<AgentMessageLike> = [
+        user(`Round ${label}: audit ${files.map((file) => `\`${file}\``).join(", ")}.`),
+      ];
+      summary = deterministicSummary({
+        messages,
+        requiredIdentifiers: files,
+        ...(round === 1 ? {} : { previousSummary: summary }),
+      });
+      tokens.push(estimateTokens(summary));
+      expect(auditSummary({ summary, requiredIdentifiers: files }).ok, `round ${round}`).toBe(true);
+      for (const file of files) expect(summary, `round ${round}`).toContain(file);
+    }
+    // 旧实现把每轮 8 条新路径永久并进 `## Files`，令牌数随轮次线性增长；
+    // 修复后历史文件只在配额内继承，摘要从第 2 轮起逐字节稳定。
+    expect(new Set(tokens.slice(1)).size, tokens.join(",")).toBe(1);
+    expect(tokens.at(-1) ?? 0).toBeLessThanOrEqual(400);
+  });
+
+  it("flattens the nested envelope that older summaries put around the previous summary", () => {
+    const legacy = [
+      "## Earlier summary",
+      "## Goal",
+      "Keep `src/old/a.ts` working.",
+      "",
+      "## Files",
+      "- src/old/a.ts",
+      "",
+      "## Constraints",
+      "- Never delete `src/old/a.ts`.",
+      "",
+      "## Goal",
+      "Ship the rename.",
+    ].join("\n");
+    const messages: ReadonlyArray<AgentMessageLike> = [user("Continue the rename.")];
+    const summary = deterministicSummary({
+      messages,
+      requiredIdentifiers: extractKeyIdentifiers(messages),
+      previousSummary: legacy,
+    });
+    // 最后一个 Goal 才是当前目标；前序的文件与约束被摊进同一层，不再多套一层信封。
+    expect(summary).toContain("Ship the rename.");
+    expect(summary).toContain("Never delete `src/old/a.ts`.");
+    expect(summary.match(/## Goal/gu)).toHaveLength(1);
+    expect(summary.match(/## Earlier summary/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+  });
+
   it("carries the previous summary's goal, files and constraints forward", () => {
     const previousSummary = [
       "## Goal",
@@ -160,6 +260,82 @@ describe("deterministic summary", () => {
     expect(summary).toContain("## Earlier summary");
     expect(summary).toContain("src/old/file.ts");
     expect(summary).toContain("Do not change the public API.");
+  });
+});
+
+describe("cross-round boundedness", () => {
+  const fileLinesOf = (summary: string): number => {
+    const section = summary.split("## Files")[1]?.split("## Constraints")[0] ?? "";
+    return section.split("\n").filter((line) => line.startsWith("- ")).length;
+  };
+
+  it("never carries more history than the inheritance quota", () => {
+    const perRound = fc.array(fc.integer({ min: 0, max: 12 }), { minLength: 1, maxLength: 20 });
+
+    fc.assert(
+      fc.property(perRound, (counts) => {
+        let summary = "";
+        for (const [round, count] of counts.entries()) {
+          const label = String(round).padStart(2, "0");
+          const files = Array.from(
+            { length: count },
+            (_, index) => `src/routes/r${label}/h${index}.ts`,
+          );
+          const messages: ReadonlyArray<AgentMessageLike> = [
+            user(`Round ${label}: audit ${files.map((file) => `\`${file}\``).join(", ")}.`),
+          ];
+          summary = deterministicSummary({
+            messages,
+            requiredIdentifiers: files,
+            ...(round === 0 ? {} : { previousSummary: summary }),
+          });
+          // 当轮路径必须完整保留，历史路径不得超过配额。
+          expect(auditSummary({ summary, requiredIdentifiers: files }).ok, `round ${round}`).toBe(
+            true,
+          );
+          for (const file of files) expect(summary, `round ${round}`).toContain(file);
+          expect(fileLinesOf(summary), `round ${round}`).toBeLessThanOrEqual(
+            files.length + inheritedEntryQuota(files.length),
+          );
+          expect(summary.match(/## Earlier summary/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+        }
+      }),
+    );
+  });
+
+  it("stops growing once the inheritance quota is full, whatever the round count", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 12 }),
+        fc.integer({ min: 2, max: 6 }),
+        (count, extraRounds) => {
+          // 配额每轮补进 count 条，填满所需轮数由配额本身决定；再加几轮验证稳定。
+          const fillRounds = Math.ceil(inheritedEntryQuota(count) / count) + 2;
+          const rounds = fillRounds + extraRounds;
+          const lengths: Array<number> = [];
+          let summary = "";
+          for (let round = 0; round < rounds; round++) {
+            const label = String(round).padStart(2, "0");
+            const files = Array.from(
+              { length: count },
+              (_, index) => `src/routes/r${label}/h${index}.ts`,
+            );
+            const messages: ReadonlyArray<AgentMessageLike> = [
+              user(`Round ${label}: audit ${files.map((file) => `\`${file}\``).join(", ")}.`),
+            ];
+            summary = deterministicSummary({
+              messages,
+              requiredIdentifiers: files,
+              ...(round === 0 ? {} : { previousSummary: summary }),
+            });
+            lengths.push(summary.length);
+          }
+          const tail = lengths.slice(fillRounds);
+          expect(tail.length).toBeGreaterThanOrEqual(2);
+          expect(new Set(tail).size, `${count}: ${lengths.join(",")}`).toBe(1);
+        },
+      ),
+    );
   });
 });
 
