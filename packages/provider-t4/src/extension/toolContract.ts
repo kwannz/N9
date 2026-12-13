@@ -303,14 +303,19 @@ async function budgetResult(
   };
 }
 
-function releaseSession(ctx: ToolContractContext): void {
+function releaseTurn(ctx: ToolContractContext): void {
   const key = sessionKey(ctx);
   const state = sessions.get(key);
   if (state !== undefined) {
     releaseBatch(state);
     sessions.delete(key);
   }
-  gate.forgetSession(key);
+}
+
+function releaseSession(ctx: ToolContractContext): void {
+  releaseTurn(ctx);
+  // 读改指纹属于整个 Pi 会话：agent_end 只结束一个回合，跨回合编辑仍须认得此前读过的文件。
+  gate.forgetSession(sessionKey(ctx));
 }
 
 export default async function t4ToolContractExtension(pi: ToolContractExtensionApi): Promise<void> {
@@ -323,6 +328,6 @@ export default async function t4ToolContractExtension(pi: ToolContractExtensionA
     if (state === undefined || event.toolCallId === undefined) return;
     releaseCall(state, event.toolCallId);
   });
-  pi.on("agent_end", (_event, ctx) => releaseSession(ctx));
+  pi.on("agent_end", (_event, ctx) => releaseTurn(ctx));
   pi.on("session_shutdown", (_event, ctx) => releaseSession(ctx));
 }
