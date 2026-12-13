@@ -8,6 +8,8 @@ import legacyMockSoupAllowlist from "./oxlint-plugin-t4code/legacy-mock-soup-all
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
+  // Agent worktrees hold copies of every test; running them duplicates or breaks a focused run.
+  "**/.claude/worktrees/**",
   "**/.t4/**",
   "**/node_modules/**",
   "**/dist/**",
