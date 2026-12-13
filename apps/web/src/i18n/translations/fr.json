@@ -9448,7 +9448,6 @@
   "8911e168161fd65e": "L’état WSL de l’app desktop n’est pas disponible.",
   "540fd44cfe628730": "Échec du chargement de l’état WSL.",
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
-  "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
   "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
@@ -23636,5 +23635,10 @@
   "c1860a865ef20efb": "Exécute les sondes de conformité contre le point de terminaison de cette instance et enregistre le résultat. Les sondes consomment des jetons de la clé API enregistrée pour cette instance.",
   "3896b864216832a4": "Vérifier ce modèle",
   "1fda4895f595ba09": "Vérifier la création de workflows (C11)",
-  "73fdd2643eb66d4b": "Ajoutez un modèle à cette instance avant de lancer les tests d'admission."
+  "73fdd2643eb66d4b": "Ajoutez un modèle à cette instance avant de lancer les tests d'admission.",
+  "88a5f0ce3007a704": "Impossible de modifier le mode processus",
+  "54fd01d491274bad": "Les messages de ce fil peuvent démarrer un processus automatiquement.",
+  "5478d57ebbbf32af": "Les messages de ce fil passent par la discussion normale.",
+  "a45c1c0cb9f953c2": "Mode processus : activé",
+  "e8fc6495544f657f": "Mode processus : désactivé"
 }

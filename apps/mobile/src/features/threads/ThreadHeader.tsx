@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -23,6 +23,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { effectiveProcessMode, processModeSettingsPatch } from "./processMode.logic";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -46,7 +47,23 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const threadId =
+    props.gitControls.hasThread === false
+      ? null
+      : ThreadId.make(String(props.gitControls.threadId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const processMode = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    threadId !== null && config?.settings.workflowsEnabled === true
+      ? effectiveProcessMode(config.settings, threadId)
+      : null,
+  );
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId),
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "process mode update",
+    reportFailure: true,
+  });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -91,7 +108,48 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const setProcessMode = (enabled: boolean) => {
+    if (
+      threadId === null ||
+      processMode === null ||
+      !canUpdateSettings ||
+      enabled === processMode
+    ) {
+      return;
+    }
+    void updateSettings({
+      environmentId,
+      input: { patch: processModeSettingsPatch(threadId, enabled) },
+    });
+  };
+  const processModeMenu: AppBarMenu | null =
+    processMode === null
+      ? null
+      : {
+          title: gt`Process mode`,
+          icon: "flowchart",
+          items: [
+            {
+              id: "process-mode-on",
+              title: gt`Automatic routing`,
+              icon: "flowchart",
+              selected: processMode,
+              disabled: !canUpdateSettings,
+              onPress: () => setProcessMode(true),
+            },
+            {
+              id: "process-mode-off",
+              title: gt`Ordinary chat`,
+              icon: "flowchart",
+              selected: !processMode,
+              disabled: !canUpdateSettings,
+              onPress: () => setProcessMode(false),
+            },
+          ],
+        };
+  const menus = [processModeMenu, gitMenu, terminalMenu].filter(
+    (menu): menu is AppBarMenu => menu !== null,
+  );
 
   return (
     <AppBar

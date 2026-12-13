@@ -13991,5 +13991,8 @@
   "1a5c2bbe7d725d7b": "Det gick inte att pausa workflow",
   "988b64577568439d": "Uppdaterar workflow…",
   "f216710c95f602cd": "Återuppta workflow",
-  "b7d3d415497d3ec0": "Pausa workflow"
+  "b7d3d415497d3ec0": "Pausa workflow",
+  "f8b9243f0fd67758": "Processläge",
+  "98a72bda5f8d979d": "Automatisk routning",
+  "186a874bed3605ab": "Vanlig chatt"
 }

@@ -14158,5 +14158,8 @@
   "1a5c2bbe7d725d7b": "Workflow konnte nicht pausiert werden",
   "988b64577568439d": "Workflow wird aktualisiert…",
   "f216710c95f602cd": "Workflow fortsetzen",
-  "b7d3d415497d3ec0": "Workflow pausieren"
+  "b7d3d415497d3ec0": "Workflow pausieren",
+  "f8b9243f0fd67758": "Prozessmodus",
+  "98a72bda5f8d979d": "Automatisches Routing",
+  "186a874bed3605ab": "Normaler Chat"
 }

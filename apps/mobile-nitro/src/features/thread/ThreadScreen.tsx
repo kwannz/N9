@@ -109,7 +109,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, type HeaderMenu } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -134,6 +134,7 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
+import { effectiveProcessMode, processModeSettingsPatch } from "./processMode.logic.ts";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -1022,6 +1023,50 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ],
       };
 
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId),
+  );
+  const processMode = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    config?.settings.workflowsEnabled === true && !isProviderSubagent
+      ? effectiveProcessMode(config.settings, threadId)
+      : null,
+  );
+  const setProcessMode = (enabled: boolean) => {
+    if (processMode === null || !canUpdateSettings || enabled === processMode) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      { environmentId, input: { patch: processModeSettingsPatch(threadId, enabled) } },
+      { reportFailure: true },
+    );
+  };
+  const processModeMenu: HeaderMenu | null =
+    processMode === null
+      ? null
+      : {
+          id: "process-mode",
+          title: m(msg("Process mode")),
+          icon: "flowchart",
+          items: [
+            {
+              id: "process-mode-on",
+              title: m(msg("Automatic routing")),
+              icon: "flowchart",
+              selected: processMode,
+              disabled: !canUpdateSettings,
+              onPress: () => setProcessMode(true),
+            },
+            {
+              id: "process-mode-off",
+              title: m(msg("Ordinary chat")),
+              icon: "flowchart",
+              selected: !processMode,
+              disabled: !canUpdateSettings,
+              onPress: () => setProcessMode(false),
+            },
+          ],
+        };
+
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
     ...(inspectorPreview?.onBackToAgents === undefined
@@ -1539,6 +1584,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                             items: terminalMenuItems,
                           },
                         ]),
+                    ...(processModeMenu === null ? [] : [processModeMenu]),
                   ],
                 })}
             {...(headerActions.length === 0

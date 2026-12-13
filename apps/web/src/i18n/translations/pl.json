@@ -10342,11 +10342,6 @@
   "8911e168161fd65e": "Stan WSL desktopa jest niedostępny.",
   "540fd44cfe628730": "Nie udało się wczytać stanu WSL.",
   "857a246a038cdef7": "Projekt nie pojawił się w aplikacji desktopowej.",
-  "408c27891222a45e": [
-    "Organizacja ",
-    ["organization"],
-    " wyłączyła zbieranie danych o użytkowaniu produktu."
-  ],
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
   "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
@@ -25181,5 +25176,10 @@
   "c1860a865ef20efb": "Uruchamia próby zgodności względem punktu końcowego tej instancji i zapisuje wynik. Próby zużywają tokeny klucza API zapisanego dla tej instancji.",
   "3896b864216832a4": "Sprawdź ten model",
   "1fda4895f595ba09": "Sprawdź tworzenie workflow (C11)",
-  "73fdd2643eb66d4b": "Dodaj model do tej instancji przed uruchomieniem testów dopuszczenia."
+  "73fdd2643eb66d4b": "Dodaj model do tej instancji przed uruchomieniem testów dopuszczenia.",
+  "88a5f0ce3007a704": "Nie udało się zmienić trybu procesu",
+  "54fd01d491274bad": "Wiadomości w tym wątku mogą automatycznie uruchomić proces.",
+  "5478d57ebbbf32af": "Wiadomości w tym wątku trafiają do zwykłego czatu.",
+  "a45c1c0cb9f953c2": "Tryb procesu: włączony",
+  "e8fc6495544f657f": "Tryb procesu: wyłączony"
 }

@@ -9342,7 +9342,6 @@
   "8911e168161fd65e": "Skrivbordsappens WSL-status är inte tillgänglig.",
   "540fd44cfe628730": "Det gick inte att läsa in WSL-statusen.",
   "857a246a038cdef7": "Projektet visades inte i skrivbordsappen.",
-  "408c27891222a45e": [["organization"], " har stängt av produktanvändningsdata."],
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
   "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
@@ -23388,5 +23387,10 @@
   "c1860a865ef20efb": "Kör konformitetsproberna mot den här instansens slutpunkt och sparar resultatet. Proberna förbrukar tokenar från API-nyckeln som sparats för instansen.",
   "3896b864216832a4": "Kontrollera den här modellen",
   "1fda4895f595ba09": "Kontrollera workflow-skapande (C11)",
-  "73fdd2643eb66d4b": "Lägg till en modell i instansen innan du kör godkännandetester."
+  "73fdd2643eb66d4b": "Lägg till en modell i instansen innan du kör godkännandetester.",
+  "88a5f0ce3007a704": "Det gick inte att ändra processläget",
+  "54fd01d491274bad": "Meddelanden i den här tråden kan starta en process automatiskt.",
+  "5478d57ebbbf32af": "Meddelanden i den här tråden går till vanlig chatt.",
+  "a45c1c0cb9f953c2": "Processläge: på",
+  "e8fc6495544f657f": "Processläge: av"
 }

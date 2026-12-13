@@ -13923,5 +13923,8 @@
   "1a5c2bbe7d725d7b": "Could not pause workflow",
   "988b64577568439d": "Updating workflow…",
   "f216710c95f602cd": "Resume workflow",
-  "b7d3d415497d3ec0": "Pause workflow"
+  "b7d3d415497d3ec0": "Pause workflow",
+  "f8b9243f0fd67758": "Process mode",
+  "98a72bda5f8d979d": "Automatic routing",
+  "186a874bed3605ab": "Ordinary chat"
 }

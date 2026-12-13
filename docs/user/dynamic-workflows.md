@@ -29,6 +29,10 @@ A model starts a dynamic workflow only when you allow it for the task:
 
 The keyword and Ultracode work only for messages you type yourself. Scheduled tasks, webhook deliveries, messages from other agents, and imported comments never grant permission.
 
+## Process mode
+
+Each thread has a **Process mode** toggle in its header, shown only while Workflows is on. On (the default) lets an ordinary message start a process automatically; off sends messages to ordinary chat. The choice is per thread and persists; explicit process commands still work while it is off.
+
 ## Approval
 
 Before a run starts its first child thread, T4 may show an approval card with the workflow's name, its phases, a large-run reminder, and the script. When it asks depends on the initiating thread's runtime mode:

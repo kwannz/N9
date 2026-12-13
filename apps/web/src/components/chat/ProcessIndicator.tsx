@@ -1,11 +1,14 @@
-// 职责：线程头部的流程指示：显示该线程正在跑的 process-* 运行、当前阶段，并可改路由或关闭。
-// 边界：只读 workflow runs 的现有线路查询与线程自身的 workflowRun 回退；启动/取消走 client-runtime 命令。
-// 反向状态：改路由先取消当前运行再启动新 playbook；关闭即取消当前运行；线程级关闭未持久化（见文末注释）。
-// 不变量：没有流程运行时什么也不渲染；显示值只来自服务端已投影的运行数据。
+// 职责：线程头部的流程指示：显示运行与阶段，提供改路由、取消运行和线程级流程模式开关。
+// 边界：运行只读 workflow runs 查询与线程自身回退；模式只读 server settings 并经现有 updateSettings 写入。
+// 反向状态：改路由先取消当前运行再启动新 playbook；关闭即取消当前运行；开关持久化 processModeByThread[threadId]。
+// 不变量：Workflows 关闭时不显示模式开关；显示值只来自服务端已投影的运行数据与设置。
 
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t4tools/client-runtime/state/runtime";
 import { processStartPlan } from "@t4tools/client-runtime/workflows";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
@@ -21,6 +24,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { PROCESS_COMMAND_ENTRIES } from "./processCommand";
+import { effectiveProcessMode, processModeSettingsPatch } from "./processMode.logic";
 
 export interface ThreadProcessRun {
   readonly workflow: string;
@@ -54,6 +58,15 @@ export function ProcessIndicator({
   });
   const canStart = useAtomValue(serverEnvironment.startWorkflow.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
+  const processMode = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    config?.settings.workflowsEnabled === true
+      ? effectiveProcessMode(config.settings, threadId)
+      : null,
+  );
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId),
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const runs = about.data?.runs ?? [];
   const activeRuns = runs.filter(
     (candidate) => candidate.workflow.startsWith("process-") && candidate.endedAt === null,
@@ -66,7 +79,6 @@ export function ProcessIndicator({
           workflow: run.workflow,
           step: run.progress?.step?.name ?? run.status,
         };
-  if (shown === undefined) return null;
   const runId = run?.runId;
   const reportFailure = (result: Awaited<ReturnType<typeof startWorkflow>>) => {
     if (result._tag !== "Failure") return;
@@ -105,41 +117,58 @@ export function ProcessIndicator({
       toastManager.add({ type: "error", title: gt`Could not stop workflow` });
     });
   };
-  const badge = (
-    <Badge variant="info" size="sm">
-      <span className="inline-flex items-center gap-1">
-        <WorkflowIcon aria-hidden className="size-3" />
-        <T>
-          Process: <Var>{shown.workflow}</Var>
-        </T>
-      </span>
-    </Badge>
-  );
+  const toggleProcessMode = () => {
+    if (!canUpdateSettings || processMode === null) return;
+    void updateSettings({
+      environmentId,
+      input: { patch: processModeSettingsPatch(threadId, !processMode) },
+    }).then((result) => {
+      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change process mode`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
+      });
+    });
+  };
+  const processModeOn = processMode === true;
+  const showProcessMode = enabled && processMode !== null;
+  if (shown === undefined && !showProcessMode) return null;
   return (
     <span className="inline-flex items-center gap-0.5">
-      <SharedTooltipTrigger
-        render={
-          runId === undefined ? (
-            <span className="inline-flex" />
-          ) : (
-            <Link
-              to="/workflows"
-              search={{ env: environmentId, run: runId }}
-              aria-label={gt`Open process run: ${{ workflow: shown.workflow }}`}
-              className="inline-flex cursor-pointer items-center rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            />
-          )
-        }
-        label={
-          <>
-            <T>
-              Process <Var>{shown.workflow}</Var>, step <Var>{shown.step}</Var>
-            </T>
-          </>
-        }
-      >
-        {badge}
-      </SharedTooltipTrigger>
+      {shown === undefined ? null : (
+        <SharedTooltipTrigger
+          render={
+            runId === undefined ? (
+              <span className="inline-flex" />
+            ) : (
+              <Link
+                to="/workflows"
+                search={{ env: environmentId, run: runId }}
+                aria-label={gt`Open process run: ${{ workflow: shown.workflow }}`}
+                className="inline-flex cursor-pointer items-center rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            )
+          }
+          label={
+            <>
+              <T>
+                Process <Var>{shown.workflow}</Var>, step <Var>{shown.step}</Var>
+              </T>
+            </>
+          }
+        >
+          <Badge variant="info" size="sm">
+            <span className="inline-flex items-center gap-1">
+              <WorkflowIcon aria-hidden className="size-3" />
+              <T>
+                Process: <Var>{shown.workflow}</Var>
+              </T>
+            </span>
+          </Badge>
+        </SharedTooltipTrigger>
+      )}
       {run === undefined ? null : (
         <Menu>
           <MenuTrigger
@@ -170,9 +199,33 @@ export function ProcessIndicator({
           </MenuPopup>
         </Menu>
       )}
+      {showProcessMode ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-pressed={processModeOn}
+              disabled={!canUpdateSettings}
+              onClick={toggleProcessMode}
+              className="inline-flex cursor-pointer items-center rounded-sm disabled:cursor-default disabled:opacity-64 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+          label={
+            processModeOn
+              ? gt`Messages in this thread may start a process automatically.`
+              : gt`Messages in this thread go to ordinary chat.`
+          }
+        >
+          <Badge variant={processModeOn ? "info" : "outline"} size="sm">
+            <span className="inline-flex items-center gap-1">
+              <WorkflowIcon aria-hidden className="size-3" />
+              {processModeOn ? <T>Process mode: on</T> : <T>Process mode: off</T>}
+            </span>
+          </Badge>
+        </SharedTooltipTrigger>
+      ) : null}
     </span>
   );
 }
 
-// 线程级“关闭流程模式”没有持久化字段：P31 只在显式命令上启动流程，所以关闭=取消当前运行；
-// 下一次显式命令会再次启动。要按线程长期关闭，需在 orchestrationV2 线程状态上加字段与迁移。
+// 流程模式开关只写 processModeByThread[threadId]；取消当前运行是独立动作，不改这个设置。

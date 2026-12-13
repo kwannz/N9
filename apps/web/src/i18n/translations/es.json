@@ -9386,7 +9386,6 @@
   "8911e168161fd65e": "El estado de WSL del escritorio no está disponible.",
   "540fd44cfe628730": "No se pudo cargar el estado de WSL.",
   "857a246a038cdef7": "El proyecto no apareció en la app de escritorio.",
-  "408c27891222a45e": [["organization"], " desactivó los datos de uso del producto."],
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
   "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
@@ -23537,5 +23536,10 @@
   "c1860a865ef20efb": "Ejecuta las pruebas de conformidad contra el endpoint de esta instancia y registra el resultado. Las pruebas gastan tokens de la clave de API guardada para esta instancia.",
   "3896b864216832a4": "Comprobar este modelo",
   "1fda4895f595ba09": "Comprobar creación de workflows (C11)",
-  "73fdd2643eb66d4b": "Añade un modelo a esta instancia antes de ejecutar las pruebas de admisión."
+  "73fdd2643eb66d4b": "Añade un modelo a esta instancia antes de ejecutar las pruebas de admisión.",
+  "88a5f0ce3007a704": "No se pudo cambiar el modo de proceso",
+  "54fd01d491274bad": "Los mensajes de este hilo pueden iniciar un proceso automáticamente.",
+  "5478d57ebbbf32af": "Los mensajes de este hilo van al chat normal.",
+  "a45c1c0cb9f953c2": "Modo de proceso: activado",
+  "e8fc6495544f657f": "Modo de proceso: desactivado"
 }
