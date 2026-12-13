@@ -3,6 +3,7 @@
 // 不变量：同一数据库两次构建服务得到同一路由状态；确定性投递 id 使重试不会产生第二份消息。
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   ThreadId,
   roomContextBlockOf,
   type ModelSelection,
@@ -455,7 +456,12 @@ describe("RoomService", () => {
           yield* harness.rooms.tell({
             room: "daily",
             target: "blue",
-            message: "the parser is ready",
+            handoff: {
+              done: "the parser is ready",
+              evidence: [{ kind: "file", path: "src/parser.ts", commit: "a".repeat(40) }],
+              openQuestions: [],
+              nextStep: "review it",
+            },
             threadId: redThread,
           });
           return { roomId, ledger: yield* harness.rooms.workLedger(roomId) };
@@ -470,6 +476,45 @@ describe("RoomService", () => {
         Effect.gen(function* () {
           const rebuilt = yield* harness.rooms.workLedger(first.roomId);
           assert.deepStrictEqual(rebuilt, first.ledger);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects a handoff whose evidence points outside the room and counts corrections", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seed(harness.rooms, 10);
+          const tell = (messageId: string) =>
+            harness.rooms
+              .tell({
+                room: "daily",
+                target: "blue",
+                handoff: {
+                  done: "the parser is ready",
+                  evidence: [
+                    {
+                      kind: "message",
+                      threadId: ThreadId.make("thread:outside"),
+                      messageId: MessageId.make(messageId),
+                    },
+                  ],
+                  openQuestions: [],
+                  nextStep: "review it",
+                },
+                threadId: redThread,
+              })
+              .pipe(Effect.flip);
+          const first = yield* tell("message:outside-1");
+          assert.strictEqual(errorCode(first), "invalid_request");
+          assert.include(first.message, "Correction 1");
+          const second = yield* tell("message:outside-2");
+          assert.include(second.message, "Correction 2");
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(dispatches, 0);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

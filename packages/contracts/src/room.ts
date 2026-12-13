@@ -89,6 +89,36 @@ export const RoomDeliveryStatus = Schema.Literals(["pending", "proposal"]);
 export type RoomDeliveryStatus = typeof RoomDeliveryStatus.Type;
 
 /** One delivery the router owes a member thread; proposals wait for a human click (I7). */
+/**
+ * 一条移交证据。指向文件时必须带完整提交号：未提交的工作区改动其他成员看不到，不能当证据。
+ * 线程消息指针必须落在房间成员的线程里（服务端在路由时校验），网址与 PR 只做类型约束。
+ */
+export const RoomEvidenceRef = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("file"),
+    path: TrimmedNonEmptyString,
+    commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("message"),
+    threadId: ThreadId,
+    messageId: MessageId,
+  }),
+  Schema.Struct({ kind: Schema.Literal("pullRequest"), url: TrimmedNonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("url"), url: TrimmedNonEmptyString }),
+]);
+export type RoomEvidenceRef = typeof RoomEvidenceRef.Type;
+
+/** 类型化移交单：做了什么、证据指针、未决问题、建议的下一步；`pin` 供房间置顶记事使用。 */
+export const RoomTellHandoff = Schema.Struct({
+  done: Schema.String.check(Schema.isMinLength(1)),
+  evidence: Schema.Array(RoomEvidenceRef).check(Schema.isMinLength(1)),
+  openQuestions: Schema.Array(Schema.String.check(Schema.isMinLength(1))),
+  nextStep: Schema.String.check(Schema.isMinLength(1)),
+  pin: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
+});
+export type RoomTellHandoff = typeof RoomTellHandoff.Type;
+
 export const RoomPendingDelivery = Schema.Struct({
   deliveryId: MessageId,
   /** Room-local monotonically increasing order; also the member watermark's unit. */
@@ -99,6 +129,8 @@ export const RoomPendingDelivery = Schema.Struct({
   targetMemberId: RoomMemberId,
   kind: RoomDeliveryKind,
   text: Schema.String,
+  /** 移交单的结构化副本；摘要与置顶直接读字段，不解析正文。 */
+  handoff: Schema.optional(RoomTellHandoff),
   author: RoomMessageAuthor,
   /** The member that routed this delivery; tells accepted from a proposal open their ledger item. */
   senderMemberId: Schema.optional(RoomMemberId),
@@ -518,9 +550,11 @@ export const RoomAskInput = Schema.Struct({
 export type RoomAskInput = typeof RoomAskInput.Type;
 
 export const RoomTellInput = Schema.Struct({
+  /** Room name or id. */
   room: TrimmedNonEmptyString,
+  /** Target bot member's name. */
   target: TrimmedNonEmptyString,
-  message: Schema.String.check(Schema.isMinLength(1)),
+  handoff: RoomTellHandoff,
 });
 export type RoomTellInput = typeof RoomTellInput.Type;
 

@@ -12,6 +12,7 @@ import type {
   RoomPendingDelivery,
   RoomReplyPolicy,
   RoomStopReason,
+  RoomTellHandoff,
   RuntimeMode,
   ThreadId,
 } from "@t4tools/contracts";
@@ -187,6 +188,8 @@ export function applyBotDelivery(
     readonly authorRuntimeMode: RuntimeMode;
     readonly text: string;
     readonly envelopeText: string;
+    /** 结构化移交单（仅 tell）；随待投条目落库，摘要与置顶直接读字段。 */
+    readonly handoff?: RoomTellHandoff | undefined;
     readonly createdAt: string;
     readonly epoch: number;
   },
@@ -219,6 +222,7 @@ export function applyBotDelivery(
     targetMemberId: input.target.memberId,
     kind: input.tool,
     text: input.envelopeText,
+    ...(input.handoff === undefined ? {} : { handoff: input.handoff }),
     author: input.author,
     senderMemberId: input.authorMemberId,
     runtimeModeCeiling: input.authorRuntimeMode,

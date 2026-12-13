@@ -20,6 +20,7 @@ import {
   type RoomPostMessageInput,
   type RoomPostMessageResult,
   type RoomSummary,
+  type RoomTellHandoff,
   type RoomTellInput,
   type RoomTimeline,
   type RoomToolResult,
@@ -283,11 +284,31 @@ const isRoomError = Schema.is(RoomError);
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
 
+/** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */
+const handoffText = (handoff: RoomTellHandoff): string =>
+  [
+    `Done: ${handoff.done}`,
+    `Evidence: ${handoff.evidence
+      .map((evidence) =>
+        evidence.kind === "file"
+          ? `${evidence.path} @ ${evidence.commit}`
+          : evidence.kind === "message"
+            ? `message ${evidence.messageId} in ${evidence.threadId}`
+            : evidence.url,
+      )
+      .join("; ")}`,
+    `Open questions: ${handoff.openQuestions.length === 0 ? "None." : handoff.openQuestions.join("; ")}`,
+    `Next step: ${handoff.nextStep}`,
+    ...(handoff.pin === undefined ? [] : [`Pin: ${handoff.pin}`]),
+  ].join("\n");
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<string>();
+  // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
+  const tellCorrections = new Map<string, number>();
 
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(`room:${roomId}`, effect);
@@ -829,8 +850,25 @@ const make = Effect.gen(function* () {
         if (target.memberId === author.memberId) {
           return yield* fail("invalid_request", "A bot cannot ask or hand off to itself.");
         }
-        const text =
-          tool === "ask" ? (input as RoomAskInput).question : (input as RoomTellInput).message;
+        const handoff = tool === "tell" ? (input as RoomTellInput).handoff : undefined;
+        if (handoff !== undefined) {
+          const memberThreads = new Set(loaded.routeMembers.map((member) => member.threadId));
+          const outside = handoff.evidence.filter(
+            (evidence) => evidence.kind === "message" && !memberThreads.has(evidence.threadId),
+          );
+          const correctionKey = `${roomId}:${input.threadId}`;
+          if (outside.length > 0) {
+            const corrections = (tellCorrections.get(correctionKey) ?? 0) + 1;
+            tellCorrections.set(correctionKey, corrections);
+            if (tellCorrections.size > 500) tellCorrections.clear();
+            return yield* fail(
+              "invalid_request",
+              `Correction ${corrections}: a handoff's evidence pointers must name messages in this room's member threads. Every other member can only read what the room timeline shows.`,
+            );
+          }
+          tellCorrections.delete(correctionKey);
+        }
+        const text = tool === "ask" ? (input as RoomAskInput).question : handoffText(handoff!);
         const createdAt = yield* nowIso;
         const tag = yield* envelopeTag;
         const envelope = roomEnvelopeText({
@@ -856,6 +894,7 @@ const make = Effect.gen(function* () {
           authorRuntimeMode: author.runtimeMode,
           text,
           envelopeText: envelope,
+          ...(handoff === undefined ? {} : { handoff }),
           createdAt,
           epoch: loaded.state.epoch,
         });
