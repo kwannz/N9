@@ -8,7 +8,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { AgentModel } from "../../WorkflowAgents.ts";
-import { expandFeaturePhases } from "../../process/ultracode.ts";
+import {
+  ARENA_NO_WINNER_BRIEF,
+  ULTRACODE_RUBRIC,
+  type UltracodeArenaSummary,
+  arenaHandoffBrief,
+  expandFeaturePhases,
+} from "../../process/ultracode.ts";
 import { type AgentThread, agent, ask } from "../../workflowAgent.ts";
 import { type InRun, invoke, stop, step, subject, workflow } from "../../workflow.ts";
 import { store } from "../../stepServices.ts";
@@ -37,6 +43,7 @@ import {
 import { handoffSummary } from "../../process/handoff.ts";
 import type { WorkflowStop } from "../../workflow.ts";
 import { SAME_COMMAND_BRIEF } from "./briefs.ts";
+import { arena as arenaWorkflow } from "../arena.ts";
 import { interrogate as interrogateWorkflow } from "../interrogate.ts";
 
 /** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
@@ -178,10 +185,26 @@ export interface InterrogateInput {
   readonly runtimeMode?: RuntimeMode | undefined;
 }
 
+export interface ArenaInput {
+  readonly name: string;
+  readonly task: string;
+  readonly baseRef: string;
+  readonly reviewers: ReadonlyArray<{
+    readonly vendor: string;
+    readonly instanceId: string;
+    readonly model: string;
+  }>;
+  readonly runtimeMode?: RuntimeMode | undefined;
+}
+
 /** 阶段执行者；真实实现走 agent/ask/step，测试用脚本化假模型。 */
 export interface ProcessExecutor<R = never> {
   readonly attempt: (input: PhaseAttemptInput) => Effect.Effect<PhaseAttempt, never, R>;
   readonly verify: (input: VerifyInput) => Effect.Effect<VerificationReport | undefined, never, R>;
+  /** Ultracode 的 arena；缺省（假执行器或没有项目）时实现阶段退回单次投递。 */
+  readonly arena?: (
+    input: ArenaInput,
+  ) => Effect.Effect<UltracodeArenaSummary | undefined, never, R>;
   readonly interrogate: (
     input: InterrogateInput,
   ) => Effect.Effect<InterrogationCheck | undefined, never, R>;
@@ -375,8 +398,53 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     if (phase === undefined) break;
     const name = `phase/${phase.id}/${attemptNo}`;
     const baseBrief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);
+    // 只改名不跑候选就没有多候选严格度；arena 的 invoke 是 step，崩溃重放直接取缓存结果。
+    const arenaExecutor = executor.arena;
+    const arenaRun =
+      payload.ultracode === true &&
+      phase.id === "arena" &&
+      arenaExecutor !== undefined &&
+      payload.project !== undefined &&
+      payload.baseRef !== undefined &&
+      payload.reviewers !== undefined &&
+      payload.reviewers.length > 0
+        ? {
+            executor: arenaExecutor,
+            input: {
+              // 每个阶段只跑一次候选：纠正沿用同一份结果，不重付一次全集。
+              name: `arena/${phase.id}`,
+              task: baseBrief,
+              baseRef: payload.baseRef,
+              reviewers: payload.reviewers,
+              ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+            } satisfies ArenaInput,
+          }
+        : undefined;
+    const arenaAttempted = arenaRun !== undefined;
+    const arenaOutcome =
+      arenaRun === undefined ? undefined : yield* arenaRun.executor(arenaRun.input);
+    if (arenaAttempted) {
+      yield* executor.journal({
+        name: `arena/${phase.id}/result`,
+        value: arenaOutcome ?? null,
+      });
+    }
+    if (payload.ultracode === true && phase.id === "swarm") {
+      // 切片尚未被调用方批准；不假装跑过 swarm，把降级写进运行日志。
+      yield* executor.journal({
+        name: `ultracode/${phase.id}/${attemptNo}/swarm`,
+        value: { implementation: "swarm", ran: false, note: "No approved slices; one attempt." },
+      });
+    }
+    // 获胜交接必须带上阶段原指令：实现该阶段的线程自己没看过它。
+    const phaseBrief =
+      arenaOutcome !== undefined
+        ? `${arenaHandoffBrief(arenaOutcome)}\n\n${baseBrief}`
+        : arenaAttempted
+          ? `${ARENA_NO_WINNER_BRIEF}\n\n${baseBrief}`
+          : baseBrief;
     const binding = boundCommandNote(phase, boundCommands);
-    const brief = binding === undefined ? baseBrief : `${baseBrief}\n\n${binding}`;
+    const brief = binding === undefined ? phaseBrief : `${phaseBrief}\n\n${binding}`;
     const startedFresh = fresh !== undefined;
     const attempt = yield* executor.attempt({
       name,
@@ -547,6 +615,37 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
         returns: input.returns,
       })
       .pipe(Effect.map((result) => (result.outcome === "done" ? result.value : undefined))),
+  arena: (input) => {
+    const project = payload.project;
+    const judge = input.reviewers[0];
+    if (project === undefined || judge === undefined) return Effect.undefined;
+    return invoke(input.name, arenaWorkflow, {
+      task: input.task,
+      rubric: ULTRACODE_RUBRIC,
+      project,
+      baseRef: input.baseRef,
+      // 候选线程绝不比发起方更宽；没有来源时取最保守的模式。
+      runtimeMode: input.runtimeMode ?? "approval-required",
+      candidates: input.reviewers,
+      judge,
+    }).pipe(
+      Effect.map((result) =>
+        result.outcome === "completed"
+          ? {
+              verdict: result.value.verdict,
+              ...(result.value.note === undefined ? {} : { note: result.value.note }),
+              ...(result.value.winner === undefined ? {} : { winner: result.value.winner }),
+              candidates: result.value.candidates.map((candidate) => ({
+                index: candidate.index,
+                vendor: candidate.vendor,
+                outcome: candidate.outcome,
+                ...(candidate.score === undefined ? {} : { score: candidate.score }),
+              })),
+            }
+          : undefined,
+      ),
+    );
+  },
   interrogate: (input) =>
     payload.project === undefined
       ? Effect.undefined

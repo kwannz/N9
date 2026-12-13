@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import type { PhaseDefinition, PhaseSubmission } from "../../process/phase.ts";
+import type { UltracodeArenaSummary } from "../../process/ultracode.ts";
 import {
   PROCESS_DELIVERY,
   type PhaseAttempt,
@@ -55,6 +56,7 @@ interface FakeScript {
     : never;
   readonly gateAnswers?: ReadonlyArray<string>;
   readonly humanAnswers?: ReadonlyArray<string | undefined>;
+  readonly arena?: UltracodeArenaSummary;
 }
 
 interface FakeState {
@@ -88,6 +90,10 @@ const fake = (script: FakeScript) => {
           thread: { threadId: "thread-1" },
         },
       );
+    },
+    arena: (input) => {
+      state.log.push(`arena:${input.name}`);
+      return Effect.succeed(script.arena);
     },
     interrogate: (input) => {
       state.log.push(`interrogate:${input.name}`);
@@ -432,5 +438,75 @@ it.effect("runs the interrogate workflow instead of asking a person", () =>
     assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
     assert.include(state.log, "interrogate:interrogate/adversarial/0");
     assert.isFalse(state.log.some((line) => line.startsWith("gate:gate/adversarial")));
+  }),
+);
+
+it.effect("runs an arena for the Ultracode implement phase and hands over the winner", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      arena: {
+        verdict: "VERIFIED",
+        winner: { index: 1, vendor: "deepseek", commit: "abc123" },
+        candidates: [
+          { index: 0, vendor: "anthropic", outcome: "completed", score: 0.4 },
+          { index: 1, vendor: "deepseek", outcome: "completed", score: 0.9 },
+        ],
+      },
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          ultracode: true,
+          project: "project-1",
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-arena",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "arena:arena/arena");
+    assert.include(state.log, "journal:arena/arena/result");
+    const brief = state.inputs[0]?.brief ?? "";
+    assert.include(brief, "git cherry-pick abc123");
+    assert.include(brief, "Candidate 1 (deepseek)");
+    assert.include(brief, "Brief for implement");
+  }),
+);
+
+it.effect("says there was no arena winner instead of pretending one exists", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      arena: {
+        verdict: "INCONCLUSIVE",
+        candidates: [{ index: 0, vendor: "deepseek", outcome: "dropped" }],
+      },
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          ultracode: true,
+          project: "project-1",
+          baseRef: "feature/rate-limit",
+          reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+        },
+        "run-arena-empty",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    const brief = state.inputs[0]?.brief ?? "";
+    assert.include(brief, "no winning commit");
+    assert.notInclude(brief, "cherry-pick");
   }),
 );

@@ -57,6 +57,7 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  type ProviderOptionSelection,
   type ScheduledTaskListResult,
   DynamicWorkflowRequestError,
   WorkflowRequestError,
@@ -175,6 +176,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import { admitProcessModel } from "./workflows/process/router.ts";
+import { ultracodeProfile } from "./workflows/process/ultracode.ts";
 import { withProcessStartFields } from "./workflows/process/startContext.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
@@ -2126,7 +2128,7 @@ export const layerWsRpc = (
             readonly modelSelection?: {
               readonly instanceId: string;
               readonly model: string;
-              readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+              readonly options?: ReadonlyArray<ProviderOptionSelection>;
             };
           } | null
         )?.modelSelection;
@@ -2139,13 +2141,15 @@ export const layerWsRpc = (
             ? undefined
             : yield* instance.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => undefined));
         const model = snapshot?.models.find((candidate) => candidate.slug === selection.model);
-        const declares = model?.capabilities?.optionDescriptors?.some(
-          (descriptor) => descriptor.id === "ultracode" && descriptor.type === "boolean",
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
         );
-        const selected = selection.options?.some(
-          (option) => option.id === "ultracode" && option.value === true,
-        );
-        if (declares !== true || selected !== true) return input;
+        const profile = ultracodeProfile({
+          capabilities: model?.capabilities,
+          options: selection.options,
+          workflowsEnabled: settings?.workflowsEnabled ?? false,
+        });
+        if (profile.kind !== "active") return input;
         return { ...input, payload: { ...(payload as object), ultracode: true } };
       });
       /**
