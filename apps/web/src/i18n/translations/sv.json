@@ -23392,5 +23392,6 @@
   "54fd01d491274bad": "Meddelanden i den här tråden kan starta en process automatiskt.",
   "5478d57ebbbf32af": "Meddelanden i den här tråden går till vanlig chatt.",
   "a45c1c0cb9f953c2": "Processläge: på",
-  "e8fc6495544f657f": "Processläge: av"
+  "e8fc6495544f657f": "Processläge: av",
+  "9ac200d7d0733c24": "En process körs redan i den här tråden. Stoppa den innan du startar en annan."
 }

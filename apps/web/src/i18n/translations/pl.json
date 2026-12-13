@@ -25181,5 +25181,6 @@
   "54fd01d491274bad": "Wiadomości w tym wątku mogą automatycznie uruchomić proces.",
   "5478d57ebbbf32af": "Wiadomości w tym wątku trafiają do zwykłego czatu.",
   "a45c1c0cb9f953c2": "Tryb procesu: włączony",
-  "e8fc6495544f657f": "Tryb procesu: wyłączony"
+  "e8fc6495544f657f": "Tryb procesu: wyłączony",
+  "9ac200d7d0733c24": "W tym wątku uruchomiony jest już proces. Zatrzymaj go przed uruchomieniem kolejnego."
 }

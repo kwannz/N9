@@ -23640,5 +23640,6 @@
   "54fd01d491274bad": "Les messages de ce fil peuvent démarrer un processus automatiquement.",
   "5478d57ebbbf32af": "Les messages de ce fil passent par la discussion normale.",
   "a45c1c0cb9f953c2": "Mode processus : activé",
-  "e8fc6495544f657f": "Mode processus : désactivé"
+  "e8fc6495544f657f": "Mode processus : désactivé",
+  "9ac200d7d0733c24": "Un processus est déjà en cours dans ce fil. Arrêtez-le avant d’en démarrer un autre."
 }

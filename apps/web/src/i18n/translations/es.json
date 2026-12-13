@@ -23541,5 +23541,6 @@
   "54fd01d491274bad": "Los mensajes de este hilo pueden iniciar un proceso automáticamente.",
   "5478d57ebbbf32af": "Los mensajes de este hilo van al chat normal.",
   "a45c1c0cb9f953c2": "Modo de proceso: activado",
-  "e8fc6495544f657f": "Modo de proceso: desactivado"
+  "e8fc6495544f657f": "Modo de proceso: desactivado",
+  "9ac200d7d0733c24": "Ya hay un proceso en ejecución en este hilo. Deténlo antes de iniciar otro."
 }

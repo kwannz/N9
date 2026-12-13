@@ -23257,5 +23257,6 @@
   "54fd01d491274bad": "Messages in this thread may start a process automatically.",
   "5478d57ebbbf32af": "Messages in this thread go to ordinary chat.",
   "a45c1c0cb9f953c2": "Process mode: on",
-  "e8fc6495544f657f": "Process mode: off"
+  "e8fc6495544f657f": "Process mode: off",
+  "9ac200d7d0733c24": "A process is already running in this thread. Stop it before starting another."
 }

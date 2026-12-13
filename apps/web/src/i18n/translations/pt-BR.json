@@ -23540,5 +23540,6 @@
   "54fd01d491274bad": "As mensagens desta conversa podem iniciar um processo automaticamente.",
   "5478d57ebbbf32af": "As mensagens desta conversa vão para o chat comum.",
   "a45c1c0cb9f953c2": "Modo de processo: ativado",
-  "e8fc6495544f657f": "Modo de processo: desativado"
+  "e8fc6495544f657f": "Modo de processo: desativado",
+  "9ac200d7d0733c24": "Já há um processo em execução neste thread. Pare-o antes de iniciar outro."
 }

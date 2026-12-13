@@ -23596,5 +23596,6 @@
   "54fd01d491274bad": "Nachrichten in diesem Thread können automatisch einen Prozess starten.",
   "5478d57ebbbf32af": "Nachrichten in diesem Thread gehen an den normalen Chat.",
   "a45c1c0cb9f953c2": "Prozessmodus: an",
-  "e8fc6495544f657f": "Prozessmodus: aus"
+  "e8fc6495544f657f": "Prozessmodus: aus",
+  "9ac200d7d0733c24": "In diesem Thread läuft bereits ein Prozess. Beenden Sie ihn, bevor Sie einen weiteren starten."
 }
