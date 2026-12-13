@@ -154,6 +154,9 @@ export const RPC_REQUIRED_SCOPES = {
   // A run's projected state is read as the initiating thread's work is.
   [WS_METHODS.dynamicWorkflowGet]: AuthOrchestrationReadScope,
   [WS_METHODS.dynamicWorkflowList]: AuthOrchestrationReadScope,
+  // Saved commands are project content; saving one writes into the project.
+  [WS_METHODS.dynamicWorkflowSavedList]: AuthOrchestrationReadScope,
+  [WS_METHODS.dynamicWorkflowSave]: AuthOrchestrationOperateScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.

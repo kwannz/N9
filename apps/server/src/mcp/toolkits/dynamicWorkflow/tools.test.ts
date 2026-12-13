@@ -78,6 +78,8 @@ const service = DynamicWorkflowService.DynamicWorkflowService.of({
   deny: () => Effect.die("unused"),
   stop: () => Effect.die("unused"),
   list: () => Effect.die("unused"),
+  savedList: () => Effect.die("unused"),
+  save: () => Effect.die("unused"),
 });
 
 const handlersWith = (overrides: Partial<McpInvocationContext.McpInvocationScope> = {}) =>
@@ -186,6 +188,24 @@ it.effect("rejects a call with nothing to run", () =>
     const result = yield* call({}).pipe(Effect.provide(handlersWith()));
     expect(result).toMatchObject({ code: "invalid_request" });
     expect(started).toEqual([]);
+  }),
+);
+
+it.effect("runs a saved command by name with structured args", () =>
+  Effect.gen(function* () {
+    started.length = 0;
+    const result = yield* call({
+      name: "triage-issues",
+      args: { issues: [1024, 1025] },
+    }).pipe(Effect.provide(handlersWith()));
+    expect(result).toMatchObject({ runId: "run:dyn-1" });
+    expect(started).toEqual([
+      {
+        parentThreadId: threadId,
+        name: "triage-issues",
+        args: { issues: [1024, 1025] },
+      },
+    ]);
   }),
 );
 

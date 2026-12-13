@@ -92,6 +92,8 @@ interface Harness {
   readonly enabled: Ref.Ref<boolean>;
   readonly workspaceRoot: string;
   readonly stateDir: string;
+  /** 个人级保存目录：`<personalBase>/dynamic-workflows`（D13）。 */
+  readonly personalRoot: string;
   readonly writeScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly writeOutsideScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly linkInside: (target: string, name: string) => Effect.Effect<string>;
@@ -108,6 +110,10 @@ const withHarness = <A, E>(
     const stateDir = yield* Effect.promise(() =>
       NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-state-")),
     );
+    const personalBase = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, "dw-personal-")),
+    );
+    const personalRoot = NodePath.join(personalBase, "dynamic-workflows");
     const dbPath = NodePath.join(stateDir, "state.sqlite");
     const enabled = yield* Ref.make(options.enabled ?? true);
     const held = yield* Deferred.make<void>();
@@ -231,7 +237,7 @@ const withHarness = <A, E>(
                 }),
             }),
           ),
-          Layer.succeed(ServerConfig.ServerConfig, { stateDir } as never),
+          Layer.succeed(ServerConfig.ServerConfig, { stateDir, baseDir: personalBase } as never),
         ),
       ),
       Layer.provideMerge(Layer.orDie(NodeSqliteClient.layer({ filename: dbPath }))),
@@ -242,6 +248,7 @@ const withHarness = <A, E>(
       enabled,
       workspaceRoot,
       stateDir,
+      personalRoot,
       writeScript: (name, contents) =>
         Effect.promise(async () => {
           const path = NodePath.join(workspaceRoot, name);
@@ -297,6 +304,21 @@ const awaitTerminal = (h: Harness, runId: string): Effect.Effect<void> =>
 
 const startInline = (service: Service, source: string, threadId = "parent-1") =>
   service.start({ parentThreadId: ThreadId.make(threadId), script: source });
+
+const writeSavedCommand = (
+  directory: string,
+  name: string,
+  source: string,
+): Effect.Effect<string> =>
+  Effect.promise(async () => {
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const path = NodePath.join(directory, `${name}.js`);
+    await NodeFSP.writeFile(path, source, "utf8");
+    return path;
+  });
+
+const projectCommandDirectory = (h: Harness) =>
+  NodePath.join(h.workspaceRoot, ".claude", "workflows");
 
 it.live("runs agents, projects progress, and wakes the parent with a data envelope", () =>
   withHarness({}, (h) =>
@@ -598,6 +620,168 @@ it.live("takes a +N token budget from the thread's last human message and stops 
       assert.strictEqual(detail.run.status, "failed");
       assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
       assert.strictEqual(h.state.starts.length, 2);
+    }),
+  ),
+);
+
+it.live("传参 | runs a saved command by name and passes structured args to the script", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const path = yield* writeSavedCommand(
+        projectCommandDirectory(h),
+        "triage-issues",
+        `export const meta = { name: "meta-name", description: "triage saved command" }\nreturn args\n`,
+      );
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "triage-issues",
+        args: { issues: [1024, 1025] },
+      });
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.name, "triage-issues");
+      assert.deepStrictEqual(detail.run.result, { issues: [1024, 1025] });
+      assert.strictEqual(h.state.starts.length, 0, "the script only returned its args");
+      assert.notStrictEqual(detail.run.scriptPath, path, "the run audits a managed copy");
+    }),
+  ),
+);
+
+it.live(
+  "remembers the licence per (project, command name, digest) and asks again after one byte",
+  () =>
+    withHarness({ runtimeMode: "auto" }, (h) =>
+      Effect.gen(function* () {
+        const path = yield* writeSavedCommand(
+          projectCommandDirectory(h),
+          "triage-issues",
+          `export const meta = { name: "meta-name", description: "triage saved command" }\nreturn 1\n`,
+        );
+        const first = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "triage-issues",
+        });
+        assert.strictEqual(first.status, "awaiting_approval");
+        assert.strictEqual(first.approval?.name, "triage-issues");
+        yield* h.service.approve({ runId: first.runId });
+        yield* awaitTerminal(h, first.runId);
+
+        const second = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "triage-issues",
+        });
+        assert.strictEqual(second.status, "running");
+        yield* awaitTerminal(h, second.runId);
+
+        // One byte changes the digest: the remembered licence no longer applies.
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            path,
+            `export const meta = { name: "meta-name", description: "triage saved command" }\nreturn 2\n`,
+            "utf8",
+          ),
+        );
+        const third = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "triage-issues",
+        });
+        assert.strictEqual(third.status, "awaiting_approval");
+      }),
+    ),
+);
+
+it.live("保存为命令 | saves a run as a project or personal command and lists both", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+
+      const projectSaved = yield* h.service.save({
+        runId: started.runId,
+        scope: "project",
+      });
+      assert.strictEqual(projectSaved.name, "audit");
+      assert.strictEqual(projectSaved.path, NodePath.join(projectCommandDirectory(h), "audit.js"));
+      const personalSaved = yield* h.service.save({
+        runId: started.runId,
+        scope: "personal",
+        name: "audit-personal",
+      });
+      assert.strictEqual(personalSaved.path, NodePath.join(h.personalRoot, "audit-personal.js"));
+      assert.strictEqual(personalSaved.scope, "personal");
+
+      const listed = yield* h.service.savedList({ projectId: ProjectId.make("project-1") });
+      const byScopeAndName = new Map(
+        listed.workflows.map((entry) => [`${entry.scope}:${entry.name}`, entry] as const),
+      );
+      assert.isDefined(byScopeAndName.get("project:audit"));
+      assert.isDefined(byScopeAndName.get("personal:audit-personal"));
+      assert.strictEqual(byScopeAndName.get("project:audit")?.description, "check things");
+
+      const invalid = yield* Effect.result(
+        h.service.save({ runId: started.runId, scope: "project", name: "../evil" }),
+      );
+      assert.strictEqual(invalid._tag, "Failure");
+      if (invalid._tag === "Failure") {
+        assert.strictEqual((invalid.failure as DynamicWorkflowFailure).reason, "invalid-input");
+      }
+    }),
+  ),
+);
+
+it.live("保存为命令 | loads a project command ahead of a personal command with the same name", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* writeSavedCommand(
+        projectCommandDirectory(h),
+        "dup",
+        `export const meta = { name: "dup", description: "project copy" }\nreturn "project"\n`,
+      );
+      yield* writeSavedCommand(
+        h.personalRoot,
+        "dup",
+        `export const meta = { name: "dup", description: "personal copy" }\nreturn "personal"\n`,
+      );
+
+      const first = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "dup",
+      });
+      yield* awaitTerminal(h, first.runId);
+      assert.strictEqual((yield* h.service.get({ runId: first.runId })).run.result, "project");
+
+      yield* Effect.promise(() => NodeFSP.rm(NodePath.join(projectCommandDirectory(h), "dup.js")));
+      const second = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "dup",
+      });
+      yield* awaitTerminal(h, second.runId);
+      assert.strictEqual((yield* h.service.get({ runId: second.runId })).run.result, "personal");
+    }),
+  ),
+);
+
+it.live("hides saved commands and refuses new saves once Labs is off", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+      yield* Ref.set(h.enabled, false);
+      const listed = yield* h.service.savedList({});
+      assert.deepStrictEqual(listed.workflows, []);
+      const save = yield* Effect.result(h.service.save({ runId: started.runId, scope: "project" }));
+      assert.strictEqual(save._tag, "Failure");
+      if (save._tag === "Failure") {
+        assert.strictEqual((save.failure as DynamicWorkflowFailure).reason, "disabled");
+      }
+      const start = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), name: "audit" }),
+      );
+      assert.strictEqual(start._tag, "Failure");
+      if (start._tag === "Failure") {
+        assert.strictEqual((start.failure as DynamicWorkflowFailure).reason, "disabled");
+      }
     }),
   ),
 );

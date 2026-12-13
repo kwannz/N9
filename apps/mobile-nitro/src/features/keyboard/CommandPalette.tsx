@@ -58,6 +58,8 @@ import {
   openNewChatWithDraft,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
+import { useSavedWorkflowCommands } from "../../state/dynamicWorkflows.ts";
+import { setComposerDraftText } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -303,6 +305,12 @@ function CommandPaletteContent() {
   const activeThread = useAtomValue(
     activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
   );
+  const savedWorkflowCommands = useSavedWorkflowCommands({
+    environmentId: activeThread?.environmentId ?? null,
+    projectId: activeThread?.projectId ?? null,
+    workingDirectory: activeThread?.worktreePath ?? null,
+    enabled: activeThread !== null,
+  });
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -549,6 +557,27 @@ function CommandPaletteContent() {
       }
     }
 
+    if (activeThread !== null) {
+      for (const workflow of savedWorkflowCommands.workflows) {
+        const key = `${activeThread.environmentId}:${activeThread.id}`;
+        actions.push({
+          key: `saved-workflow:${workflow.scope}:${workflow.name}`,
+          kind: "action",
+          title: `/${workflow.name}`,
+          detail: workflow.description,
+          searchTerms: [workflow.name, "workflow", "command"],
+          run: () => {
+            setComposerDraftText(key, `/${workflow.name} `);
+            openAppLink({
+              kind: "thread",
+              environmentId: activeThread.environmentId,
+              threadId: activeThread.id,
+            });
+          },
+        });
+      }
+    }
+
     const projectItems: CommandPaletteItem[] = projects
       .filter((project) => project.archivedAt == null)
       .map((project) => {
@@ -613,6 +642,7 @@ function CommandPaletteContent() {
     m,
     presentations.length,
     projects,
+    savedWorkflowCommands.workflows,
     threads,
     triageEnvironmentId,
   ]);

@@ -120,6 +120,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.dynamicWorkflowDeny]: AuthOrchestrationOperateScope,
   [WS_METHODS.dynamicWorkflowStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.dynamicWorkflowResume]: AuthOrchestrationOperateScope,
+  // Listing saved commands is a read; saving one writes a file into the project.
+  [WS_METHODS.dynamicWorkflowSave]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

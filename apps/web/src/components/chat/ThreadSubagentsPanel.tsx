@@ -1120,6 +1120,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
               <ThreadWorkflowRuns
+                environmentId={environmentId}
                 entries={workflowRunEntries}
                 canOperateWorkflow={canOperateWorkflow}
                 stoppingId={stoppingId}

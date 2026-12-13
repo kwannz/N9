@@ -90,9 +90,13 @@ const handlers = {
             return resumed;
           }
 
-          if (input.script === undefined && input.scriptPath === undefined) {
+          if (
+            input.script === undefined &&
+            input.scriptPath === undefined &&
+            input.name === undefined
+          ) {
             return yield* invalid(
-              "Give `script`, `scriptPath`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
+              "Give `script`, `scriptPath`, a saved `name`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
             );
           }
           const started = yield* service

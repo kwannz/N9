@@ -10768,6 +10768,7 @@
   "8af18b4dc099e213": ["Język kodu: ", ["language"]],
   "62e73a0258ffec13": "Szukaj języków",
   "71d8b593668d2106": "Brak pasujących języków.",
+  "bb3d45845cb2f870": "Osobiste",
   "f7801b67d901b54d": "Pliki i foldery",
   "a1959ad320a84f28": "Polecenia",
   "3625049ca3119da9": "Umiejętności",
@@ -12198,6 +12199,9 @@
   "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "Nie udało się załadować subagentów",
   "56a3cb02e961194c": "Brak subagentów",
+  "6496ef2730dbfca6": "Nie udało się zapisać polecenia workflow",
+  "f0b0fa50a67f6fba": ["Zapisano /", ["name"], " w tym projekcie"],
+  "0bd6333104a1993a": ["Zapisano /", ["name"], " w twoich poleceniach"],
   "82b4c4898fc413fb": "Could not continue workflow",
   "7f9ba1635ae9dda1": "Uruchomienia workflowów",
   "caba8b8c1ca63a47": [
@@ -12211,6 +12215,9 @@
     ]
   ],
   "8a32733a2d7ba055": "Continue workflow",
+  "f16f7f8ce2ad8343": "Zapisz workflow jako polecenie",
+  "df137290a9dd0a9d": "Zapisz w tym projekcie",
+  "5a8e22d435d45c08": "Zapisz w moich poleceniach",
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
   "16a8dea865f34121": "Projekt docelowy",
@@ -20928,7 +20935,6 @@
   "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
   "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
   "a6163bffd6001d73": "Dodaj dostawcę 1Password",
-  "bb3d45845cb2f870": "Osobiste",
   "bfea440b9c1f4c9d": "Zapisz zmiany",
   "8fce5b783b71ed3f": [
     "Zmienne dostawcy w ",

@@ -109,6 +109,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { useSavedWorkflowCommands } from "../../state/dynamicWorkflows";
 import type { ComposerEnvironmentCandidate } from "@t4tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t4tools/client-runtime/link-request";
 import {
@@ -430,6 +431,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     undefined,
     props.selectedThread.projectId,
   );
+  const savedWorkflowCommands = useSavedWorkflowCommands({
+    environmentId: props.environmentId,
+    projectId: project?.id ?? null,
+    workingDirectory: props.selectedThread.worktreePath ?? null,
+    enabled: true,
+  });
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -457,6 +464,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
+    savedWorkflows: savedWorkflowCommands.workflows,
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,

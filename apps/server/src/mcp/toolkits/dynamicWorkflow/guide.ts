@@ -89,6 +89,16 @@ Top-level await works. The file is JavaScript, not TypeScript. Do not use \`impo
 - \`workflow(nameOrRef, args)\`: inline another workflow. One level of nesting only. It shares
   concurrency, counters, cancellation and the budget.
 
+## Saved commands
+
+A user can save a finished run as a named command. Project commands live in the project's
+\`.claude/workflows/\` folder and personal ones in the user's own workflow folder. When the user
+writes \`/name\` followed by arguments (for example \`/triage-issues 1024 1025\`), run that saved
+command instead of writing a new script: pass \`name\` to the workflow tool and put the rest of the
+line into \`args\` as structured data, such as \`{ "issues": [1024, 1025] }\`, not as prose. The
+approval card shows the command's source path. The same command keeps one remembered approval
+until one byte of its script changes.
+
 ## Default to pipeline
 
 Prefer \`pipeline\` for item-shaped work. Each item moves on as soon as its own stage finishes, so a

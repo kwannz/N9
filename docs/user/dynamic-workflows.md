@@ -48,6 +48,18 @@ A large run (more than 25 agents, or an estimate above 1.5 million tokens) shows
 
 The script's return value comes back to the initiating thread as a data envelope and wakes it. Large values are not pasted inline: the envelope says how to fetch the full result with `t4 dynamic-workflow show <run-id> --json`.
 
+## Saved commands
+
+A finished run can become a named command. Open the run card in the thread's run list and choose **Save to this project** or **Save to my commands**.
+
+- Project commands live in `.claude/workflows/<name>.js`, the same folder Claude Code uses. In a monorepo, T4 picks the nearest existing `.claude/workflows` or `.claude` from the working directory up to the repository root.
+- Personal commands live under `dynamic-workflows/` in T4's home directory. Commands in `~/.claude/workflows/` are read as well, but T4 never writes there.
+- When both exist with the same name, the project command runs.
+
+Type `/name` in the composer, or pick it from the command palette, and type the arguments after it. The agent passes those arguments to the script as structured `args`. Saving never writes through a symbolic link: a linked `.claude`, `.claude/workflows`, or target file is refused for project saves, and a linked target file for personal saves.
+
+In Auto mode, approving a saved command with "always" remembers the project, command name, and a digest of the script. Changing one byte of the script asks again.
+
 ## Limits
 
 - Concurrency defaults to `min(16, CPU cores - 2)`.

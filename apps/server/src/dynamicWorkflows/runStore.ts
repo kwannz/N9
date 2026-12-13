@@ -16,6 +16,8 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { consentKeyOf } from "./consent.ts";
+
 export interface DynamicWorkflowRunRow {
   readonly runId: string;
   readonly parentThreadId: string;
@@ -261,7 +263,11 @@ export const makeStore = (sql: SqlClient.SqlClient): DynamicWorkflowStore => ({
     }));
   }),
   rememberApproval: Effect.fn("DynamicWorkflowStore.rememberApproval")(function* (input) {
-    const approvalId = `${input.projectPath}:${input.workflowName}:${input.scriptDigest}`;
+    const approvalId = consentKeyOf({
+      projectPath: input.projectPath,
+      workflowName: input.workflowName,
+      scriptDigest: input.scriptDigest,
+    });
     const grantedAt = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
       INSERT INTO dynamic_workflow_approvals (approval_id, project_path, workflow_name, script_digest, granted_at)

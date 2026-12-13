@@ -91,6 +91,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { useSavedWorkflowCommands } from "./chat/dynamicWorkflowCommands";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -566,6 +567,12 @@ function OpenCommandPaletteDialog(props: {
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
+  const savedWorkflowCommands = useSavedWorkflowCommands({
+    environmentId: activeThread?.environmentId ?? null,
+    projectId: activeThread?.projectId ?? null,
+    workingDirectory: activeThread?.worktreePath ?? null,
+    enabled: activeThread !== null,
+  });
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
       ?.environmentId ?? null;
@@ -1619,6 +1626,27 @@ function OpenCommandPaletteDialog(props: {
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
+  }
+
+  if (activeThread !== null) {
+    for (const workflow of savedWorkflowCommands.workflows) {
+      actionItems.push({
+        kind: "action",
+        value: `action:saved-workflow:${workflow.scope}:${workflow.name}`,
+        searchTerms: [workflow.name, "workflow", "command", workflow.scope],
+        title: `/${workflow.name}`,
+        description: workflow.description,
+        icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+          useComposerDraftStore.getState().setPrompt(threadRef, `/${workflow.name} `);
+          await navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(threadRef),
+          });
+        },
+      });
+    }
   }
 
   const desktopBridge = window.desktopBridge;

@@ -9,10 +9,10 @@ import { scoreProviderSkill } from "../../providerSkillSearch";
 
 type SlashSearchItem = Extract<
   ComposerCommandItem,
-  { type: "slash-command" | "provider-slash-command" | "skill" }
+  { type: "slash-command" | "provider-slash-command" | "skill" | "saved-workflow" }
 >;
 
-/** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
+/** Provider commands, `/side`, `/btw`, `/clear` and saved commands work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -20,14 +20,12 @@ export function slashCommandItemsForPromptPosition(
   if (isAtPromptStart) {
     return [...items];
   }
-  return items.filter(
-    (item) =>
-      item.type === "skill" ||
-      (item.type === "slash-command" &&
-        item.command !== "side" &&
-        item.command !== "btw" &&
-        item.command !== "clear"),
-  );
+  return items.filter((item) => {
+    if (item.type === "saved-workflow") return false;
+    if (item.type === "skill") return true;
+    if (item.type !== "slash-command") return false;
+    return item.command !== "side" && item.command !== "btw" && item.command !== "clear";
+  });
 }
 
 function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | null {
@@ -46,7 +44,9 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   const primaryValue =
     item.type === "slash-command"
       ? item.command.toLowerCase()
-      : item.command.name.normalize("NFC").toLowerCase();
+      : item.type === "saved-workflow"
+        ? item.name.normalize("NFC").toLowerCase()
+        : item.command.name.normalize("NFC").toLowerCase();
   const description = item.description.normalize("NFC").toLowerCase();
   const commandQuery = query.normalize("NFC");
 
@@ -109,7 +109,9 @@ export function searchSlashCommandItems(
             ? `0\u0000${item.command}`
             : item.type === "provider-slash-command"
               ? `1\u0000${item.command.name}\u0000${item.provider}`
-              : `2\u0000${item.skill.name}\u0000${item.provider}`,
+              : item.type === "saved-workflow"
+                ? `3\u0000${item.name}`
+                : `2\u0000${item.skill.name}\u0000${item.provider}`,
       },
       Number.POSITIVE_INFINITY,
     );

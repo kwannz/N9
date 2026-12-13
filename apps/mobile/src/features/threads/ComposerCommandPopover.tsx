@@ -80,6 +80,14 @@ export type ComposerCommandItem =
     }
   | {
       readonly id: string;
+      readonly type: "saved-workflow";
+      readonly name: string;
+      readonly scope: "project" | "personal";
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "model";
       readonly option: ModelOption;
       readonly label: string;
@@ -127,6 +135,7 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
       return pullRequestStatus(item.pullRequest).icon;
     case "slash-command":
     case "provider-slash-command":
+    case "saved-workflow":
       return "terminal";
     case "skill":
       return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];

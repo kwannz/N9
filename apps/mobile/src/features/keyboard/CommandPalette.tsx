@@ -52,6 +52,8 @@ import {
   useThreadShell,
   useVisibleThreadShells,
 } from "../../state/entities";
+import { useSavedWorkflowCommands } from "../../state/dynamicWorkflows";
+import { setComposerDraftText } from "../../state/use-composer-drafts";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -248,6 +250,12 @@ export function CommandPalette(props: {
   const threads = useVisibleThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
+  const savedWorkflowCommands = useSavedWorkflowCommands({
+    environmentId: activeThread?.environmentId ?? null,
+    projectId: activeThread?.projectId ?? null,
+    workingDirectory: activeThread?.worktreePath ?? null,
+    enabled: activeThread !== null,
+  });
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -492,6 +500,28 @@ export function CommandPalette(props: {
         });
       }
     }
+    if (activeThread !== null) {
+      for (const workflow of savedWorkflowCommands.workflows) {
+        const key = scopedThreadKey(activeThread.environmentId, activeThread.id);
+        actions.push({
+          key: `saved-workflow:${workflow.scope}:${workflow.name}`,
+          kind: "action",
+          title: `/${workflow.name}`,
+          detail: workflow.description,
+          searchTerms: [workflow.name, "workflow", "command"],
+          run: () => {
+            setComposerDraftText(key, `/${workflow.name} `);
+            selectDetail({
+              name: "Thread",
+              params: {
+                environmentId: String(activeThread.environmentId),
+                threadId: String(activeThread.id),
+              },
+            });
+          },
+        });
+      }
+    }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
       .filter((project) => project.archivedAt == null)
       .map((project) => {
@@ -561,6 +591,7 @@ export function CommandPalette(props: {
     canMoveWorkspace,
     navigation,
     projects,
+    savedWorkflowCommands.workflows,
     sidebarOrderedProjects,
     runCommand,
     savedConnectionsById,

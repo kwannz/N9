@@ -27,6 +27,7 @@ import {
 import {
   AuthFilesystemReadScope,
   type ComposerContextRecord,
+  type DynamicWorkflowSavedWorkflow,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectId,
@@ -78,6 +79,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { useSavedWorkflowCommands } from "../../state/dynamicWorkflows.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -127,6 +129,14 @@ type CommandItem =
       readonly id: string;
       readonly type: "skill";
       readonly skill: ServerProviderSkill;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "saved-workflow";
+      readonly name: string;
+      readonly scope: "project" | "personal";
       readonly label: string;
       readonly description: string;
     }
@@ -262,6 +272,7 @@ function slashItems(input: {
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
+  readonly savedWorkflows: ReadonlyArray<DynamicWorkflowSavedWorkflow>;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
@@ -321,6 +332,22 @@ function slashItems(input: {
         command,
         label: `/${command.name}`,
         description: command.description ?? "",
+      });
+    }
+  }
+  // Saved commands run only at the start, like the provider's own slash commands.
+  if (input.trigger.rangeStart === 0) {
+    for (const workflow of input.savedWorkflows) {
+      if (!workflow.name.toLowerCase().includes(query)) continue;
+      items.push({
+        id: `saved:${workflow.scope}:${workflow.name}`,
+        type: "saved-workflow",
+        name: workflow.name,
+        scope: workflow.scope,
+        label: `/${workflow.name}`,
+        description: `${resolve(
+          workflow.scope === "project" ? msg("Project") : msg("Personal"),
+        )} · ${workflow.description}`,
       });
     }
   }
@@ -451,6 +478,8 @@ function replacementFor(item: CommandItem): string {
       return `$${item.skill.name} `;
     case "provider-slash-command":
       return `/${item.command.name} `;
+    case "saved-workflow":
+      return `/${item.name} `;
     case "model":
       return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
     case "model-picker":
@@ -707,6 +736,12 @@ function MenuPopover(props: {
   const m = useMessages();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
+  const savedWorkflows = useSavedWorkflowCommands({
+    environmentId,
+    projectId: props.projectId,
+    workingDirectory: props.cwd,
+    enabled: trigger.kind === "slash-command",
+  });
   const pathEntries = usePathSearch(
     environmentId,
     trigger.kind === "path" ? props.cwd : null,
@@ -767,6 +802,7 @@ function MenuPopover(props: {
           cwd: props.cwd,
           hasThread: props.hasThread,
           local: props.local,
+          savedWorkflows: savedWorkflows.workflows,
           resolve: m,
         })
       : trigger.kind === "skill"

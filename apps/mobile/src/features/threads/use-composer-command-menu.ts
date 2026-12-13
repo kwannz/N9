@@ -19,6 +19,11 @@ import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/model
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
+const EMPTY_SAVED_WORKFLOWS: ReadonlyArray<{
+  readonly name: string;
+  readonly description: string;
+  readonly scope: "project" | "personal";
+}> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t4tools/contracts";
 import {
@@ -128,6 +133,11 @@ export function buildComposerSlashCommandItems(
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
+    readonly savedWorkflows?: ReadonlyArray<{
+      readonly name: string;
+      readonly description: string;
+      readonly scope: "project" | "personal";
+    }>;
   },
   resolve: MessageResolver = m,
 ): ComposerCommandItem[] {
@@ -193,6 +203,19 @@ export function buildComposerSlashCommandItems(
       description: command.description ?? "",
     });
   }
+  for (const workflow of input.savedWorkflows ?? []) {
+    if (!workflow.name.toLowerCase().includes(query)) continue;
+    items.push({
+      id: `saved:${workflow.scope}:${workflow.name}`,
+      type: "saved-workflow",
+      name: workflow.name,
+      scope: workflow.scope,
+      label: `/${workflow.name}`,
+      description: `${resolve(
+        workflow.scope === "project" ? msg("Project") : msg("Personal"),
+      )} · ${workflow.description}`,
+    });
+  }
   return items;
 }
 
@@ -255,6 +278,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
+  } else if (item.type === "saved-workflow") {
+    replacement = `/${item.name} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
   }
@@ -286,6 +311,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   offersSideChat = false,
+  savedWorkflows = EMPTY_SAVED_WORKFLOWS,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -314,6 +340,12 @@ export function useComposerCommandMenu({
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  /** Saved workflow commands shown under the project's `/` menu. */
+  readonly savedWorkflows?: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly scope: "project" | "personal";
+  }>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -423,6 +455,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          savedWorkflows,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,

@@ -6,7 +6,7 @@
  */
 import * as Schema from "effect/Schema";
 
-import { NodeId, ThreadId } from "./baseSchemas.ts";
+import { NodeId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 export const DYNAMIC_WORKFLOW_WS_METHODS = {
   dynamicWorkflowStart: "dynamicWorkflow.start",
@@ -16,6 +16,8 @@ export const DYNAMIC_WORKFLOW_WS_METHODS = {
   dynamicWorkflowResume: "dynamicWorkflow.resume",
   dynamicWorkflowGet: "dynamicWorkflow.get",
   dynamicWorkflowList: "dynamicWorkflow.list",
+  dynamicWorkflowSavedList: "dynamicWorkflow.savedList",
+  dynamicWorkflowSave: "dynamicWorkflow.save",
 } as const;
 export type DynamicWorkflowWsMethod =
   (typeof DYNAMIC_WORKFLOW_WS_METHODS)[keyof typeof DYNAMIC_WORKFLOW_WS_METHODS];
@@ -200,6 +202,46 @@ export const DynamicWorkflowListResult = Schema.Struct({
   runs: Schema.Array(DynamicWorkflowRun),
 });
 export type DynamicWorkflowListResult = typeof DynamicWorkflowListResult.Type;
+
+/** 保存的位置：项目级 `.claude/workflows/`，个人级 T4 主目录的 `dynamic-workflows/`（D13）。 */
+export const DynamicWorkflowSavedScope = Schema.Literals(["project", "personal"]);
+export type DynamicWorkflowSavedScope = typeof DynamicWorkflowSavedScope.Type;
+
+/** 一条保存为命令的脚本；`name` 既是文件名，也是 `/名称` 与工具 `name` 入参的名字。 */
+export const DynamicWorkflowSavedWorkflow = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  scope: DynamicWorkflowSavedScope,
+  path: Schema.String,
+});
+export type DynamicWorkflowSavedWorkflow = typeof DynamicWorkflowSavedWorkflow.Type;
+
+export const DynamicWorkflowSavedListInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  /** 线程的工作目录；取自项目根之外时服务端忽略。 */
+  workingDirectory: Schema.optional(Schema.String),
+});
+export type DynamicWorkflowSavedListInput = typeof DynamicWorkflowSavedListInput.Type;
+
+export const DynamicWorkflowSavedListResult = Schema.Struct({
+  workflows: Schema.Array(DynamicWorkflowSavedWorkflow),
+});
+export type DynamicWorkflowSavedListResult = typeof DynamicWorkflowSavedListResult.Type;
+
+export const DynamicWorkflowSaveInput = Schema.Struct({
+  runId: Schema.String,
+  scope: DynamicWorkflowSavedScope,
+  /** 文件名；缺省用运行的名称。 */
+  name: Schema.optional(Schema.String),
+});
+export type DynamicWorkflowSaveInput = typeof DynamicWorkflowSaveInput.Type;
+
+export const DynamicWorkflowSaveResult = Schema.Struct({
+  name: Schema.String,
+  scope: DynamicWorkflowSavedScope,
+  path: Schema.String,
+});
+export type DynamicWorkflowSaveResult = typeof DynamicWorkflowSaveResult.Type;
 
 export const DynamicWorkflowErrorReason = Schema.Literals([
   "disabled",

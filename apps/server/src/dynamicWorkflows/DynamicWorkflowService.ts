@@ -6,6 +6,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- 脚本落盘需要 realpath/lstat 判断符号链接逃逸
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -21,6 +22,10 @@ import {
   type DynamicWorkflowRunDetail,
   type DynamicWorkflowRunPhase,
   type DynamicWorkflowRunStatus,
+  type DynamicWorkflowSaveInput,
+  type DynamicWorkflowSaveResult,
+  type DynamicWorkflowSavedListInput,
+  type DynamicWorkflowSavedListResult,
   type DynamicWorkflowStartInput,
   type DynamicWorkflowStartResult,
   MessageId,
@@ -56,6 +61,19 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { approvalPolicy, isLargeRun } from "./approval.ts";
 import { makeAgentPort, type StartedTurn } from "./agentPort.ts";
 import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
+import { scriptDigest } from "./consent.ts";
+import {
+  claudePersonalWorkflowDirectory,
+  listSavedWorkflows,
+  loadSavedWorkflow,
+  personalWorkflowDirectory,
+  preparePersonalWorkflowDirectory,
+  prepareProjectWorkflowDirectory,
+  resolveProjectWorkflowLocation,
+  saveWorkflowScript,
+  SavedWorkflowError,
+  type SavedWorkflowLocation,
+} from "./savedWorkflows.ts";
 import { driverSupportsPromptCache, StaggerGate } from "./stagger.ts";
 import { UsageLimitGate, type UsageLimitFailure } from "./usageLimit.ts";
 import {
@@ -115,9 +133,22 @@ const explain = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const digestOf = (script: string): string =>
-  NodeCrypto.createHash("sha256").update(script, "utf8").digest("hex");
 const isoNow = (): string => DateTime.formatIso(DateTime.nowUnsafe());
+
+const savedWorkflowFailure = (error: unknown): DynamicWorkflowFailure => {
+  if (error instanceof SavedWorkflowError) {
+    const reason: DynamicWorkflowFailure["reason"] =
+      error.reason === "invalid-name" || error.reason === "not-found"
+        ? "invalid-input"
+        : error.reason === "symlink"
+          ? "script-path"
+          : error.reason === "preflight"
+            ? "preflight"
+            : "script-read";
+    return failure(reason, error.message);
+  }
+  return failure("script-read", explain(error));
+};
 
 /** 脚本路径必须落在这些真实目录之一：项目工作区、线程工作区、受管目录。 */
 const isWithin = (root: string, target: string): boolean =>
@@ -210,9 +241,12 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
     readonly managedRoot: string;
     readonly runId: string;
     readonly roots: ReadonlyArray<string>;
+    readonly savedLocations: ReadonlyArray<SavedWorkflowLocation>;
   };
   readonly script: string | undefined;
   readonly scriptPath: string | undefined;
+  /** 按保存的命令运行时，从项目或个人信息位置加载脚本。 */
+  readonly name: string | undefined;
   readonly fallbackSource?: string;
   readonly named: boolean;
 }) {
@@ -224,10 +258,23 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
     })).source;
   } else if (input.script !== undefined) {
     source = input.script;
+  } else if (input.name !== undefined) {
+    const saved = yield* Effect.tryPromise({
+      try: () =>
+        loadSavedWorkflow({
+          name: input.name as string,
+          locations: input.credentials.savedLocations,
+        }),
+      catch: savedWorkflowFailure,
+    });
+    source = saved.source;
   } else if (input.fallbackSource !== undefined) {
     source = input.fallbackSource;
   } else {
-    return yield* failure("invalid-input", "Give a script or a scriptPath.");
+    return yield* failure(
+      "invalid-input",
+      "Give a script, a scriptPath, or a saved workflow name.",
+    );
   }
   if (source.length > DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS) {
     return yield* failure(
@@ -247,8 +294,9 @@ const prepareScript = Effect.fn("DynamicWorkflowService.prepareScript")(function
   return {
     source,
     scriptPath,
-    digest: digestOf(source),
-    name: prepared.meta.name,
+    digest: scriptDigest(source),
+    // 按名称运行时，名称就是被记住的许可与命令名；内联脚本用脚本自己的 meta.name。
+    name: input.name ?? prepared.meta.name,
     description: prepared.meta.description,
     phases: prepared.meta.phases ?? [],
     canRemember: input.named || input.scriptPath !== undefined,
@@ -379,6 +427,12 @@ export interface DynamicWorkflowServiceShape {
   readonly list: (input: {
     readonly parentThreadId?: ThreadId | undefined;
   }) => Effect.Effect<DynamicWorkflowListResult, DynamicWorkflowFailure>;
+  readonly savedList: (
+    input: DynamicWorkflowSavedListInput,
+  ) => Effect.Effect<DynamicWorkflowSavedListResult, DynamicWorkflowFailure>;
+  readonly save: (
+    input: DynamicWorkflowSaveInput,
+  ) => Effect.Effect<DynamicWorkflowSaveResult, DynamicWorkflowFailure>;
 }
 
 export class DynamicWorkflowService extends Context.Service<
@@ -399,6 +453,11 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const store = makeStore(sql);
   const managedRoot = NodePath.join(config.stateDir, "dynamic-workflows");
+  // D13：个人级写在 T4 主目录的 dynamic-workflows/；~/.claude/workflows/ 只读兼容。
+  const personalRoot = personalWorkflowDirectory(
+    config.baseDir ?? NodePath.dirname(config.stateDir),
+  );
+  const readOnlyPersonalRoots = [claudePersonalWorkflowDirectory(NodeOS.homedir())];
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const db = <A>(effect: Effect.Effect<A, SqlError.SqlError>) => effect.pipe(Effect.orDie);
 
@@ -502,6 +561,35 @@ export const make = Effect.gen(function* () {
     ...(shell.worktreePath === null ? [] : [shell.worktreePath]),
     managedRoot,
   ];
+
+  /** 线程的工作目录：worktree 在项目内时用它，否则退回项目根。 */
+  const workingDirectoryOf = (shell: OrchestrationV2ThreadShell | null, projectRoot: string) =>
+    shell?.worktreePath !== null &&
+    shell?.worktreePath !== undefined &&
+    isWithin(projectRoot, shell.worktreePath)
+      ? shell.worktreePath
+      : projectRoot;
+
+  /** 项目位置在前，个人 T4 与 `~/.claude` 在后；同名时项目级优先。 */
+  const savedLocationsFor = Effect.fn("DynamicWorkflowService.savedLocationsFor")(function* (
+    projectRoot: string,
+    workingDirectory: string,
+  ) {
+    const projectLocation = yield* Effect.tryPromise({
+      try: () => resolveProjectWorkflowLocation({ workingDirectory, repoRoot: projectRoot }),
+      catch: savedWorkflowFailure,
+    });
+    const locations: SavedWorkflowLocation[] = [
+      { directory: projectLocation.directory, scope: "project" },
+      { directory: personalRoot, scope: "personal" },
+      ...readOnlyPersonalRoots.map((directory): SavedWorkflowLocation => ({
+        directory,
+        scope: "personal",
+        readOnly: true,
+      })),
+    ];
+    return locations;
+  });
 
   const startRun = Effect.fn("DynamicWorkflowService.startRun")(function* (input: {
     readonly shell: OrchestrationV2ThreadShell;
@@ -924,10 +1012,20 @@ export const make = Effect.gen(function* () {
     const project = yield* projectOf(shell);
     yield* ensureDirectory(managedRoot);
     const runId = NodeCrypto.randomUUID();
+    const savedLocations = yield* savedLocationsFor(
+      project.workspaceRoot,
+      workingDirectoryOf(shell, project.workspaceRoot),
+    );
     const prepared = yield* prepareScript({
-      credentials: { managedRoot, runId, roots: rootsOf(shell, project.workspaceRoot) },
+      credentials: {
+        managedRoot,
+        runId,
+        roots: rootsOf(shell, project.workspaceRoot),
+        savedLocations,
+      },
       script: input.script,
       scriptPath: input.scriptPath,
+      name: input.name,
       named: input.name !== undefined,
     });
     return yield* startRun({
@@ -1103,9 +1201,15 @@ export const make = Effect.gen(function* () {
     yield* ensureDirectory(managedRoot);
     const runId = NodeCrypto.randomUUID();
     const prepared = yield* prepareScript({
-      credentials: { managedRoot, runId, roots: rootsOf(shell, project.workspaceRoot) },
+      credentials: {
+        managedRoot,
+        runId,
+        roots: rootsOf(shell, project.workspaceRoot),
+        savedLocations: [],
+      },
       script: input.script,
       scriptPath: input.scriptPath,
+      name: undefined,
       fallbackSource: old.value.script,
       named: true,
     });
@@ -1141,7 +1245,108 @@ export const make = Effect.gen(function* () {
     return { runs };
   });
 
-  return DynamicWorkflowService.of({ start, approve, deny, stop, resume, get, list });
+  /** 命令菜单的数据源：项目位置优先，个人随后；关闭 Labs 时没有命令。 */
+  const savedList = Effect.fn("DynamicWorkflowService.savedList")(function* (
+    input: DynamicWorkflowSavedListInput,
+  ) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError((error) => failure("disabled", explain(error))),
+    );
+    if (!current.workflowsEnabled) return { workflows: [] };
+    let locations: ReadonlyArray<SavedWorkflowLocation> = [
+      { directory: personalRoot, scope: "personal" },
+      ...readOnlyPersonalRoots.map((directory): SavedWorkflowLocation => ({
+        directory,
+        scope: "personal",
+        readOnly: true,
+      })),
+    ];
+    if (input.projectId !== undefined) {
+      const project = yield* projects.getById(input.projectId).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+        Effect.map((value) => value as Option.Option<{ readonly workspaceRoot: string }>),
+      );
+      if (Option.isSome(project)) {
+        const projectRoot = project.value.workspaceRoot;
+        const requested =
+          input.workingDirectory === undefined
+            ? projectRoot
+            : NodePath.resolve(input.workingDirectory);
+        locations = yield* savedLocationsFor(
+          projectRoot,
+          isWithin(projectRoot, requested) ? requested : projectRoot,
+        );
+      }
+    }
+    const workflows = yield* Effect.tryPromise({
+      try: () => listSavedWorkflows(locations),
+      catch: savedWorkflowFailure,
+    });
+    return { workflows };
+  });
+
+  /** 把一次运行的脚本保存为命令；项目级写穿符号链接会被拒绝（I34）。 */
+  const save = Effect.fn("DynamicWorkflowService.save")(function* (
+    input: DynamicWorkflowSaveInput,
+  ) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError((error) => failure("disabled", explain(error))),
+    );
+    if (!current.workflowsEnabled) {
+      return yield* failure(
+        "disabled",
+        "Dynamic workflows are off on this server. Turn on Settings → Labs → Workflows.",
+      );
+    }
+    const row = yield* db(store.readRun(input.runId));
+    if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
+    const name = input.name ?? row.value.name;
+    let directory: string;
+    if (input.scope === "project") {
+      const shell = yield* threads
+        .getThreadShell(row.value.parentThreadId as ThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const location = yield* Effect.tryPromise({
+        try: () =>
+          resolveProjectWorkflowLocation({
+            workingDirectory: workingDirectoryOf(shell, row.value.projectPath),
+            repoRoot: row.value.projectPath,
+          }),
+        catch: savedWorkflowFailure,
+      });
+      directory = yield* Effect.tryPromise({
+        try: () => prepareProjectWorkflowDirectory(location),
+        catch: savedWorkflowFailure,
+      });
+    } else {
+      directory = yield* Effect.tryPromise({
+        try: () => preparePersonalWorkflowDirectory(personalRoot),
+        catch: savedWorkflowFailure,
+      });
+    }
+    return yield* Effect.tryPromise({
+      try: () =>
+        saveWorkflowScript({
+          name,
+          source: row.value.script,
+          scope: input.scope,
+          directory,
+        }),
+      catch: savedWorkflowFailure,
+    });
+  });
+
+  return DynamicWorkflowService.of({
+    start,
+    approve,
+    deny,
+    stop,
+    resume,
+    get,
+    list,
+    savedList,
+    save,
+  });
 });
 
 export const layer = Layer.effect(DynamicWorkflowService, make);

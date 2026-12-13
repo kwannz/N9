@@ -9802,6 +9802,7 @@
   "8af18b4dc099e213": ["Lenguaje del código: ", ["language"]],
   "62e73a0258ffec13": "Buscar lenguajes",
   "71d8b593668d2106": "No hay lenguajes que coincidan.",
+  "bb3d45845cb2f870": "Personal",
   "f7801b67d901b54d": "Archivos y carpetas",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
@@ -11188,6 +11189,9 @@
   "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "No se pudieron cargar los subagentes",
   "56a3cb02e961194c": "Aún no hay subagentes",
+  "6496ef2730dbfca6": "No se pudo guardar el comando de workflow",
+  "f0b0fa50a67f6fba": ["Se guardó /", ["name"], " en este proyecto"],
+  "0bd6333104a1993a": ["Se guardó /", ["name"], " en tus comandos"],
   "82b4c4898fc413fb": "Could not continue workflow",
   "7f9ba1635ae9dda1": "Ejecuciones de flujos de trabajo",
   "caba8b8c1ca63a47": [
@@ -11201,6 +11205,9 @@
     ]
   ],
   "8a32733a2d7ba055": "Continue workflow",
+  "f16f7f8ce2ad8343": "Guardar workflow como comando",
+  "df137290a9dd0a9d": "Guardar en este proyecto",
+  "5a8e22d435d45c08": "Guardar en mis comandos",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
   "16a8dea865f34121": "Proyecto de destino",
@@ -19492,7 +19499,6 @@
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
   "a6163bffd6001d73": "Añadir un proveedor de 1Password",
-  "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Guardar cambios",
   "8fce5b783b71ed3f": [
     "Las variables de proveedor de ",

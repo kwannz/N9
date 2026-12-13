@@ -505,6 +505,10 @@ import {
   DynamicWorkflowRequestError,
   DynamicWorkflowResumeInput,
   DynamicWorkflowRunDetail,
+  DynamicWorkflowSaveInput,
+  DynamicWorkflowSaveResult,
+  DynamicWorkflowSavedListInput,
+  DynamicWorkflowSavedListResult,
   DynamicWorkflowStartInput,
   DynamicWorkflowStartResult,
   DynamicWorkflowStopInput,
@@ -740,6 +744,8 @@ export const WS_METHODS = {
   dynamicWorkflowResume: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowResume,
   dynamicWorkflowGet: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowGet,
   dynamicWorkflowList: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowList,
+  dynamicWorkflowSavedList: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowSavedList,
+  dynamicWorkflowSave: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowSave,
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2935,6 +2941,18 @@ const WsDynamicWorkflowListRpc = Rpc.make(WS_METHODS.dynamicWorkflowList, {
   error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsDynamicWorkflowSavedListRpc = Rpc.make(WS_METHODS.dynamicWorkflowSavedList, {
+  payload: DynamicWorkflowSavedListInput,
+  success: DynamicWorkflowSavedListResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDynamicWorkflowSaveRpc = Rpc.make(WS_METHODS.dynamicWorkflowSave, {
+  payload: DynamicWorkflowSaveInput,
+  success: DynamicWorkflowSaveResult,
+  error: Schema.Union([DynamicWorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3070,6 +3088,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDynamicWorkflowResumeRpc,
   WsDynamicWorkflowGetRpc,
   WsDynamicWorkflowListRpc,
+  WsDynamicWorkflowSavedListRpc,
+  WsDynamicWorkflowSaveRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

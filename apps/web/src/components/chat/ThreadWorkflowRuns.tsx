@@ -7,20 +7,23 @@ import { createEnvironmentRpcCommand } from "@t4tools/client-runtime/state/runti
 import type { WorkflowRunSummary } from "@t4tools/client-runtime/state/subagentRuntime";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
+  type DynamicWorkflowSavedScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
 } from "@t4tools/contracts";
 import { formatTokens } from "@t4tools/shared/usageFormat";
 import { part, plural, useGT, useMessages } from "gt-react";
-import { PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
+import { BookmarkPlusIcon, PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { saveDynamicWorkflowCommand } from "./dynamicWorkflowCommands";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 
 const resumeDynamicWorkflow = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -40,6 +43,35 @@ export function canContinueWorkflowRun(entry: {
     entry.runId.length > 0 &&
     (entry.summary.workflow.status === "failed" || entry.summary.workflow.status === "interrupted")
   );
+}
+
+/** 把一次运行的脚本保存为项目级或个人级命令；成功后递增命令列表版本。 */
+export function useWorkflowRunSave(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const command = useAtomCommand(saveDynamicWorkflowCommand);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const save = async (runId: string, scope: DynamicWorkflowSavedScope) => {
+    const key = `${runId}:${scope}`;
+    if (savingKey !== null) return;
+    setSavingKey(key);
+    const result = await command({ environmentId, input: { runId, scope } });
+    setSavingKey(null);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: gt`Could not save workflow command` });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title:
+        scope === "project"
+          ? gt`Saved /${{ name: result.value.name }} to this project`
+          : gt`Saved /${{ name: result.value.name }} to your commands`,
+    });
+  };
+  return {
+    savingKey,
+    save: (runId: string, scope: DynamicWorkflowSavedScope) => void save(runId, scope),
+  };
 }
 
 export function useWorkflowRunResume(environmentId: EnvironmentId) {
@@ -67,6 +99,7 @@ export interface ThreadWorkflowRunEntry {
 }
 
 export function ThreadWorkflowRuns(props: {
+  readonly environmentId: EnvironmentId;
   readonly entries: ReadonlyArray<ThreadWorkflowRunEntry>;
   readonly canOperateWorkflow: boolean;
   readonly stoppingId: string | null;
@@ -76,6 +109,7 @@ export function ThreadWorkflowRuns(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { savingKey, save } = useWorkflowRunSave(props.environmentId);
   if (props.entries.length === 0) return null;
   return (
     <section
@@ -96,6 +130,9 @@ export function ThreadWorkflowRuns(props: {
           const resuming = runId !== null && props.resumingId === runId;
           const canContinue = props.canOperateWorkflow && canContinueWorkflowRun(entry);
           const canStop = props.canOperateWorkflow && running;
+          const canSave =
+            props.canOperateWorkflow && entry.origin === "app_owned" && runId !== null;
+          const saving = runId !== null && savingKey?.startsWith(`${runId}:`) === true;
           return (
             <li
               key={summary.id}
@@ -159,6 +196,34 @@ export function ThreadWorkflowRuns(props: {
                   }
                   label={gt`Continue workflow`}
                 />
+              ) : null}
+              {canSave && runId !== null ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        aria-label={gt`Save workflow as command`}
+                        disabled={savingKey !== null}
+                      >
+                        {saving ? (
+                          <Spinner size="xs" />
+                        ) : (
+                          <BookmarkPlusIcon aria-hidden className="size-3" />
+                        )}
+                      </Button>
+                    }
+                  />
+                  <MenuPopup side="bottom" align="end">
+                    <MenuItem onClick={() => save(runId, "project")}>
+                      {gt`Save to this project`}
+                    </MenuItem>
+                    <MenuItem onClick={() => save(runId, "personal")}>
+                      {gt`Save to my commands`}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               ) : null}
               {canStop ? (
                 <SharedTooltipTrigger

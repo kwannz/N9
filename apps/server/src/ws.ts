@@ -3457,6 +3457,10 @@ export const layerWsRpc = (
           withDynamicWorkflows((service) => service.get(input)),
         [WS_METHODS.dynamicWorkflowList]: (input) =>
           withDynamicWorkflows((service) => service.list(input)),
+        [WS_METHODS.dynamicWorkflowSavedList]: (input) =>
+          withDynamicWorkflows((service) => service.savedList(input)),
+        [WS_METHODS.dynamicWorkflowSave]: (input) =>
+          withDynamicWorkflows((service) => service.save(input)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

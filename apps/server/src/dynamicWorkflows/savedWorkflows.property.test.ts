@@ -1,0 +1,288 @@
+// 职责：I34 属性测试：保存位置解析在任意 `.claude` 布局与符号链接下都不写穿；名称不能逃出目录。
+// 边界：fast-check 不在依赖树里，沿用固定种子 LCG 生成名称；布局用有限域枚举覆盖全部组合。
+// 不变量：项目级保存落在工作目录到仓库根之间最近的已存在位置；`.claude`、`.claude/workflows`
+//           或目标文件是符号链接时拒绝；个人级只拒绝目标文件的符号链接；同名时项目级优先。
+// oxlint-disable effecttsgo/node-builtin-import -- 测试创建临时目录与符号链接
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 测试拼接临时路径
+import * as NodePath from "node:path";
+
+import { expect, it } from "vite-plus/test";
+
+import {
+  listSavedWorkflows,
+  loadSavedWorkflow,
+  preparePersonalWorkflowDirectory,
+  prepareProjectWorkflowDirectory,
+  resolveProjectWorkflowLocation,
+  saveWorkflowScript,
+  SavedWorkflowError,
+  type SavedWorkflowLocation,
+} from "./savedWorkflows.ts";
+
+const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
+const SCRIPT = `export const meta = { name: "saved", description: "saved command" }\nreturn 1\n`;
+
+async function makeTemp(prefix: string): Promise<string> {
+  return await NodeFSP.mkdtemp(NodePath.join(TMP_ROOT, prefix));
+}
+
+async function withTemp<T>(body: (root: string) => Promise<T>): Promise<T> {
+  const root = await makeTemp("dw-saved-");
+  try {
+    return await body(root);
+  } finally {
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+}
+
+type LayoutKind = "none" | "claude" | "workflows" | "claude-link" | "workflows-link";
+
+const LAYOUT_KINDS: ReadonlyArray<LayoutKind> = [
+  "none",
+  "claude",
+  "workflows",
+  "claude-link",
+  "workflows-link",
+];
+
+/** 在某一层放置 `.claude` 或 `.claude/workflows`；链接版本指向一个外部目录。 */
+async function placeLayout(level: string, kind: LayoutKind, outside: string): Promise<void> {
+  if (kind === "none") return;
+  const claude = NodePath.join(level, ".claude");
+  if (kind === "claude") {
+    await NodeFSP.mkdir(NodePath.join(claude, "workflows"), { recursive: true });
+    return;
+  }
+  if (kind === "workflows") {
+    await NodeFSP.mkdir(NodePath.join(claude, "workflows"), { recursive: true });
+    return;
+  }
+  if (kind === "claude-link") {
+    await NodeFSP.symlink(outside, claude, "dir");
+    return;
+  }
+  await NodeFSP.mkdir(claude, { recursive: true });
+  await NodeFSP.symlink(outside, NodePath.join(claude, "workflows"), "dir");
+}
+
+it("saves into the nearest existing .claude location for every layout, and refuses symlinked ones", async () => {
+  await withTemp(async (root) => {
+    for (const cwdKind of LAYOUT_KINDS) {
+      for (const packageKind of LAYOUT_KINDS) {
+        for (const rootKind of LAYOUT_KINDS) {
+          const caseDir = NodePath.join(root, "cases", `${cwdKind}-${packageKind}-${rootKind}`);
+          await NodeFSP.mkdir(caseDir, { recursive: true });
+          const caseOutside = NodePath.join(caseDir, "outside");
+          await NodeFSP.mkdir(caseOutside, { recursive: true });
+          const caseRepo = NodePath.join(caseDir, "repo");
+          const casePackage = NodePath.join(caseRepo, "packages", "a");
+          const caseCwd = NodePath.join(casePackage, "src");
+          await NodeFSP.mkdir(caseCwd, { recursive: true });
+          const chosenKind =
+            cwdKind !== "none" ? cwdKind : packageKind !== "none" ? packageKind : rootKind;
+          const expectedLevel =
+            cwdKind !== "none" ? caseCwd : packageKind !== "none" ? casePackage : caseRepo;
+          await placeLayout(caseCwd, cwdKind, caseOutside);
+          await placeLayout(casePackage, packageKind, caseOutside);
+          await placeLayout(caseRepo, rootKind, caseOutside);
+          const location = await resolveProjectWorkflowLocation({
+            workingDirectory: caseCwd,
+            repoRoot: caseRepo,
+          });
+          expect(location.projectDirectory, `${cwdKind}/${packageKind}/${rootKind}`).toBe(
+            expectedLevel,
+          );
+          expect(location.directory).toBe(NodePath.join(expectedLevel, ".claude", "workflows"));
+
+          if (chosenKind === "claude-link" || chosenKind === "workflows-link") {
+            await expect(prepareProjectWorkflowDirectory(location)).rejects.toMatchObject({
+              reason: "symlink",
+            });
+            // No write may land on the other side of the link.
+            await expect(NodeFSP.readdir(caseOutside)).resolves.toEqual([]);
+          } else {
+            const directory = await prepareProjectWorkflowDirectory(location);
+            const saved = await saveWorkflowScript({
+              name: "cmd",
+              source: SCRIPT,
+              scope: "project",
+              directory,
+            });
+            expect(saved.path).toBe(NodePath.join(expectedLevel, ".claude", "workflows", "cmd.js"));
+            expect(await NodeFSP.readFile(saved.path, "utf8")).toBe(SCRIPT);
+          }
+        }
+      }
+    }
+  });
+});
+
+it("refuses a project save whose target file is a symbolic link", async () => {
+  await withTemp(async (root) => {
+    const repoRoot = NodePath.join(root, "repo");
+    const workflows = NodePath.join(repoRoot, ".claude", "workflows");
+    const outsideFile = NodePath.join(root, "outside.js");
+    await NodeFSP.mkdir(workflows, { recursive: true });
+    await NodeFSP.writeFile(outsideFile, "do not touch", "utf8");
+    await NodeFSP.symlink(outsideFile, NodePath.join(workflows, "cmd.js"));
+
+    const location = await resolveProjectWorkflowLocation({
+      workingDirectory: repoRoot,
+      repoRoot,
+    });
+    await expect(prepareProjectWorkflowDirectory(location)).resolves.toBe(workflows);
+    await expect(
+      saveWorkflowScript({
+        name: "cmd",
+        source: SCRIPT,
+        scope: "project",
+        directory: workflows,
+      }),
+    ).rejects.toMatchObject({ reason: "symlink" });
+    expect(await NodeFSP.readFile(outsideFile, "utf8")).toBe("do not touch");
+  });
+});
+
+it("allows a linked personal directory but refuses a linked personal target file", async () => {
+  await withTemp(async (root) => {
+    const realDirectory = NodePath.join(root, "real");
+    const linkedDirectory = NodePath.join(root, "personal");
+    await NodeFSP.mkdir(realDirectory, { recursive: true });
+    await NodeFSP.symlink(realDirectory, linkedDirectory, "dir");
+    const directory = await preparePersonalWorkflowDirectory(linkedDirectory);
+    const saved = await saveWorkflowScript({
+      name: "cmd",
+      source: SCRIPT,
+      scope: "personal",
+      directory,
+    });
+    expect(saved.path).toBe(NodePath.join(linkedDirectory, "cmd.js"));
+
+    const outsideFile = NodePath.join(root, "outside.js");
+    await NodeFSP.writeFile(outsideFile, "do not touch", "utf8");
+    await NodeFSP.symlink(outsideFile, NodePath.join(linkedDirectory, "linked.js"));
+    await expect(
+      saveWorkflowScript({
+        name: "linked",
+        source: SCRIPT,
+        scope: "personal",
+        directory,
+      }),
+    ).rejects.toMatchObject({ reason: "symlink" });
+    expect(await NodeFSP.readFile(outsideFile, "utf8")).toBe("do not touch");
+  });
+});
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+const INVALID_TOKENS = ["/", "\\", "..", " ", "\0", "./", "../"] as const;
+const SAFE_FRAGMENTS = ["triage", "issues", "A_1", "a.b", "名称", "x", "v2"] as const;
+
+it("rejects every generated name carrying a separator, '..' or whitespace, and never reads outside the directory", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "workflows");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const secret = NodePath.join(root, "secret.js");
+    await NodeFSP.writeFile(secret, SCRIPT, "utf8");
+
+    for (let seed = 1; seed <= 80; seed += 1) {
+      const random = seededRandom(seed);
+      const fragment = SAFE_FRAGMENTS[Math.floor(random() * SAFE_FRAGMENTS.length)] ?? "x";
+      const token = INVALID_TOKENS[Math.floor(random() * INVALID_TOKENS.length)] ?? "/";
+      const prefix = random() < 0.5 ? "" : fragment;
+      const suffix = random() < 0.5 ? "" : fragment;
+      const name = `${prefix}${token}${suffix}`;
+      await expect(
+        saveWorkflowScript({ name, source: SCRIPT, scope: "personal", directory }),
+        `seed ${seed} name ${JSON.stringify(name)}`,
+      ).rejects.toBeInstanceOf(SavedWorkflowError);
+      await expect(
+        loadSavedWorkflow({
+          name,
+          locations: [{ directory, scope: "personal" }],
+        }),
+        `seed ${seed} load ${JSON.stringify(name)}`,
+      ).rejects.toMatchObject({ reason: "invalid-name" });
+    }
+
+    for (const name of ["triage-issues", "名称", "a.b", "A_1"] as const) {
+      const saved = await saveWorkflowScript({
+        name,
+        source: SCRIPT,
+        scope: "personal",
+        directory,
+      });
+      expect(await NodeFSP.readFile(saved.path, "utf8")).toBe(SCRIPT);
+    }
+  });
+});
+
+it("keeps the project command ahead of a personal command with the same name", async () => {
+  await withTemp(async (root) => {
+    const projectDirectory = NodePath.join(root, "project", ".claude", "workflows");
+    const personalDirectory = NodePath.join(root, "personal", "dynamic-workflows");
+    const claudeDirectory = NodePath.join(root, "home", ".claude", "workflows");
+    await NodeFSP.mkdir(projectDirectory, { recursive: true });
+    await NodeFSP.mkdir(personalDirectory, { recursive: true });
+    await NodeFSP.mkdir(claudeDirectory, { recursive: true });
+    const scriptWith = (marker: string) =>
+      `export const meta = { name: "${marker}", description: "${marker} command" }\nreturn "${marker}"\n`;
+    await NodeFSP.writeFile(NodePath.join(projectDirectory, "same.js"), scriptWith("project"));
+    await NodeFSP.writeFile(NodePath.join(personalDirectory, "same.js"), scriptWith("personal"));
+    await NodeFSP.writeFile(NodePath.join(claudeDirectory, "same.js"), scriptWith("claude"));
+    const locations: ReadonlyArray<SavedWorkflowLocation> = [
+      { directory: projectDirectory, scope: "project" },
+      { directory: personalDirectory, scope: "personal" },
+      { directory: claudeDirectory, scope: "personal", readOnly: true },
+    ];
+
+    const listed = await listSavedWorkflows(locations);
+    expect(listed.filter((entry) => entry.name === "same")).toEqual([
+      {
+        name: "same",
+        description: "project command",
+        scope: "project",
+        path: NodePath.join(projectDirectory, "same.js"),
+      },
+    ]);
+    expect((await loadSavedWorkflow({ name: "same", locations })).source).toContain('"project"');
+
+    await NodeFSP.rm(NodePath.join(projectDirectory, "same.js"));
+    expect((await loadSavedWorkflow({ name: "same", locations })).scope).toBe("personal");
+    expect((await loadSavedWorkflow({ name: "same", locations })).source).toContain('"personal"');
+
+    await NodeFSP.rm(NodePath.join(personalDirectory, "same.js"));
+    expect((await loadSavedWorkflow({ name: "same", locations })).source).toContain('"claude"');
+  });
+});
+
+it("does not list a saved file whose meta is not a pure literal", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "workflows");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(directory, "literal.js"),
+      `export const meta = { name: "literal", description: "ok" }\nreturn 1\n`,
+      "utf8",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(directory, "computed.js"),
+      `const NAME = "computed";\nexport const meta = { name: NAME, description: "computed" }\nreturn 1\n`,
+      "utf8",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(directory, "syntax.js"),
+      `export const meta = { name: "broken", description: "broken" \nreturn 1\n`,
+      "utf8",
+    );
+    const listed = await listSavedWorkflows([{ directory, scope: "personal" }]);
+    expect(listed.map((entry) => entry.name)).toEqual(["literal"]);
+  });
+});

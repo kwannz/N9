@@ -58,6 +58,7 @@ import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
+import { useSavedWorkflowCommands } from "./dynamicWorkflowCommands";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -71,6 +72,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  projectId,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -91,6 +93,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly projectId: ProjectId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -114,6 +117,12 @@ export function useComposerMenuItems({
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const savedWorkflows = useSavedWorkflowCommands({
+    environmentId,
+    projectId,
+    workingDirectory: gitCwd,
+    enabled: composerTriggerKind === "slash-command",
+  });
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
@@ -339,8 +348,21 @@ export function useComposerMenuItems({
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
+      const savedWorkflowItems = savedWorkflows.workflows.map((workflow) => ({
+        id: `saved-workflow:${workflow.scope}:${workflow.name}`,
+        type: "saved-workflow" as const,
+        name: workflow.name,
+        scope: workflow.scope,
+        label: `/${workflow.name}`,
+        description: workflow.description,
+      }));
       const slashCommandItems = slashCommandItemsForPromptPosition(
-        [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
+        [
+          ...builtInSlashCommandItems,
+          ...visibleProviderSlashCommandItems,
+          ...skillItems,
+          ...savedWorkflowItems,
+        ],
         composerTrigger.rangeStart === 0,
       );
       return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
@@ -431,6 +453,7 @@ export function useComposerMenuItems({
   })();
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "slash-command" && savedWorkflows.isLoading) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

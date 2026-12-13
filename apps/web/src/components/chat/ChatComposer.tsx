@@ -1448,6 +1448,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    projectId: activeProjectId ?? null,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
@@ -2512,6 +2513,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (applied) setComposerHighlightedItemId(null);
         return;
+      }
+      return;
+    }
+    if (item.type === "saved-workflow") {
+      if (trigger.kind !== "slash-command") return;
+      const replacement = `/${item.name} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setComposerHighlightedItemId(null);
       }
       return;
     }

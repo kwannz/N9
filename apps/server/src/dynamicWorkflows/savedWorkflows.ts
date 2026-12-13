@@ -1,0 +1,392 @@
+/**
+ * 职责：保存为命令的脚本在项目级 `.claude/workflows/` 与个人级目录里的解析、列出、加载与写入（D13）。
+ * 边界：只做文件系统与预检，不启动运行；调用方给出工作目录、仓库根与个人目录的候选列表。
+ * 不变量：名称不含分隔符或 `..`；项目级拒绝写穿 `.claude`、`.claude/workflows` 或目标文件的符号链接；
+ *           加载的脚本真实路径必须仍在所在目录内；meta 不是纯字面量的文件不出现在列表里。
+ */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要 realpath/lstat 与路径操作
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 同上
+import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要常量位
+import * as NodeFS from "node:fs";
+
+import { preflight, PreflightError } from "@t4tools/dynamic-workflow/preflight";
+import type { WorkflowMeta } from "@t4tools/dynamic-workflow/meta";
+import * as DateTime from "effect/DateTime";
+
+import type { DynamicWorkflowSavedScope } from "@t4tools/contracts";
+
+const SAVED_WORKFLOW_EXTENSION = ".js";
+const SAVED_WORKFLOW_MAX_BYTES = 524288;
+/** 目录列表缓存：菜单反复打开时不再逐个解析文件。 */
+const SAVED_WORKFLOW_CACHE_TTL_MS = 5_000;
+
+export type SavedWorkflowErrorReason =
+  | "invalid-name"
+  | "not-found"
+  | "symlink"
+  | "read"
+  | "write"
+  | "preflight";
+
+// oxlint-disable-next-line effecttsgo/extends-native-error -- 文件系统错误由服务层显式映射为 RPC 原因码
+export class SavedWorkflowError extends Error {
+  readonly reason: SavedWorkflowErrorReason;
+  readonly path: string | undefined;
+
+  constructor(reason: SavedWorkflowErrorReason, message: string, path?: string) {
+    super(message);
+    this.name = "SavedWorkflowError";
+    this.reason = reason;
+    this.path = path;
+  }
+}
+
+export interface SavedWorkflow {
+  readonly name: string;
+  readonly description: string;
+  readonly scope: DynamicWorkflowSavedScope;
+  readonly path: string;
+}
+
+export interface SavedWorkflowLocation {
+  readonly directory: string;
+  readonly scope: DynamicWorkflowSavedScope;
+  /** 只读兼容目录（`~/.claude/workflows/`），保存不会写到这里。 */
+  readonly readOnly?: boolean;
+}
+
+export interface SavedWorkflowSource {
+  readonly source: string;
+  readonly path: string;
+  readonly meta: WorkflowMeta;
+  readonly scope: DynamicWorkflowSavedScope;
+}
+
+export interface ProjectWorkflowLocation {
+  /** 目标 `.claude/workflows` 目录；可能尚不存在。 */
+  readonly directory: string;
+  /** 含 `.claude` 的那一层，用于符号链接检查。 */
+  readonly projectDirectory: string;
+}
+
+const explain = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const isWithin = (root: string, target: string): boolean =>
+  target === root || target.startsWith(`${root}${NodePath.sep}`);
+
+/**
+ * 名称既是文件名也是 `/名称` 与工具 `name` 入参：拒绝路径分隔符、`..`、空白、隐藏文件与空名。
+ * 允许 Unicode（中文命令名也是合法文件名）。
+ */
+const isValidSavedWorkflowName = (name: string): boolean => {
+  if (name.length === 0 || name.trim() !== name) return false;
+  if (name === "." || name.startsWith(".") || name.includes("..")) return false;
+  return !/[/\\\0\s]/u.test(name);
+};
+
+const assertSavedWorkflowName = (name: string): void => {
+  if (!isValidSavedWorkflowName(name)) {
+    throw new SavedWorkflowError(
+      "invalid-name",
+      `"${name}" cannot name a saved workflow: use a plain file name without path separators, ".." or whitespace.`,
+    );
+  }
+};
+
+const fileExists = async (target: string): Promise<boolean> => {
+  try {
+    await NodeFSP.lstat(target);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const isSymbolicLink = async (target: string): Promise<boolean> => {
+  try {
+    return (await NodeFSP.lstat(target)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
+const realpathOrNull = async (target: string): Promise<string | null> => {
+  try {
+    return await NodeFSP.realpath(target);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 从工作目录向仓库根逐层找最近的已存在 `.claude/workflows` 或 `.claude`；都没有时落在仓库根。
+ * 同一层里 `.claude/workflows` 优先于 `.claude`，更靠近工作目录的层优先。
+ */
+export async function resolveProjectWorkflowLocation(input: {
+  readonly workingDirectory: string;
+  readonly repoRoot: string;
+}): Promise<ProjectWorkflowLocation> {
+  const root = NodePath.resolve(input.repoRoot);
+  const resolvedWorkingDirectory = NodePath.resolve(input.workingDirectory);
+  let workingDirectory = isWithin(root, resolvedWorkingDirectory) ? resolvedWorkingDirectory : root;
+  const levels: string[] = [];
+  while (true) {
+    levels.push(workingDirectory);
+    if (workingDirectory === root) break;
+    const parent = NodePath.dirname(workingDirectory);
+    if (parent === workingDirectory) break;
+    workingDirectory = parent;
+  }
+  for (const level of levels) {
+    const workflows = NodePath.join(level, ".claude", "workflows");
+    if (await fileExists(workflows)) {
+      return { directory: workflows, projectDirectory: level };
+    }
+    const claude = NodePath.join(level, ".claude");
+    if (await fileExists(claude)) {
+      return { directory: NodePath.join(claude, "workflows"), projectDirectory: level };
+    }
+  }
+  return {
+    directory: NodePath.join(root, ".claude", "workflows"),
+    projectDirectory: root,
+  };
+}
+
+/** 个人可写目录：T4 主目录下的 `dynamic-workflows/`。 */
+export const personalWorkflowDirectory = (baseDir: string): string =>
+  NodePath.join(baseDir, "dynamic-workflows");
+
+/** Claude Code 的用户命令目录，T4 只读不写，方便同一台机器上两边共用命令。 */
+export const claudePersonalWorkflowDirectory = (homeDir: string): string =>
+  NodePath.join(homeDir, ".claude", "workflows");
+
+/**
+ * 项目级保存前检查：`.claude` 与 `.claude/workflows` 都不能是符号链接。
+ * 返回可写的目录（必要时创建）；个人级不走这里，只检查目标文件。
+ */
+export async function prepareProjectWorkflowDirectory(
+  location: ProjectWorkflowLocation,
+): Promise<string> {
+  const claude = NodePath.join(location.projectDirectory, ".claude");
+  if ((await isSymbolicLink(claude)) || (await isSymbolicLink(location.directory))) {
+    throw new SavedWorkflowError(
+      "symlink",
+      `Refusing to save a workflow through a symbolic link under ${location.projectDirectory}.`,
+      location.directory,
+    );
+  }
+  try {
+    await NodeFSP.mkdir(location.directory, { recursive: true });
+  } catch (error) {
+    throw new SavedWorkflowError(
+      "write",
+      `Cannot create ${location.directory}: ${explain(error)}`,
+      location.directory,
+    );
+  }
+  return location.directory;
+}
+
+/** 个人级保存只拒绝目标文件本身是符号链接；目录允许是链接。 */
+export async function preparePersonalWorkflowDirectory(directory: string): Promise<string> {
+  try {
+    await NodeFSP.mkdir(directory, { recursive: true });
+  } catch (error) {
+    throw new SavedWorkflowError(
+      "write",
+      `Cannot create ${directory}: ${explain(error)}`,
+      directory,
+    );
+  }
+  return directory;
+}
+
+async function writeNoFollow(target: string, source: string): Promise<void> {
+  // O_NOFOLLOW is absent on Windows, so the lstat check is what protects that platform.
+  if (await isSymbolicLink(target)) {
+    throw new SavedWorkflowError(
+      "symlink",
+      `Refusing to write through the symbolic link ${target}.`,
+      target,
+    );
+  }
+  let handle: NodeFSP.FileHandle | undefined;
+  try {
+    handle = await NodeFSP.open(
+      target,
+      NodeFS.constants.O_WRONLY |
+        NodeFS.constants.O_CREAT |
+        NodeFS.constants.O_TRUNC |
+        NodeFS.constants.O_NOFOLLOW,
+      0o644,
+    );
+    await handle.writeFile(source, "utf8");
+  } catch (error) {
+    const code = (error as { readonly code?: string }).code;
+    if (code === "ELOOP") {
+      throw new SavedWorkflowError(
+        "symlink",
+        `Refusing to write through the symbolic link ${target}.`,
+        target,
+      );
+    }
+    throw new SavedWorkflowError("write", `Cannot write ${target}: ${explain(error)}`, target);
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+/** 保存一次运行的脚本；先预检，写失败不留下半截命令。 */
+export async function saveWorkflowScript(input: {
+  readonly name: string;
+  readonly source: string;
+  readonly scope: DynamicWorkflowSavedScope;
+  readonly directory: string;
+}): Promise<{
+  readonly name: string;
+  readonly scope: DynamicWorkflowSavedScope;
+  readonly path: string;
+}> {
+  assertSavedWorkflowName(input.name);
+  try {
+    preflight(input.source);
+  } catch (error) {
+    throw new SavedWorkflowError("preflight", explain(error));
+  }
+  if (Buffer.byteLength(input.source, "utf8") > SAVED_WORKFLOW_MAX_BYTES) {
+    throw new SavedWorkflowError("preflight", "The script is larger than the 524288-byte limit.");
+  }
+  const target = NodePath.join(input.directory, `${input.name}${SAVED_WORKFLOW_EXTENSION}`);
+  await writeNoFollow(target, input.source);
+  clearSavedWorkflowCache();
+  return { name: input.name, scope: input.scope, path: target };
+}
+
+interface DirectoryCacheEntry {
+  readonly at: number;
+  readonly workflows: ReadonlyArray<SavedWorkflow>;
+}
+
+const directoryCache = new Map<string, DirectoryCacheEntry>();
+
+const clearSavedWorkflowCache = (): void => {
+  directoryCache.clear();
+};
+
+async function scanSavedWorkflowDirectory(
+  location: SavedWorkflowLocation,
+): Promise<ReadonlyArray<SavedWorkflow>> {
+  let entries: ReadonlyArray<NodeFS.Dirent>;
+  try {
+    entries = await NodeFSP.readdir(location.directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const realDirectory = (await realpathOrNull(location.directory)) ?? location.directory;
+  const workflows: SavedWorkflow[] = [];
+  for (const entry of entries) {
+    if (!entry.name.endsWith(SAVED_WORKFLOW_EXTENSION)) continue;
+    if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+    const name = entry.name.slice(0, -SAVED_WORKFLOW_EXTENSION.length);
+    if (!isValidSavedWorkflowName(name)) continue;
+    const candidate = NodePath.join(location.directory, entry.name);
+    const real = await realpathOrNull(candidate);
+    // I34：仓库里的脚本不能经符号链接读到自己目录之外。
+    if (real === null || !isWithin(realDirectory, real)) continue;
+    try {
+      const stat = await NodeFSP.stat(real);
+      if (!stat.isFile() || stat.size > SAVED_WORKFLOW_MAX_BYTES) continue;
+      const source = await NodeFSP.readFile(real, "utf8");
+      const meta = preflight(source).meta;
+      workflows.push({
+        name,
+        description: meta.description,
+        scope: location.scope,
+        path: candidate,
+      });
+    } catch {
+      // meta 不是纯字面量、语法错误或读失败：不进入命令菜单。
+      continue;
+    }
+  }
+  return workflows;
+}
+
+/**
+ * 列出各位置里可用的命令。较早的位置优先（项目 → 个人 T4 → `~/.claude`），同名取先出现者。
+ * 目录结果缓存 5 秒，菜单反复打开不做线性重解析；保存会立即清缓存。
+ */
+export async function listSavedWorkflows(
+  locations: ReadonlyArray<SavedWorkflowLocation>,
+): Promise<ReadonlyArray<SavedWorkflow>> {
+  const byName = new Map<string, SavedWorkflow>();
+  const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  for (const location of locations) {
+    const key = `${location.scope}\u0000${location.directory}`;
+    const cached = directoryCache.get(key);
+    let workflows: ReadonlyArray<SavedWorkflow>;
+    if (cached !== undefined && now - cached.at < SAVED_WORKFLOW_CACHE_TTL_MS) {
+      workflows = cached.workflows;
+    } else {
+      workflows = await scanSavedWorkflowDirectory(location);
+      directoryCache.set(key, { at: now, workflows });
+    }
+    for (const workflow of workflows) {
+      if (!byName.has(workflow.name)) byName.set(workflow.name, workflow);
+    }
+  }
+  return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/** 按名称加载保存的脚本；项目位置优先于个人位置。 */
+export async function loadSavedWorkflow(input: {
+  readonly name: string;
+  readonly locations: ReadonlyArray<SavedWorkflowLocation>;
+}): Promise<SavedWorkflowSource> {
+  assertSavedWorkflowName(input.name);
+  for (const location of input.locations) {
+    const candidate = NodePath.join(location.directory, `${input.name}${SAVED_WORKFLOW_EXTENSION}`);
+    const real = await realpathOrNull(candidate);
+    if (real === null) continue;
+    const realDirectory = (await realpathOrNull(location.directory)) ?? location.directory;
+    if (!isWithin(realDirectory, real)) {
+      throw new SavedWorkflowError(
+        "symlink",
+        `Saved workflow ${candidate} resolves outside ${location.directory}.`,
+        candidate,
+      );
+    }
+    try {
+      const stat = await NodeFSP.stat(real);
+      if (!stat.isFile()) continue;
+      if (stat.size > SAVED_WORKFLOW_MAX_BYTES) {
+        throw new SavedWorkflowError(
+          "read",
+          `Saved workflow ${candidate} exceeds the ${SAVED_WORKFLOW_MAX_BYTES}-byte limit.`,
+          candidate,
+        );
+      }
+      const source = await NodeFSP.readFile(real, "utf8");
+      const meta = preflight(source).meta;
+      return { source, path: candidate, meta, scope: location.scope };
+    } catch (error) {
+      if (error instanceof SavedWorkflowError) throw error;
+      if (error instanceof PreflightError) {
+        throw new SavedWorkflowError("preflight", error.message, candidate);
+      }
+      throw new SavedWorkflowError(
+        "read",
+        `Cannot read saved workflow ${candidate}: ${explain(error)}`,
+        candidate,
+      );
+    }
+  }
+  throw new SavedWorkflowError(
+    "not-found",
+    `No saved workflow named "${input.name}". Save one from a run, or check .claude/workflows.`,
+  );
+}

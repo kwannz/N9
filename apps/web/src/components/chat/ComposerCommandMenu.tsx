@@ -22,6 +22,7 @@ import {
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
+  WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -69,6 +70,14 @@ export type ComposerCommandItem =
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "saved-workflow";
+      name: string;
+      scope: "project" | "personal";
       label: string;
       description: string;
     }
@@ -367,6 +376,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "saved-workflow" ? (
+        <WorkflowIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -404,6 +416,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             kind={skillSourceKind}
             showSkillSuffix={props.triggerKind === "skill"}
           />
+        ) : null}
+        {props.item.type === "saved-workflow" ? (
+          <Badge className="ms-auto" variant="secondary">
+            {props.item.scope === "project" ? m(msg("Project")) : m(msg("Personal"))}
+          </Badge>
         ) : null}
       </span>
     </CommandItem>

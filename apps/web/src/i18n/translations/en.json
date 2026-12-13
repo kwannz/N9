@@ -9673,6 +9673,7 @@
   "8af18b4dc099e213": ["Code language: ", ["language"]],
   "62e73a0258ffec13": "Search languages",
   "71d8b593668d2106": "No matching languages.",
+  "bb3d45845cb2f870": "Personal",
   "f7801b67d901b54d": "Files and folders",
   "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
@@ -11045,6 +11046,9 @@
   "4f384e8d80652dd5": "Stop agent",
   "bb587c71ad619254": "Could not load subagents",
   "56a3cb02e961194c": "No subagents yet",
+  "6496ef2730dbfca6": "Could not save workflow command",
+  "f0b0fa50a67f6fba": ["Saved /", ["name"], " to this project"],
+  "0bd6333104a1993a": ["Saved /", ["name"], " to your commands"],
   "82b4c4898fc413fb": "Could not continue workflow",
   "7f9ba1635ae9dda1": "Workflow runs",
   "caba8b8c1ca63a47": [
@@ -11058,6 +11062,9 @@
     ]
   ],
   "8a32733a2d7ba055": "Continue workflow",
+  "f16f7f8ce2ad8343": "Save workflow as command",
+  "df137290a9dd0a9d": "Save to this project",
+  "5a8e22d435d45c08": "Save to my commands",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
   "16a8dea865f34121": "Destination project",
@@ -19282,7 +19289,6 @@
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "a6163bffd6001d73": "Add a 1Password provider",
-  "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Save changes",
   "8fce5b783b71ed3f": [
     "Provider variables on ",
