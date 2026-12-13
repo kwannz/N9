@@ -41,6 +41,7 @@ import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
+import { RoomService } from "../rooms/RoomService.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -159,6 +160,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(TaskFolders)({}),
   Layer.mock(WorkspaceFolders)({}),
   Layer.mock(IssueService)({}),
+  Layer.mock(RoomService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
   ThreadViewers.layer,

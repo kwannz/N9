@@ -307,6 +307,7 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as RoomService from "./rooms/RoomService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -2122,6 +2123,7 @@ export const layerWsRpc = (
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+      const rooms = yield* RoomService.RoomService;
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -2729,6 +2731,20 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
+        [WS_METHODS.roomsListBots]: () => rooms.listBots(),
+        [WS_METHODS.roomsCreateBot]: (input) => rooms.createBot(input),
+        [WS_METHODS.roomsUpdateBot]: (input) => rooms.updateBot(input),
+        [WS_METHODS.roomsList]: () =>
+          rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
+        [WS_METHODS.roomsGet]: (input) => rooms.getRoom(input.roomId),
+        [WS_METHODS.roomsCreate]: (input) => rooms.createRoom(input),
+        [WS_METHODS.roomsAddMember]: (input) => rooms.addMember(input),
+        [WS_METHODS.roomsRemoveMember]: (input) => rooms.removeMember(input),
+        [WS_METHODS.roomsPostMessage]: (input) => rooms.postHumanMessage(input),
+        [WS_METHODS.roomsStop]: (input) => rooms.stop(input.roomId),
+        [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
+        [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
+        [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
@@ -4789,6 +4805,7 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+    const rooms = yield* RoomService.RoomService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -4900,6 +4917,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
+              Layer.provide(Layer.succeed(RoomService.RoomService, rooms)),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),

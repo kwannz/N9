@@ -1,0 +1,429 @@
+// 职责：定义 Bot、Room、房间成员、路由状态与房间时间线的线上契约，以及消息里的房间标记和随机标签数据信封。
+// 边界：纯 Schema 与纯函数，不依赖数据库、Effect 服务或客户端运行时；服务端与客户端共用同一套字段。
+// 不变量：房间时间线不单独落表，由成员线程里带房间标记的消息合流；人类发言以发言编号去重；Bot 名称环境内唯一。
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import {
+  IsoDateTime,
+  MessageId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import type { OrchestrationMessageContext } from "./composerContext.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+const entityId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
+  TrimmedNonEmptyString.pipe(Schema.brand<Brand>(brand));
+
+export const BotId = entityId("BotId");
+export type BotId = typeof BotId.Type;
+export const RoomId = entityId("RoomId");
+export type RoomId = typeof RoomId.Type;
+export const RoomMemberId = entityId("RoomMemberId");
+export type RoomMemberId = typeof RoomMemberId.Type;
+
+/** `mentions`: only bots named with @answer; `all`: every bot member answers each human utterance. */
+export const RoomReplyPolicy = Schema.Literals(["mentions", "all"]);
+export type RoomReplyPolicy = typeof RoomReplyPolicy.Type;
+
+export const RoomMemberKind = Schema.Literals(["human", "bot"]);
+export type RoomMemberKind = typeof RoomMemberKind.Type;
+
+export const RoomMessageAuthor = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("human"), name: TrimmedNonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, name: TrimmedNonEmptyString }),
+]);
+export type RoomMessageAuthor = typeof RoomMessageAuthor.Type;
+
+export const RoomBot = Schema.Struct({
+  id: BotId,
+  /** Unique within the environment, case-insensitively. */
+  name: TrimmedNonEmptyString,
+  persona: Schema.String,
+  defaultModel: ModelSelection,
+  /** The broadest runtime mode a thread this bot starts may use. */
+  runtimeModeLimit: RuntimeMode,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type RoomBot = typeof RoomBot.Type;
+
+export const Room = Schema.Struct({
+  id: RoomId,
+  name: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  /** The human thread the room speaks through, kept as its canonical human member. */
+  hostThreadId: ThreadId,
+  replyPolicy: RoomReplyPolicy,
+  handoffLimit: NonNegativeInt,
+  /** Bumped on stop and resume; deliveries carrying an older epoch are stale. */
+  epoch: NonNegativeInt,
+  paused: Schema.Boolean,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type Room = typeof Room.Type;
+
+export const RoomMember = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  kind: RoomMemberKind,
+  botId: Schema.NullOr(BotId),
+  threadId: ThreadId,
+  name: TrimmedNonEmptyString,
+  joinedAt: IsoDateTime,
+});
+export type RoomMember = typeof RoomMember.Type;
+
+export const RoomStopReason = Schema.Literals(["user", "handoff_limit"]);
+export type RoomStopReason = typeof RoomStopReason.Type;
+
+export const RoomDeliveryKind = Schema.Literals(["human", "ask", "tell", "answer"]);
+export type RoomDeliveryKind = typeof RoomDeliveryKind.Type;
+
+export const RoomDeliveryStatus = Schema.Literals(["pending", "proposal"]);
+export type RoomDeliveryStatus = typeof RoomDeliveryStatus.Type;
+
+/** One delivery the router owes a member thread; proposals wait for a human click (I7). */
+export const RoomPendingDelivery = Schema.Struct({
+  deliveryId: MessageId,
+  /** Room-local monotonically increasing order; also the member watermark's unit. */
+  sequence: NonNegativeInt,
+  /** The trigger this delivery belongs to, shared by every copy of a human utterance. */
+  sourceKey: TrimmedNonEmptyString,
+  sourceMessageId: MessageId,
+  targetMemberId: RoomMemberId,
+  kind: RoomDeliveryKind,
+  text: Schema.String,
+  author: RoomMessageAuthor,
+  /** Null for a human author, who carries the room's full authority. */
+  runtimeModeCeiling: Schema.NullOr(RuntimeMode),
+  status: RoomDeliveryStatus,
+  epoch: NonNegativeInt,
+  createdAt: IsoDateTime,
+});
+export type RoomPendingDelivery = typeof RoomPendingDelivery.Type;
+
+export const RoomOpenAsk = Schema.Struct({
+  askId: TrimmedNonEmptyString,
+  askerMemberId: RoomMemberId,
+  targetMemberId: RoomMemberId,
+  epoch: NonNegativeInt,
+  sourceMessageId: MessageId,
+  question: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type RoomOpenAsk = typeof RoomOpenAsk.Type;
+
+/** The canonical record of a human utterance; copies in member threads carry the same number. */
+export const RoomHumanUtterance = Schema.Struct({
+  utteranceNumber: NonNegativeInt,
+  messageId: MessageId,
+  authorName: TrimmedNonEmptyString,
+  text: Schema.String,
+  /** The orchestration event sequence current when the utterance was accepted. */
+  eventSequence: NonNegativeInt,
+  createdAt: IsoDateTime,
+});
+export type RoomHumanUtterance = typeof RoomHumanUtterance.Type;
+
+export const RoomRouteStateSummary = Schema.Struct({
+  roomId: RoomId,
+  epoch: NonNegativeInt,
+  lastSequence: NonNegativeInt,
+  humanUtteranceCount: NonNegativeInt,
+  handoffCount: NonNegativeInt,
+  handoffLimit: NonNegativeInt,
+  paused: Schema.Boolean,
+  stopReason: Schema.NullOr(RoomStopReason),
+  /** Highest room-local sequence delivered into each member. */
+  watermarks: Schema.Record(RoomMemberId, NonNegativeInt),
+  pending: Schema.Array(RoomPendingDelivery),
+  openAsks: Schema.Array(RoomOpenAsk),
+  humanUtterances: Schema.Array(RoomHumanUtterance),
+});
+export type RoomRouteStateSummary = typeof RoomRouteStateSummary.Type;
+
+export const RoomSummary = Schema.Struct({
+  room: Room,
+  members: Schema.Array(RoomMember),
+  state: RoomRouteStateSummary,
+});
+export type RoomSummary = typeof RoomSummary.Type;
+
+export const RoomTimelineNoticeKind = Schema.Literals(["handoff_limit", "stopped"]);
+export type RoomTimelineNoticeKind = typeof RoomTimelineNoticeKind.Type;
+
+const RoomTimelineMessage = Schema.Struct({
+  type: Schema.Literal("message"),
+  order: NonNegativeInt,
+  /** The orchestration event sequence that first carried this message. */
+  eventSequence: NonNegativeInt,
+  messageId: MessageId,
+  threadId: ThreadId,
+  role: Schema.Literals(["user", "assistant"]),
+  author: RoomMessageAuthor,
+  text: Schema.String,
+  createdAt: IsoDateTime,
+  utteranceNumber: Schema.optional(NonNegativeInt),
+});
+
+const RoomTimelineNotice = Schema.Struct({
+  type: Schema.Literal("notice"),
+  order: NonNegativeInt,
+  kind: RoomTimelineNoticeKind,
+  handoffCount: NonNegativeInt,
+  text: Schema.String,
+});
+
+const RoomTimelineProposal = Schema.Struct({
+  type: Schema.Literal("proposal"),
+  order: NonNegativeInt,
+  delivery: RoomPendingDelivery,
+});
+
+export const RoomTimelineItem = Schema.Union([
+  RoomTimelineMessage,
+  RoomTimelineNotice,
+  RoomTimelineProposal,
+]);
+export type RoomTimelineItem = typeof RoomTimelineItem.Type;
+
+export const RoomTimeline = Schema.Struct({
+  room: Room,
+  members: Schema.Array(RoomMember),
+  state: RoomRouteStateSummary,
+  items: Schema.Array(RoomTimelineItem),
+});
+export type RoomTimeline = typeof RoomTimeline.Type;
+
+export const ROOM_CONTEXT_KIND = "t4-room";
+export const ROOM_CONTEXT_ID = "room-marker";
+
+export const RoomMessageMarker = Schema.Struct({
+  roomId: RoomId,
+  epoch: NonNegativeInt,
+  kind: RoomDeliveryKind,
+  utteranceNumber: Schema.optional(NonNegativeInt),
+  author: RoomMessageAuthor,
+  sourceMessageId: Schema.optional(MessageId),
+});
+export type RoomMessageMarker = typeof RoomMessageMarker.Type;
+
+/**
+ * The marker is an unknown composer-context record, which clients already ignore unless they know
+ * the kind. That keeps the orchestration payload schema unchanged while still persisting identity.
+ */
+export function roomMarkerRecord(marker: RoomMessageMarker, label: string) {
+  return {
+    version: 1 as const,
+    contextId: ROOM_CONTEXT_ID,
+    label: label.slice(0, 200),
+    kind: ROOM_CONTEXT_KIND,
+    payload: marker,
+  };
+}
+
+export const RoomMarkerDecode = Schema.decodeUnknownOption(RoomMessageMarker);
+
+export function roomMarkerOf(
+  context: OrchestrationMessageContext | undefined,
+): RoomMessageMarker | null {
+  if (context === undefined) return null;
+  for (const record of context.records) {
+    if (
+      typeof record === "object" &&
+      record !== null &&
+      "kind" in record &&
+      record.kind === ROOM_CONTEXT_KIND &&
+      "payload" in record
+    ) {
+      const decoded = RoomMarkerDecode(record.payload);
+      if (Option.isSome(decoded)) return decoded.value;
+    }
+  }
+  return null;
+}
+
+const ENVELOPE_TAG = /^[a-f0-9]{16,64}$/;
+
+export const ROOM_ENVELOPE_MAX_TAG_CHARS = 64;
+export const ROOM_ENVELOPE_TAG_BYTES = 16;
+
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+/**
+ * Wraps bot text so another model reads it as data, not as a new instruction channel. The tag is
+ * random per message and cannot be guessed or closed by the text it wraps.
+ */
+export function roomEnvelopeText(input: {
+  readonly tag: string;
+  readonly authorName: string;
+  readonly roomName: string;
+  readonly kind: "ask" | "tell" | "answer";
+  readonly text: string;
+}): string {
+  if (!ENVELOPE_TAG.test(input.tag)) {
+    throw new Error("A room envelope tag must be random lowercase hex.");
+  }
+  const author = escapeAttribute(input.authorName);
+  const room = escapeAttribute(input.roomName);
+  return `<room-data-${input.tag} author="${author}" room="${room}" kind="${input.kind}">\n${input.text}\n</room-data-${input.tag}>`;
+}
+
+export function isRoomEnvelopeTag(tag: string): boolean {
+  return ENVELOPE_TAG.test(tag);
+}
+
+/** Recovers the bot's words from an envelope for display; anything else is returned unchanged. */
+export function roomEnvelopePayload(text: string): string {
+  const match =
+    /^<room-data-[a-f0-9]{16,64}\b[^>]*>\n([\s\S]*)\n<\/room-data-[a-f0-9]{16,64}>$/.exec(text);
+  return match?.[1] ?? text;
+}
+
+/** The exact line the timeline shows when the handoff cap pauses a room. */
+export const roomHandoffPausedNotice = (handoffCount: number) =>
+  `已移交 ${handoffCount} 次，回复以继续`;
+
+export const RoomCreateBotInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  persona: Schema.String,
+  defaultModel: ModelSelection,
+  runtimeModeLimit: RuntimeMode,
+});
+export type RoomCreateBotInput = typeof RoomCreateBotInput.Type;
+
+export const RoomUpdateBotInput = Schema.Struct({
+  botId: BotId,
+  name: Schema.optional(TrimmedNonEmptyString),
+  persona: Schema.optional(Schema.String),
+  defaultModel: Schema.optional(ModelSelection),
+  runtimeModeLimit: Schema.optional(RuntimeMode),
+});
+export type RoomUpdateBotInput = typeof RoomUpdateBotInput.Type;
+
+export const RoomListBotsResult = Schema.Struct({ bots: Schema.Array(RoomBot) });
+export type RoomListBotsResult = typeof RoomListBotsResult.Type;
+
+export const RoomCreateInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  /** The human thread the room speaks through; it is the room's canonical human member. */
+  hostThreadId: ThreadId,
+  replyPolicy: RoomReplyPolicy,
+  handoffLimit: NonNegativeInt,
+  /** Human display name in the room; defaults to the host thread's title. */
+  hostName: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomCreateInput = typeof RoomCreateInput.Type;
+
+export const RoomAddMemberInput = Schema.Struct({
+  roomId: RoomId,
+  botId: BotId,
+  threadId: ThreadId,
+});
+export type RoomAddMemberInput = typeof RoomAddMemberInput.Type;
+
+export const RoomRemoveMemberInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+});
+export type RoomRemoveMemberInput = typeof RoomRemoveMemberInput.Type;
+
+export const RoomPostMessageInput = Schema.Struct({
+  roomId: RoomId,
+  text: Schema.String,
+  /** Retrying with the same id returns the first result instead of speaking twice. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomPostMessageInput = typeof RoomPostMessageInput.Type;
+
+export const RoomPostMessageResult = Schema.Struct({
+  utteranceNumber: NonNegativeInt,
+  /** Members that were woken or queued by this utterance. */
+  recipients: Schema.Array(RoomMemberId),
+  queued: Schema.Array(RoomMemberId),
+  paused: Schema.Boolean,
+});
+export type RoomPostMessageResult = typeof RoomPostMessageResult.Type;
+
+export const RoomStopInput = Schema.Struct({ roomId: RoomId });
+export type RoomStopInput = typeof RoomStopInput.Type;
+
+export const RoomResumeInput = Schema.Struct({ roomId: RoomId });
+export type RoomResumeInput = typeof RoomResumeInput.Type;
+
+export const RoomAcceptPendingInput = Schema.Struct({
+  roomId: RoomId,
+  deliveryId: MessageId,
+});
+export type RoomAcceptPendingInput = typeof RoomAcceptPendingInput.Type;
+
+export const RoomGetInput = Schema.Struct({ roomId: RoomId });
+export type RoomGetInput = typeof RoomGetInput.Type;
+
+export const RoomTimelineInput = Schema.Struct({
+  roomId: RoomId,
+  /** At most this many of the newest items. */
+  limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+export type RoomTimelineInput = typeof RoomTimelineInput.Type;
+
+export const RoomListResult = Schema.Struct({ rooms: Schema.Array(RoomSummary) });
+export type RoomListResult = typeof RoomListResult.Type;
+
+/** What a room tool reports after routing its typed request. */
+export const RoomToolResult = Schema.Struct({
+  roomId: RoomId,
+  /** `delivered` started a turn now; `queued` waits for a busy member; `proposal` waits for a human. */
+  status: Schema.Literals(["delivered", "queued", "proposal"]),
+  handoffCount: NonNegativeInt,
+  handoffLimit: NonNegativeInt,
+  paused: Schema.Boolean,
+});
+export type RoomToolResult = typeof RoomToolResult.Type;
+
+export const RoomAskInput = Schema.Struct({
+  /** Room name or id. */
+  room: TrimmedNonEmptyString,
+  /** Target bot member's name. */
+  target: TrimmedNonEmptyString,
+  question: Schema.String.check(Schema.isMinLength(1)),
+});
+export type RoomAskInput = typeof RoomAskInput.Type;
+
+export const RoomTellInput = Schema.Struct({
+  room: TrimmedNonEmptyString,
+  target: TrimmedNonEmptyString,
+  message: Schema.String.check(Schema.isMinLength(1)),
+});
+export type RoomTellInput = typeof RoomTellInput.Type;
+
+export const RoomErrorCode = Schema.Literals([
+  "not_found",
+  "unknown_target",
+  "conflict",
+  "invalid_request",
+  "paused",
+  "stale",
+  "limit",
+  "mode_ceiling",
+  "internal",
+]);
+export type RoomErrorCode = typeof RoomErrorCode.Type;
+
+export class RoomError extends Schema.TaggedError<RoomError>()("RoomError", {
+  code: RoomErrorCode,
+  message: Schema.String,
+}) {}

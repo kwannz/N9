@@ -71,6 +71,7 @@ import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
+import { RoomToolkit } from "../../apps/server/src/mcp/toolkits/rooms/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
 import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
@@ -536,6 +537,7 @@ const t4SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   HtmlToolkit,
   MessageToolkit,
+  RoomToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t4InputDecoders = new Map(
@@ -1531,6 +1533,15 @@ export const t4Default = (
       };
     case "task_cancel":
       return { taskId: input.taskId, status: "cancel_requested" };
+    case "t4_room_ask":
+    case "t4_room_tell":
+      return {
+        roomId: "room-eval",
+        status: "delivered",
+        handoffCount: 1,
+        handoffLimit: 8,
+        paused: false,
+      };
     case "link_pull_request": {
       const alreadyLinked = sample.linked.has(pr().url);
       sample.linked.add(pr().url);

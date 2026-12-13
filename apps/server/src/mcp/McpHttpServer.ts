@@ -46,6 +46,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
+import * as RoomService from "../rooms/RoomService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
@@ -77,6 +78,8 @@ import {
   parseMcpToolExposureMode,
 } from "@t4tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as RoomHandlers from "./toolkits/rooms/handlers.ts";
+import { RoomToolkit } from "./toolkits/rooms/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -385,6 +388,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  const rooms = yield* Effect.serviceOption(RoomService.RoomService);
+  // A room tool is advertised only while the calling thread is a member. Membership changes are
+  // rare, so a short cache keeps this off the per-request SQLite path.
+  const roomMemberOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.minutes(1),
+    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+      Option.isNone(rooms)
+        ? Effect.succeed(false)
+        : rooms.value.isMemberThread(threadId).pipe(Effect.orElseSucceed(() => false)),
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -435,8 +449,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const roomMember =
+      limited.thread === undefined
+        ? false
+        : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
     return {
       ...limited,
+      roomMember,
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
@@ -1577,6 +1596,9 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
+/** Room tools are listed only to member threads; the handler checks membership again. */
+export const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1683,6 +1705,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerRoomToolkit,
 );
 
 const enabledWhenFallbackClient = {
