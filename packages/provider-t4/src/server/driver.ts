@@ -33,11 +33,7 @@ import {
 import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import { readCustomModelEntries } from "@t4tools/shared/model";
-import {
-  makePiAdapterV2,
-  T4_PI_PERMISSIONS_SKIP_ENV,
-  type PiAdapterV2DriverEnv,
-} from "@t4tools/provider-pi/server";
+import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "@t4tools/provider-pi/server";
 import { PiSettings } from "@t4tools/provider-pi/settings";
 import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 
@@ -253,10 +249,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       ),
     );
     const processEnvironment = {
-      ...(yield* mergeProviderInstanceEnvironment(environment, {
-        ...hostEnvironment,
-        [T4_PI_PERMISSIONS_SKIP_ENV]: "1",
-      })),
+      ...(yield* mergeProviderInstanceEnvironment(environment, hostEnvironment)),
       // T4 owns this path; an instance environment must not redirect it.
       T4_HARNESS_APP_CONTEXT_DIR: appContextDir,
     };

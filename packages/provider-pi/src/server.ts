@@ -7,4 +7,3 @@ export {
   type PiAdapterV2Options,
   makePiAdapterV2,
 } from "./server/adapter.ts";
-export { T4_PI_PERMISSIONS_SKIP_ENV } from "./extension/constants.ts";

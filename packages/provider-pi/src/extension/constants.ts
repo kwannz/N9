@@ -15,8 +15,6 @@ export const T4_MCP_URL_ENV = "T4_MCP_URL";
 export const T4_MCP_BEARER_ENV = "T4_MCP_BEARER_TOKEN";
 export const T4_PI_RUNTIME_MODE_ENV = "T4_PI_RUNTIME_MODE";
 export const T4_PI_MCP_EXTENSION_PATH_ENV = "T4_PI_MCP_EXTENSION_PATH";
-/** Set by the T4 Harness driver: its permissions extension owns tool_call approvals. */
-export const T4_PI_PERMISSIONS_SKIP_ENV = "T4_PI_PERMISSIONS_SKIP";
 
 export const PI_T4_SERVICE_TIER_COMMAND = "t4-service-tier";
 export const PI_T4_PREPARED_COMPACTION_COMMAND = "t4-prepared-compaction";
@@ -61,4 +59,11 @@ export type T4ExtensionRuntimeMode =
 export function t4ExtensionEnv(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
+}
+
+/** T4 Harness 权限扩展成功注册后写入的进程内标记；未写入时基础扩展必须继续审批。 */
+export const T4_PERMISSIONS_ACTIVE_GLOBAL = "__t4HarnessPermissionsActive";
+
+export function t4HarnessPermissionsLoaded(): boolean {
+  return (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL] === true;
 }

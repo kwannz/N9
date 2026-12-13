@@ -19,6 +19,7 @@ import {
   type PermissionPolicy,
   type PermissionRule,
 } from "@t4tools/harness-core/permissions";
+import { T4_PERMISSIONS_ACTIVE_GLOBAL } from "@t4tools/provider-pi/extension/constants";
 
 /** Pi 注入扩展共享的模式变量，与 provider-pi 的常量保持一致。 */
 export const T4_HARNESS_PI_RUNTIME_MODE_ENV = "T4_PI_RUNTIME_MODE";
@@ -396,8 +397,13 @@ export function registerT4HarnessPermissions(
   pi.on("model_select", (_event, ctx) => hideDeniedTools(pi, enforcer, ctx.cwd));
 }
 
+/**
+ * 同进程内告诉基础 Pi 扩展“审批由本扩展负责”。用全局标记而不是环境变量：
+ * 本扩展加载失败时标记不会出现，基础扩展继续做审批（fail-closed）。
+ */
 export default async function t4HarnessPermissionsExtension(
   pi: T4HarnessExtensionApi,
 ): Promise<void> {
   registerT4HarnessPermissions(pi);
+  (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL] = true;
 }
