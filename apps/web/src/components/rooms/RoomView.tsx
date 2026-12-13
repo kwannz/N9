@@ -1,6 +1,6 @@
-// 职责：一个房间的完整视图：成员名册、合流时间线、待审批提议与停止/恢复；并跳转到成员线程。
-// 边界：只消费 rooms 的 get/timeline 读模型与 stop/resume/acceptPending/removeMember 命令。
-// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员不再出现在名册与候选；提议可接受或忽略。
+// 职责：一个房间的完整视图：成员名册、合流时间线、待审批提议、上下文面板（摘要/置顶/未完成事项/bot 记事）与停止/恢复；并跳转到成员线程。
+// 边界：只消费 rooms 的 get/timeline/context 读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
+// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员不再出现在名册与候选；提议可接受或忽略；摘要出处跳转只滚动到已加载的消息。
 import type {
   EnvironmentId,
   MessageId,
@@ -16,6 +16,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
+  PanelRightIcon,
   PlayIcon,
   PlusIcon,
   SquareIcon,
@@ -32,6 +33,7 @@ import { RelativeTime } from "../RelativeTime";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
+import { RoomContextPanel } from "./RoomContextPanel";
 import { mergeRoomTimeline } from "./roomTimeline.logic";
 import { RoomComposer } from "./RoomComposer";
 
@@ -63,6 +65,8 @@ export function RoomView(props: {
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottom = useRef(true);
@@ -134,6 +138,14 @@ export function RoomView(props: {
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: threadId as ThreadId },
     });
+  const jumpToMessage = (messageId: string) => {
+    const element = scrollRef.current?.querySelector(`[data-room-message-id="${messageId}"]`);
+    if (element === null || element === undefined) return;
+    // Pinning is released so a new delivery does not snap the view away from the source message.
+    pinnedToBottom.current = false;
+    setHighlightedMessageId(messageId);
+    element.scrollIntoView({ block: "center" });
+  };
   const visibleItems = items.filter(
     (item) => showIgnored || item.type !== "proposal" || !dismissed.has(item.delivery.deliveryId),
   );
@@ -143,6 +155,15 @@ export function RoomView(props: {
       <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="min-w-0 flex-1 truncate font-semibold text-lg">{room.name}</h1>
+          <Button
+            size="compact"
+            variant={contextOpen ? "secondary" : "outline"}
+            aria-expanded={contextOpen}
+            onClick={() => setContextOpen((open) => !open)}
+          >
+            <PanelRightIcon aria-hidden />
+            <T>Context</T>
+          </Button>
           <Button
             size="compact"
             variant="outline"
@@ -222,71 +243,88 @@ export function RoomView(props: {
           </p>
         ) : null}
       </div>
-      <div
-        ref={scrollRef}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          pinnedToBottom.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-        }}
-      >
-        {visibleItems.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">
-            <T>No messages yet. Type @ to wake a member.</T>
-          </p>
-        ) : (
-          visibleItems.map((item) => (
-            <TimelineRow
-              key={
-                item.type === "message"
-                  ? `message:${item.messageId}`
-                  : item.type === "proposal"
-                    ? `proposal:${item.delivery.deliveryId}`
-                    : `notice:${item.kind}`
-              }
-              item={item}
-              members={members}
-              ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
-              memberName={memberName}
-              canAccept={canOperate}
-              onOpenThread={openThread}
-              onAccept={(deliveryId) =>
-                void run(() =>
-                  acceptPending({
-                    environmentId: props.environmentId,
-                    input: { roomId: props.roomId, deliveryId },
-                  }),
-                )
-              }
-              onIgnore={(deliveryId) =>
-                dismissed.has(deliveryId) ? restore(deliveryId) : dismiss(deliveryId)
-              }
-            />
-          ))
-        )}
-        {proposalCount > 0 ? (
-          <Button
-            size="compact"
-            variant="ghost"
-            className="self-center"
-            onClick={() => setShowIgnored((shown) => !shown)}
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              pinnedToBottom.current =
+                element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+            }}
           >
-            {showIgnored ? (
-              <T>Hide ignored proposals</T>
+            {visibleItems.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                <T>No messages yet. Type @ to wake a member.</T>
+              </p>
             ) : (
-              m(msg`Show ${{ count: proposalCount }} ignored proposals`)
+              visibleItems.map((item) => (
+                <TimelineRow
+                  key={
+                    item.type === "message"
+                      ? `message:${item.messageId}`
+                      : item.type === "proposal"
+                        ? `proposal:${item.delivery.deliveryId}`
+                        : `notice:${item.kind}`
+                  }
+                  item={item}
+                  members={members}
+                  ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
+                  highlighted={item.type === "message" && item.messageId === highlightedMessageId}
+                  memberName={memberName}
+                  canAccept={canOperate}
+                  onOpenThread={openThread}
+                  onAccept={(deliveryId) =>
+                    void run(() =>
+                      acceptPending({
+                        environmentId: props.environmentId,
+                        input: { roomId: props.roomId, deliveryId },
+                      }),
+                    )
+                  }
+                  onIgnore={(deliveryId) =>
+                    dismissed.has(deliveryId) ? restore(deliveryId) : dismiss(deliveryId)
+                  }
+                />
+              ))
             )}
-          </Button>
+            {proposalCount > 0 ? (
+              <Button
+                size="compact"
+                variant="ghost"
+                className="self-center"
+                onClick={() => setShowIgnored((shown) => !shown)}
+              >
+                {showIgnored ? (
+                  <T>Hide ignored proposals</T>
+                ) : (
+                  m(msg`Show ${{ count: proposalCount }} ignored proposals`)
+                )}
+              </Button>
+            ) : null}
+          </div>
+          <RoomComposer
+            environmentId={props.environmentId}
+            roomId={props.roomId}
+            members={members}
+            paused={state.paused}
+            canPost={canOperate}
+          />
+        </div>
+        {contextOpen ? (
+          <RoomContextPanel
+            environmentId={props.environmentId}
+            roomId={props.roomId}
+            members={members}
+            items={items}
+            canEdit={canOperate}
+            onClose={() => setContextOpen(false)}
+            onJumpToTimeline={jumpToMessage}
+            onOpenThread={openThread}
+          />
         ) : null}
       </div>
-      <RoomComposer
-        environmentId={props.environmentId}
-        roomId={props.roomId}
-        members={members}
-        paused={state.paused}
-        canPost={canOperate}
-      />
     </div>
   );
 }
@@ -335,6 +373,7 @@ function TimelineRow(props: {
   readonly item: RoomTimelineItem;
   readonly members: ReadonlyArray<RoomMember>;
   readonly ignored: boolean;
+  readonly highlighted: boolean;
   readonly canAccept: boolean;
   readonly memberName: (memberId: string) => string;
   readonly onOpenThread: (threadId: string) => void;
@@ -390,7 +429,13 @@ function TimelineRow(props: {
   }
   const bot = item.author.kind === "bot";
   return (
-    <div className="flex flex-col gap-1 [content-visibility:auto]">
+    <div
+      data-room-message-id={item.messageId}
+      className={[
+        "flex flex-col gap-1 rounded-md [content-visibility:auto]",
+        props.highlighted ? "bg-accent/40 ring-1 ring-ring/40" : "",
+      ].join(" ")}
+    >
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         {bot ? (
           <BotIcon className="size-3.5" aria-hidden />

@@ -18,7 +18,8 @@ import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { roomEnvironment } from "./roomAtoms.ts";
+import { RoomContextReadOnly } from "./RoomContextReadOnly.tsx";
+import { roomContextEnvironment, roomEnvironment } from "./roomAtoms.ts";
 import { mergeRoomTimeline } from "./roomTimeline.logic.ts";
 
 const ROOM_REFRESH_INTERVAL_MS = 4_000;
@@ -209,16 +210,26 @@ function RoomTimelineScreen(props: {
   });
   const timelineResult = useAtomValue(timelineAtom);
   const timeline = AsyncResult.getOrElse(timelineResult, () => null);
+  const contextAtom = roomContextEnvironment.context({
+    environmentId: props.environmentId,
+    input: { roomId: props.summary.room.id },
+  });
+  const contextResult = useAtomValue(contextAtom);
+  const context = AsyncResult.getOrElse(contextResult, () => null);
   const members = timeline?.members ?? props.summary.members;
   const items = mergeRoomTimeline({ members, items: timeline?.items ?? [] });
   const state = timeline?.state ?? props.summary.state;
   const room = timeline?.room ?? props.summary.room;
   const refreshTimeline = useAtomRefresh(timelineAtom);
+  const refreshContext = useAtomRefresh(contextAtom);
 
   useEffect(() => {
-    const timer = setInterval(refreshTimeline, ROOM_REFRESH_INTERVAL_MS);
+    const timer = setInterval(() => {
+      refreshTimeline();
+      refreshContext();
+    }, ROOM_REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [refreshTimeline]);
+  }, [refreshContext, refreshTimeline]);
 
   const send = async () => {
     const text = draft.trim();
@@ -268,6 +279,7 @@ function RoomTimelineScreen(props: {
           {members.map((member) => member.name).join(", ")}
         </Text>
       </View>
+      <RoomContextReadOnly overview={context} members={members} />
       {items.length === 0 ? (
         <Text fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(msg("No messages yet. Type @ to wake a member."))}

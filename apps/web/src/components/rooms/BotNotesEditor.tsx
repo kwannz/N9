@@ -1,0 +1,240 @@
+// 职责：一个 bot 成员的记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
+// 边界：只调用 rooms.botNotes / rooms.addBotNote / rooms.updateBotNote / rooms.removeBotNote。
+// 不变量：只读客户端不能改；提交前按服务端同样的规范（trim、去重、上限）拦截；失败显示一行原因。
+import type { EnvironmentId, RoomBotNote, RoomMember } from "@t4tools/contracts";
+import type { AsyncResult } from "effect/reactivity";
+import { msg, T, useMessages } from "gt-react";
+import { useState } from "react";
+
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { RelativeTime } from "../RelativeTime";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+import { roomCommandFailure } from "./roomCommandResult";
+import { roomContextEnvironment } from "./roomContextAtoms";
+import { BOT_NOTE_MAX_CHARS, noteAddRejection, type NoteAddRejection } from "./roomContext.logic";
+
+function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useMessages>): string {
+  if (rejection === "empty") return m(msg("A note needs some text."));
+  if (rejection === "duplicate") return m(msg("This note is already saved."));
+  return m(msg`Notes are limited to ${{ limit: BOT_NOTE_MAX_CHARS }} characters.`);
+}
+
+export function BotNotesEditor(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: RoomMember;
+  readonly canEdit: boolean;
+}) {
+  const m = useMessages();
+  const botId = props.bot.botId;
+  const notesQuery =
+    botId === null
+      ? null
+      : roomContextEnvironment.botNotes({
+          environmentId: props.environmentId,
+          input: { botId },
+        });
+  const notesResult = useEnvironmentQuery(notesQuery);
+  const notes = notesResult.data?.notes ?? [];
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState<{ readonly noteId: string; readonly text: string } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const addNote = useAtomCommand(roomContextEnvironment.addBotNote, { reportFailure: false });
+  const updateNote = useAtomCommand(roomContextEnvironment.updateBotNote, { reportFailure: false });
+  const removeNote = useAtomCommand(roomContextEnvironment.removeBotNote, { reportFailure: false });
+
+  if (botId === null) return null;
+
+  const run = async (
+    operation: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
+  ): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    const result = await operation();
+    setBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      setError(failure);
+      return false;
+    }
+    return true;
+  };
+
+  const add = async () => {
+    if (!props.canEdit || busy) return;
+    const rejection = noteAddRejection(notes, draft);
+    if (rejection !== null) {
+      setError(rejectionMessage(rejection, m));
+      return;
+    }
+    const text = draft.trim();
+    const ok = await run(() =>
+      addNote({ environmentId: props.environmentId, input: { botId, text } }),
+    );
+    if (ok) setDraft("");
+  };
+
+  const saveEdit = async () => {
+    if (editing === null || busy || !props.canEdit) return;
+    const rejection = noteAddRejection(
+      notes.filter((note) => note.noteId !== editing.noteId),
+      editing.text,
+    );
+    if (rejection !== null) {
+      setError(rejectionMessage(rejection, m));
+      return;
+    }
+    const ok = await run(() =>
+      updateNote({
+        environmentId: props.environmentId,
+        input: { botId, noteId: editing.noteId, text: editing.text.trim() },
+      }),
+    );
+    if (ok) setEditing(null);
+  };
+
+  const remove = async (noteId: string) => {
+    if (!props.canEdit || busy) return;
+    await run(() => removeNote({ environmentId: props.environmentId, input: { botId, noteId } }));
+  };
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h4 className="font-medium text-xs">{props.bot.name}</h4>
+        <span className="text-xs text-muted-foreground">
+          {m(msg`${{ count: notes.length }} notes`)}
+        </span>
+      </div>
+      {notes.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          <T>No notes yet.</T>
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {notes.map((note) => (
+            <BotNoteRow
+              key={note.noteId}
+              note={note}
+              canEdit={props.canEdit}
+              busy={busy}
+              editing={editing}
+              onStartEdit={() => setEditing({ noteId: note.noteId, text: note.text })}
+              onCancelEdit={() => setEditing(null)}
+              onChangeEdit={(text) =>
+                setEditing((current) => (current === null ? current : { ...current, text }))
+              }
+              onSaveEdit={() => void saveEdit()}
+              onRemove={() => void remove(note.noteId)}
+            />
+          ))}
+        </ul>
+      )}
+      {props.canEdit ? (
+        <div className="flex flex-col gap-1.5">
+          <Textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={m(msg("Add a note this bot should remember."))}
+            aria-label={m(msg`New note for ${{ name: props.bot.name }}`)}
+            size="sm"
+          />
+          <Button
+            size="compact"
+            className="self-end"
+            disabled={busy || draft.trim().length === 0}
+            onClick={() => void add()}
+          >
+            <T>Add note</T>
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          <T>Read-only connection: notes cannot be changed here.</T>
+        </p>
+      )}
+      {error === null ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function BotNoteRow(props: {
+  readonly note: RoomBotNote;
+  readonly canEdit: boolean;
+  readonly busy: boolean;
+  readonly editing: { readonly noteId: string; readonly text: string } | null;
+  readonly onStartEdit: () => void;
+  readonly onCancelEdit: () => void;
+  readonly onChangeEdit: (text: string) => void;
+  readonly onSaveEdit: () => void;
+  readonly onRemove: () => void;
+}) {
+  const m = useMessages();
+  const isEditing = props.editing?.noteId === props.note.noteId;
+  return (
+    <li className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5">
+      {isEditing ? (
+        <div className="flex flex-col gap-1.5">
+          <Textarea
+            value={props.editing?.text ?? ""}
+            onChange={(event) => props.onChangeEdit(event.target.value)}
+            aria-label={m(msg("Edit note"))}
+            size="sm"
+          />
+          <div className="flex items-center gap-1.5 self-end">
+            <Button size="compact" variant="ghost" onClick={props.onCancelEdit}>
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="compact"
+              disabled={props.busy || (props.editing?.text.trim().length ?? 0) === 0}
+              onClick={props.onSaveEdit}
+            >
+              <T>Save</T>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="whitespace-pre-wrap break-words text-xs">{props.note.text}</p>
+          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              {props.note.source === "bot"
+                ? m(msg("Proposed by the bot"))
+                : m(msg("Added by a person"))}
+            </span>
+            <RelativeTime timestamp={props.note.createdAt} />
+            {props.canEdit ? (
+              <span className="ms-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="cursor-pointer rounded-sm p-0.5 hover:text-foreground"
+                  onClick={props.onStartEdit}
+                  disabled={props.busy}
+                >
+                  <T>Edit</T>
+                </button>
+                <button
+                  type="button"
+                  className="cursor-pointer rounded-sm p-0.5 hover:text-destructive"
+                  onClick={props.onRemove}
+                  disabled={props.busy}
+                >
+                  <T>Delete</T>
+                </button>
+              </span>
+            ) : null}
+          </div>
+        </>
+      )}
+    </li>
+  );
+}

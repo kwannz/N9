@@ -2907,6 +2907,15 @@ export const layerWsRpc = (
         [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
         [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
         [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
+        [WS_METHODS.roomsContext]: (input) => rooms.context(input.roomId),
+        [WS_METHODS.roomsBotNotes]: (input) =>
+          rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
+        [WS_METHODS.roomsAddPin]: (input) => rooms.addPin(input),
+        [WS_METHODS.roomsRemovePin]: (input) => rooms.removePin(input),
+        [WS_METHODS.roomsAddBotNote]: (input) =>
+          rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
+        [WS_METHODS.roomsUpdateBotNote]: (input) => rooms.updateBotNote(input),
+        [WS_METHODS.roomsRemoveBotNote]: (input) => rooms.removeBotNote(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
