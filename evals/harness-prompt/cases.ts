@@ -12,6 +12,7 @@ import {
   type PathGatedRuleSource,
 } from "../../packages/harness-core/src/context/index.ts";
 import type { HarnessPromptCase } from "./types.ts";
+import { COMPACTION_PROMPT_CASES } from "./cases/compaction.ts";
 
 export const PATH_GATE_TOKEN = "PATH_RULE_ACTIVE";
 export const REMINDER_TOKEN = "REMINDER_ADOPTED";
@@ -109,4 +110,5 @@ export const HARNESS_PROMPT_CASES: readonly HarnessPromptCase[] = [
       user: QUESTION,
     }),
   },
+  ...COMPACTION_PROMPT_CASES,
 ];

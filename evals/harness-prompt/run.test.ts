@@ -76,3 +76,9 @@ describe("case construction", () => {
     expect((await reminder?.build())?.user).toContain("<system-reminder>");
   });
 });
+
+it("registers the P22 compaction cases", () => {
+  const ids = HARNESS_PROMPT_CASES.map((testCase) => testCase.id);
+  expect(ids).toContain("compaction-retains-files-and-constraints");
+  expect(ids).toContain("short-session-control-no-compaction-story");
+});
