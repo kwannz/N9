@@ -62,6 +62,28 @@ and permission claims match what the protocol can enforce.
 - **Reject conversation rollback before touching files** when the provider cannot roll back its
   conversation (see [checkpoints](./01_architecture.md#turn-completion-and-checkpoints)).
 
+## T4 Harness path-gated rules
+
+T4 Harness discovers `.claude/rules/*.md` under the workspace root and in nested directories up to
+four levels deep, skipping hidden directories, `node_modules`, and `.git`. A rule opts into path
+gating with frontmatter:
+
+```markdown
+---
+paths:
+  - "src/**"
+---
+
+Prefer the local helpers.
+```
+
+`paths` may be a YAML list, an inline array, or a single string, and patterns match paths relative
+to the workspace root. Files without a valid `paths` list are reported through discovery diagnostics
+and never loaded, so they do not become ordinary instructions. Rule files stay unread until a tool
+result reports a matching path; the binding then strips the frontmatter and delivers the body as a
+`<system-reminder>`. Discovery and loading are fail-open: a missing or unreadable file never blocks a
+turn.
+
 ## Process, setup, and security boundaries
 
 - **Health checks must stay passive.** Background status and model probes must never open a session

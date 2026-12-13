@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- runs inside the Pi process, which has no Effect runtime.
-// 职责：T4 Harness 的上下文扩展入口：冻结静态前缀（含房间身份）、分层指令、路径门控规则与 appContext 追加。
+// 职责：T4 Harness 的上下文扩展入口：冻结静态前缀（含房间身份）、分层指令、.claude/rules 规则与 appContext 追加。
 // 边界：只在 Pi 进程内运行；文件读取用 Node，工作区根取 Pi 的启动目录，appContext 文件由驱动按线程写入。
 // 不变量：前缀在首个回合冻结一次；换新会话与压缩后 appContext 全量重发；身份只进系统提示，不进对话历史。
 import * as NodeFS from "node:fs";
@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 
 import { createT4AppContextBinding } from "./appContext.ts";
 import { createT4ContextBinding, type T4ContextBinding } from "./context.ts";
+import { discoverClaudeRuleSources, isRuleFilePath, stripRuleFrontmatter } from "./ruleSources.ts";
 
 interface PiMessageLike {
   readonly role: string;
@@ -65,11 +66,20 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
   const ensureBinding = async (): Promise<T4ContextBinding> => {
     if (binding === undefined) {
       const identity = appContext.identityText;
+      // Rules are an enhancement: a broken workspace must never fail the turn.
+      const ruleSources = await discoverClaudeRuleSources(process.cwd()).catch(() => ({
+        sources: [],
+        diagnostics: [],
+      }));
       binding = createT4ContextBinding({
         workspaceRoot: process.cwd(),
         ...(identity === null ? {} : { staticPrefix: { identity } }),
+        ...(ruleSources.sources.length === 0 ? {} : { ruleSources: ruleSources.sources }),
         reader: {
-          readFile: (absolutePath) => NodeFSP.readFile(absolutePath, "utf8"),
+          readFile: async (absolutePath) => {
+            const content = await NodeFSP.readFile(absolutePath, "utf8");
+            return isRuleFilePath(absolutePath) ? stripRuleFrontmatter(content) : content;
+          },
           realPath: (absolutePath) => NodeFSP.realpath(absolutePath),
         },
       });
