@@ -27,7 +27,9 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2WorkflowAgent,
   type OrchestrationV2TurnItem,
   type PullRequestRef,
   type PullRequestRefreshSignal,
@@ -475,6 +477,87 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
   return patchReads - patchReadsBeforeRefresh;
 });
 
+// P74-4: the same 100-agent app_owned run projection the server wire benchmark sends.
+// The command scenarios use a full projection, so it must carry the largest run card shape.
+function makeWorkflowRunProjection(): OrchestrationV2Subagent {
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  const subagentId = NodeId.make("node-workflow-run-100");
+  const startedAtMs = DateTime.toEpochMillis(v2Now) - 7 * 60_000;
+  const phaseTitles = [
+    "Map the wire paths",
+    "Audit config sync",
+    "Audit thread paging",
+    "Audit streaming frames",
+    "Audit resume and reconnect",
+    "Audit terminal and diff",
+    "Audit telemetry",
+    "Cross-check payload budgets",
+    "Rank regressions",
+    "Summarize fixes",
+  ];
+  const agents: OrchestrationV2WorkflowAgent[] = Array.from({ length: 100 }, (_, index) => {
+    const phaseIndex = Math.floor(index / 10);
+    const phaseTitle = phaseTitles[phaseIndex]!;
+    const state =
+      index < 60 ? ("completed" as const) : index < 65 ? ("running" as const) : ("queued" as const);
+    const startedAt = startedAtMs + index * 1_500;
+    return {
+      index,
+      label: `Agent ${String(index + 1).padStart(3, "0")} · ${phaseTitle}`,
+      state,
+      phaseIndex,
+      phaseTitle,
+      ...(state === "completed"
+        ? { totalTokens: 12_000 + index * 137, startedAt, completedAt: startedAt + 40_000 }
+        : state === "running"
+          ? { totalTokens: 6_000 + (index - 60) * 211, startedAt }
+          : {}),
+      prompt: `Round ${index + 1}: audit ${phaseTitle.toLowerCase()} for repeated serialization and snapshot field duplication.`,
+      ...(state === "completed"
+        ? {
+            result: `Round ${index + 1}: recorded ${3 + (index % 4)} findings in ${phaseTitle.toLowerCase()}.`,
+          }
+        : {}),
+    };
+  });
+  const totalTokens = agents.reduce((total, agent) => total + (agent.totalTokens ?? 0), 0);
+  return {
+    id: subagentId,
+    threadId: v2ThreadId,
+    runId: null,
+    parentNodeId: subagentId,
+    origin: "app_owned",
+    createdBy: "system",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId,
+    providerThreadId: null,
+    childThreadId: null,
+    nativeTaskRef: null,
+    prompt: "Dynamic workflow Wire audit: 100 agents",
+    title: "Wire audit: 100 agents",
+    model: null,
+    completionWake: "always",
+    status: "running",
+    progress: "7/10 phases · 60/100 agents · Phase 8: Cross-check payload budgets",
+    workflow: {
+      name: "Wire audit: 100 agents",
+      runHandles: { runId: "workflow-run-100" },
+      phases: phaseTitles.map((title, index) => ({ index, title })),
+      agents,
+      totalTokens,
+      durationMs: 7 * 60_000,
+      narration: phaseTitles.map(
+        (title, index) =>
+          `Phase ${index + 1}/10 ${title}: ${10 + index} agents reported; ${index * 3} findings queued for the next cross-check.`,
+      ),
+    },
+    result: null,
+    startedAt: DateTime.makeUnsafe(startedAtMs),
+    completedAt: null,
+    updatedAt: v2Now,
+  };
+}
+
 // 3 & 4. Full-projection prefetches issued by stopThreadSession and revertThreadCheckpoint.
 function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
   const scopeId = CheckpointScopeId.make("scope-root");
@@ -655,6 +738,7 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
 
   return {
     ...v2Projection,
+    subagents: [makeWorkflowRunProjection()],
     providerSessions: [providerSession],
     checkpointScopes: [checkpointScope],
     checkpoints: [checkpoint],
@@ -667,6 +751,8 @@ const measureCommandProjectionPrefetches = Effect.fn(
   "WireEfficiency.measureCommandProjectionPrefetches",
 )(function* () {
   const fullProjection = makeRichCommandProjection();
+  // P74-4: the projection includes the 100-agent app_owned run card.
+  expect(fullProjection.subagents[0]?.workflow?.agents).toHaveLength(100);
   let projectionPrefetches = 0;
   const dispatched: OrchestrationV2Command[] = [];
 

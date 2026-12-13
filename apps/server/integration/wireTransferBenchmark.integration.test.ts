@@ -233,6 +233,12 @@ import {
   turnEvents,
 } from "./TransferBudgetV2Fixture.integration.ts";
 import {
+  WORKFLOW_BENCHMARK_AGENT_COUNT,
+  WORKFLOW_BENCHMARK_PHASES,
+  WORKFLOW_BENCHMARK_THREAD_ID,
+  makeWorkflowRunProjection,
+} from "./WorkflowRunProjectionFixture.integration.ts";
+import {
   WIRE_BENCHMARK_BUCKETS,
   buildWireTransferBenchmarkReport,
   formatWireBenchmarkJson,
@@ -2317,6 +2323,66 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
       yield* wsStream.close;
+
+      // P74-4「100 个代理的运行」：运行卡片按 250ms 节流整卡发送。用真实 WS 编码测量一次
+      // subagent.updated（100 行代理 + 阶段 + 旁白 + 用量）；上限在
+      // WireTransferBenchmarkReport 的 workflow-run-projection-100-agents 条目标定。
+      // 线程在场景前才创建，避免改变已测的 shell/列表场景字节数。
+      yield* sink.write({
+        events: [
+          threadCreated(CLAUDE_PROVIDER, WORKFLOW_BENCHMARK_THREAD_ID, {
+            projectId: BENCH_PROJECT_ID,
+            title: "Dynamic workflow 100-agent run",
+          }),
+        ],
+      });
+      const wsWorkflow = yield* openWs();
+      const workflowQueue = yield* subscribeThread(wsWorkflow, {
+        threadId: WORKFLOW_BENCHMARK_THREAD_ID,
+      });
+      yield* collectUntil(workflowQueue, (item) => item.kind === "synchronized");
+      yield* wsWorkflow.recorder.awaitFlushed;
+      const beforeWorkflowProjection = wsWorkflow.recorder.totals();
+      const workflowWritten = yield* sink.write({
+        events: [
+          {
+            // Mirrors DynamicWorkflowProjection.write: the projection event carries no run.
+            id: EventId.make(`bench-workflow-projection-${mode}`),
+            type: "subagent.updated",
+            threadId: WORKFLOW_BENCHMARK_THREAD_ID,
+            occurredAt: FIXED_TIME,
+            payload: makeWorkflowRunProjection(FIXED_TIME),
+          },
+        ],
+      });
+      const workflowItems = yield* collectUntil(
+        workflowQueue,
+        (item) => "sequence" in item && item.sequence >= workflowWritten.at(-1)!.sequence,
+      );
+      const workflowEvent = workflowItems.find(
+        (item) => item.kind === "event" && item.event.type === "subagent.updated",
+      );
+      if (workflowEvent?.kind !== "event" || workflowEvent.event.type !== "subagent.updated") {
+        return yield* Effect.die("Expected the 100-agent workflow projection on the thread stream");
+      }
+      const projectedWorkflow = workflowEvent.event.payload.workflow;
+      assert.lengthOf(projectedWorkflow?.agents ?? [], WORKFLOW_BENCHMARK_AGENT_COUNT);
+      assert.lengthOf(projectedWorkflow?.phases ?? [], WORKFLOW_BENCHMARK_PHASES.length);
+      assert.isAbove(projectedWorkflow?.narration?.length ?? 0, 0);
+      assert.isAbove(projectedWorkflow?.totalTokens ?? 0, 0);
+      yield* wsWorkflow.recorder.awaitFlushed;
+      scenarios.push(
+        wsScenarioInput({
+          bucket: "active-streaming-ws",
+          id: "workflow-run-projection-100-agents",
+          label: "WS dynamic workflow run projection with 100 agents",
+          totals: diffWebSocketTransferTotals(
+            wsWorkflow.recorder.totals(),
+            beforeWorkflowProjection,
+          ),
+        }),
+      );
+      yield* wsWorkflow.close;
 
       // CommandOutputHub streaming on a dedicated socket so thread-stream events never bleed in.
       yield* sink.write({

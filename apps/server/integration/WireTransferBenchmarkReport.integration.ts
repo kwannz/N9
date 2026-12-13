@@ -45,6 +45,7 @@ const WIRE_SCENARIO_IDS = [
   "thread-work-page",
   "message-dispatch-tx",
   "turn-streaming-chunks",
+  "workflow-run-projection-100-agents",
   "command-output-stream",
   "ws-control-and-activity-tx",
   "shell-resume-check",
@@ -152,6 +153,9 @@ const SCENARIO_CEILINGS: Readonly<
     "thread-work-page": { totalWireBytes: 11_400, totalDecodedBytes: 238_000 },
     "message-dispatch-tx": { totalWireBytes: 1_100, totalDecodedBytes: 3_400 },
     "turn-streaming-chunks": { totalWireBytes: 4_100, totalDecodedBytes: 133_500 },
+    // P74-4: the deterministic 100-agent projection is 51_167 B decoded and 3_568 B
+    // deflate-raw. Ceilings carry headroom; recalibrate with report:wire on a 16-core host.
+    "workflow-run-projection-100-agents": { totalWireBytes: 15_000, totalDecodedBytes: 60_000 },
     "command-output-stream": { totalWireBytes: 1_000, totalDecodedBytes: 5_900 },
     "ws-control-and-activity-tx": { totalWireBytes: 1_150, totalDecodedBytes: 4_600 },
     "shell-resume-check": { totalWireBytes: 500, totalDecodedBytes: 100 },
@@ -181,6 +185,8 @@ const SCENARIO_CEILINGS: Readonly<
     "thread-work-page": { totalWireBytes: 238_000, totalDecodedBytes: 238_000 },
     "message-dispatch-tx": { totalWireBytes: 3_400, totalDecodedBytes: 3_400 },
     "turn-streaming-chunks": { totalWireBytes: 134_000, totalDecodedBytes: 133_500 },
+    // Same deterministic payload as remote; wire bytes add only framing over the decoded body.
+    "workflow-run-projection-100-agents": { totalWireBytes: 56_000, totalDecodedBytes: 60_000 },
     "command-output-stream": { totalWireBytes: 6_100, totalDecodedBytes: 5_900 },
     "ws-control-and-activity-tx": { totalWireBytes: 4_700, totalDecodedBytes: 4_600 },
     "shell-resume-check": { totalWireBytes: 500, totalDecodedBytes: 100 },
@@ -196,9 +202,10 @@ const SCENARIO_CEILINGS: Readonly<
   },
 };
 
+// Composite budgets grow by the new scenario's weighted ceiling (weight 6 for active streaming).
 const COMPOSITE_CEILINGS: Readonly<Record<WireTransportMode, WireMetricCeiling>> = {
-  remote: { totalWireBytes: 488_500, totalDecodedBytes: 8_330_000 },
-  uncompressed: { totalWireBytes: 8_350_000, totalDecodedBytes: 8_330_000 },
+  remote: { totalWireBytes: 578_500, totalDecodedBytes: 8_690_000 },
+  uncompressed: { totalWireBytes: 8_686_000, totalDecodedBytes: 8_690_000 },
 };
 
 export function httpScenarioInput(input: {

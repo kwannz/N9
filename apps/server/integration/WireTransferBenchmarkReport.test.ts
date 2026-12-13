@@ -27,6 +27,7 @@ const SCENARIO_BUCKET_MAP: ReadonlyArray<
   ["thread-work-page", "thread-open-paging"],
   ["message-dispatch-tx", "active-streaming-ws"],
   ["turn-streaming-chunks", "active-streaming-ws"],
+  ["workflow-run-projection-100-agents", "active-streaming-ws"],
   ["command-output-stream", "active-streaming-ws"],
   ["ws-control-and-activity-tx", "active-streaming-ws"],
   ["shell-resume-check", "reconnect-resume"],
@@ -74,11 +75,11 @@ describe("WireTransferBenchmarkReport", () => {
     const remote = report.modes.remote;
     expect(remote.buckets).toHaveLength(WIRE_BENCHMARK_BUCKETS.length);
     const activeBucket = remote.buckets.find((b) => b.id === "active-streaming-ws")!;
-    // 4 scenarios * 125 B raw * weight 6 = 3000 B weighted
-    expect(activeBucket.raw.totalWireBytes).toBe(500);
-    expect(activeBucket.weighted.totalWireBytes).toBe(3_000);
-    expect(activeBucket.weighted.rxWireBytes).toBe(2_400);
-    expect(activeBucket.weighted.txWireBytes).toBe(600);
+    // 5 scenarios * 125 B raw * weight 6 = 3750 B weighted
+    expect(activeBucket.raw.totalWireBytes).toBe(625);
+    expect(activeBucket.weighted.totalWireBytes).toBe(3_750);
+    expect(activeBucket.weighted.rxWireBytes).toBe(3_000);
+    expect(activeBucket.weighted.txWireBytes).toBe(750);
 
     const expectedCompositeWire = remote.buckets.reduce(
       (sum, bucket) => sum + bucket.weighted.totalWireBytes,
