@@ -142,6 +142,25 @@ describe("deterministic summary", () => {
     expect(first).toContain("src/http/client.ts");
     expect(first).toContain("Retry-After");
   });
+
+  it("carries the previous summary's goal, files and constraints forward", () => {
+    const previousSummary = [
+      "## Goal",
+      "Keep `src/old/file.ts` working.",
+      "",
+      "## Constraints",
+      "- Do not change the public API.",
+    ].join("\n");
+    const messages: ReadonlyArray<AgentMessageLike> = [user("Continue the refactor.")];
+    const summary = deterministicSummary({
+      messages,
+      requiredIdentifiers: extractKeyIdentifiers(messages),
+      previousSummary,
+    });
+    expect(summary).toContain("## Earlier summary");
+    expect(summary).toContain("src/old/file.ts");
+    expect(summary).toContain("Do not change the public API.");
+  });
 });
 
 describe("summary request", () => {

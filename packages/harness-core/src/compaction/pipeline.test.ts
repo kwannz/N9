@@ -152,6 +152,16 @@ describe("four-stage pipeline", () => {
     expect(outcome.summary).toContain("Retry-After");
   });
 
+  it("keeps the previous summary's identifiers when falling back to the deterministic summary", async () => {
+    const previousSummary = "## Goal\nKeep src/old/file.ts working.\n\n## Files\n- src/old/file.ts";
+    const outcome = await runCompactionPipeline({ ...scenario(), previousSummary });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.summarySource).toBe("deterministic");
+    expect(outcome.summary).toContain("src/old/file.ts");
+    expect(outcome.attempts[0]?.audit.ok).toBe(true);
+  });
+
   it("retries an audited summary only when the estimate strictly drops", async () => {
     const summarize = countingSummarize((call) =>
       call === 1 ? { text: "no required sections ".repeat(100) } : { text: validSummary() },

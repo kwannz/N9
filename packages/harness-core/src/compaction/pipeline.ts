@@ -196,7 +196,16 @@ export async function runCompactionPipeline(
       ...input.turnPrefixMessages,
       ...extraMessages,
     ];
-    const requiredIdentifiers = extractKeyIdentifiers(summarizedMessages);
+    // 上一次摘要里的标识符也是必须保留的事实：第二次压缩起不能把它们丢掉。
+    const previousIdentifiers =
+      input.previousSummary === undefined || input.previousSummary.trim().length === 0
+        ? []
+        : extractKeyIdentifiers([
+            { role: "user", content: [{ type: "text", text: input.previousSummary }] },
+          ]);
+    const requiredIdentifiers = [
+      ...new Set([...extractKeyIdentifiers(summarizedMessages), ...previousIdentifiers]),
+    ];
     const budgeted = applyResultBudget(summarizedMessages, thresholds.resultBudgetTokens);
     const micro = microcompactMessages(
       budgeted.messages,
@@ -243,7 +252,11 @@ export async function runCompactionPipeline(
         overflow !== undefined ||
         (candidate === undefined && !modelCallFailed));
     if (candidate === undefined && shouldFallback) {
-      const text = deterministicSummary({ messages: micro.messages, requiredIdentifiers });
+      const text = deterministicSummary({
+        messages: micro.messages,
+        requiredIdentifiers,
+        ...(input.previousSummary === undefined ? {} : { previousSummary: input.previousSummary }),
+      });
       const audit = auditSummary({ summary: text, requiredIdentifiers });
       candidate = {
         text,

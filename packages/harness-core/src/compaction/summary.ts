@@ -280,6 +280,8 @@ function firstLine(text: string, maxChars: number): string {
 export function deterministicSummary(input: {
   readonly messages: ReadonlyArray<AgentMessageLike>;
   readonly requiredIdentifiers: ReadonlyArray<string>;
+  /** 上一次的摘要；第二次压缩起必须把其中的目标、文件与约束带过来。 */
+  readonly previousSummary?: string;
 }): string {
   const userMessages = input.messages.filter(
     (message) => message.role === "user" && messageText(message).trim().length > 0,
@@ -311,7 +313,9 @@ export function deterministicSummary(input: {
       ? [...files, ...missing].map((identifier) => `- ${identifier}`)
       : ["- (not recorded)"];
 
+  const previous = input.previousSummary?.trim() ?? "";
   return [
+    ...(previous.length === 0 ? [] : ["## Earlier summary", previous, ""]),
     "## Goal",
     goal,
     "",
