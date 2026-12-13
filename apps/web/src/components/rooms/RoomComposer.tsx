@@ -1,0 +1,169 @@
+// 职责：房间输入框：发送人类发言，并在 @ 后只列出房间里的 bot 成员与 @everyone。
+// 边界：只调用 rooms.postMessage；点名解析与投递由服务端负责，客户端不做本地路由。
+// 不变量：暂停时发言会先恢复房间；同一时刻至多一个发送请求；候选只来自当前成员名册。
+import type { EnvironmentId, RoomId, RoomMember } from "@t4tools/contracts";
+import { T, useGT } from "gt-react";
+import { useRef, useState, type KeyboardEvent } from "react";
+
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+import { roomEnvironment } from "./roomAtoms";
+import { roomCommandFailure } from "./roomCommandResult";
+import {
+  completeMention,
+  mentionCandidates,
+  mentionTokenAt,
+  type RoomMentionCandidate,
+} from "./roomTimeline.logic";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+export function RoomComposer(props: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
+  readonly members: ReadonlyArray<RoomMember>;
+  readonly paused: boolean;
+}) {
+  const gt = useGT();
+  const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [draft, setDraft] = useState("");
+  const [caret, setCaret] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [closedToken, setClosedToken] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const token = mentionTokenAt(draft, caret);
+  const tokenKey = token === null ? null : `${token.start}:${token.query}`;
+  const candidates =
+    token !== null && tokenKey !== closedToken ? mentionCandidates(props.members, token.query) : [];
+  const active = candidates.length === 0 ? 0 : Math.min(activeIndex, candidates.length - 1);
+
+  const insert = (candidate: RoomMentionCandidate) => {
+    if (token === null) return;
+    const completed = completeMention(draft, token, candidate.name);
+    setDraft(completed.text);
+    setCaret(completed.caret);
+    setActiveIndex(0);
+    setClosedToken(null);
+    // Let the controlled value render before restoring the caret after the inserted name.
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea === null) return;
+      textarea.focus();
+      textarea.setSelectionRange(completed.caret, completed.caret);
+    });
+  };
+
+  const send = async () => {
+    const text = draft.trim();
+    if (text.length === 0 || sending) return;
+    setSending(true);
+    setError(null);
+    const result = await post({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId, text },
+    });
+    setSending(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      setError(failure);
+      return;
+    }
+    setDraft("");
+    setCaret(0);
+    setActiveIndex(0);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (candidates.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex((index) => (index + 1) % candidates.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex((index) => (index - 1 + candidates.length) % candidates.length);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        insert(candidates[active]!);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setClosedToken(tokenKey);
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void send();
+    }
+  };
+
+  return (
+    <div className="relative flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
+      {candidates.length > 0 ? (
+        <ul
+          aria-label={gt`Room members to mention`}
+          className="absolute inset-x-3 bottom-full z-20 mb-1 max-h-56 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg"
+        >
+          {candidates.map((candidate) => (
+            <li key={`${candidate.kind}:${candidate.name}`}>
+              <button
+                type="button"
+                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 text-start text-sm hover:bg-accent data-active:bg-accent"
+                data-active={candidate === candidates[active] ? "" : undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insert(candidate)}
+              >
+                <span className="truncate">@{candidate.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {candidate.kind === "everyone" ? <T>all bots</T> : <T>bot</T>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex items-end gap-2">
+        <Textarea
+          ref={textareaRef}
+          rows={2}
+          value={draft}
+          aria-label={gt`Message the room`}
+          placeholder={gt`Message the room. @ a member to wake it.`}
+          onChange={(event) => {
+            setDraft(event.currentTarget.value);
+            setCaret(event.currentTarget.selectionStart);
+            setActiveIndex(0);
+            setClosedToken(null);
+          }}
+          onClick={(event) => setCaret(event.currentTarget.selectionStart)}
+          onKeyDown={onKeyDown}
+          onKeyUp={(event) => setCaret(event.currentTarget.selectionStart)}
+        />
+        <Button
+          size="sm"
+          onClick={() => void send()}
+          disabled={sending || draft.trim().length === 0}
+        >
+          <T>Send</T>
+        </Button>
+      </div>
+      {error !== null ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {props.paused ? (
+        <p className="text-xs text-muted-foreground">
+          <T>This room is stopped. Replying resumes it.</T>
+        </p>
+      ) : null}
+    </div>
+  );
+}

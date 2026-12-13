@@ -209,6 +209,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`background compaction`,
     msg({ context: "settings search keyword" })`agent feedback`,
   ],
+  SettingsRooms: [
+    msg({ context: "settings search keyword" })`bots`,
+    msg({ context: "settings search keyword" })`group chat`,
+    msg({ context: "settings search keyword" })`collaboration`,
+    msg({ context: "settings search keyword" })`handoff`,
+  ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
