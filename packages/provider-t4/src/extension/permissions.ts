@@ -160,15 +160,14 @@ async function resolveWriteTargetRealPath(
       const stats = await NodeFSP.lstat(real).catch(() => undefined);
       if (stats !== undefined && stats.isFile() && stats.nlink > 1) return undefined;
       return real;
-    } catch (error) {
-      if (!isNotFound(error)) {
-        // 悬空链接或权限问题：不能证明它落在工作区内。
-        const exists = await NodeFSP.lstat(candidate).then(
-          () => true,
-          (statError: NodeJS.ErrnoException) => statError.code !== "ENOENT",
-        );
-        if (exists) return undefined;
-      }
+    } catch {
+      // realpath 的 ENOENT 也可能是悬空符号链接：lstat 不跟随链接，能把它与真正不存在的路径区分开。
+      // 目标存在却不是普通文件（悬空链接、权限问题等）时不能证明它落在工作区内，一律降为询问。
+      const exists = await NodeFSP.lstat(candidate).then(
+        () => true,
+        (statError: NodeJS.ErrnoException) => statError.code !== "ENOENT",
+      );
+      if (exists) return undefined;
       const parent = NodePath.dirname(candidate);
       if (parent === candidate) return undefined;
       try {

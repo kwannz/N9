@@ -294,6 +294,41 @@ describe("permission binding replay", () => {
     }
   });
 
+  it("asks when the write target is a dangling symlink", async () => {
+    const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-harness-permissions-"));
+    const workspace = NodePath.join(base, "workspace");
+    const outside = NodePath.join(base, "outside");
+    try {
+      await NodeFSP.mkdir(workspace);
+      await NodeFSP.mkdir(outside);
+      // 悬空链接的 realpath 报 ENOENT；写入会跟随链接在目标位置创建文件。
+      await NodeFSP.symlink(
+        NodePath.join(outside, "created.txt"),
+        NodePath.join(workspace, "link"),
+      );
+      await NodeFSP.symlink(".git/newfile", NodePath.join(workspace, "into-git"));
+
+      const harness = makeHarness(workspace);
+      registerT4HarnessPermissions(harness.pi, {
+        env: baseEnv("auto-accept-edits"),
+        platform: "linux",
+      });
+      harness.decisions.push(false, false);
+
+      expect(
+        await harness.invoke("tool_call", { toolName: "write", input: { path: "link" } }),
+      ).toEqual({ block: true, reason: "write was declined in T4." });
+      expect(
+        await harness.invoke("tool_call", { toolName: "write", input: { path: "into-git" } }),
+      ).toEqual({ block: true, reason: "write was declined in T4." });
+      expect(harness.confirmCalls).toHaveLength(2);
+      expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
+      expect(harness.confirmCalls[1]!.detail).toContain("could not be resolved");
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("asks when a workspace path is a hard link to a file outside", async () => {
     const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-harness-permissions-"));
     const workspace = NodePath.join(base, "workspace");
