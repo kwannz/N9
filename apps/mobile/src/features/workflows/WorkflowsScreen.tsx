@@ -34,6 +34,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatInterrogateSummary } from "../threads/dynamicWorkflowCard.logic";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -127,6 +128,11 @@ function RunRow(props: {
             {workflowSubjectLine(run.subject)}
           </Text>
         </Pressable>
+      )}
+      {run.interrogate === undefined ? null : (
+        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          {formatInterrogateSummary(run.interrogate, m)}
+        </Text>
       )}
       <View className="flex-row items-center gap-2">
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>

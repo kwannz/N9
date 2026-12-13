@@ -88,6 +88,12 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
+        <MachineBetaSection
+          title={gt`T4 Harness`}
+          icon="bolt.circle"
+          setting="t4HarnessEnabled"
+          description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
+        />
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
@@ -286,7 +292,8 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "t4HarnessEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;

@@ -29,6 +29,8 @@ export function useSubagentStop(props: {
   readonly childShell?: OrchestrationV2ThreadShell | null;
   readonly active?: boolean;
   readonly stopTarget?: OverviewSubagentStopTarget | null;
+  /** 动态 workflow 的 Stop 交给它（暂停 + 3.5s 撤回）；缺省直接提交一次停止。 */
+  readonly onWorkflowStop?: (() => void) | null;
 }): TreeRowStop | null {
   const gt = useGT();
   const messages = useMessages();
@@ -60,6 +62,12 @@ export function useSubagentStop(props: {
       ? resolveSubagentRowPresentation(props.subagent, false, messages).title
       : props.childShell?.title?.trim() || gt`Subagent`);
   const stop = async () => {
+    if (workflow && props.onWorkflowStop) {
+      // 撤回条自己管进度；这里不落回 idle 的话，撤销后 phase 卡在 confirming，Stop 永久禁用。
+      setPhase("idle");
+      props.onWorkflowStop();
+      return;
+    }
     setPhase("stopping");
     const result = await (
       target.kind === "workflow"

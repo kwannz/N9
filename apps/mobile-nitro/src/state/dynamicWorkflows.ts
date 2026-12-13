@@ -1,10 +1,13 @@
 /**
- * 职责：移动端命令面板与输入框 `/` 菜单的数据源：按项目列出可运行的保存命令。
- * 边界：只读 dynamicWorkflow.savedList RPC；保存入口在网页端，移动端只负责运行。
- * 不变量：环境未知或未启用时返回空列表；项目级同名命令由服务端排在个人级之前。
+ * 职责：Nitro 端 workflow 的 RPC 面：保存命令列表，以及审批卡的读取/批准/拒绝与运行停止。
+ * 边界：只读 `dynamicWorkflow.*` RPC；保存入口在网页端，Nitro 不写脚本。
+ * 不变量：环境未知或未启用时返回空列表；写命令一律经 permissionAtom 与命令守卫授权。
  */
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentRpcQueryAtomFamily } from "@t4tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "@t4tools/client-runtime/state/runtime";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
   type DynamicWorkflowSavedWorkflow,
@@ -29,6 +32,30 @@ const savedWorkflowListQueries = createEnvironmentRpcQueryAtomFamily(connectionA
 interface SavedListResult {
   readonly workflows: ReadonlyArray<DynamicWorkflowSavedWorkflow>;
 }
+
+// 审批卡只在协调者等待许可时挂载，所以一份详情读得勤；10s 空闲就丢掉，免得留住整份日志。
+const dynamicWorkflowRunQueries = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:dynamic-workflow:get",
+  tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowGet,
+  staleTimeMs: 0,
+  idleTtlMs: 10_000,
+});
+
+export const dynamicWorkflowEnvironment = {
+  get: dynamicWorkflowRunQueries,
+  approve: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:dynamic-workflow:approve",
+    tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowApprove,
+  }),
+  deny: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:dynamic-workflow:deny",
+    tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowDeny,
+  }),
+  stop: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:dynamic-workflow:stop",
+    tag: DYNAMIC_WORKFLOW_WS_METHODS.dynamicWorkflowStop,
+  }),
+};
 
 const EMPTY_SAVED_WORKFLOWS = Atom.make(AsyncResult.initial<SavedListResult, unknown>(false)).pipe(
   Atom.withLabel("nitro:saved-workflows:empty"),

@@ -2,16 +2,20 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t4tools/client-runtime/model-traits";
+import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
 import {
+  ProviderDriverKind,
   ProviderInstanceId,
   type ManagedPolicySummary,
   type ProviderOptionDescriptor,
   type RuntimeMode,
 } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProviderOptionSelection,
+  isProviderOffered,
   resolveProviderOptionDescriptors,
   visibleProviderOptionDescriptors,
   withImplicitFastModeSelection,
@@ -171,5 +175,61 @@ describe("prompt-controlled reasoning", () => {
         "ultracode",
       ),
     ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
+  });
+});
+
+describe("T4 Harness provider visibility", () => {
+  it("names the driver T4 Harness", () => {
+    expect(
+      resolveProviderInstanceDisplayName({
+        instanceId: ProviderInstanceId.make("t4"),
+        driver: ProviderDriverKind.make("t4"),
+      }),
+    ).toBe("T4 Harness");
+  });
+
+  it("only offers t4 while Labs enables it, keeping the current or draft selection", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("t4", "codex", "claudeAgent", "pi", "antigravity"),
+        fc.stringMatching(/^[a-z0-9-]{1,8}$/u),
+        fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
+        fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
+        fc.boolean(),
+        (driver, instanceId, currentInstanceId, fallbackInstanceId, t4HarnessEnabled) => {
+          const offered = isProviderOffered({
+            driver,
+            instanceId,
+            t4HarnessEnabled,
+            ...(currentInstanceId === undefined ? {} : { currentInstanceId }),
+            ...(fallbackInstanceId === undefined ? {} : { fallbackInstanceId }),
+          });
+          if (driver !== "t4") {
+            expect(offered).toBe(true);
+            return;
+          }
+          expect(offered).toBe(
+            t4HarnessEnabled ||
+              instanceId === currentInstanceId ||
+              instanceId === fallbackInstanceId,
+          );
+        },
+      ),
+    );
+  });
+
+  it("keeps Ultracode hidden only while Workflows are off, for every provider", () => {
+    const ids = ["effort", "fastMode", "ultracode"] as const;
+    fc.assert(
+      fc.property(fc.subarray([...ids]), fc.boolean(), (subset, workflowsEnabled) => {
+        const list: ReadonlyArray<ProviderOptionDescriptor> = subset.map((id) =>
+          id === "effort" ? effortDescriptor : { id, label: id, type: "boolean" },
+        );
+        const visible = visibleProviderOptionDescriptors(list, workflowsEnabled);
+        const expected = workflowsEnabled ? list : list.filter((entry) => entry.id !== "ultracode");
+        expect(visible.map((entry) => entry.id)).toEqual(expected.map((entry) => entry.id));
+        expect(new Set(visible.map((entry) => entry.id)).size).toBe(visible.length);
+      }),
+    );
   });
 });

@@ -9,6 +9,7 @@ import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
+import { IssueCreateScreen } from "../features/issues/IssueCreateScreen.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
@@ -345,10 +346,20 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
+        name="IssueCreate"
+        component={IssueCreateScreen}
+        options={{ title: m(msg("New issue")) }}
+      />
+      <DetailStack.Screen
         name="IssueEdit"
         component={IssueEditScreen}
         options={({ route }) => ({
-          title: route.params.field === "title" ? m(msg("Edit title")) : m(msg("Edit description")),
+          title:
+            route.params.field === "title"
+              ? m(msg("Edit title"))
+              : route.params.field === "blockedBy"
+                ? m(msg("Edit blocked by"))
+                : m(msg("Edit description")),
         })}
       />
       <DetailStack.Screen

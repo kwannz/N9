@@ -35,6 +35,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { formatInterrogateSummary } from "../thread/dynamicWorkflowCard.logic.ts";
 import {
   timeAgo,
   WorkflowChip,
@@ -163,6 +164,11 @@ function RunRow(props: {
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
+        )}
+        {run.interrogate === undefined ? null : (
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+            {formatInterrogateSummary(run.interrogate, m)}
+          </Text>
         )}
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text

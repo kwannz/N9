@@ -28,7 +28,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "t4HarnessEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -150,6 +151,25 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="t4-harness"
+          title={m(msg`Beta: ${{ feature: m(msg("T4 Harness")) }}`)}
+          footer={m(
+            msg(
+              "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="t4HarnessEnabled"
             />
           ))}
         </GroupedSection>

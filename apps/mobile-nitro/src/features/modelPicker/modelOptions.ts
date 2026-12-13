@@ -68,6 +68,20 @@ export function findModelOption(
 }
 
 /**
+ * A new selection may only offer a T4 Harness endpoint while Labs enables it; a thread already on
+ * one keeps it, so hiding the provider never rewrites a conversation.
+ */
+export function isProviderOffered(input: {
+  readonly driver: string;
+  readonly instanceId: string;
+  readonly t4HarnessEnabled: boolean;
+  readonly currentInstanceId?: string | undefined;
+}): boolean {
+  if (input.driver !== "t4" || input.t4HarnessEnabled) return true;
+  return input.instanceId === input.currentInstanceId;
+}
+
+/**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
  * policy allows, enabled for the project, installed and signed in; hidden models left out unless
  * selected; each provider's saved order. The current selection is always listed.
@@ -113,8 +127,19 @@ function computeModelOptions(
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
+  const t4HarnessEnabled = config?.settings?.t4HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
+    if (
+      !isProviderOffered({
+        driver: provider.driver,
+        instanceId: provider.instanceId,
+        t4HarnessEnabled,
+        ...(current === null ? {} : { currentInstanceId: current.instanceId }),
+      })
+    ) {
+      continue;
+    }
     const providerLabel = resolveProviderInstanceDisplayName({
       instanceId: provider.instanceId,
       driver: provider.driver,

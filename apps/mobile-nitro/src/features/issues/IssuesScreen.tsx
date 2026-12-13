@@ -324,6 +324,15 @@ export function IssuesScreen() {
     ...(sort === "updated" ? {} : { sort }),
   };
   const capable = environments.filter((environment) => environment.issues);
+  // One resolved environment gates the entry; the create sheet re-checks what it lands on.
+  const createEnvironmentId =
+    project === null
+      ? (capable.find((environment) => environment.connected)?.environmentId ?? null)
+      : (capable.find(
+          (environment) =>
+            environment.connected && environment.environmentId === project.environmentId,
+        )?.environmentId ?? null);
+  const canCreate = useAtomValue(issues.create.permissionAtom(createEnvironmentId));
   const targets = capable
     .filter(
       (environment) =>
@@ -510,6 +519,20 @@ export function IssuesScreen() {
   // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
+      {canCreate && createEnvironmentId !== null ? (
+        <ButtonChip
+          chip={{
+            id: "new-issue",
+            label: m(msg("New issue")),
+            icon: "plus",
+            onPress: () =>
+              navigation.push("IssueCreate", {
+                environmentId: String(createEnvironmentId),
+                ...(project === null ? {} : { projectId: String(project.projectId) }),
+              }),
+          }}
+        />
+      ) : null}
       <SavedViewsChip<IssueSavedViewScope>
         list="issue"
         matches={issueViewMatches}

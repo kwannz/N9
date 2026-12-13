@@ -26,6 +26,23 @@ export function resolveProviderOptionDescriptors(input: {
 }
 
 /**
+ * A new selection may only offer a T4 Harness endpoint while Labs enables it; a thread already on
+ * one keeps it, so hiding the provider never rewrites a conversation.
+ */
+export function isProviderOffered(input: {
+  readonly driver: string;
+  readonly instanceId: string;
+  readonly t4HarnessEnabled: boolean;
+  readonly currentInstanceId?: string | undefined;
+  readonly fallbackInstanceId?: string | undefined;
+}): boolean {
+  if (input.driver !== "t4" || input.t4HarnessEnabled) return true;
+  return (
+    input.instanceId === input.currentInstanceId || input.instanceId === input.fallbackInstanceId
+  );
+}
+
+/**
  * P77-2: with Labs → Workflows off, Ultracode has nothing to grant and its switch leaves the
  * sheet. The saved selection keeps the option; only the control is hidden.
  */

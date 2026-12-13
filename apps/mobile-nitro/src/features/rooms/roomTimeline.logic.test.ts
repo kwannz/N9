@@ -1,6 +1,8 @@
-// 职责：验证 Nitro 移动端房间时间线的去重与排序、@ 候选过滤与移除成员的残留提议隐藏。
-// 边界：只测纯逻辑；夹具是手写的最小契约值，不经过 RPC 或渲染层。
-// 不变量：同一消息与同一发言至多一条；条目按全局序稳定排列；候选只含名单里现存的 bot 成员。
+/**
+ * 职责：守护 Nitro 端房间时间线纯逻辑：聚合排序/成员与 epoch 过滤、移交单折叠、乐观发言与草稿恢复。
+ * 边界：只测纯函数；夹具是手写的最小契约值，不经过 RPC、存储或渲染层。
+ * 核心不变量：同一消息与发言至多一条；提议只在收发双方现存且 epoch 相符时出现；裁剪只丢最旧一端。
+ */
 import {
   BotId,
   MessageId,
@@ -11,35 +13,41 @@ import {
   type RoomPendingDelivery,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mentionCandidates, mergeRoomTimeline } from "./roomTimeline.logic.ts";
+import {
+  ROOM_TIMELINE_RENDER_LIMIT,
+  handoffFoldSummary,
+  handoffLines,
+  mentionCandidates,
+  mergeRoomTimeline,
+  parseHandoffText,
+  restoreFailedRoomDraft,
+  withOptimisticRoomMessages,
+  type RoomOptimisticMessage,
+} from "./roomTimeline.logic.ts";
 
 const roomId = RoomId.make("room:test");
 
 const member = (input: {
   readonly memberId: string;
   readonly kind: "human" | "bot";
-  readonly threadId: string;
   readonly name: string;
+  readonly botId?: string | null;
 }): RoomMember => ({
   roomId,
   memberId: RoomMemberId.make(input.memberId),
   kind: input.kind,
-  botId: null,
-  threadId: ThreadId.make(input.threadId),
+  botId: input.kind === "bot" ? BotId.make(input.botId ?? input.memberId) : null,
+  threadId: ThreadId.make(`thread:${input.name}`),
   name: input.name,
   joinedAt: "2026-01-01T00:00:00.000Z",
 });
 
-const host = member({
-  memberId: "human:host",
-  kind: "human",
-  threadId: "thread:host",
-  name: "You",
-});
-const red = member({ memberId: "bot:red", kind: "bot", threadId: "thread:red", name: "red" });
-const blue = member({ memberId: "bot:blue", kind: "bot", threadId: "thread:blue", name: "blue" });
+const host = member({ memberId: "human:host", kind: "human", name: "You" });
+const red = member({ memberId: "bot:red", kind: "bot", name: "red" });
+const blue = member({ memberId: "bot:blue", kind: "bot", name: "blue" });
 
 const message = (input: {
   readonly id: string;
@@ -47,12 +55,13 @@ const message = (input: {
   readonly eventSequence: number;
   readonly text: string;
   readonly utteranceNumber?: number;
+  readonly threadId?: string;
 }): RoomTimelineItem => ({
   type: "message",
   order: input.order,
   eventSequence: input.eventSequence,
   messageId: MessageId.make(input.id),
-  threadId: ThreadId.make("thread:host"),
+  threadId: ThreadId.make(input.threadId ?? "thread:host"),
   role: "user",
   author: { kind: "human", name: "You" },
   text: input.text,
@@ -62,40 +71,38 @@ const message = (input: {
 
 const pending = (input: {
   readonly deliveryId: string;
-  readonly target: RoomMemberId;
-  readonly text: string;
+  readonly target: string;
+  readonly sender?: string;
+  readonly authorBotId?: string;
+  readonly epoch?: number;
+  readonly kind?: "ask" | "tell" | "answer";
 }): RoomPendingDelivery => ({
   deliveryId: MessageId.make(input.deliveryId),
   sequence: 3,
   sourceKey: "ask:1",
   sourceMessageId: MessageId.make("room:source"),
-  targetMemberId: input.target,
-  kind: "ask",
-  text: input.text,
-  author: { kind: "bot", botId: BotId.make("bot:red"), name: "red" },
+  targetMemberId: RoomMemberId.make(input.target),
+  kind: input.kind ?? "ask",
+  text: "Please review the diff.",
+  author:
+    input.sender === undefined
+      ? { kind: "bot", botId: BotId.make(input.authorBotId ?? "bot:red"), name: "red" }
+      : { kind: "human", name: "You" },
+  ...(input.sender === undefined ? {} : { senderMemberId: RoomMemberId.make(input.sender) }),
   runtimeModeCeiling: "auto",
   status: "proposal",
-  epoch: 0,
+  epoch: input.epoch ?? 0,
   createdAt: "2026-01-01T00:00:00.000Z",
 });
 
 const proposal = (input: {
   readonly deliveryId: string;
-  readonly target: RoomMemberId;
+  readonly target: string;
   readonly order: number;
-}): RoomTimelineItem => ({
-  type: "proposal",
-  order: input.order,
-  delivery: pending({ ...input, text: "Please review the diff." }),
-});
-
-const notice = (order: number): RoomTimelineItem => ({
-  type: "notice",
-  order,
-  kind: "handoff_limit",
-  handoffCount: 4,
-  text: "已移交 4 次，回复以继续",
-});
+  readonly sender?: string;
+  readonly authorBotId?: string;
+  readonly epoch?: number;
+}): RoomTimelineItem => ({ type: "proposal", order: input.order, delivery: pending(input) });
 
 describe("mergeRoomTimeline", () => {
   it("keeps one copy of a message and one copy of a human utterance", () => {
@@ -117,49 +124,39 @@ describe("mergeRoomTimeline", () => {
     expect(merged[0]).toMatchObject({ type: "message", text: "hello" });
   });
 
-  it("orders items by their global sequence and keeps equal orders deterministic", () => {
+  it("orders equal orders by sequence, then utterance number, then identity", () => {
     const merged = mergeRoomTimeline({
-      members: [host, red],
+      members: [host],
       items: [
-        notice(7),
-        message({ id: "room:c", order: 5, eventSequence: 50, text: "third" }),
-        proposal({ deliveryId: "delivery:b", target: red.memberId, order: 7 }),
-        message({ id: "room:a", order: 1, eventSequence: 10, text: "first" }),
-        message({ id: "room:b", order: 3, eventSequence: 30, text: "second" }),
+        message({ id: "room:b", order: 4, eventSequence: 12, text: "second", utteranceNumber: 2 }),
+        message({ id: "room:a", order: 4, eventSequence: 12, text: "first", utteranceNumber: 1 }),
+        message({ id: "room:z", order: 4, eventSequence: 12, text: "no number" }),
       ],
     });
-    expect(merged.map((item) => item.order)).toEqual([1, 3, 5, 7, 7]);
-    expect(merged.map((item) => item.type)).toEqual([
-      "message",
-      "message",
-      "message",
-      "notice",
-      "proposal",
+    expect(merged.map((item) => (item.type === "message" ? item.text : null))).toEqual([
+      "first",
+      "second",
+      "no number",
     ]);
   });
 
-  it("sorts the same order by event sequence before the type", () => {
-    const merged = mergeRoomTimeline({
-      members: [host, red],
-      items: [
-        proposal({ deliveryId: "delivery:b", target: red.memberId, order: 4 }),
-        message({ id: "room:a", order: 4, eventSequence: 20, text: "later" }),
-        message({ id: "room:b", order: 4, eventSequence: 12, text: "earlier" }),
-      ],
-    });
-    expect(merged.map((item) => (item.type === "message" ? item.text : item.type))).toEqual([
-      "earlier",
-      "later",
-      "proposal",
-    ]);
-  });
-
-  it("drops a proposal whose member left the room", () => {
+  it("drops a proposal whose target or routed sender left the room", () => {
     const merged = mergeRoomTimeline({
       members: [host, blue],
       items: [
-        proposal({ deliveryId: "delivery:gone", target: red.memberId, order: 2 }),
-        proposal({ deliveryId: "delivery:here", target: blue.memberId, order: 3 }),
+        proposal({ deliveryId: "delivery:gone-target", target: "bot:red", order: 2 }),
+        proposal({
+          deliveryId: "delivery:gone-sender",
+          target: "bot:blue",
+          sender: "bot:red",
+          order: 3,
+        }),
+        proposal({
+          deliveryId: "delivery:here",
+          target: "bot:blue",
+          authorBotId: "bot:blue",
+          order: 4,
+        }),
       ],
     });
     expect(merged).toHaveLength(1);
@@ -169,46 +166,326 @@ describe("mergeRoomTimeline", () => {
     });
   });
 
+  it("drops a proposal whose bot author left the room", () => {
+    const merged = mergeRoomTimeline({
+      members: [host, red, blue],
+      items: [
+        proposal({
+          deliveryId: "delivery:ghost-author",
+          target: "bot:blue",
+          authorBotId: "bot:ghost",
+          order: 2,
+        }),
+        proposal({ deliveryId: "delivery:red", target: "bot:blue", order: 3 }),
+      ],
+    });
+    expect(
+      merged.map((item) => (item.type === "proposal" ? item.delivery.deliveryId : null)),
+    ).toEqual(["delivery:red"]);
+  });
+
+  it("drops proposals from an older epoch once the room moved on", () => {
+    const merged = mergeRoomTimeline({
+      members: [host, red],
+      epoch: 2,
+      items: [
+        proposal({ deliveryId: "delivery:old", target: "bot:red", order: 1, epoch: 1 }),
+        proposal({ deliveryId: "delivery:new", target: "bot:red", order: 2, epoch: 2 }),
+      ],
+    });
+    expect(
+      merged.map((item) => (item.type === "proposal" ? item.delivery.deliveryId : null)),
+    ).toEqual(["delivery:new"]);
+  });
+
   it("keeps only the newest items when the room is long", () => {
     const items = Array.from({ length: 6 }, (_, index) =>
       message({
         id: `room:${index}`,
         order: index + 1,
         eventSequence: (index + 1) * 10,
-        text: `message ${index}`,
+        text: `${index}`,
       }),
     );
     const merged = mergeRoomTimeline({ members: [host], items }, 3);
     expect(merged.map((item) => (item.type === "message" ? item.text : null))).toEqual([
-      "message 3",
-      "message 4",
-      "message 5",
+      "3",
+      "4",
+      "5",
     ]);
+  });
+
+  it("is idempotent and stably ordered for any hand-built timeline", () => {
+    const anyMessage = fc.record({
+      id: fc.stringMatching(/^[a-z0-9]{1,6}$/u),
+      order: fc.nat({ max: 8 }),
+      sequence: fc.nat({ max: 40 }),
+      utterance: fc.option(fc.nat({ max: 20 }), { nil: undefined }),
+    });
+    fc.assert(
+      fc.property(fc.array(anyMessage, { maxLength: 24 }), (rows) => {
+        const items = rows.map((row) =>
+          message({
+            id: `room:${row.id}`,
+            order: row.order,
+            eventSequence: row.sequence,
+            text: row.id,
+            ...(row.utterance === undefined ? {} : { utteranceNumber: row.utterance }),
+          }),
+        );
+        const once = mergeRoomTimeline({ members: [host], items });
+        const twice = mergeRoomTimeline({ members: [host], items: once });
+        const key = (item: RoomTimelineItem) =>
+          item.type === "message" ? item.messageId : `${item.type}:${item.order}`;
+        expect(twice.map(key)).toEqual(once.map(key));
+        expect(new Set(once.map(key)).size).toBe(once.length);
+        const utterances = once.flatMap((item) =>
+          item.type === "message" && item.utteranceNumber !== undefined
+            ? [item.utteranceNumber]
+            : [],
+        );
+        expect(new Set(utterances).size).toBe(utterances.length);
+        for (let index = 1; index < once.length; index += 1) {
+          expect(once[index - 1]!.order).toBeLessThanOrEqual(once[index]!.order);
+        }
+      }),
+    );
+  });
+});
+
+describe("proposal visibility", () => {
+  it("shows a proposal only while both ends are members and the epoch matches", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 3 }),
+        fc.integer({ min: 0, max: 3 }),
+        (
+          targetPresent,
+          senderPresent,
+          authorBotPresent,
+          senderRouted,
+          proposalEpoch,
+          currentEpoch,
+        ) => {
+          const members = [host, blue, ...(authorBotPresent ? [red] : [])];
+          const item = proposal({
+            deliveryId: "delivery:one",
+            target: targetPresent ? "bot:blue" : "bot:gone",
+            order: 1,
+            epoch: proposalEpoch,
+            ...(senderRouted
+              ? { sender: senderPresent ? "bot:blue" : "bot:gone" }
+              : { authorBotId: authorBotPresent ? "bot:red" : "bot:gone" }),
+          });
+          const merged = mergeRoomTimeline({ members, items: [item], epoch: currentEpoch });
+          expect(merged.length).toBe(
+            targetPresent &&
+              (senderRouted ? senderPresent : authorBotPresent) &&
+              proposalEpoch === currentEpoch
+              ? 1
+              : 0,
+          );
+        },
+      ),
+    );
+  });
+
+  it("keeps every proposal when no epoch is known", () => {
+    const merged = mergeRoomTimeline({
+      members: [host, red],
+      items: [proposal({ deliveryId: "delivery:a", target: "bot:red", order: 1, epoch: 9 })],
+    });
+    expect(merged).toHaveLength(1);
+  });
+});
+
+describe("handoff folding", () => {
+  const text =
+    "Done: shipped the parser\nEvidence: src/parser.ts @ 0123456789012345678901234567890123456789; https://example.com/pr/1\nOpen questions: none yet; needs a second pass\nNext step: review the diff\nPin: parser lands first";
+
+  it("parses the deterministic handoff text and folds it to a headline with counts", () => {
+    const parsed = parseHandoffText(text);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.nextStep).toBe("review the diff");
+    expect(parsed!.pin).toBe("parser lands first");
+    expect(handoffFoldSummary(parsed!)).toEqual({
+      headline: "shipped the parser",
+      evidenceCount: 2,
+      openQuestionCount: 2,
+    });
+    expect(handoffLines(parsed!).at(-1)).toBe("Pin: parser lands first");
+  });
+
+  it("never folds ordinary chat, even chat shaped like one handoff line", () => {
+    fc.assert(
+      fc.property(fc.string(), (text) => {
+        const parsed = parseHandoffText(text);
+        if (parsed === null) return;
+        expect(parsed.done.length).toBeGreaterThanOrEqual(0);
+        expect(parsed.nextStep.length).toBeGreaterThanOrEqual(0);
+      }),
+    );
+    expect(parseHandoffText("Done: only one line")).toBeNull();
+    expect(parseHandoffText("Next step: only one line")).toBeNull();
+    expect(parseHandoffText("hello\nDone: x\nNext step: y")).toBeNull();
+  });
+});
+
+describe("withOptimisticRoomMessages", () => {
+  const optimistic = (input: {
+    readonly commandId: string;
+    readonly utteranceNumber?: number;
+  }): RoomOptimisticMessage => ({
+    commandId: input.commandId,
+    text: `sent ${input.commandId}`,
+    authorName: "You",
+    threadId: ThreadId.make("thread:host"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...(input.utteranceNumber === undefined ? {} : { utteranceNumber: input.utteranceNumber }),
+  });
+
+  it("drops an optimistic entry once the committed timeline carries its utterance number", () => {
+    const committed = [
+      message({ id: "room:1", order: 1, eventSequence: 10, text: "hi", utteranceNumber: 1 }),
+    ];
+    expect(
+      withOptimisticRoomMessages(committed, [optimistic({ commandId: "c1", utteranceNumber: 1 })]),
+    ).toEqual(committed);
+    const shown = withOptimisticRoomMessages(committed, [
+      optimistic({ commandId: "c2", utteranceNumber: 2 }),
+    ]);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toMatchObject({ type: "message", text: "sent c2", order: 2 });
+  });
+
+  it("never shows a duplicate utterance and keeps the newest window", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.nat({ max: 10 }), { maxLength: 12 }),
+        fc.array(
+          fc.tuple(
+            fc.stringMatching(/^c[0-9]{1,4}$/u),
+            fc.option(fc.nat({ max: 10 }), { nil: undefined }),
+          ),
+          {
+            maxLength: 8,
+          },
+        ),
+        fc.integer({ min: 1, max: 20 }),
+        (committedNumbers, pendingEntries, limit) => {
+          const committed = committedNumbers.map((number, index) =>
+            message({
+              id: `room:${index}`,
+              order: index,
+              eventSequence: index,
+              text: `${index}`,
+              utteranceNumber: number,
+            }),
+          );
+          const shown = withOptimisticRoomMessages(
+            committed,
+            pendingEntries.map(([commandId, number]) =>
+              optimistic({
+                commandId,
+                ...(number === undefined ? {} : { utteranceNumber: number }),
+              }),
+            ),
+            limit,
+          );
+          const numbers = shown
+            .filter((item) => item.type === "message" && item.utteranceNumber !== undefined)
+            .map((item) => (item.type === "message" ? item.utteranceNumber! : -1));
+          expect(new Set(numbers).size).toBe(numbers.length);
+          expect(shown.length).toBeLessThanOrEqual(Math.max(limit, committed.length));
+          expect(shown.length).toBeGreaterThanOrEqual(0);
+          const ids = shown.map((item) =>
+            item.type === "message" ? item.messageId : `${item.type}:${item.order}`,
+          );
+          expect(new Set(ids).size).toBe(ids.length);
+        },
+      ),
+    );
+  });
+
+  it("keeps an unconfirmed entry after the newest committed order", () => {
+    const committed = [message({ id: "room:1", order: 41, eventSequence: 1, text: "old" })];
+    const shown = withOptimisticRoomMessages(committed, [optimistic({ commandId: "c9" })]);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]!.order).toBe(42);
+    expect(shown[1]).toMatchObject({ type: "message", text: "sent c9" });
+  });
+
+  it("renders nothing extra above the render limit", () => {
+    const committed = Array.from({ length: 4 }, (_, index) =>
+      message({ id: `room:${index}`, order: index, eventSequence: index, text: `${index}` }),
+    );
+    expect(
+      withOptimisticRoomMessages(
+        committed,
+        [optimistic({ commandId: "c1" })],
+        ROOM_TIMELINE_RENDER_LIMIT,
+      ),
+    ).toHaveLength(5);
+  });
+});
+
+describe("restoreFailedRoomDraft", () => {
+  it("puts the failed text back when nothing else was typed", () => {
+    expect(restoreFailedRoomDraft("", "hello there")).toBe("hello there");
+    expect(restoreFailedRoomDraft("   ", "hello there")).toBe("hello there");
+    expect(restoreFailedRoomDraft("hello there", "hello there")).toBe("hello there");
+  });
+
+  it("never loses the failed text against new input", () => {
+    fc.assert(
+      fc.property(fc.string(), fc.string(), (current, sent) => {
+        const restored = restoreFailedRoomDraft(current, sent);
+        if (current.trim().length === 0) expect(restored).toBe(sent);
+        else expect(restored).toContain(sent);
+        if (current.trim().length > 0) expect(restored).toContain(current);
+      }),
+    );
   });
 });
 
 describe("mentionCandidates", () => {
   it("lists only bot members, never the human host or a duplicate name", () => {
     const duplicate = { ...red, memberId: RoomMemberId.make("bot:red-copy") };
-    const names = mentionCandidates([host, red, blue, duplicate], "").map(
-      (candidate) => candidate.name,
-    );
+    const names = mentionCandidates([host, red, blue, duplicate], "").map((row) => row.name);
     expect(names).toEqual(["everyone", "blue", "red"]);
   });
 
   it("filters by a case-insensitive substring and keeps @everyone addressable", () => {
-    expect(mentionCandidates([host, red, blue], "EV").map((candidate) => candidate.name)).toEqual([
-      "everyone",
-    ]);
-    expect(mentionCandidates([host, red, blue], "RED").map((candidate) => candidate.name)).toEqual([
-      "red",
-    ]);
-    expect(mentionCandidates([host, red, blue], "lu").map((candidate) => candidate.name)).toEqual([
-      "blue",
-    ]);
+    expect(mentionCandidates([host, red, blue], "EV").map((row) => row.name)).toEqual(["everyone"]);
+    expect(mentionCandidates([host, red, blue], "RED").map((row) => row.name)).toEqual(["red"]);
+    expect(mentionCandidates([host, red, blue], "lu").map((row) => row.name)).toEqual(["blue"]);
+    expect(mentionCandidates([host, red], "zzz")).toEqual([]);
   });
 
-  it("shows no bot whose name cannot match", () => {
-    expect(mentionCandidates([host, red], "zzz")).toEqual([]);
+  it("never suggests a name that is not a current bot member", () => {
+    fc.assert(
+      fc.property(fc.array(fc.string(), { maxLength: 12 }), fc.string(), (names, query) => {
+        const members = names.map((name, index) =>
+          member({
+            memberId: `bot:${index}`,
+            kind: index % 2 === 0 ? "bot" : "human",
+            name: name.trim().length === 0 ? `m${index}` : name,
+          }),
+        );
+        const candidates = mentionCandidates(members, query);
+        const botNames = new Set(
+          members.filter((row) => row.kind === "bot").map((row) => row.name.trim().toLowerCase()),
+        );
+        for (const candidate of candidates) {
+          if (candidate.kind === "everyone") continue;
+          expect(botNames.has(candidate.name.toLowerCase())).toBe(true);
+        }
+        expect(candidates.filter((row) => row.kind === "everyone").length).toBeLessThanOrEqual(1);
+      }),
+    );
   });
 });

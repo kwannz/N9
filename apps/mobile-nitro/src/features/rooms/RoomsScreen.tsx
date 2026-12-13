@@ -1,28 +1,56 @@
-// 职责：Nitro 客户端的房间视图：选环境与房间，只读展示合流时间线，并以人类身份发言。
-// 边界：第一版不做成员管理、建群或审批；这些留在网页端。只调用 rooms.list / rooms.timeline / rooms.postMessage。
-// 不变量：时间线经 mergeRoomTimeline 去重排序；发送成功后重读时间线；移除的成员不会出现在任何列表。
+/**
+ * 职责：Nitro 端房间页面：选环境与房间，零轮询展示合流时间线，发言、审批提议、停房与撤回。
+ * 边界：写操作全走 client-runtime 的 rooms 命令并受 permissionAtom 门控；只读连接绝不发写 RPC。
+ * 核心不变量：无变化不发请求（只有签名/聚焦触发）；乐观发言在真实条目到达后消失；4s 撤回前无副作用。
+ */
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import {
+  mergeRoomTimelineIncrement,
+  roomTimelineAfterSequence,
+  roomTimelineSignature,
+  shouldRefreshRoomTimeline,
+} from "@t4tools/client-runtime/state/rooms";
 import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, RoomId, RoomSummary } from "@t4tools/contracts";
+import {
+  MessageId,
+  type EnvironmentId,
+  type RoomId,
+  type RoomSummary,
+  type RoomTellHandoff,
+  type RoomTimelineItem,
+} from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { randomUUID } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations, environmentSnapshotAtom } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { RoomContextReadOnly } from "./RoomContextReadOnly.tsx";
-import { roomContextEnvironment, roomEnvironment } from "./roomAtoms.ts";
-import { mergeRoomTimeline } from "./roomTimeline.logic.ts";
-
-const ROOM_REFRESH_INTERVAL_MS = 4_000;
+import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms.ts";
+import {
+  ROOM_TIMELINE_RENDER_LIMIT,
+  handoffFoldSummary,
+  handoffLines,
+  mergeRoomTimeline,
+  parseHandoffText,
+  restoreFailedRoomDraft,
+  withOptimisticRoomMessages,
+  type ParsedHandoff,
+  type RoomOptimisticMessage,
+} from "./roomTimeline.logic.ts";
+import { useRoomUndo } from "./useRoomUndo.ts";
 
 interface RoomsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -83,18 +111,23 @@ function RoomBrowser(props: {
   const selected =
     roomId === null ? null : (rooms.find((summary) => summary.room.id === roomId) ?? null);
   const refreshList = useAtomRefresh(listAtom);
+  const focused = useIsFocused();
 
+  // 只在进入列表页或从房间返回时读一次；没有计时器，也就没有盲轮询。
   useEffect(() => {
-    const timer = setInterval(refreshList, ROOM_REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [refreshList]);
+    if (!focused) return;
+    refreshList();
+  }, [focused, refreshList]);
 
   if (selected !== null) {
     return (
       <RoomTimelineScreen
         environmentId={props.environmentId}
         summary={selected}
-        onBack={() => setRoomId(null)}
+        onBack={() => {
+          setRoomId(null);
+          refreshList();
+        }}
       />
     );
   }
@@ -200,60 +233,188 @@ function RoomTimelineScreen(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const roomId = props.summary.room.id;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [draft, setDraft] = useState("");
-  const [composerKey, setComposerKey] = useState(0);
+  const [composer, setComposer] = useState({ key: 0, text: "" });
   const [sending, setSending] = useState(false);
+  const [pendingMessages, setPendingMessages] = useState<ReadonlyArray<RoomOptimisticMessage>>([]);
+  const [increments, setIncrements] = useState<ReadonlyArray<RoomTimelineItem>>([]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
-    input: { roomId: props.summary.room.id },
+    input: { roomId },
   });
-  const timelineResult = useAtomValue(timelineAtom);
-  const timeline = AsyncResult.getOrElse(timelineResult, () => null);
+  const timeline = AsyncResult.getOrElse(useAtomValue(timelineAtom), () => null);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
-    input: { roomId: props.summary.room.id },
+    input: { roomId },
   });
-  const contextResult = useAtomValue(contextAtom);
-  const context = AsyncResult.getOrElse(contextResult, () => null);
-  const members = timeline?.members ?? props.summary.members;
-  const items = mergeRoomTimeline({ members, items: timeline?.items ?? [] });
-  const state = timeline?.state ?? props.summary.state;
-  const room = timeline?.room ?? props.summary.room;
+  const context = AsyncResult.getOrElse(useAtomValue(contextAtom), () => null);
   const refreshTimeline = useAtomRefresh(timelineAtom);
   const refreshContext = useAtomRefresh(contextAtom);
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  // 房间的所有写操作共用一个作用域；只读客户端看得到界面，但按钮与输入框全部关闭。
+  const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canEditPins = useAtomValue(
+    roomContextEnvironment.removePin.permissionAtom(props.environmentId),
+  );
+  const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
+  const focused = useIsFocused();
 
+  const members = timeline?.members ?? props.summary.members;
+  const state = timeline?.state ?? props.summary.state;
+  const room = timeline?.room ?? props.summary.room;
+  const committed =
+    increments.length === 0
+      ? (timeline?.items ?? [])
+      : mergeRoomTimelineIncrement(timeline?.items ?? [], increments, ROOM_TIMELINE_RENDER_LIMIT);
+  const items = withOptimisticRoomMessages(
+    mergeRoomTimeline({ members, items: committed, epoch: state.epoch }),
+    pendingMessages,
+  );
+  const unconfirmed = new Set(
+    pendingMessages
+      .filter((entry) => entry.utteranceNumber === undefined)
+      .map((entry) => `room:optimistic:${entry.commandId}`),
+  );
+  const cursor = roomTimelineAfterSequence(committed);
+  const signature = roomTimelineSignature(snapshot, members);
+
+  // 只在成员线程活动签名变化、首次加载或重新聚焦时读取；签名没动就一次 RPC 都不发。
+  const loadedSignature = useRef<string | null>(null);
+  const wasFocused = useRef(false);
+  // 只在签名变化、首次加载或重新聚焦时读取，替代旧的 4s 盲轮询。
   useEffect(() => {
-    const timer = setInterval(() => {
-      refreshTimeline();
+    if (!focused) {
+      wasFocused.current = false;
+      return;
+    }
+    const refocused = !wasFocused.current;
+    wasFocused.current = true;
+    if (!refocused && !shouldRefreshRoomTimeline(loadedSignature.current, signature)) return;
+    loadedSignature.current = signature;
+    void (async () => {
+      if (cursor === undefined) {
+        refreshTimeline();
+        refreshContext();
+        return;
+      }
+      const result = await runAtomCommand(appAtomRegistry, roomTimelineIncrement, {
+        environmentId: props.environmentId,
+        input: { roomId, afterSequence: cursor },
+      });
+      if (result._tag === "Failure") {
+        // 增量失败就退回一次完整读，界面不会停在半截时间线上。
+        refreshTimeline();
+        return;
+      }
+      if (result.value.items.length > 0) {
+        setIncrements((current) =>
+          mergeRoomTimelineIncrement(current, result.value.items, ROOM_TIMELINE_RENDER_LIMIT),
+        );
+      }
       refreshContext();
-    }, ROOM_REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [refreshContext, refreshTimeline]);
+    })();
+  }, [cursor, focused, props.environmentId, refreshContext, refreshTimeline, roomId, signature]);
+
+  const report = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
+    if (result._tag !== "Failure") return;
+    setError(
+      errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("The room request failed.")),
+    );
+  };
+
+  const openThread = (threadId: string) => {
+    navigation.push("Thread", {
+      environmentId: props.environmentId,
+      threadId: threadId as DetailRoutes["Thread"]["threadId"],
+      title: members.find((member) => member.threadId === threadId)?.name ?? room.name,
+      subtitle: "",
+    });
+  };
 
   const send = async () => {
     const text = draft.trim();
-    if (text.length === 0 || sending) return;
+    if (text.length === 0 || sending || !canOperate) return;
+    const commandId = randomUUID();
+    const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
+    // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
+    setDraft("");
+    setComposer((current) => ({ key: current.key + 1, text: "" }));
+    setPendingMessages((current) => [
+      ...current,
+      {
+        commandId,
+        text,
+        authorName: human?.name ?? room.name,
+        threadId: human?.threadId ?? room.hostThreadId,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     const result = await runAtomCommand(appAtomRegistry, roomEnvironment.postMessage, {
       environmentId: props.environmentId,
-      input: { roomId: props.summary.room.id, text },
+      input: { roomId, text, commandId },
     });
     setSending(false);
     if (result._tag === "Failure") {
-      setError(
-        errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("The room request failed.")),
-      );
+      setPendingMessages((current) => current.filter((entry) => entry.commandId !== commandId));
+      const restored = restoreFailedRoomDraft(draft, text);
+      setDraft(restored);
+      setComposer((current) => ({ key: current.key + 1, text: restored }));
+      report(result);
       return;
     }
-    setDraft("");
-    setComposerKey((key) => key + 1);
+    setPendingMessages((current) =>
+      current.map((entry) =>
+        entry.commandId === commandId
+          ? { ...entry, utteranceNumber: result.value.utteranceNumber }
+          : entry,
+      ),
+    );
     refreshTimeline();
+    refreshContext();
   };
 
-  const status = state.paused ? m(msg("Stopped")) : m(msg("Active"));
+  const accept = async (deliveryId: MessageId) => {
+    if (!canOperate) return;
+    setError(null);
+    const result = await runAtomCommand(appAtomRegistry, roomEnvironment.acceptPending, {
+      environmentId: props.environmentId,
+      input: { roomId, deliveryId },
+    });
+    report(result);
+  };
+
+  const resumeRoom = async () => {
+    if (!canOperate) return;
+    setError(null);
+    const result = await runAtomCommand(appAtomRegistry, roomEnvironment.resume, {
+      environmentId: props.environmentId,
+      input: { roomId },
+    });
+    report(result);
+  };
+
+  const pendingRemoveMemberId = undo.action?.kind === "removeMember" ? undo.action.id : null;
+  const pendingRemovePinIds =
+    undo.action?.kind === "removePin" ? new Set([undo.action.id]) : new Set<string>();
+  const stopping = undo.action?.kind === "stop";
+  const paused = state.paused || stopping;
+  const status = paused ? m(msg("Stopped")) : m(msg("Active"));
   const meta = `${status} · ${members.length} ${m(msg("members"))} · ${m(msg("Handoffs"))} ${state.handoffCount}/${state.handoffLimit}`;
+  const canSend = canOperate && !sending && draft.trim().length > 0;
+  const toggle = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   return (
     <ScrollPage
@@ -275,11 +436,100 @@ function RoomTimelineScreen(props: {
         <Text fontSize={13} color={theme.muted} numberOfLines={0}>
           {meta}
         </Text>
-        <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
-          {members.map((member) => member.name).join(", ")}
-        </Text>
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {members.map((member) => (
+            <View
+              key={member.memberId}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingLeft: 8,
+                paddingRight: 8,
+                paddingTop: 2,
+                paddingBottom: 2,
+              }}
+              style={{
+                background: theme.subtle,
+                cornerRadius: 12,
+                opacity: member.memberId === pendingRemoveMemberId ? 0.4 : 1,
+              }}
+            >
+              <Pressable onPress={() => openThread(member.threadId)}>
+                <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+                  {member.name}
+                </Text>
+              </Pressable>
+              {member.kind === "bot" && canOperate ? (
+                <Pressable onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}>
+                  <Text fontSize={12} color={theme.danger}>
+                    ×
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ))}
+        </View>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 4 }}>
+          {paused ? (
+            <Button
+              compact
+              label={m(msg("Resume"))}
+              disabled={!canOperate || stopping}
+              onPress={() => void resumeRoom()}
+            />
+          ) : (
+            <Button
+              compact
+              tone="secondary"
+              label={m(msg("Stop"))}
+              disabled={!canOperate}
+              onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
+            />
+          )}
+        </View>
+        {canOperate ? null : (
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {m(msg("Read-only connection: this room cannot be changed from here."))}
+          </Text>
+        )}
       </View>
-      <RoomContextReadOnly overview={context} members={members} />
+      {undo.action === null ? null : (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
+          style={{ background: theme.subtle, cornerRadius: 14 }}
+        >
+          <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+            {undo.action.kind === "removeMember"
+              ? m(msg("Member removed. It stays until the 4s undo window closes."))
+              : undo.action.kind === "removePin"
+                ? m(msg("Pin removed. It stays until the 4s undo window closes."))
+                : m(msg("Room stopping. It stops when the 4s undo window closes."))}
+          </Text>
+          <Pressable onPress={undo.undo} layout={{ paddingTop: 2, paddingBottom: 2 }}>
+            <Text fontSize={12} fontWeight="medium" color={theme.primaryText}>
+              {m(msg("Undo"))}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+      <RoomContextReadOnly
+        overview={context}
+        members={members}
+        items={items}
+        onOpenThread={openThread}
+        canEdit={canOperate && canEditPins}
+        onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
+        pendingRemovedPinIds={pendingRemovePinIds}
+      />
       {items.length === 0 ? (
         <Text fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(msg("No messages yet. Type @ to wake a member."))}
@@ -296,32 +546,77 @@ function RoomTimelineScreen(props: {
             );
           }
           if (item.type === "proposal") {
+            const key = `proposal:${item.delivery.deliveryId}`;
+            const handoff = item.delivery.handoff ?? parseHandoffText(item.delivery.text);
+            const fresh = item.delivery.epoch === state.epoch;
             return (
               <View
-                key={`proposal:${item.delivery.deliveryId}`}
-                layout={{ gap: 4, padding: 12 }}
+                key={key}
+                layout={{ gap: 6, padding: 12 }}
                 style={{ background: theme.warningBackground, cornerRadius: 14 }}
               >
                 <Text fontSize={13} fontWeight="medium" color={theme.warningForeground}>
                   {m(msg("Pending proposal"))}
                 </Text>
-                <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
-                  {item.delivery.text}
-                </Text>
-                <Text fontSize={12} color={theme.warningForeground} numberOfLines={0}>
-                  {m(msg("Approve it from T4 on the web."))}
-                </Text>
+                {handoff === null ? (
+                  <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+                    {item.delivery.text}
+                  </Text>
+                ) : (
+                  <HandoffBody
+                    handoff={handoff}
+                    expanded={expanded.has(key)}
+                    onToggle={() => toggle(key)}
+                  />
+                )}
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <Button
+                    compact
+                    label={m(msg("Accept"))}
+                    disabled={!canOperate || !fresh}
+                    onPress={() => void accept(item.delivery.deliveryId)}
+                  />
+                  {fresh ? null : (
+                    <Text
+                      fontSize={12}
+                      color={theme.warningForeground}
+                      numberOfLines={0}
+                      layout={{ flexShrink: 1 }}
+                    >
+                      {m(msg("This proposal expired when the room restarted."))}
+                    </Text>
+                  )}
+                </View>
               </View>
             );
           }
+          const key = `message:${item.messageId}`;
+          const handoff = parseHandoffText(item.text);
           return (
-            <View key={`message:${item.messageId}`} layout={{ gap: 2 }}>
-              <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
-                {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
-              </Text>
-              <Text fontSize={15} color={theme.foreground} numberOfLines={0}>
-                {item.text}
-              </Text>
+            <View key={key} layout={{ gap: 2 }}>
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Pressable onPress={() => openThread(item.threadId)}>
+                  <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+                    {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
+                  </Text>
+                </Pressable>
+                {unconfirmed.has(item.messageId) ? (
+                  <Text fontSize={12} color={theme.muted}>
+                    {m(msg("Sending…"))}
+                  </Text>
+                ) : null}
+              </View>
+              {handoff === null ? (
+                <Text fontSize={15} color={theme.foreground} numberOfLines={0}>
+                  {item.text}
+                </Text>
+              ) : (
+                <HandoffBody
+                  handoff={handoff}
+                  expanded={expanded.has(key)}
+                  onToggle={() => toggle(key)}
+                />
+              )}
             </View>
           );
         })
@@ -333,20 +628,54 @@ function RoomTimelineScreen(props: {
       )}
       <View layout={{ gap: 8 }}>
         <TextInput
-          key={composerKey}
-          defaultValue=""
-          placeholder={m(msg("Message the room. @ a member to wake it."))}
+          key={composer.key}
+          defaultValue={composer.text}
+          placeholder={
+            canOperate
+              ? m(msg("Message the room. @ a member to wake it."))
+              : m(msg("Read-only connection: sending is disabled."))
+          }
           multiline
           onTextChanged={(change) => setDraft(change.text)}
+          onBeforeTextChange={(edit) => (canOperate ? edit.proposedText : edit.text)}
           layout={{ minHeight: 72 }}
         />
-        <Button
-          label={m(msg("Send"))}
-          onPress={() => void send()}
-          disabled={sending || draft.trim().length === 0}
-          compact
-        />
+        <Button label={m(msg("Send"))} onPress={() => void send()} disabled={!canSend} compact />
       </View>
     </ScrollPage>
+  );
+}
+
+/** A folded handoff: one headline plus counts, expanding to the full worth of the transfer. */
+function HandoffBody(props: {
+  readonly handoff: RoomTellHandoff | ParsedHandoff;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const summary = handoffFoldSummary(props.handoff);
+  const lines = handoffLines(props.handoff);
+  return (
+    <View layout={{ gap: 4 }}>
+      <Pressable onPress={props.onToggle} layout={{ gap: 2 }}>
+        <Text fontSize={15} color={theme.foreground} numberOfLines={0}>
+          {summary.headline}
+        </Text>
+        <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+          {m(
+            msg`${{ evidence: summary.evidenceCount }} evidence · ${{ questions: summary.openQuestionCount }} open questions`,
+          )}
+        </Text>
+      </Pressable>
+      {props.expanded ? (
+        <View layout={{ gap: 4, paddingTop: 4 }}>
+          <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+            {lines.join("\n")}
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 }

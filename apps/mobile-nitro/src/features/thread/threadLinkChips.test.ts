@@ -116,4 +116,30 @@ describe("mention links", () => {
     });
     expect(mentionLinkTarget("$HOME", skills, models)).toBeNull();
   });
+
+  it("draws a T4 Harness model pill with its own logo and accent", () => {
+    const t4Models = [
+      {
+        source: "model:t4/muse-spark",
+        label: "Muse Spark",
+        providerLabel: "T4 Harness",
+        driver: "t4",
+      },
+    ];
+    const entries = (
+      JSON.parse(mentionLinksJson([], t4Models, mentionLook)) as ReadonlyArray<{
+        readonly url?: string;
+        readonly color?: string;
+        readonly icon?: string;
+        readonly iconTint?: string;
+      }>
+    ).filter((entry) => entry.url !== undefined);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      url: "model:t4/muse-spark",
+      color: "#2563EB",
+      icon: "context-chip-icons/provider-t4.png",
+    });
+    expect(entries[0]!.iconTint).toBeUndefined();
+  });
 });
