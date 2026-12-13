@@ -74,10 +74,11 @@ export const Evaluation = Schema.Union([
 ]);
 export type Evaluation = typeof Evaluation.Type;
 
-/** 实现者与冲突解决者提交的提交号。 */
+/** 实现者与冲突解决者提交的提交号；解决者还要列出父提交以证明它接在冲突子提交上。 */
 export const TaskReport = Schema.Struct({
   commit: Schema.NonEmptyString,
   summary: Schema.optional(Schema.String),
+  parents: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 });
 export type TaskReport = typeof TaskReport.Type;
 
@@ -99,6 +100,10 @@ export const InterrogationOutcome = Schema.Struct({
   findings: Schema.Number,
   reviewers: Schema.Number,
   vendors: Schema.Array(Schema.String),
+  /** 这一轮为何是缺口（如验证者没回报）；门禁据此拒绝把 INCONCLUSIVE 当通过。 */
+  note: Schema.optional(Schema.String),
+  /** 存活发现摘要；纠正指令据此点名要修的问题。 */
+  surviving: Schema.optional(Schema.Array(Schema.String)),
 });
 export type InterrogationOutcome = typeof InterrogationOutcome.Type;
 
@@ -138,6 +143,8 @@ export const RecursivePayload = Schema.Struct({
   integration: Schema.Struct({
     cwd: Schema.NonEmptyString,
     branch: Schema.NonEmptyString,
+    /** 人已经批准把已验证任务合进这个检出；没有时根 run 会先问一次才开始合并。 */
+    humanApproved: Schema.optional(Schema.Boolean),
   }),
   /** 合入的目标检出；缺省时目标就是集成检出自身。 */
   destination: Schema.optional(
@@ -417,7 +424,7 @@ export const resolverBrief = (input: {
     `Task: ${input.task}`,
     `Child commit: ${input.childCommit}`,
     `Conflicted files: ${input.files.length === 0 ? "(git reported none)" : input.files.join(", ")}`,
-    'Return JSON: { "commit": "<full sha>", "summary"?: "<how you resolved it>" }. The commit must be the head of your branch.',
+    'Return JSON: { "commit": "<full sha>", "parents": ["<sha>", ...], "summary"?: "<how you resolved it>" }. The commit must be the head of your branch and list every parent, including the child commit you merged.',
   ].join("\n\n");
 
 export interface EvaluateInput {
@@ -466,7 +473,7 @@ export interface ResolveInput {
 
 export interface ConfirmInput {
   readonly name: string;
-  readonly dialog: "decompose" | "task-failed" | "land";
+  readonly dialog: "decompose" | "task-failed" | "integrate" | "land";
   readonly title: string;
   readonly detail?: string;
   readonly choices: ReadonlyArray<string>;
@@ -598,6 +605,15 @@ export const realRecursiveExecutor = (
                 findings: result.value.findings.length,
                 reviewers: result.value.reviewers.completed,
                 vendors: result.value.reviewers.vendors,
+                ...(result.value.note === undefined ? {} : { note: result.value.note }),
+                ...(result.value.findings.length === 0
+                  ? {}
+                  : {
+                      surviving: result.value.findings.map(
+                        (finding) =>
+                          `${finding.title}${finding.command === undefined ? "" : ` (${finding.command})`}`,
+                      ),
+                    }),
               }
             : undefined,
         ),
@@ -740,7 +756,11 @@ const describeVerification = (record: VerificationRecord): string => {
               `${script.id} exited ${script.exitCode === null ? "null" : script.exitCode}`,
           )
           .join(", ");
-  return `${record.verdict}: ${scripts}; interrogation ${record.interrogation?.verdict ?? "missing"}`;
+  const interrogation = record.interrogation;
+  const surviving = interrogation?.surviving ?? [];
+  const findings = surviving.length === 0 ? "" : `; surviving findings: ${surviving.join("; ")}`;
+  const note = interrogation?.note === undefined ? "" : ` (${interrogation.note})`;
+  return `${record.verdict}: ${scripts}; interrogation ${interrogation?.verdict ?? "missing"}${note}${findings}`;
 };
 
 /** 跑已批准脚本 + 不同厂商 interrogate，并用 P40 的门禁判定合成裁决。 */
@@ -778,6 +798,12 @@ const verifyCommit = Effect.fnUntraced(function* <R>(
             reviewers: interrogation.reviewers,
             vendors: interrogation.vendors,
             findings: interrogation.findings,
+            // 裁决必须一起进检查：否则 INCONCLUSIVE 的轮次会因为发现数为 0 被当成通过。
+            verdict: interrogation.verdict,
+            ...(interrogation.note === undefined ? {} : { note: interrogation.note }),
+            ...(interrogation.surviving === undefined
+              ? {}
+              : { surviving: interrogation.surviving }),
           },
         }),
   };
@@ -946,6 +972,23 @@ const integrateAndLand = Effect.fnUntraced(function* <R>(
   let head: string | undefined;
   let resolveChecks = 0;
 
+  // 合并进调用方提供的检出是一次不可逆的落盘；没有被记录的人工批准就先问一次。
+  const verifiedLeaves = tasks.filter((task) => task.status === "verified");
+  if (verifiedLeaves.length > 0 && payload.integration.humanApproved !== true) {
+    const approval = yield* executor.confirm({
+      name: "confirm/integrate",
+      dialog: "integrate",
+      title: `Merge ${verifiedLeaves.length} verified task${verifiedLeaves.length === 1 ? "" : "s"} into ${payload.integration.branch}?`,
+      detail: `Integration checkout: ${payload.integration.cwd}`,
+      choices: ["approve", "reject"],
+    });
+    if (approval !== "approve") {
+      return yield* stop(
+        "The person declined to merge the verified tasks into the integration branch.",
+      );
+    }
+  }
+
   for (const [index, leaf] of tasks.entries()) {
     if (leaf.status !== "verified") continue;
     if (leaf.commit === undefined || leaf.branch === undefined) {
@@ -992,6 +1035,12 @@ const integrateAndLand = Effect.fnUntraced(function* <R>(
       });
       if (resolution.report === undefined || resolution.branch === undefined) {
         return yield* stop(`The conflict resolver returned no commit for "${leaf.id}".`);
+      }
+      // 解决者提交必须接在冲突子提交上；否则它可能是另一条分支上的无关提交。
+      if (!(resolution.report.parents ?? []).includes(commit)) {
+        return yield* stop(
+          `The conflict resolver's commit ${resolution.report.commit} does not list the conflicting child commit ${commit} as a parent, so it cannot be tied to the verified work.`,
+        );
       }
       branch = resolution.branch;
       commit = resolution.report.commit;

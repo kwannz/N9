@@ -136,13 +136,18 @@ describe("interrogate and human gates", () => {
   });
 
   it("passes only with enough cross-vendor reviewers and no surviving finding", () => {
-    const clean = { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 };
+    const clean = {
+      reviewers: 2,
+      vendors: ["anthropic", "deepseek"],
+      findings: 0,
+      verdict: "VERIFIED" as const,
+    };
     expect(evaluateGate(interrogate, submission(), { interrogation: clean }).verdict).toBe(
       "VERIFIED",
     );
     expect(
       evaluateGate(interrogate, submission(), {
-        interrogation: { ...clean, findings: 1 },
+        interrogation: { ...clean, findings: 1, verdict: "NOT VERIFIED" },
       }).verdict,
     ).toBe("NOT VERIFIED");
     expect(
@@ -152,9 +157,34 @@ describe("interrogate and human gates", () => {
     ).toBe("INCONCLUSIVE");
   });
 
+  it("never turns an INCONCLUSIVE round or a missing verdict into a pass", () => {
+    const round = evaluateGate(interrogate, submission(), {
+      interrogation: {
+        reviewers: 2,
+        vendors: ["anthropic", "deepseek"],
+        findings: 0,
+        verdict: "INCONCLUSIVE",
+        note: "The verifier did not report, so the findings are unverified.",
+      },
+    });
+    expect(round.verdict).toBe("INCONCLUSIVE");
+    expect(round.detail).toContain("did not report");
+    // 旧调用方漏传裁决时也按缺口处理，绝不能因为发现数为 0 就通过。
+    expect(
+      evaluateGate(interrogate, submission(), {
+        interrogation: { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 },
+      }).verdict,
+    ).toBe("INCONCLUSIVE");
+  });
+
   it("judges a same-vendor review INCONCLUSIVE and says why", () => {
     const same = evaluateGate(interrogate, submission(), {
-      interrogation: { reviewers: 2, vendors: ["Anthropic", "anthropic"], findings: 0 },
+      interrogation: {
+        reviewers: 2,
+        vendors: ["Anthropic", "anthropic"],
+        findings: 0,
+        verdict: "VERIFIED",
+      },
     });
     expect(same.verdict).toBe("INCONCLUSIVE");
     expect(same.detail).toContain(NO_CROSS_VENDOR_DIVERSITY);

@@ -4,6 +4,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { ProcessStartGuards } from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -71,6 +72,7 @@ const WorkflowTool = Tool.make("t4_workflow", {
     McpInvocationContext.McpInvocationContext,
     Workflows.Workflows,
     ThreadManagementService.ThreadManagementService,
+    ProcessStartGuards,
     SecureRandom.SecureRandom,
   ],
 })

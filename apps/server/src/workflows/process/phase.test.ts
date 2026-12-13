@@ -199,4 +199,30 @@ describe("model switch (I14)", () => {
     expect(switched.summary).toContain("Remaining phases: b");
     expect(handoffSummary(state, "brief")).toContain("Current phase instructions");
   });
+
+  it("keeps the current instructions verbatim when the evidence is long", () => {
+    const phases = [phase("a", 1), phase("b", 1)];
+    let state = initialState("p", phases);
+    state = recordEvidence(
+      state,
+      Array.from({ length: 400 }, (_, index) => ({
+        kind: "line" as const,
+        ref: `src/a-very-long-directory-name/file-${index}.ts:${index + 1}`,
+      })),
+    );
+    const brief = "Follow these instructions exactly.\n".repeat(80);
+    const summary = handoffSummary(state, brief, {
+      task: "Fix the rate-limit bug.",
+      lastSubmission: {
+        summary: "Attempted a fix.",
+        evidence: [{ kind: "line", ref: "src/a.ts:1" }],
+      },
+    });
+    expect(summary).toContain(brief);
+    expect(summary).toContain("User task: Fix the rate-limit bug.");
+    expect(summary).toContain("Attempted a fix.");
+    // 截断只发生在证据与记录部分。
+    expect(summary).toContain("…");
+    expect(summary.indexOf("Current phase instructions")).toBeGreaterThan(0);
+  });
 });

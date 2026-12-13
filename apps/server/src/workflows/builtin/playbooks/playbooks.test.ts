@@ -4,6 +4,8 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { evaluateGate } from "../../process/gates.ts";
+import type { Gate, PhaseSubmission } from "../../process/phase.ts";
 import { INLINED_PRINCIPLE_IDS, PROCESS_MODEL_VISIBLE_TEXT } from "./briefs.ts";
 import { PROCESS_PLAYBOOKS, processPlaybookDefinitions } from "./index.ts";
 
@@ -53,6 +55,40 @@ describe("first batch of playbooks", () => {
           }
         }
       }
+    }
+  });
+
+  it("binds remeasure and migrate reruns to the command the earlier phase verified", () => {
+    const rerunOf = (playbookName: string, phaseId: string): Gate => {
+      const playbook = PROCESS_PLAYBOOKS.find((candidate) => candidate.name === playbookName);
+      const phase = playbook?.phases.find((candidate) => candidate.id === phaseId);
+      const gate = phase?.gates.find((candidate) => candidate.kind === "rerun");
+      expect(gate, `${playbookName}/${phaseId}`).toBeDefined();
+      return gate!;
+    };
+    const cases = [
+      { gate: rerunOf("process-perf-issue", "remeasure"), field: "probe", bound: "pnpm bench" },
+      { gate: rerunOf("process-refactoring", "migrate"), field: "pin", bound: "pnpm test pin" },
+    ] as const;
+    for (const { gate, field, bound } of cases) {
+      expect(gate).toMatchObject({ kind: "rerun", field, sameAs: field });
+      const submitted = (command: string): PhaseSubmission => ({
+        summary: "Done.",
+        commands: [{ name: field, command, exitCode: 0 }],
+      });
+      // 换一条命令就过不了门禁，哪怕它也叫同一个名字、退出码也是 0。
+      expect(
+        evaluateGate(gate, submitted("pnpm other"), {
+          sameCommands: { [field]: bound },
+          reruns: [{ command: "pnpm other", exitCode: 0 }],
+        }).verdict,
+      ).toBe("NOT VERIFIED");
+      expect(
+        evaluateGate(gate, submitted(bound), {
+          sameCommands: { [field]: bound },
+          reruns: [{ command: bound, exitCode: 0 }],
+        }).verdict,
+      ).toBe("VERIFIED");
     }
   });
 

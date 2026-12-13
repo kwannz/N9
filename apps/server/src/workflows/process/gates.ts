@@ -25,6 +25,15 @@ export interface InterrogationCheck {
   readonly vendors: ReadonlyArray<string>;
   /** 重跑后仍然存活的发现数。 */
   readonly findings: number;
+  /**
+   * 这一轮自己的裁决。缺失（旧调用方或没跑成）按缺口处理，绝不因为发现数为 0 就通过；
+   * INCONCLUSIVE 表示评审本身没完成（如验证者没回报），必须原样传给门禁。
+   */
+  readonly verdict?: Verdict;
+  /** 这一轮为何是缺口；给门禁与纠正说明用。 */
+  readonly note?: string;
+  /** 存活发现的摘要；纠正指令据此点名要修的问题。 */
+  readonly surviving?: ReadonlyArray<string>;
 }
 
 /** 验证者代理的结构化回报；只含核查结果，不含它自己的判断。 */
@@ -255,6 +264,20 @@ const judgeInterrogate = (
     report.vendors.map((vendor) => vendor.trim().toLowerCase()).filter((vendor) => vendor !== ""),
   );
   if (vendors.size < 2) return inconclusive(NO_CROSS_VENDOR_DIVERSITY);
+  // A round that did not reach a verdict is a gap, whatever its finding count says.
+  if (report.verdict === undefined) {
+    return inconclusive("The interrogation result did not say whether the round was conclusive.");
+  }
+  if (report.verdict === "INCONCLUSIVE") {
+    return inconclusive(report.note ?? "The interrogation was inconclusive.");
+  }
+  if (report.verdict === "NOT VERIFIED") {
+    return notVerified(
+      report.findings === 0
+        ? "The interrogation did not verify the change."
+        : `${report.findings} finding${report.findings === 1 ? "" : "s"} survived interrogation.`,
+    );
+  }
   return report.findings === 0
     ? verified()
     : notVerified(

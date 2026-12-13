@@ -154,23 +154,43 @@ export const partitionRunnable = (
   return { runnable, dropped };
 };
 
-/** 只有验证者明确复现的命令留下；没有结果的命令按缺口丢弃。 */
+/**
+ * 只有验证者明确复现的命令留下；没有结果的命令按缺口丢弃。
+ * `missing` 列出验证者报告里没有结果条目的命令：空报告或部分报告都不是「未复现」，
+ * 而是没验证过，调用方必须把这一轮判成缺口。
+ */
 export const retainReproduced = (
   findings: ReadonlyArray<Finding & { command: string }>,
   report: VerifierReport | undefined,
 ): {
   readonly kept: ReadonlyArray<Finding & { command: string }>;
   readonly dropped: ReadonlyArray<DroppedFinding>;
+  readonly missing: ReadonlyArray<string>;
 } => {
+  const results = new Map(
+    (report?.results ?? []).map((result) => [result.command.trim(), result] as const),
+  );
   const reproduced = new Set(
-    (report?.results ?? [])
+    [...results.values()]
       .filter((result) => result.reproduced)
       .map((result) => result.command.trim()),
   );
+  const missing = new Set<string>();
   const kept: Array<Finding & { command: string }> = [];
   const dropped: Array<DroppedFinding> = [];
   for (const finding of findings) {
-    if (reproduced.has(commandOf(finding))) {
+    const command = commandOf(finding);
+    const result = results.get(command);
+    if (result === undefined) {
+      missing.add(command);
+      dropped.push({
+        title: finding.title,
+        command: finding.command,
+        reason: "The verifier did not report a result for the command.",
+      });
+      continue;
+    }
+    if (reproduced.has(command)) {
       kept.push(finding);
     } else {
       dropped.push({
@@ -180,7 +200,7 @@ export const retainReproduced = (
       });
     }
   }
-  return { kept, dropped };
+  return { kept, dropped, missing: [...missing] };
 };
 
 export const mergeByRootCause = (
@@ -306,6 +326,7 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
   const survived: {
     readonly kept: ReadonlyArray<Finding & { command: string }>;
     readonly dropped: ReadonlyArray<DroppedFinding>;
+    readonly missing: ReadonlyArray<string>;
   } =
     verified === undefined
       ? {
@@ -315,13 +336,15 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
             command: finding.command,
             reason: "No verifier was available to reproduce the finding.",
           })),
+          missing: runnable.runnable.map(commandOf),
         }
       : retainReproduced(runnable.runnable, verified);
   const findings = mergeByRootCause(survived.kept);
   const dropped = [...runnable.dropped, ...survived.dropped];
   const vendors = vendorsOf(completed);
-  // 验证者没跑成时，丢弃的发现是缺口而不是「未复现」；缺口不能变成通过。
-  const verificationGap = runnable.runnable.length > 0 && verified === undefined;
+  // 验证者没跑成、报告为空或漏掉某条命令时，发现是未验证的缺口，不是「未复现」；缺口不能变成通过。
+  const verificationGap =
+    runnable.runnable.length > 0 && (verified === undefined || survived.missing.length > 0);
   const verdict: Verdict =
     completed.length < 2 || vendors.length < 2 || verificationGap
       ? "INCONCLUSIVE"
@@ -332,7 +355,9 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
     vendors.length < 2
       ? NO_CROSS_VENDOR_DIVERSITY
       : verificationGap
-        ? "The verifier did not report, so the findings are unverified."
+        ? verified === undefined
+          ? "The verifier did not report, so the findings are unverified."
+          : `The verifier left ${survived.missing.length} command${survived.missing.length === 1 ? "" : "s"} unanswered, so the findings are unverified.`
         : undefined;
   return {
     intent,
@@ -344,11 +369,24 @@ export const runInterrogate = Effect.fn("interrogate.run")(function* <R>(
   } satisfies InterrogationResult;
 });
 
-/** 给流程门禁的汇总；只带门禁判定需要的三个数字。 */
+/**
+ * 给流程门禁的汇总。裁决与缺口说明必须一起带上：门禁不能只看发现数，
+ * 否则 INCONCLUSIVE 的轮次会被当成干净通过。存活发现摘要供纠正指令点名。
+ */
 export const interrogationCheck = (result: InterrogationResult): InterrogationCheck => ({
   reviewers: result.reviewers.completed,
   vendors: result.reviewers.vendors,
   findings: result.findings.length,
+  verdict: result.verdict,
+  ...(result.note === undefined ? {} : { note: result.note }),
+  ...(result.findings.length === 0
+    ? {}
+    : {
+        surviving: result.findings.map(
+          (finding) =>
+            `${finding.title}${finding.command === undefined ? "" : ` (${finding.command})`}`,
+        ),
+      }),
 });
 
 export const interrogate = workflow(

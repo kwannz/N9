@@ -1,11 +1,23 @@
-// 职责：把线程与项目里服务端才知道的字段补进流程启动载荷（项目、模式上限、分支、已批准脚本）。
-// 边界：纯函数，不查库；调用方负责读出线程壳与项目壳。
-// 不变量：非 process- 流程与读不到线程壳时原样返回；脚本门禁按 id "test" 找测试脚本，缺省用图标补别名。
+// 职责：把线程与项目里服务端才知道的字段补进流程启动载荷（项目、模式、分支、脚本、任务、更强模型与检出）。
+// 边界：纯函数，不查库；调用方负责读出线程壳、项目壳、角色表与最新用户消息。
+// 不变量：非 process- 流程原样返回；所有服务端拥有的字段都覆盖或删除客户端值，
+// 已批准脚本始终以服务端计算结果替换（空列表也算）；读不到线程壳由调用方 fail-closed。
+
+import { modelIdOf, parseRoleModels, strongerModelFor } from "./escalation.ts";
+
+export interface ProcessStartModelSelection {
+  readonly instanceId: string;
+  readonly model: string;
+  /** 模型自身的选项（如 reasoning effort）；Ultracode 画像据此判断。 */
+  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+}
 
 export interface ProcessStartShell {
   readonly projectId: string;
   readonly runtimeMode: string;
   readonly branch: string | null;
+  readonly worktreePath?: string | null;
+  readonly modelSelection?: ProcessStartModelSelection;
 }
 
 export interface ProcessStartProject {
@@ -22,17 +34,55 @@ export interface ProcessStartInput {
   readonly idempotencyKey: string;
 }
 
+/** 阶段任务对应的角色表键；feature/refactoring 共用 pstack 的角色行。 */
+export const processRoleFor = (workflow: string): string => {
+  const route = workflow.startsWith("process-") ? workflow.slice("process-".length) : workflow;
+  return route === "feature" || route === "refactoring" ? "feature, refactoring" : route;
+};
+
+/**
+ * 角色表里下一个更强的模型。返回 payload 需要的形状；只有确实不同才盖章，
+ * 找不到（或当前已是最后一个）时返回 undefined，让升级阶梯安全地落到人工。
+ */
+export const strongerModelStamp = (
+  roleModels: string | undefined,
+  role: string,
+  currentModel: string | undefined,
+  instanceId: string,
+): ProcessStartModelSelection | undefined => {
+  if (roleModels === undefined || roleModels.trim() === "") return undefined;
+  const value = strongerModelFor(parseRoleModels(roleModels), role, currentModel);
+  const model = value === undefined ? undefined : modelIdOf(value);
+  // 角色表里的 inherit-parent/auto 不是模型 id，不能盖进 payload。
+  if (model === undefined || model === "" || model === "inherit-parent" || model === "auto") {
+    return undefined;
+  }
+  return model === currentModel ? undefined : { instanceId, model };
+};
+
+export interface ProcessStartContext {
+  /** 发起流程的用户任务；服务端从线程最新用户消息读出。 */
+  readonly task?: string;
+  /** 设置里的 pstack 角色表文本。 */
+  readonly roleModels?: string;
+}
+
 /**
  * 客户端只带 `thread.threadId`；其余字段从这里补齐，避免每个宿主重复拼装。
+ * 客户端给的 project/runtimeMode/scripts 等一律覆盖，不能借 payload 伪造权限或脚本。
  */
 export const withProcessStartFields = <I extends ProcessStartInput>(
   input: I,
   shell: ProcessStartShell | null,
   project: ProcessStartProject | null,
+  context: ProcessStartContext = {},
 ): I => {
   if (!input.workflow.startsWith("process-") || shell === null) return input;
-  const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
-  if (typeof payload.thread?.threadId !== "string") return input;
+  const payload = input.payload as Record<string, unknown> | null;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return input;
+  if (typeof (payload.thread as { threadId?: unknown } | undefined)?.threadId !== "string") {
+    return input;
+  }
   const approvedScripts = (project?.scripts ?? []).map((script) => ({
     id: script.id,
     command: script.command,
@@ -43,14 +93,75 @@ export const withProcessStartFields = <I extends ProcessStartInput>(
       approvedScripts.push({ id: "test", command: testScript.command });
     }
   }
+  const selection = shell.modelSelection;
+  const strongerModel =
+    selection === undefined
+      ? undefined
+      : strongerModelStamp(
+          context.roleModels,
+          processRoleFor(input.workflow),
+          selection.model,
+          selection.instanceId,
+        );
+  // 升级线程进入流程线程自己的检出；没有 worktree 时用它的分支。
+  const workspace =
+    shell.worktreePath !== null && shell.worktreePath !== undefined
+      ? {
+          type: "existing_worktree" as const,
+          worktreePath: shell.worktreePath,
+          ...(shell.branch === null ? {} : { branch: shell.branch }),
+        }
+      : shell.branch === null
+        ? undefined
+        : { type: "root" as const, branch: shell.branch };
+  const {
+    project: _clientProject,
+    runtimeMode: _clientRuntimeMode,
+    baseRef: _clientBaseRef,
+    approvedScripts: _clientScripts,
+    task: _clientTask,
+    strongerModel: _clientStrongerModel,
+    workspace: _clientWorkspace,
+    ultracode: _clientUltracode,
+    reviewers: _clientReviewers,
+    ...rest
+  } = payload;
   return {
     ...input,
     payload: {
-      ...(payload as object),
+      ...rest,
       project: shell.projectId,
       runtimeMode: shell.runtimeMode,
       baseRef: shell.branch ?? "HEAD",
-      ...(approvedScripts.length === 0 ? {} : { approvedScripts }),
+      // 客户端说批过什么脚本都不算；服务端算出的列表（含空列表）总是覆盖。
+      approvedScripts,
+      ...(context.task === undefined ? {} : { task: context.task }),
+      ...(strongerModel === undefined ? {} : { strongerModel }),
+      ...(workspace === undefined ? {} : { workspace }),
     },
-  };
+  } as I;
+};
+
+/**
+ * Ultracode 是服务端根据模型画像与线程选择盖的章。客户端直接写 true 不算：
+ * 画像不活跃时字段被删除，活跃时才写入 true。
+ */
+export const withServerUltracode = <I extends ProcessStartInput>(input: I, active: boolean): I => {
+  if (!input.workflow.startsWith("process-")) return input;
+  const payload = input.payload as Record<string, unknown> | null;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return input;
+  const { ultracode: _clientUltracode, ...rest } = payload;
+  return { ...input, payload: active ? { ...rest, ultracode: true } : rest } as I;
+};
+
+/** 评审者席位由服务端按不同驱动挑选；客户端给的列表一律覆盖（空列表也算）。 */
+export const withServerReviewers = <I extends ProcessStartInput>(
+  input: I,
+  reviewers: ReadonlyArray<ProcessStartModelSelection & { readonly vendor: string }>,
+): I => {
+  if (!input.workflow.startsWith("process-")) return input;
+  const payload = input.payload as Record<string, unknown> | null;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return input;
+  const { reviewers: _clientReviewers, ...rest } = payload;
+  return { ...input, payload: { ...rest, reviewers } } as I;
 };

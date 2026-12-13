@@ -6,7 +6,8 @@ import { assert, it } from "@effect/vitest";
 import { isRuntimeModeAbove } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { NO_CROSS_VENDOR_DIVERSITY } from "../process/gates.ts";
+import { NO_CROSS_VENDOR_DIVERSITY, evaluateGates } from "../process/gates.ts";
+import type { Gate } from "../process/phase.ts";
 import { builtinDefinitions } from "./index.ts";
 import {
   type InterrogateExecutor,
@@ -160,6 +161,64 @@ it.effect("is INCONCLUSIVE when the verifier does not report", () =>
   }),
 );
 
+it.effect("treats an empty verifier report as a gap that cannot pass the gate", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            { title: "Still slow", command: "pnpm bench", output: "900ms", expected: "10ms" },
+          ],
+        },
+        { findings: [] },
+      ],
+      verifier: { results: [] },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.include(result.note ?? "", "unanswered");
+    assert.deepStrictEqual(
+      result.dropped.map((finding) => finding.reason),
+      ["The verifier did not report a result for the command."],
+    );
+    const gate: Gate = { kind: "interrogate", reviewers: 2 };
+    assert.strictEqual(
+      evaluateGates([gate], { summary: "Done." }, { interrogation: interrogationCheck(result) })[0]
+        ?.verdict,
+      "INCONCLUSIVE",
+    );
+  }),
+);
+
+it.effect("treats a partial verifier report as a gap", () =>
+  Effect.gen(function* () {
+    const { executor } = fake({
+      reports: [
+        {
+          findings: [
+            { title: "Still slow", command: "pnpm bench", output: "900ms", expected: "10ms" },
+            { title: "Wrong row", command: "pnpm test query", output: "2 rows", expected: "1" },
+          ],
+        },
+        { findings: [] },
+      ],
+      verifier: { results: [{ command: "pnpm bench", reproduced: false }] },
+    });
+    const result = yield* runInterrogate(payload(), executor);
+
+    assert.strictEqual(result.verdict, "INCONCLUSIVE");
+    assert.strictEqual(result.findings.length, 0);
+    assert.include(result.note ?? "", "1 command");
+    const gate: Gate = { kind: "interrogate", reviewers: 2 };
+    assert.strictEqual(
+      evaluateGates([gate], { summary: "Done." }, { interrogation: interrogationCheck(result) })[0]
+        ?.verdict,
+      "INCONCLUSIVE",
+    );
+  }),
+);
+
 it.effect("merges findings with the same root cause", () =>
   Effect.gen(function* () {
     const { executor } = fake({
@@ -199,6 +258,8 @@ it.effect("merges findings with the same root cause", () =>
       reviewers: 2,
       vendors: ["anthropic", "deepseek"],
       findings: 1,
+      verdict: "NOT VERIFIED",
+      surviving: ["Retry loop never ends (pnpm test retry)"],
     });
   }),
 );

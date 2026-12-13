@@ -14,7 +14,6 @@ import {
 } from "@t4tools/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
@@ -40,12 +39,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
-import {
-  readT4HarnessConformanceReport,
-  t4HarnessConformanceCachePath,
-  t4HarnessEndpointIdentity,
-} from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
 import { runT4HarnessInstanceConformance } from "./provider/t4HarnessConformance.ts";
 import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
@@ -61,7 +54,6 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
-  type ProviderOptionSelection,
   type ScheduledTaskListResult,
   DynamicWorkflowRequestError,
   WorkflowRequestError,
@@ -179,9 +171,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
-import { admitProcessModel } from "./workflows/process/router.ts";
-import { ultracodeProfile } from "./workflows/process/ultracode.ts";
-import { withProcessStartFields } from "./workflows/process/startContext.ts";
+import { lookupFromServices, makeProcessStartGuards } from "./workflows/process/startGuards.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -2111,182 +2101,6 @@ export const layerWsRpc = (
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
-      /**
-       * Ultracode is a model option, so the server stamps it into the process payload from the
-       * thread's own selection; every surface that starts a process gets the profile.
-       */
-      const withUltracodeStart = Effect.fn("ws.withUltracodeStart")(function* (input: {
-        readonly workflow: string;
-        readonly payload: unknown;
-        readonly idempotencyKey: string;
-      }) {
-        if (input.workflow.startsWith("process-") !== true) return input;
-        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
-        const rawThreadId = payload.thread?.threadId;
-        if (typeof rawThreadId !== "string") return input;
-        const shell = yield* threadManagement
-          .getThreadShell(ThreadId.make(rawThreadId))
-          .pipe(Effect.orElseSucceed(() => null));
-        const selection = (
-          shell as {
-            readonly modelSelection?: {
-              readonly instanceId: string;
-              readonly model: string;
-              readonly options?: ReadonlyArray<ProviderOptionSelection>;
-            };
-          } | null
-        )?.modelSelection;
-        if (selection === undefined) return input;
-        const instance = yield* providerInstances
-          .getInstance(selection.instanceId as never)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        const snapshot =
-          instance === undefined
-            ? undefined
-            : yield* instance.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => undefined));
-        const model = snapshot?.models.find((candidate) => candidate.slug === selection.model);
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        const profile = ultracodeProfile({
-          capabilities: model?.capabilities,
-          options: selection.options,
-          workflowsEnabled: settings?.workflowsEnabled ?? false,
-        });
-        if (profile.kind !== "active") return input;
-        return { ...input, payload: { ...(payload as object), ultracode: true } };
-      });
-      /**
-       * P12 准入拦截：T4 Harness 实例有该（实例，模型）的画像且为 C 档时拒绝启动流程；
-       * 没有画像的实例与其它驱动不受影响。
-       */
-      const withProcessAdmission = Effect.fn("ws.withProcessAdmission")(function* (input: {
-        readonly workflow: string;
-        readonly payload: unknown;
-        readonly idempotencyKey: string;
-      }) {
-        if (!input.workflow.startsWith("process-")) return input;
-        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
-        const rawThreadId = payload.thread?.threadId;
-        if (typeof rawThreadId !== "string") return input;
-        const shell = yield* threadManagement
-          .getThreadShell(ThreadId.make(rawThreadId))
-          .pipe(Effect.orElseSucceed(() => null));
-        const selection = (
-          shell as {
-            readonly modelSelection?: { readonly instanceId: string; readonly model: string };
-          } | null
-        )?.modelSelection;
-        if (selection === undefined) return input;
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (settings === undefined) return input;
-        const instanceConfig = settings.providerInstances[selection.instanceId as never];
-        if (instanceConfig?.driver !== T4_HARNESS_DRIVER_KIND) return input;
-        const raw = instanceConfig.config as
-          | { readonly baseUrl?: unknown; readonly protocol?: unknown }
-          | undefined;
-        const baseUrl = typeof raw?.baseUrl === "string" ? raw.baseUrl : "";
-        const protocol = typeof raw?.protocol === "string" ? raw.protocol : "";
-        const profile = yield* Effect.gen(function* () {
-          const filePath = yield* t4HarnessConformanceCachePath({
-            providerStatusCacheDir: config.providerStatusCacheDir,
-            instanceId: selection.instanceId,
-          });
-          return yield* readT4HarnessConformanceReport({
-            filePath,
-            instanceId: selection.instanceId,
-            endpoint: t4HarnessEndpointIdentity({ baseUrl, protocol, model: selection.model }),
-            model: selection.model,
-          });
-        }).pipe(Effect.provide(NodeServices.layer));
-        const admission = admitProcessModel(profile?.tier);
-        return admission.admitted
-          ? input
-          : yield* new WorkflowRequestError({ message: admission.reason });
-      });
-      /**
-       * 流程启动的上下文来自线程自身：项目、运行模式上限、分支与项目脚本，
-       * 不再要求客户端拼这些服务端才知道的字段。
-       */
-      const withProcessStartContext = Effect.fn("ws.withProcessStartContext")(function* (input: {
-        readonly workflow: string;
-        readonly payload: unknown;
-        readonly idempotencyKey: string;
-      }) {
-        if (!input.workflow.startsWith("process-")) return input;
-        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
-        const rawThreadId = payload.thread?.threadId;
-        if (typeof rawThreadId !== "string") return input;
-        const shell = yield* threadManagement
-          .getThreadShell(ThreadId.make(rawThreadId))
-          .pipe(Effect.orElseSucceed(() => null));
-        if (shell === null) return input;
-        const project = yield* projectService
-          .getShell(shell.projectId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        return withProcessStartFields(
-          input,
-          { projectId: shell.projectId, runtimeMode: shell.runtimeMode, branch: shell.branch },
-          Option.isSome(project) ? project.value : null,
-        );
-      });
-      /**
-       * 对抗评审的两个席位：线程自己的模型，加一个不同驱动的实例的首个模型。
-       * 找不到第二家时只给一席，interrogate 会因缺少跨厂商多样性判 INCONCLUSIVE 并落到人工。
-       */
-      const withProcessReviewers = Effect.fn("ws.withProcessReviewers")(function* (input: {
-        readonly workflow: string;
-        readonly payload: unknown;
-        readonly idempotencyKey: string;
-      }) {
-        if (!input.workflow.startsWith("process-")) return input;
-        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
-        const rawThreadId = payload.thread?.threadId;
-        if (typeof rawThreadId !== "string") return input;
-        const shell = yield* threadManagement
-          .getThreadShell(ThreadId.make(rawThreadId))
-          .pipe(Effect.orElseSucceed(() => null));
-        const selection = (
-          shell as {
-            readonly modelSelection?: { readonly instanceId: string; readonly model: string };
-          } | null
-        )?.modelSelection;
-        if (selection === undefined) return input;
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (settings === undefined) return input;
-        const ownDriver = settings.providerInstances[selection.instanceId as never]?.driver;
-        if (ownDriver === undefined) return input;
-        const reviewers: Array<{ vendor: string; instanceId: string; model: string }> = [
-          { vendor: ownDriver, instanceId: selection.instanceId, model: selection.model },
-        ];
-        for (const [instanceId, config] of Object.entries(settings.providerInstances)) {
-          if (instanceId === selection.instanceId || config.driver === ownDriver) continue;
-          if (config.enabled === false) continue;
-          const other = yield* providerInstances
-            .getInstance(instanceId as never)
-            .pipe(Effect.orElseSucceed(() => undefined));
-          const snapshot =
-            other === undefined
-              ? undefined
-              : yield* other.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => undefined));
-          const model = snapshot?.models[0];
-          if (model === undefined) continue;
-          reviewers.push({
-            vendor: config.driver,
-            instanceId,
-            model: model.slug,
-          });
-          break;
-        }
-        return {
-          ...input,
-          payload: { ...(payload as object), reviewers },
-        };
-      });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const guestShares = yield* GuestShareService.GuestShareService;
@@ -2362,6 +2176,8 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      // 流程启动的富化与准入只有这一条服务端管线；MCP 与 CLI 也走同一个服务。
+      const processStartGuards = yield* Effect.map(lookupFromServices(), makeProcessStartGuards);
       const admissionRevision = yield* Effect.serviceOption(
         DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
       );
@@ -3401,14 +3217,13 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsStart]: Effect.fn("ws.workflowsStart")(function* (input) {
-          const contextual = yield* withProcessStartContext(input);
-          const reviewed = yield* withProcessReviewers(contextual);
-          const enriched = yield* withUltracodeStart(reviewed);
-          const admitted = yield* withProcessAdmission(enriched);
-          yield* Effect.annotateCurrentSpan({ "workflow.name": admitted.workflow });
+          const enriched = yield* processStartGuards
+            .enrich(input)
+            .pipe(Effect.mapError((error) => new WorkflowRequestError({ message: error.message })));
+          yield* Effect.annotateCurrentSpan({ "workflow.name": enriched.workflow });
           return yield* workflows
-            .start(admitted.workflow, admitted.payload, {
-              idempotencyKey: admitted.idempotencyKey,
+            .start(enriched.workflow, enriched.payload, {
+              idempotencyKey: enriched.idempotencyKey,
             })
             .pipe(Effect.mapError(toWorkflowRequestError));
         }),

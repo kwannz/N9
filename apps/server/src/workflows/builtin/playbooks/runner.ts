@@ -2,7 +2,7 @@
 // 边界：只依赖 workflow 原语（agent/ask/step/store）；外部核查与人工答案经 ProcessExecutor 注入。
 // 不变量：阶段投递一律 queue（one-at-a-time）；只有全部门禁 VERIFIED 才前进；Stop 暂停不自动续跑。
 
-import { RuntimeMode } from "@t4tools/contracts";
+import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,7 +17,7 @@ import {
 } from "../../process/ultracode.ts";
 import { type AgentThread, agent, ask } from "../../workflowAgent.ts";
 import { type InRun, invoke, stop, step, subject, workflow } from "../../workflow.ts";
-import { store } from "../../stepServices.ts";
+import { RunState, store } from "../../stepServices.ts";
 import {
   type EvidenceRef,
   type Gate,
@@ -40,11 +40,11 @@ import {
   evaluateGates,
   needsVerification,
 } from "../../process/gates.ts";
-import { handoffSummary } from "../../process/handoff.ts";
+import { handoffSummary, type HandoffContext } from "../../process/handoff.ts";
 import type { WorkflowStop } from "../../workflow.ts";
 import { SAME_COMMAND_BRIEF } from "./briefs.ts";
 import { arena as arenaWorkflow } from "../arena.ts";
-import { interrogate as interrogateWorkflow } from "../interrogate.ts";
+import { interrogationCheck, interrogate as interrogateWorkflow } from "../interrogate.ts";
 
 /** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
 const PROCESS_VERSION = 1;
@@ -86,6 +86,10 @@ const ProcessPayload = Schema.Struct({
   ),
   /** 被评审的改动所在分支或提交；服务端从线程壳填入。 */
   baseRef: Schema.optional(Schema.NonEmptyString),
+  /** 发起这次流程的用户任务；服务端从线程的最新用户消息填入。 */
+  task: Schema.optional(Schema.NonEmptyString),
+  /** 换更强模型时新线程的检出；服务端按流程线程的 worktree/分支填入。 */
+  workspace: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
 });
 export type ProcessPayload = typeof ProcessPayload.Type;
 
@@ -147,7 +151,12 @@ export interface PhaseAttemptInput {
   readonly thread: AgentThread;
   /** 升级到更强模型时新建线程；否则继续 `thread`。 */
   readonly fresh:
-    | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
+    | {
+        readonly project: string;
+        readonly model: AgentModel;
+        readonly runtimeMode?: RuntimeMode;
+        readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+      }
     | undefined;
   readonly delivery: typeof PROCESS_DELIVERY;
 }
@@ -165,6 +174,21 @@ export interface VerifyInput {
   readonly brief: string;
   readonly returns: Schema.Codec<VerificationReport, unknown>;
 }
+
+/** 用户 Stop 了核查回合：不是核查失败，不能消耗纠正次数，运行必须先暂停。 */
+export interface StoppedCheck {
+  readonly kind: "stopped";
+  readonly reason?: string;
+}
+
+export const isStoppedCheck = (value: unknown): value is StoppedCheck =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { readonly kind?: unknown }).kind === "stopped";
+
+/** 核查回合的三种结局：报告、被用户停止、没有可用结果（缺口）。 */
+export type VerifyOutcome = VerificationReport | StoppedCheck | undefined;
+export type InterrogateOutcome = InterrogationCheck | StoppedCheck | undefined;
 
 export interface HumanAskInput {
   readonly name: string;
@@ -200,14 +224,12 @@ export interface ArenaInput {
 /** 阶段执行者；真实实现走 agent/ask/step，测试用脚本化假模型。 */
 export interface ProcessExecutor<R = never> {
   readonly attempt: (input: PhaseAttemptInput) => Effect.Effect<PhaseAttempt, never, R>;
-  readonly verify: (input: VerifyInput) => Effect.Effect<VerificationReport | undefined, never, R>;
+  readonly verify: (input: VerifyInput) => Effect.Effect<VerifyOutcome, never, R>;
   /** Ultracode 的 arena；缺省（假执行器或没有项目）时实现阶段退回单次投递。 */
   readonly arena?: (
     input: ArenaInput,
   ) => Effect.Effect<UltracodeArenaSummary | undefined, never, R>;
-  readonly interrogate: (
-    input: InterrogateInput,
-  ) => Effect.Effect<InterrogationCheck | undefined, never, R>;
+  readonly interrogate: (input: InterrogateInput) => Effect.Effect<InterrogateOutcome, never, R>;
   readonly decideGate: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
   readonly askHuman: (input: HumanAskInput) => Effect.Effect<string | undefined, never, R>;
   readonly pause: (input: {
@@ -223,6 +245,35 @@ export interface ProcessExecutor<R = never> {
 
 const isUserStop = (reason: string | undefined): boolean =>
   reason !== undefined && /turn was stopped|user stopped|interrupted/iu.test(reason);
+
+const PauseArrival = Schema.Struct({
+  arrivals: Schema.Number,
+  /** 首次到达时的运行暂停数：用来判断暂停是否已经被记进运行。 */
+  pauses: Schema.Number,
+});
+type PauseArrival = typeof PauseArrival.Type;
+
+interface PauseDecision {
+  readonly entry: PauseArrival;
+  /** 这一次到达是否仍要失败并暂停运行。 */
+  readonly pause: boolean;
+}
+
+/**
+ * 暂停步的到达判定。首次到达必须暂停；之后只有运行暂停数比首次记录时更大
+ * （暂停已写入、人已恢复）才放行。崩溃落在计数写入与暂停写入之间时暂停数没变，
+ * 重放必须再次暂停，否则用户的 Stop 会被静默吞掉。
+ */
+export const pauseArrival = (
+  previous: PauseArrival | undefined,
+  runPauses: number,
+): PauseDecision => {
+  const entry: PauseArrival = {
+    arrivals: (previous?.arrivals ?? 0) + 1,
+    pauses: previous?.pauses ?? runPauses,
+  };
+  return { entry, pause: entry.arrivals === 1 || runPauses <= entry.pauses };
+};
 
 const readSubmission = (value: unknown): PhaseSubmission | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
@@ -365,12 +416,37 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       : spec.phases;
   let state = initialState(spec.name, activePhases);
   let thread: AgentThread = { threadId: payload.thread.threadId };
+  // 人工重试回到原线程与主模型；升级线程只在本轮阶梯内使用。
+  const primaryThread = thread;
   let fresh:
-    | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
+    | {
+        readonly project: string;
+        readonly model: AgentModel;
+        readonly runtimeMode?: RuntimeMode;
+        readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+      }
     | undefined;
+  // 每个循环都递增：给核查、门禁与 journal 命名。
   let attemptNo = 0;
+  // 只有真正重新投递阶段消息才递增：用户 Stop 后重跑核查不重复派发阶段。
+  let phaseRound = 0;
+  // 每个阶段最近一次提交。arena 需要 design 的产出；暂停后重试也不重复投递。
+  const submissions = new Map<number, PhaseSubmission>();
+  // 上一轮未通过的原因；纠正时附在指令后，点名要修的问题。
+  let correctionNote: string | undefined;
   // 通过重跑门禁的命令；崩溃重放时试着与裁决都来自 journal，重算结果相同。
   const boundCommands = new Map<string, string>();
+
+  // 记下暂停状态，再让一次性失败的暂停步把运行挂起；只有恢复后才会继续。
+  const pauseForStop = Effect.fn("process.pauseForStop")(function* (
+    phaseId: string,
+    reason: string,
+  ) {
+    state = pause(state, reason);
+    yield* executor.journal({ name: `state/${phaseId}/${attemptNo}/paused`, value: state });
+    yield* executor.pause({ runId, phase: phaseId, attempt: attemptNo });
+    state = resume(state);
+  });
 
   while (state.status !== "complete") {
     if (state.status === "awaiting-human") {
@@ -378,7 +454,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       const answer = yield* executor.askHuman({
         name: `human/${phase?.id ?? "process"}/${attemptNo}`,
         title: `The process is stuck at ${phase?.id ?? "its last phase"}. What should happen?`,
-        detail: "retry restarts this phase from the primary model; stop ends the run.",
+        detail:
+          "retry restarts this phase from the original thread and primary model; stop ends the run.",
         choices: ["retry", "stop"],
       });
       if (answer !== "retry") {
@@ -386,6 +463,11 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       }
       state = answerHuman(state, true);
       fresh = undefined;
+      // 不要声称回到主模型却继续在升级线程上跑。
+      thread = primaryThread;
+      submissions.delete(state.current);
+      correctionNote = undefined;
+      phaseRound += 1;
       yield* executor.journal({
         name: `state/${phase?.id ?? "process"}/${attemptNo}/human`,
         value: state,
@@ -396,8 +478,25 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
     const phase = activePhases[state.current];
     if (phase === undefined) break;
-    const name = `phase/${phase.id}/${attemptNo}`;
-    const baseBrief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);
+    const name = `phase/${phase.id}/${phaseRound}`;
+    const lastSubmission = submissions.get(state.current);
+    const handoff: HandoffContext = {
+      ...(payload.task === undefined ? {} : { task: payload.task }),
+      ...(lastSubmission === undefined ? {} : { lastSubmission }),
+    };
+    const baseBrief =
+      fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
+    // arena 候选需要用户任务与 design 阶段的产出，而不是只有静态阶段指令。
+    const design = submissions.get(
+      activePhases.findIndex((candidate) => candidate.id === "design"),
+    );
+    const arenaTask = [
+      payload.task,
+      design === undefined ? undefined : `Design phase result:\n${design.summary}`,
+      baseBrief,
+    ]
+      .filter((part): part is string => part !== undefined && part.trim() !== "")
+      .join("\n\n");
     // 只改名不跑候选就没有多候选严格度；arena 的 invoke 是 step，崩溃重放直接取缓存结果。
     const arenaExecutor = executor.arena;
     const arenaRun =
@@ -413,7 +512,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
             input: {
               // 每个阶段只跑一次候选：纠正沿用同一份结果，不重付一次全集。
               name: `arena/${phase.id}`,
-              task: baseBrief,
+              task: arenaTask,
               baseRef: payload.baseRef,
               reviewers: payload.reviewers,
               ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
@@ -443,35 +542,43 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         : arenaAttempted
           ? `${ARENA_NO_WINNER_BRIEF}\n\n${baseBrief}`
           : baseBrief;
+    const withCorrection =
+      correctionNote === undefined
+        ? phaseBrief
+        : `${phaseBrief}\n\nPrevious attempt did not pass:\n${correctionNote}`;
     const binding = boundCommandNote(phase, boundCommands);
-    const brief = binding === undefined ? phaseBrief : `${phaseBrief}\n\n${binding}`;
+    const brief = binding === undefined ? withCorrection : `${withCorrection}\n\n${binding}`;
+    // 用户 Stop 之后的核查重跑复用同一个阶段提交，不重新派发阶段消息。
     const startedFresh = fresh !== undefined;
-    const attempt = yield* executor.attempt({
-      name,
-      brief,
-      returns: phase.returns,
-      thread,
-      fresh,
-      delivery: PROCESS_DELIVERY,
-    });
-    if (attempt.thread.threadId !== "") thread = attempt.thread;
-    // 换模型只新建一次线程；后续纠正继续这条新线程，而不是每轮再建一条。
-    if (startedFresh && attempt.thread.threadId !== "") fresh = undefined;
-
-    if (attempt.outcome === "failed" && isUserStop(attempt.reason)) {
-      state = pause(state, attempt.reason ?? "The user stopped the process.");
-      yield* executor.journal({ name: `state/${phase.id}/${attemptNo}/paused`, value: state });
-      yield* executor.pause({ runId, phase: phase.id, attempt: attemptNo });
-      // 恢复是人的显式动作；重放走到这里时暂停步已成功，继续本阶段。
-      state = resume(state);
-      attemptNo += 1;
-      continue;
+    const attempt =
+      lastSubmission === undefined
+        ? yield* executor.attempt({
+            name,
+            brief,
+            returns: phase.returns,
+            thread,
+            fresh,
+            delivery: PROCESS_DELIVERY,
+          })
+        : undefined;
+    if (attempt !== undefined) {
+      if (attempt.thread.threadId !== "") thread = attempt.thread;
+      // 换模型只新建一次线程；后续纠正继续这条新线程，而不是每轮再建一条。
+      if (startedFresh && attempt.thread.threadId !== "") fresh = undefined;
+      if (attempt.outcome === "failed" && isUserStop(attempt.reason)) {
+        yield* pauseForStop(phase.id, attempt.reason ?? "The user stopped the process.");
+        phaseRound += 1;
+        attemptNo += 1;
+        continue;
+      }
     }
 
-    const submitted = attempt.outcome === "done" ? readSubmission(attempt.value) : undefined;
+    const submitted =
+      lastSubmission ?? (attempt?.outcome === "done" ? readSubmission(attempt.value) : undefined);
+    if (submitted !== undefined) submissions.set(state.current, submitted);
     const sameCommands = sameCommandsOf(phase, boundCommands);
     // 服务端给了评审者与基线就真跑对抗评审；没有就退回人工裁决。
-    const interrogation =
+    const interrogationOutcome =
       submitted !== undefined &&
       payload.reviewers !== undefined &&
       payload.baseRef !== undefined &&
@@ -484,17 +591,31 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
             ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
           })
         : undefined;
-    const verification =
+    if (isStoppedCheck(interrogationOutcome)) {
+      // Stop 不是核查失败：不消耗纠正，暂停后重跑同一轮核查。
+      yield* pauseForStop(
+        phase.id,
+        interrogationOutcome.reason ?? "The user stopped the interrogation.",
+      );
+      attemptNo += 1;
+      continue;
+    }
+    const interrogation = interrogationOutcome;
+    const verificationOutcome =
       submitted !== undefined && needsVerification(phase.gates)
-        ? verificationChecks(
-            yield* executor.verify({
-              name: `verify/${phase.id}/${attemptNo}`,
-              thread,
-              brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
-              returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
-            }),
-          )
-        : {};
+        ? yield* executor.verify({
+            name: `verify/${phase.id}/${attemptNo}`,
+            thread,
+            brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
+            returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
+          })
+        : undefined;
+    if (isStoppedCheck(verificationOutcome)) {
+      yield* pauseForStop(phase.id, verificationOutcome.reason ?? "The user stopped verification.");
+      attemptNo += 1;
+      continue;
+    }
+    const verification = verificationChecks(verificationOutcome);
     const checks: GateChecks = {
       ...verification,
       ...(interrogation === undefined ? {} : { interrogation }),
@@ -518,7 +639,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
     const verdicts = evaluateGates(phase.gates, submitted, {
       ...checks,
-      schemaValid: attempt.outcome === "done",
+      schemaValid: submitted !== undefined,
       ...(human.length === 0
         ? {}
         : {
@@ -554,12 +675,34 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     state = advanced.state;
     yield* executor.journal({ name: `state/${phase.id}/${attemptNo}`, value: state });
 
+    if (advanced.outcome === "retry" || advanced.outcome === "escalate") {
+      // 把上一轮失败点（含存活发现）写进下一次投递，否则纠正只是原样重试。
+      const problems = verdicts
+        .filter((verdict) => verdict.verdict !== "VERIFIED")
+        .map((verdict) => verdict.detail)
+        .filter((detail): detail is string => detail !== undefined && detail.trim() !== "");
+      const surviving = interrogation?.surviving ?? [];
+      correctionNote = [
+        ...problems,
+        ...(surviving.length === 0
+          ? []
+          : [`Surviving findings:\n${surviving.map((finding) => `- ${finding}`).join("\n")}`]),
+      ].join("\n");
+      submissions.delete(state.current);
+      phaseRound += 1;
+    } else if (advanced.outcome === "advance" || advanced.outcome === "complete") {
+      fresh = undefined;
+      correctionNote = undefined;
+      phaseRound = 0;
+    }
+
     if (advanced.outcome === "escalate") {
       if (payload.project !== undefined && payload.strongerModel !== undefined) {
         fresh = {
           project: payload.project,
           model: payload.strongerModel,
           ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+          ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
         };
       } else {
         state = { ...state, status: "awaiting-human" };
@@ -583,6 +726,8 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
           : {
               project: input.fresh.project,
               model: input.fresh.model,
+              // 升级线程进入流程线程自己的检出，而不是项目根目录。
+              ...(input.fresh.workspace === undefined ? {} : { workspace: input.fresh.workspace }),
               ...(input.fresh.runtimeMode === undefined
                 ? {}
                 : { runtimeMode: input.fresh.runtimeMode }),
@@ -614,7 +759,15 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
         brief: input.brief,
         returns: input.returns,
       })
-      .pipe(Effect.map((result) => (result.outcome === "done" ? result.value : undefined))),
+      .pipe(
+        Effect.map((result) =>
+          result.outcome === "done"
+            ? result.value
+            : result.outcome === "failed" && isUserStop(result.reason)
+              ? { kind: "stopped" as const, reason: result.reason }
+              : undefined,
+        ),
+      ),
   arena: (input) => {
     const project = payload.project;
     const judge = input.reviewers[0];
@@ -659,12 +812,13 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
         }).pipe(
           Effect.map((result) =>
             result.outcome === "completed"
-              ? {
-                  reviewers: result.value.reviewers.completed,
-                  vendors: result.value.reviewers.vendors,
-                  findings: result.value.findings.length,
-                }
-              : undefined,
+              ? interrogationCheck(result.value)
+              : result.outcome === "stopped" || result.outcome === "cancelled"
+                ? {
+                    kind: "stopped" as const,
+                    ...(result.reason === undefined ? {} : { reason: result.reason }),
+                  }
+                : undefined,
           ),
         ),
   decideGate: (input) =>
@@ -688,10 +842,17 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
       Effect.gen(function* () {
         const counter = store.entry(
           `process/pause/${runId}/${input.phase}/${input.attempt}`,
-          Schema.Number,
+          PauseArrival,
         );
-        const arrivals = yield* counter.update((current) => Option.getOrElse(current, () => 0) + 1);
-        if (Option.getOrElse(arrivals, () => 0) === 1) {
+        // 首次到达时记下当时的暂停数；只有暂停被记进运行后，重试才算人工恢复。
+        const runPauses = yield* (yield* RunState).pauses;
+        let pauseAgain = true;
+        yield* counter.update((current) => {
+          const decision = pauseArrival(Option.getOrUndefined(current), runPauses);
+          pauseAgain = decision.pause;
+          return decision.entry;
+        });
+        if (pauseAgain) {
           return yield* new ProcessPaused({
             reason: "The user stopped this process. Resume the run to continue this phase.",
           });

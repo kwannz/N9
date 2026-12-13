@@ -73,7 +73,7 @@ const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload =>
     { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
   ],
   approvedScripts: [{ id: "test", command: "pnpm test" }],
-  integration: { cwd: "/work/integration", branch: "t4/integration" },
+  integration: { cwd: "/work/integration", branch: "t4/integration", humanApproved: true },
   destination: { cwd: "/work/destination", branch: "main" },
   ...overrides,
 });
@@ -151,7 +151,7 @@ const fakeExecutor = (options: FakeOptions = {}) => {
       });
       return Effect.succeed(
         options.resolve?.(input) ?? {
-          report: { commit: sha("c") },
+          report: { commit: sha("c"), parents: [input.childCommit] },
           thread: { threadId: "resolver-1" },
           branch: "branch-resolver",
         },
@@ -603,6 +603,73 @@ it.effect("resolves a conflict, re-verifies the resolved commit and merges that 
     assert.strictEqual(result.tasks[0]?.commit, sha("c"));
     assert.strictEqual(result.tasks[0]?.verifications.length, 2);
     assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-3" });
+  }),
+);
+
+it.effect("does not treat an INCONCLUSIVE interrogation with zero findings as verified", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      interrogate: () => ({
+        verdict: "INCONCLUSIVE",
+        findings: 1,
+        reviewers: 2,
+        vendors: ["anthropic", "deepseek"],
+        note: "The verifier did not report, so the findings are unverified.",
+        surviving: ["Still slow (pnpm bench)"],
+      }),
+      confirm: (input) => (input.dialog === "task-failed" ? "stop" : "approve"),
+    });
+
+    yield* Effect.flip(runRecursiveDev(payload(), executor));
+    assert.strictEqual(calls.verifyScripts.length, 3);
+    // 纠正说明必须点名这是验证缺口，并带上存活发现，而不是假装没有发现。
+    assert.include(calls.implements[1]?.failure ?? "", "The verifier did not report");
+    assert.include(calls.implements[1]?.failure ?? "", "Still slow");
+  }),
+);
+
+it.effect("asks before merging verified tasks into the caller's integration checkout", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      confirm: (input) => (input.dialog === "integrate" ? "reject" : "approve"),
+    });
+
+    const failure = yield* Effect.flip(
+      runRecursiveDev(
+        payload({ integration: { cwd: "/work/integration", branch: "t4/integration" } }),
+        executor,
+      ),
+    );
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "declined");
+    assert.deepStrictEqual(
+      calls.confirms.map((confirm) => confirm.dialog),
+      ["integrate"],
+    );
+    // 人拒绝后一个提交都没合。
+    assert.strictEqual(calls.merges.length, 0);
+  }),
+);
+
+it.effect("rejects a resolver commit that is not tied to the conflicting child", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+      merge: () => ({ status: "conflict", files: ["src/filter.ts"] }),
+      resolve: () => ({
+        report: { commit: sha("e"), parents: [sha("f")] },
+        thread: { threadId: "resolver-1" },
+        branch: "branch-unrelated",
+      }),
+    });
+
+    const failure = yield* Effect.flip(runRecursiveDev(payload(), executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "parent");
+    // 冲突后没有再合入任何东西。
+    assert.strictEqual(calls.merges.length, 1);
   }),
 );
 

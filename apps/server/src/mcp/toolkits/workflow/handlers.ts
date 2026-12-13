@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t4tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import { ProcessStartGuards } from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -66,8 +67,19 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
         if (input.action === "start") {
           const name = yield* required(input.workflow, "workflow");
           const idempotencyKey = yield* required(input.idempotencyKey, "idempotencyKey");
+          // 与 WebSocket 同一条服务端富化/准入管线：process-* 不能借 MCP 绕过范围与脚本。
+          const guards = yield* ProcessStartGuards;
+          const enriched = yield* guards
+            .enrich({
+              workflow: name,
+              payload: input.input === undefined ? {} : input.input,
+              idempotencyKey,
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
           const { runId } = yield* workflows
-            .start(name, input.input === undefined ? {} : input.input, { idempotencyKey })
+            .start(enriched.workflow, enriched.payload, {
+              idempotencyKey: enriched.idempotencyKey,
+            })
             .pipe(Effect.mapError(refused));
           return yield* workflows.get(runId).pipe(Effect.mapError(refused));
         }

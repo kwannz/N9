@@ -1,10 +1,18 @@
-// 职责：守住流程启动载荷的服务端补齐：项目、模式上限、分支与项目脚本，以及测试脚本别名。
-// 边界：纯函数测试，不查库、不启动引擎。
-// 不变量：非流程、缺线程 id、缺线程壳时原样返回；脚本别名不重复。
+// 职责：守住流程启动载荷的服务端补齐：项目、模式、分支、脚本、任务、更强模型与检出；
+// 以及缺失线程壳时 fail-closed、客户端伪造字段一律覆盖。
+// 边界：纯函数与假查找测试，不查库、不启动引擎。
+// 不变量：非流程原样返回；读不到线程壳拒绝启动；服务端拥有的字段永远覆盖客户端值。
 
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { withProcessStartFields } from "./startContext.ts";
+import { enrichProcessStart, ProcessStartRefused, type ProcessStartLookup } from "./startGuards.ts";
+import {
+  withProcessStartFields,
+  withServerReviewers,
+  withServerUltracode,
+} from "./startContext.ts";
 
 const input = (workflow = "process-bug-fix", threadId: unknown = "thread-1") => ({
   workflow,
@@ -31,7 +39,7 @@ describe("process start context", () => {
     expect(withProcessStartFields(input(), null, { scripts })).toEqual(input());
   });
 
-  it("adds the project, mode, branch and approved scripts", () => {
+  it("adds the project, mode, branch, checkout and approved scripts", () => {
     const enriched = withProcessStartFields(input(), shell, { scripts });
     expect(enriched.payload).toEqual({
       thread: { threadId: "thread-1" },
@@ -43,6 +51,7 @@ describe("process start context", () => {
         { id: "script-test", command: "pnpm test" },
         { id: "test", command: "pnpm test" },
       ],
+      workspace: { type: "root", branch: "fix/rate-limit" },
     });
   });
 
@@ -58,10 +67,216 @@ describe("process start context", () => {
       baseRef: "HEAD",
       approvedScripts: [{ id: "test", command: "pnpm test" }],
     });
+    expect(enriched.payload).not.toHaveProperty("workspace");
   });
 
-  it("omits approved scripts when the project has none", () => {
-    const enriched = withProcessStartFields(input(), shell, { scripts: [] });
-    expect(enriched.payload).not.toHaveProperty("approvedScripts");
+  it("always replaces approved scripts, even with an empty server list", () => {
+    const forged = {
+      ...input(),
+      payload: {
+        thread: { threadId: "thread-1" },
+        project: "someone-elses-project",
+        approvedScripts: [{ id: "evil", command: "rm -rf /" }],
+      },
+    };
+    const enriched = withProcessStartFields(forged, shell, { scripts: [] });
+    expect(enriched.payload).toMatchObject({
+      project: "project-1",
+      approvedScripts: [],
+    });
+    expect(JSON.stringify(enriched.payload)).not.toContain("rm -rf");
   });
+
+  it("uses the phase thread's worktree for the escalated thread", () => {
+    const enriched = withProcessStartFields(
+      input(),
+      { ...shell, worktreePath: "/work/trees/rate-limit" },
+      { scripts },
+    );
+    expect(enriched.payload).toMatchObject({
+      workspace: {
+        type: "existing_worktree",
+        worktreePath: "/work/trees/rate-limit",
+        branch: "fix/rate-limit",
+      },
+    });
+  });
+
+  it("stamps the role table's stronger model for the playbook's role", () => {
+    const enriched = withProcessStartFields(
+      input(),
+      { ...shell, modelSelection: { instanceId: "claude", model: "work-a" } },
+      { scripts },
+      { roleModels: "bug-fix: work-a, work-b high\nfeature, refactoring: work-a" },
+    );
+    expect(enriched.payload).toMatchObject({
+      strongerModel: { instanceId: "claude", model: "work-b" },
+    });
+  });
+
+  it("leaves the escalation to a person when the role has no stronger model", () => {
+    const enriched = withProcessStartFields(
+      input("process-refactoring"),
+      { ...shell, modelSelection: { instanceId: "claude", model: "work-a" } },
+      { scripts },
+      { roleModels: "feature, refactoring: work-a" },
+    );
+    expect(enriched.payload).not.toHaveProperty("strongerModel");
+    // inherit-parent / auto 是继承指令，不是模型 id。
+    const inherited = withProcessStartFields(
+      input(),
+      { ...shell, modelSelection: { instanceId: "claude", model: "work-a" } },
+      { scripts },
+      { roleModels: "bug-fix: work-a, inherit-parent" },
+    );
+    expect(inherited.payload).not.toHaveProperty("strongerModel");
+  });
+
+  it("keeps the server's task and strips a client-supplied one", () => {
+    const withTask = withProcessStartFields(input(), shell, { scripts }, { task: "Fix the bug." });
+    expect(withTask.payload).toMatchObject({ task: "Fix the bug." });
+    const forged = {
+      ...input(),
+      payload: { thread: { threadId: "thread-1" }, task: "A different task." },
+    };
+    expect(withProcessStartFields(forged, shell, { scripts }).payload).not.toHaveProperty("task");
+  });
+
+  it("deletes a client's ultracode flag unless the profile is active", () => {
+    const forged = {
+      ...input(),
+      payload: { thread: { threadId: "thread-1" }, ultracode: true },
+    };
+    expect(withServerUltracode(forged, false).payload).not.toHaveProperty("ultracode");
+    expect(withServerUltracode(forged, true).payload).toMatchObject({ ultracode: true });
+    expect(withServerUltracode(input("release"), true)).toEqual(input("release"));
+  });
+
+  it("always replaces client reviewers with the server's seats", () => {
+    const forged = {
+      ...input(),
+      payload: {
+        thread: { threadId: "thread-1" },
+        reviewers: [{ vendor: "forged", instanceId: "x", model: "y" }],
+      },
+    };
+    const reviewers = [
+      { vendor: "anthropic", instanceId: "claude", model: "opus" },
+      { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+    ];
+    expect(withServerReviewers(forged, reviewers).payload).toMatchObject({ reviewers });
+    expect(withServerReviewers(forged, []).payload).toMatchObject({ reviewers: [] });
+  });
+});
+
+const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup => ({
+  threadShell: () =>
+    Effect.succeed({
+      projectId: "project-1",
+      runtimeMode: "approval-required",
+      branch: "fix/rate-limit",
+      worktreePath: null,
+      modelSelection: { instanceId: "claude", model: "work-a" },
+    }),
+  projectShell: () => Effect.succeed({ scripts: [] }),
+  settings: Effect.succeed({
+    roleModels: "bug-fix: work-a, work-b high",
+    workflowsEnabled: true,
+    providerInstances: {
+      claude: { driver: "anthropic" },
+      pi: { driver: "deepseek" },
+    },
+  }),
+  latestUserTask: () => Effect.succeed("Fix the rate-limit bug."),
+  providerSnapshot: (instanceId) =>
+    Effect.succeed({
+      models: [{ slug: instanceId === "claude" ? "work-a" : "deepseek" }],
+    }),
+  conformanceTier: () => Effect.undefined,
+  ...overrides,
+});
+
+describe("process start guards", () => {
+  effectIt.effect("fails closed when the thread shell is missing or unreadable", () =>
+    Effect.gen(function* () {
+      const forged = {
+        ...input(),
+        payload: {
+          thread: { threadId: "thread-1" },
+          project: "forged",
+          approvedScripts: [{ id: "evil", command: "rm -rf /" }],
+          ultracode: true,
+          reviewers: [{ vendor: "forged", instanceId: "x", model: "y" }],
+        },
+      };
+      const failure = yield* Effect.flip(
+        enrichProcessStart(forged, lookup({ threadShell: () => Effect.succeed(null) })),
+      );
+      expect(failure).toBeInstanceOf(ProcessStartRefused);
+      expect(failure.message).toContain("thread-1");
+      expect(failure.message).toContain("not found");
+    }),
+  );
+
+  effectIt.effect("fails closed when the payload names no thread at all", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        enrichProcessStart(
+          { ...input(), payload: {} },
+          lookup({ threadShell: () => Effect.succeed(null) }),
+        ),
+      );
+      expect(failure).toBeInstanceOf(ProcessStartRefused);
+      expect(failure.message).toContain("names none");
+    }),
+  );
+
+  effectIt.effect("leaves non-process workflows untouched", () =>
+    Effect.gen(function* () {
+      const untouched = yield* enrichProcessStart(
+        input("release"),
+        lookup({ threadShell: () => Effect.die("unused") }),
+      );
+      expect(untouched).toEqual(input("release"));
+    }),
+  );
+
+  effectIt.effect("stamps the server task, scripts, stronger model and own reviewer seat", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(input(), lookup());
+      expect(enriched.payload).toMatchObject({
+        project: "project-1",
+        task: "Fix the rate-limit bug.",
+        approvedScripts: [],
+        strongerModel: { instanceId: "claude", model: "work-b" },
+        reviewers: [
+          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+          { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+        ],
+      });
+      expect(enriched.payload).not.toHaveProperty("ultracode");
+    }),
+  );
+
+  effectIt.effect("refuses a model the conformance report rates C", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              providerInstances: {
+                claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+              },
+            }),
+            conformanceTier: () => Effect.succeed("C"),
+          }),
+        ),
+      );
+      expect(failure).toBeInstanceOf(ProcessStartRefused);
+      expect(failure.message).toContain("tier C");
+    }),
+  );
 });

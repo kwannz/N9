@@ -60,7 +60,11 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     id: "remeasure",
     brief: PERF_REMEASURE_BRIEF,
     returns: phaseReturns(Remeasure),
-    gates: [{ kind: "schema" }, { kind: "rerun", field: "probe", expect: "passes" }],
+    // 复测必须重跑基线时通过门禁的同一条探针，不能换一条命令冒充。
+    gates: [
+      { kind: "schema" },
+      { kind: "rerun", field: "probe", expect: "passes", sameAs: "probe" },
+    ],
     maxCorrections: 2,
     onExhausted: "escalate-model",
     inconclusiveWhen: (submitted) =>

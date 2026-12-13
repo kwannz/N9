@@ -11,10 +11,12 @@ import type { PhaseDefinition, PhaseSubmission } from "../../process/phase.ts";
 import type { UltracodeArenaSummary } from "../../process/ultracode.ts";
 import {
   PROCESS_DELIVERY,
+  type ArenaInput,
   type PhaseAttempt,
   type PhaseAttemptInput,
   type ProcessExecutor,
   type ProcessPlaybookSpec,
+  pauseArrival,
   phaseReturns,
   runProcess,
   submission,
@@ -54,6 +56,7 @@ interface FakeScript {
   > extends Effect.Effect<infer A, never, never>
     ? A
     : never;
+  readonly interrogations?: ReadonlyArray<FakeScript["interrogation"]>;
   readonly gateAnswers?: ReadonlyArray<string>;
   readonly humanAnswers?: ReadonlyArray<string | undefined>;
   readonly arena?: UltracodeArenaSummary;
@@ -62,8 +65,10 @@ interface FakeScript {
 interface FakeState {
   readonly log: Array<string>;
   readonly inputs: Array<PhaseAttemptInput>;
+  readonly arenaInputs: Array<ArenaInput>;
   attempt: number;
   verify: number;
+  interrogate: number;
   gate: number;
   human: number;
 }
@@ -72,8 +77,10 @@ const fake = (script: FakeScript) => {
   const state: FakeState = {
     log: [],
     inputs: [],
+    arenaInputs: [],
     attempt: 0,
     verify: 0,
+    interrogate: 0,
     gate: 0,
     human: 0,
   };
@@ -93,11 +100,16 @@ const fake = (script: FakeScript) => {
     },
     arena: (input) => {
       state.log.push(`arena:${input.name}`);
+      state.arenaInputs.push(input);
       return Effect.succeed(script.arena);
     },
     interrogate: (input) => {
       state.log.push(`interrogate:${input.name}`);
-      return Effect.succeed(script.interrogation);
+      const scripted = script.interrogations;
+      if (scripted === undefined) return Effect.succeed(script.interrogation);
+      const result = scripted[Math.min(state.interrogate, scripted.length - 1)];
+      state.interrogate += 1;
+      return Effect.succeed(result);
     },
     verify: (input) => {
       state.log.push(`verify:${input.name}`);
@@ -310,6 +322,8 @@ it.effect("switches to a fresh stronger-model thread after two corrections when 
           ...payload,
           project: "project-1",
           strongerModel: { instanceId: "pi", model: "stronger" },
+          task: "Fix rate limiting.",
+          workspace: { type: "existing_worktree", worktreePath: "/work/trees/rate-limit" },
         },
         "run-escalate",
         executor,
@@ -319,7 +333,12 @@ it.effect("switches to a fresh stronger-model thread after two corrections when 
     const fresh = state.inputs.filter((input) => input.fresh !== undefined);
     assert.strictEqual(fresh.length, 1);
     assert.strictEqual(fresh[0]?.fresh?.project, "project-1");
+    assert.deepStrictEqual(fresh[0]?.fresh?.workspace, {
+      type: "existing_worktree",
+      worktreePath: "/work/trees/rate-limit",
+    });
     assert.include(fresh[0]?.brief ?? "", "Process handoff");
+    assert.include(fresh[0]?.brief ?? "", "User task: Fix rate limiting.");
   }),
 );
 
@@ -417,7 +436,12 @@ it.effect("runs the interrogate workflow instead of asking a person", () =>
   Effect.gen(function* () {
     const { executor, state } = fake({
       attempts: [verifiedAttempt()],
-      interrogation: { reviewers: 2, vendors: ["anthropic", "deepseek"], findings: 0 },
+      interrogation: {
+        reviewers: 2,
+        vendors: ["anthropic", "deepseek"],
+        findings: 0,
+        verdict: "VERIFIED",
+      },
       gateAnswers: ["reject"],
     });
     const exit = yield* Effect.exit(
@@ -552,3 +576,250 @@ it.effect(
       assert.include(state.inputs[1]?.brief ?? "", "git cherry-pick abc123");
     }),
 );
+
+it.effect("an INCONCLUSIVE interrogation with zero findings never advances", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: {
+        reviewers: 2,
+        vendors: ["anthropic", "deepseek"],
+        findings: 0,
+        verdict: "INCONCLUSIVE",
+        note: "The verifier did not report, so the findings are unverified.",
+      },
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([
+          phase("adversarial", [{ kind: "interrogate", reviewers: 2 }]),
+          phase("report", [{ kind: "schema" }]),
+        ]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-inconclusive",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isFailure(exit));
+    assert.isTrue(state.inputs.every((input) => input.name.startsWith("phase/adversarial/")));
+  }),
+);
+
+it.effect("puts the surviving findings into the correction brief", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogation: {
+        reviewers: 2,
+        vendors: ["anthropic", "deepseek"],
+        findings: 1,
+        verdict: "NOT VERIFIED",
+        surviving: ["Retry loop never ends (pnpm test retry)"],
+      },
+      humanAnswers: ["stop"],
+    });
+    yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-findings",
+        executor,
+      ),
+    );
+    const attempts = state.inputs.filter((input) => input.name.startsWith("phase/adversarial/"));
+    assert.isTrue(attempts.length >= 2);
+    assert.include(attempts[1]?.brief ?? "", "Surviving findings");
+    assert.include(attempts[1]?.brief ?? "", "Retry loop never ends");
+  }),
+);
+
+it.effect("a user stop during verification pauses without consuming a correction", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      verifications: [
+        { kind: "stopped", reason: "the agent's turn was stopped: interrupted" },
+        {
+          evidence: [{ ref: "src/a.ts:9", exists: true }],
+          reruns: [{ command: "pnpm test", exitCode: 1 }],
+        },
+      ],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([
+          phase("reproduce", [
+            { kind: "schema" },
+            { kind: "rerun", field: "reproduce", expect: "fails" },
+          ]),
+        ]),
+        payload,
+        "run-stop-verify",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "pause:reproduce");
+    // 阶段消息只投递一次；暂停后的重跑复用同一份提交，重新核查。
+    assert.strictEqual(state.attempt, 1);
+    assert.strictEqual(state.verify, 2);
+  }),
+);
+
+it.effect("a user stop during interrogation pauses without consuming a correction", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      interrogations: [
+        { kind: "stopped", reason: "the user stopped the review" },
+        {
+          reviewers: 2,
+          vendors: ["anthropic", "deepseek"],
+          findings: 0,
+          verdict: "VERIFIED",
+        },
+      ],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("adversarial", [{ kind: "interrogate", reviewers: 2 }])]),
+        {
+          ...payload,
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-stop-interrogate",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.include(state.log, "pause:adversarial");
+    assert.strictEqual(state.attempt, 1);
+  }),
+);
+
+it.effect("a human retry after escalation restarts on the original thread", () =>
+  Effect.gen(function* () {
+    const failing = (threadId: string): PhaseAttempt => ({
+      outcome: "done",
+      value: {
+        summary: "Still failing.",
+        commands: [{ name: "reproduce", command: "pnpm test", exitCode: 0 }],
+      },
+      thread: { threadId },
+    });
+    const failingCheck = { reruns: [{ command: "pnpm test", exitCode: 0 }] };
+    const { executor, state } = fake({
+      attempts: [
+        failing("thread-1"),
+        failing("thread-1"),
+        failing("thread-strong"),
+        failing("thread-strong"),
+        failing("thread-strong"),
+        verifiedAttempt(),
+      ],
+      verifications: [
+        failingCheck,
+        failingCheck,
+        failingCheck,
+        failingCheck,
+        failingCheck,
+        failingCheck,
+        { reruns: [{ command: "pnpm test", exitCode: 1 }] },
+      ],
+      humanAnswers: ["retry"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("reproduce", [{ kind: "rerun", field: "reproduce", expect: "fails" }])]),
+        {
+          ...payload,
+          project: "project-1",
+          strongerModel: { instanceId: "pi", model: "stronger" },
+        },
+        "run-human-retry",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    // 六次失败尝试后问人；重试的那一次必须回到原线程。
+    const afterHuman = state.inputs.slice(6);
+    assert.strictEqual(afterHuman.length, 1);
+    assert.strictEqual(afterHuman[0]?.thread.threadId, "thread-1");
+    assert.strictEqual(afterHuman[0]?.fresh, undefined);
+  }),
+);
+
+it.effect("hands the user task and the design result to arena candidates", () =>
+  Effect.gen(function* () {
+    const design: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Clamp at 100 requests per second.",
+        evidence: [{ kind: "file", ref: "src/design.md" }],
+      },
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [design, verifiedAttempt()],
+      arena: {
+        verdict: "VERIFIED",
+        winner: { index: 0, vendor: "deepseek", commit: "abc123" },
+        candidates: [{ index: 0, vendor: "deepseek", outcome: "completed", score: 1 }],
+      },
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("design", [{ kind: "schema" }]), phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          ultracode: true,
+          task: "Add a rate-limit filter with a CLI flag.",
+          project: "project-1",
+          baseRef: "feature/rate-limit",
+          reviewers: [{ vendor: "deepseek", instanceId: "pi", model: "deepseek" }],
+        },
+        "run-arena-task",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.strictEqual(state.arenaInputs.length, 1);
+    const task = state.arenaInputs[0]?.task ?? "";
+    assert.include(task, "Add a rate-limit filter with a CLI flag.");
+    assert.include(task, "Clamp at 100 requests per second.");
+  }),
+);
+
+it("tells a crash replay apart from a resumed pause", () => {
+  // 首次到达：暂停。
+  assert.deepStrictEqual(pauseArrival(undefined, 0), {
+    entry: { arrivals: 1, pauses: 0 },
+    pause: true,
+  });
+  // 崩溃落在计数写入与运行暂停写入之间：暂停数没变，重放必须再次暂停。
+  assert.isTrue(pauseArrival({ arrivals: 1, pauses: 0 }, 0).pause);
+  // 暂停已记录、人已恢复：放行。
+  assert.isFalse(pauseArrival({ arrivals: 1, pauses: 0 }, 1).pause);
+  // 同一运行里更早的暂停不能被当成本次暂停的恢复。
+  assert.isTrue(pauseArrival({ arrivals: 1, pauses: 2 }, 2).pause);
+  assert.isFalse(pauseArrival({ arrivals: 1, pauses: 2 }, 3).pause);
+});

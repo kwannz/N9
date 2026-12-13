@@ -112,6 +112,18 @@ export type WithdrawQuestion = (
 ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
 export type ListRuns = (filter: RunFilter) => Effect.Effect<ReadonlyArray<RunSummary>>;
 
+/**
+ * The run this step belongs to, as the store has it. A failed step is retried after a resume,
+ * and a crash replay looks the same from inside the step; only the recorded pause count tells
+ * them apart.
+ */
+export class RunState extends Context.Service<
+  RunState,
+  {
+    readonly pauses: Effect.Effect<number>;
+  }
+>()("t4/workflows/stepServices/RunState") {}
+
 /** Other runs, from the step that is running: starting, finding and cancelling them. */
 export class Runs extends Context.Service<
   Runs,
@@ -127,7 +139,7 @@ export class Runs extends Context.Service<
   }
 >()("t4/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+export type InStep = KeyValues | RunState | Signals | Runs | WorkflowForge | StepReferences;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -232,6 +244,12 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(
+      RunState,
+      RunState.of({
+        pauses: Effect.map(store.run(runId), (row) => Number(row?.pauses ?? 0)),
+      }),
+    ),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,

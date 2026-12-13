@@ -4893,6 +4893,21 @@ type WorkflowClientOptions = {
 const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptions) =>
   Layer.mergeAll(
     layerUnusedConfigRpcServices,
+    // Process starts now read the thread shell and its latest user message; a readable thread
+    // lets the WS path exercise the real enrichment instead of failing closed.
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) =>
+        Effect.succeed({
+          id: threadId,
+          projectId: "project-1",
+          runtimeMode: "approval-required",
+          branch: "thread-branch",
+          worktreePath: null,
+          modelSelection: { instanceId: "pi", model: "deepseek" },
+        } as never),
+      getProjectThreadRecords: () =>
+        Effect.succeed({ messages: [{ text: "Do the task." }] } as never),
+    }),
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
@@ -5131,15 +5146,26 @@ it.effect("a session that can operate starts the built-in process-bug-fix playbo
     assert.deepEqual(started, { runId: "run-started" });
     // The same key carries the retry to the same run; the key is the caller's, not the RPC's.
     assert.deepEqual(retried, started);
+    // The server, not the client, supplies everything the process needs.
+    const enriched = {
+      thread: { threadId: "thread-1" },
+      project: "project-1",
+      runtimeMode: "approval-required",
+      baseRef: "thread-branch",
+      approvedScripts: [],
+      task: "Do the task.",
+      workspace: { type: "root", branch: "thread-branch" },
+      reviewers: [],
+    };
     assert.deepEqual(calls, [
       {
         start: "process-bug-fix",
-        input: input.payload,
+        input: enriched,
         options: { idempotencyKey: input.idempotencyKey },
       },
       {
         start: "process-bug-fix",
-        input: input.payload,
+        input: enriched,
         options: { idempotencyKey: input.idempotencyKey },
       },
     ]);

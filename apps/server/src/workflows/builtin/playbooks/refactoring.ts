@@ -54,7 +54,8 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     brief: REFACTOR_MIGRATE_BRIEF,
     returns: phaseReturns(Migrate),
     gates: [
-      { kind: "rerun", field: "pin", expect: "passes" },
+      // 迁移后必须重跑 pin 阶段通过门禁的同一条钉住命令。
+      { kind: "rerun", field: "pin", expect: "passes", sameAs: "pin" },
       { kind: "script", scriptId: "test" },
     ],
     maxCorrections: 2,

@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
+import { ProcessStartGuards, ProcessStartRefused } from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -17,9 +18,14 @@ import { WorkflowToolkit } from "./tools.ts";
 const fullAccess = { sessionId: "session-1", label: "t4 CLI", access: "full-access" } as const;
 const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
 
+const passThroughGuards: ProcessStartGuards["Service"] = ProcessStartGuards.of({
+  enrich: (input) => Effect.succeed(input),
+});
+
 const handlersWith = (
   workflows: Partial<Workflows.Workflows["Service"]>,
   scope: Partial<McpInvocationContext.McpInvocationScope> = {},
+  guards: ProcessStartGuards["Service"] = passThroughGuards,
 ) =>
   McpToolAccess.HandlersLayer.layer(WorkflowHandlers.layer).pipe(
     Layer.provideMerge(
@@ -35,6 +41,7 @@ const handlersWith = (
           issuedAt: 0,
           ...scope,
         }),
+        Layer.succeed(ProcessStartGuards, guards),
         Layer.mock(Workflows.Workflows)(workflows),
       ),
     ),
@@ -135,6 +142,74 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
   }),
 );
 
+it.effect("an MCP start of a process workflow uses the server's enrichment", () =>
+  Effect.gen(function* () {
+    const starts: Array<{ readonly workflow: string; readonly payload: unknown }> = [];
+    const workflows = {
+      start: (workflow: string, payload: unknown) =>
+        Effect.sync(() => (starts.push({ workflow, payload }), { runId: "run-1" })),
+      get: () => Effect.succeed(emptyRun),
+    };
+    const enriched: Array<string> = [];
+    const guards: ProcessStartGuards["Service"] = ProcessStartGuards.of({
+      enrich: (input) =>
+        Effect.sync(() => {
+          enriched.push(input.workflow);
+          const payload = input.payload as Record<string, unknown>;
+          return {
+            ...input,
+            payload: {
+              ...payload,
+              project: "server-project",
+              approvedScripts: [],
+              ultracode: undefined,
+            },
+          };
+        }),
+    });
+    const result = yield* call({
+      action: "start",
+      workflow: "process-bug-fix",
+      input: { thread: { threadId: "thread-1" }, project: "forged-project" },
+      idempotencyKey: "key",
+    }).pipe(Effect.provide(handlersWith(workflows, {}, guards)));
+    expect(result).toEqual({ steps: [], references: [] });
+    expect(enriched).toEqual(["process-bug-fix"]);
+    expect(starts[0]?.payload).toMatchObject({
+      project: "server-project",
+      approvedScripts: [],
+    });
+    expect(starts[0]?.payload).not.toMatchObject({ project: "forged-project" });
+  }),
+);
+
+it.effect("an MCP start refuses a process workflow the guard rejects", () =>
+  Effect.gen(function* () {
+    const starts: Array<string> = [];
+    const workflows = {
+      start: (workflow: string) => Effect.sync(() => (starts.push(workflow), { runId: "run-1" })),
+      get: () => Effect.succeed(emptyRun),
+    };
+    const guards: ProcessStartGuards["Service"] = ProcessStartGuards.of({
+      enrich: () =>
+        Effect.fail(
+          new ProcessStartRefused({
+            reason: "thread thread-1 was not found or could not be read.",
+          }),
+        ),
+    });
+    const result = yield* call({
+      action: "start",
+      workflow: "process-bug-fix",
+      input: { thread: { threadId: "thread-1" } },
+      idempotencyKey: "key",
+    }).pipe(Effect.provide(handlersWith(workflows, {}, guards)));
+    expect(result).toMatchObject({ code: "invalid_request" });
+    expect(JSON.stringify(result)).toContain("thread-1");
+    expect(starts).toEqual([]);
+  }),
+);
+
 it.effect(
   "the server refuses a thread's call, so no answer sent through the tool lacks a client",
   () =>
@@ -200,6 +275,7 @@ it.effect(
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(NodeCrypto.layer),
             Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+            Layer.provide(Layer.succeed(ProcessStartGuards, passThroughGuards)),
             Layer.provide(
               Layer.mock(Workflows.Workflows)({
                 signal: (_address, _value, options) =>
