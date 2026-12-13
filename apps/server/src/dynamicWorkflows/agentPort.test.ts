@@ -176,3 +176,40 @@ it("returns a successful turn with its usage and no retry marker", async () => {
   assert.strictEqual(agents.starts.length, 1);
   assert.strictEqual(agents.starts[0]?.title, "audit: agent");
 });
+
+it("falls back to the thread's model once when the script names an unresolvable model", async () => {
+  const starts: Array<{
+    readonly model?: { readonly instanceId: string; readonly model: string };
+  }> = [];
+  const notes: string[] = [];
+  const agents = WorkflowAgents.of({
+    start: (input: {
+      readonly model?: { readonly instanceId: string; readonly model: string };
+    }) => {
+      starts.push(input);
+      return starts.length === 1
+        ? Effect.fail("model not found")
+        : Effect.succeed({ threadId: "child-2", turnId: "turn-2" });
+    },
+    result: () => Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+    interrupt: () => Effect.succeed("stopped" as const),
+    report: () => Effect.succeed({}),
+  } as never);
+  const port = makeAgentPort({
+    ...optionsOf(makeFakeAgents(() => Effect.never)),
+    agents,
+    hooks: { note: (message) => notes.push(message) },
+  });
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { model: "opus-tier" },
+  });
+  assert.strictEqual(outcome.status, "ok");
+  assert.strictEqual(starts.length, 2);
+  assert.deepStrictEqual(starts[0]?.model, { instanceId: "claude-default", model: "opus-tier" });
+  assert.deepStrictEqual(starts[1]?.model, {
+    instanceId: "claude-default",
+    model: "claude-sonnet",
+  });
+  assert.match(notes[0] ?? "", /opus-tier.*thread's model/);
+});

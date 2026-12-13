@@ -98,7 +98,7 @@ it("opts.schema | 自相矛盾在代理启动前报错；合法 schema 返回校
   expect(valid.value).toEqual({ ok: true });
 });
 
-it("opts.model | 有差异：档位名原样转发，解析不到时由 provider 报错，运行时不做静默映射", async () => {
+it("opts.model | 有差异：档位名原样转发；解析与回退由端口完成，运行时不做静默映射", async () => {
   let model: unknown;
   const result = await runParity(`return await agent("p", { model: "opus-tier" })`, {
     agentPort: {
@@ -111,6 +111,7 @@ it("opts.model | 有差异：档位名原样转发，解析不到时由 provider
   expect(result.value).toBe("ran");
   expect(model).toBe("opus-tier");
 
+  // 端口把解析失败当终端错误时，运行时如实失败；3.7 的回退+旁白由端口实现。
   const unavailable = await runParity(`return await agent("p", { model: "opus-tier" })`, {
     agentPort: {
       async agent() {
