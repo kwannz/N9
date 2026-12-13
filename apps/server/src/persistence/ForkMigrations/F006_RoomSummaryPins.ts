@@ -1,5 +1,5 @@
 // 职责：为房间滚动摘要与置顶记事补充落库结构：room_summaries 与 room_pins。
-// 边界：只追加 F004 之后的新表，不改写已发布的 F003/F004；由 ForkMigrations.ts 按 F005 执行。
+// 边界：只追加 F005 之后的新表，不改写已发布的 F003/F004/F005；由 ForkMigrations.ts 按 F006 执行。
 // 不变量：摘要水位单调不减由写入方保证；每条置顶正文非空且带作者；旧库升级后既有表照常可读。
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
