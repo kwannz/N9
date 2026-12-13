@@ -1,0 +1,202 @@
+// 职责：t4_dynamic_workflow 的准入：Labs 开关、驱动类型与 C11 结论，以及 C11 结论的实例级缓存。
+// 边界：只读 provider 状态缓存目录；非 T4 Harness 驱动的线程不查探针，Claude 线程一律不注入（D14）。
+// 不变量：T4 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
+
+import { ProviderDriverKind, type ProviderInstanceId, type ThreadId } from "@t4tools/contracts";
+import {
+  admitDynamicWorkflow,
+  type DynamicWorkflowProbeVerdict,
+} from "@t4tools/harness-core/conformance/dynamicWorkflow";
+import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+
+/** T4 Harness 驱动的 kind；与 provider-t4 的 settings 保持同一个常量。 */
+const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
+
+/** 状态缓存目录下的子目录；与 P12 的准入缓存并列，互不覆盖。 */
+const ADMISSION_CACHE_DIRECTORY = "t4-harness-conformance";
+
+const ADMISSION_ENTRY_SCHEMA = Schema.Struct({
+  endpoint: Schema.String,
+  verdict: Schema.Literals(["pass", "fail"]),
+  reason: Schema.String,
+  checkedAt: Schema.String,
+});
+
+const ADMISSION_CACHE_SCHEMA = Schema.Struct({
+  version: Schema.Literal(1),
+  instanceId: Schema.String,
+  models: Schema.Record(Schema.String, ADMISSION_ENTRY_SCHEMA),
+});
+
+const decodeCache = Schema.decodeUnknownEffect(Schema.fromJsonString(ADMISSION_CACHE_SCHEMA));
+const encodeCache = Schema.encodeEffect(Schema.fromJsonString(ADMISSION_CACHE_SCHEMA));
+
+export interface DynamicWorkflowAdmissionEntry {
+  readonly endpoint: string;
+  readonly verdict: DynamicWorkflowProbeVerdict;
+  readonly reason: string;
+  readonly checkedAt: string;
+}
+
+export interface DynamicWorkflowAdmissionCache {
+  readonly version: 1;
+  readonly instanceId: string;
+  readonly models: Readonly<Record<string, DynamicWorkflowAdmissionEntry>>;
+}
+
+/**
+ * 端点身份用于让换端点后的 C11 结论失效。与 P12 的缓存身份同义：去凭据、保留路径与查询串
+ * （网关常用查询串区分路由），把疑似密钥的查询值抹掉，再带上协议与模型。
+ */
+export function dynamicWorkflowEndpointIdentity(input: {
+  readonly baseUrl: string;
+  readonly protocol: string;
+  readonly model: string;
+}): string {
+  const trimmed = input.baseUrl.trim();
+  let address = trimmed;
+  try {
+    const url = new URL(trimmed);
+    url.username = "";
+    url.password = "";
+    url.hash = "";
+    for (const key of url.searchParams.keys()) {
+      if (/key|token|secret|auth|password/iu.test(key)) url.searchParams.set(key, "redacted");
+    }
+    address = url.toString();
+  } catch {
+    address = trimmed.replace(/\/\/[^/@\s]*@/u, "//");
+  }
+  return `${input.protocol.trim()} ${address} ${input.model.trim()}`;
+}
+
+/** 一个实例一份文件；文件名只由实例 id 决定。 */
+export const dynamicWorkflowAdmissionCachePath = Effect.fn("dynamicWorkflowAdmissionCachePath")(
+  function* (input: {
+    readonly providerStatusCacheDir: string;
+    readonly instanceId: ProviderInstanceId;
+  }): Effect.fn.Return<string, never, Path.Path> {
+    const path = yield* Path.Path;
+    return path.join(
+      input.providerStatusCacheDir,
+      ADMISSION_CACHE_DIRECTORY,
+      `dynamic-workflow-${input.instanceId}.json`,
+    );
+  },
+);
+
+const readAdmissionCache = Effect.fn("readDynamicWorkflowAdmissionCache")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
+  if (!exists) return undefined;
+  const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+  if (raw.trim().length === 0) return undefined;
+  return yield* decodeCache(raw).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+/** 读取一个（实例，模型）的 C11 结论；实例、端点或模型不匹配都视为没有记录。 */
+export const readDynamicWorkflowAdmission = Effect.fn("readDynamicWorkflowAdmission")(
+  function* (input: {
+    readonly filePath: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly endpoint: string;
+    readonly model: string;
+  }) {
+    const cache = yield* readAdmissionCache(input.filePath);
+    if (cache === undefined || cache.instanceId !== input.instanceId) return undefined;
+    const entry = cache.models[input.model];
+    if (entry === undefined || entry.endpoint !== input.endpoint) return undefined;
+    return entry;
+  },
+);
+
+/** 合并写入一份结论；同一实例的其它模型记录保留。写失败不阻断准入测试本身。 */
+export const writeDynamicWorkflowAdmission = Effect.fn("writeDynamicWorkflowAdmission")(
+  function* (input: {
+    readonly filePath: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly model: string;
+    readonly entry: DynamicWorkflowAdmissionEntry;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const existing = yield* readAdmissionCache(input.filePath);
+    const source =
+      existing !== undefined && existing.instanceId === input.instanceId ? existing.models : {};
+    const cache: DynamicWorkflowAdmissionCache = {
+      version: 1,
+      instanceId: input.instanceId,
+      models: { ...source, [input.model]: input.entry },
+    };
+    const contents = yield* encodeCache(cache);
+    yield* fs
+      .makeDirectory(path.dirname(input.filePath), { recursive: true })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    yield* writeFileStringAtomically({ filePath: input.filePath, contents }).pipe(
+      Effect.catch((error) => Effect.logWarning("failed to write C11 admission cache", error)),
+    );
+  },
+);
+
+export interface DynamicWorkflowGateInput {
+  /** Settings → Labs → Workflows。 */
+  readonly workflowsEnabled: boolean;
+  /** 线程 provider 实例的驱动；未知时按拒绝处理。 */
+  readonly driver: ProviderDriverKind | undefined;
+  /** T4 Harness 模型的 C11 结论；非 T4 Harness 驱动忽略。 */
+  readonly verdict: DynamicWorkflowProbeVerdict | undefined;
+}
+
+export interface DynamicWorkflowGate {
+  readonly admitted: boolean;
+  /** 拒绝时给模型与界面的一句话；准入时为空串。 */
+  readonly reason: string;
+}
+
+/**
+ * 准入规则：Labs 关闭拒绝；Claude 驱动拒绝（D14）；非 T4 Harness 的 CLI 驱动没有探针，
+ * 直接准入；T4 Harness 驱动只认显式 pass。
+ */
+export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWorkflowGate {
+  if (!input.workflowsEnabled) {
+    return {
+      admitted: false,
+      reason:
+        "Dynamic workflows are off on this server. Turn on Settings → Labs → Workflows to use them.",
+    };
+  }
+  if (input.driver === undefined) {
+    return { admitted: false, reason: "The calling thread's provider is unknown." };
+  }
+  if (input.driver === CLAUDE_DRIVER_KIND) {
+    return {
+      admitted: false,
+      reason:
+        "Claude-driven threads use Claude Code's native workflows; T4's dynamic workflow tool is not injected here.",
+    };
+  }
+  if (input.driver !== T4_HARNESS_DRIVER_KIND) return { admitted: true, reason: "" };
+  const admission = admitDynamicWorkflow(input.verdict);
+  return { admitted: admission.admitted, reason: admission.reason };
+}
+
+/** 工具可见性与调用拦截共用的判断：线程内、非子代理、准入通过。 */
+export const threadAllowsDynamicWorkflow = (input: {
+  readonly isThread: boolean;
+  readonly isSubagent: boolean;
+  readonly gate: DynamicWorkflowGate;
+}): boolean => input.isThread && !input.isSubagent && input.gate.admitted;
+
+/** 供界面与日志用的线程标识；与 `McpInvocationScope.thread` 同形。 */
+export interface DynamicWorkflowThreadRef {
+  readonly threadId: ThreadId;
+  readonly providerInstanceId: ProviderInstanceId;
+}

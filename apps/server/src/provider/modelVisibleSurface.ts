@@ -34,6 +34,9 @@ import { toolContractModelVisibleText } from "../../../../packages/harness-core/
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
+import { DynamicWorkflowService } from "../dynamicWorkflows/DynamicWorkflowService.ts";
+import { DYNAMIC_WORKFLOW_GUIDE } from "../mcp/toolkits/dynamicWorkflow/guide.ts";
+import { dynamicWorkflowToolVisible } from "../mcp/toolkits/dynamicWorkflow/tools.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
@@ -174,6 +177,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PreviewBrowser)({}),
   Layer.mock(PreviewManager)({}),
   Layer.mock(Workflows)({}),
+  Layer.mock(DynamicWorkflowService)({}),
   Layer.mock(ProjectCloneTracker)({}),
   Layer.mock(ProjectService)({}),
   Layer.mock(ProjectSetupScriptRunner)({}),
@@ -233,14 +237,19 @@ const codexAdditionalContextText = (): string =>
 
 type McpServerInstance = Context.Service.Shape<typeof McpServer.McpServer>;
 
-const mcpToolListJsonText = (mcp: McpServerInstance): string =>
+/**
+ * The budget's baseline is a thread without Labs, C11 or a forge: tools gated on those stay out.
+ * The dynamic workflow tool is measured separately so its listing cost is explicit (P76-2).
+ */
+const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = false): string =>
   JSON.stringify(
     mcp.tools
       .filter(({ annotations }) => {
         const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
         return (
           enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-          enabledWhen !== McpInvocationContext.linkedCallersOnly
+          enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+          (includeDynamicWorkflow || enabledWhen !== dynamicWorkflowToolVisible)
         );
       })
       .map(({ tool }) => ({
@@ -438,8 +447,10 @@ export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
+  readonly "dynamic-workflow-guide": string;
   readonly "harness-conformance-probes": string;
   readonly "mcp-tool-list-json": string;
+  readonly "mcp-tool-list-with-dynamic-workflow-json": string;
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
   readonly "process-routing-prompt": string;
@@ -474,10 +485,12 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "claude-system-append": claudeSystemAppendText(),
     "codex-additional-context": codexAdditionalContextText(),
     "compaction-summary-prompt": compactionPrompt,
+    "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
     "harness-conformance-probes": PROBE_IDS.map(
       (id) => `${PROBES[id].title}\n${PROBES[id].prompt}`,
     ).join("\n\n"),
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
+    "mcp-tool-list-with-dynamic-workflow-json": mcpToolListJsonText(mcp, true),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "process-routing-prompt": ROUTE_SYSTEM,
@@ -543,6 +556,9 @@ export const measureBudgetFromTexts = (texts: ModelVisibleTexts) => ({
   claudeSystemAppendBytes: utf8Bytes(texts["claude-system-append"]),
   codexAdditionalContextBytes: utf8Bytes(texts["codex-additional-context"]),
   mcpToolListJsonBytes: utf8Bytes(texts["mcp-tool-list-json"]),
+  mcpToolListWithDynamicWorkflowJsonBytes: utf8Bytes(
+    texts["mcp-tool-list-with-dynamic-workflow-json"],
+  ),
 });
 
 export const snapshotFromModelVisibleTexts = (

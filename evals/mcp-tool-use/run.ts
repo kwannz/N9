@@ -81,6 +81,11 @@ import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts"
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
 import {
+  DynamicWorkflowToolkit,
+  dynamicWorkflowToolVisible,
+} from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/tools.ts";
+import { DYNAMIC_WORKFLOW_GUIDE } from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/guide.ts";
+import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -389,6 +394,8 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge T4 reads, so T4 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
+    /** True: Labs → Workflows is on and the thread passed C11, so T4 lists t4_dynamic_workflow. */
+    dynamicWorkflows: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T4 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -538,6 +545,7 @@ const t4SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
   RoomToolkit,
+  DynamicWorkflowToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t4InputDecoders = new Map(
@@ -595,6 +603,8 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T4 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
+// T4 lists the dynamic workflow tool only where Labs is on, the driver is not Claude, and C11 passed.
+const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
 /**
  * `tools` is T4 as shipped. `raw` takes away T4's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -613,6 +623,7 @@ const visibleT4Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
+  readonly dynamicWorkflows?: boolean;
   readonly arm?: Arm;
 }) =>
   t4Tools.filter(
@@ -620,6 +631,7 @@ const visibleT4Tools = (options: {
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
+      (options.dynamicWorkflows === true || !hiddenUnlessDynamicWorkflow.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
@@ -749,6 +761,8 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T4 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** True: Labs → Workflows is on and this thread passed C11. */
+    readonly dynamicWorkflows?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -765,7 +779,13 @@ export const buildBase = (
   if (systemTexts.filter((value) => value.includes(RUNTIME_MARKER)).length !== 1 || !deferredList) {
     throw new Error(`The template needs one ${RUNTIME_MARKER} block and a deferred tool list.`);
   }
-  const nativeDeferred = deferredList.split("\n").filter((name) => name && !isT4Name(name));
+  // A thread that gets T4's dynamic workflow tool is driven by a non-Claude CLI (D14), so it does
+  // not carry Claude Code's native Workflow tool. Drop it here to test the tool the product injects.
+  const isNativeWorkflow = (name: string) =>
+    options.dynamicWorkflows === true && name.toLowerCase().endsWith("workflow");
+  const nativeDeferred = deferredList
+    .split("\n")
+    .filter((name) => name && !isT4Name(name) && !isNativeWorkflow(name));
   const names = [
     ...nativeDeferred,
     ...t4.filter((tool) => !alwaysLoaded.has(tool.name)).map((tool) => tool.name),
@@ -819,7 +839,7 @@ export const buildBase = (
       date: /Today's date is ([\d-]+)/.exec(reminders.join("\n"))?.[1],
     },
     nativeTools: [
-      ...template.tools.filter((tool) => !isT4Name(tool.name)),
+      ...template.tools.filter((tool) => !isT4Name(tool.name) && !isNativeWorkflow(tool.name)),
       ...t4.filter((tool) => alwaysLoaded.has(tool.name)),
     ],
     /** Tools ToolSearch loads: T4 tools from source, and native tools the template only names. */
@@ -849,6 +869,8 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T4 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** True: Labs → Workflows is on and this thread passed C11. */
+    readonly dynamicWorkflows?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -1504,6 +1526,22 @@ export const t4Default = (
         inheritedProviderInstanceId: "claudeAgent",
         inheritedModel: sample.base.model,
         providers: PROVIDERS,
+      };
+    case "t4_dynamic_workflow":
+      // The guide is the checkout's text, so a case never carries a stale copy.
+      if (input.guide === true) return { guide: DYNAMIC_WORKFLOW_GUIDE };
+      return {
+        runId: "run:dynamic-1",
+        scriptPath: "/home/user/.t4/dynamic-workflows/run-dynamic-1/script.js",
+        status: "awaiting_approval",
+        approval: {
+          name: "route-audit",
+          description: "Audit route handlers",
+          projectPath: "/home/user/app",
+          scriptDigest: "0".repeat(64),
+          phases: [{ title: "Read" }],
+          canRemember: false,
+        },
       };
     case "delegate_task": {
       const n = sample.nextTask++;
@@ -3542,6 +3580,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
+    dynamicWorkflows = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3555,6 +3594,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              dynamicWorkflows,
               arm: flags.arm,
             }),
           ),
@@ -3570,6 +3610,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              dynamicWorkflows,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3581,14 +3622,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback, dynamicWorkflows] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3602,6 +3644,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        dynamicWorkflows === "true",
       ),
     );
   }

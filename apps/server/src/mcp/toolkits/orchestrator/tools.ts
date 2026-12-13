@@ -135,7 +135,7 @@ const TaskCancelTool = Tool.make("task_cancel", {
 
 const WorkflowStopTool = Tool.make("t4_workflow_stop", {
   description:
-    "Stop a running Claude workflow in a thread. `subagentId`: coordinator from `t4_thread_read` 'activity'. Stops only the workflow, not the thread.",
+    "Stop a running workflow (Claude native or T4) in a thread. `subagentId` from `t4_thread_read` 'activity'. Stops the workflow, not the thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationV2StopWorkflowInput.fields,

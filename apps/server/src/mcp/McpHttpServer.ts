@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -110,6 +111,10 @@ import {
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
+import * as DynamicWorkflowHandlers from "./toolkits/dynamicWorkflow/handlers.ts";
+import { DynamicWorkflowToolkit } from "./toolkits/dynamicWorkflow/tools.ts";
+import * as DynamicWorkflowAdmission from "./toolkits/dynamicWorkflow/admission.ts";
+import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
@@ -399,6 +404,65 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? Effect.succeed(false)
         : rooms.value.isMemberThread(threadId).pipe(Effect.orElseSucceed(() => false)),
   });
+  // P76：t4_dynamic_workflow 只对开启 Labs、非 Claude、且（T4 Harness 时）通过 C11 的线程可见。
+  // 结论按线程缓存一分钟，避免每个 /mcp 请求都读设置与准入缓存文件。
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const dynamicWorkflowAllowedFor = Effect.fn("McpHttpServer.dynamicWorkflowAllowedFor")(function* (
+    threadId: ThreadId,
+  ) {
+    if (Option.isNone(projections)) return false;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    if (settings === undefined) return false;
+    const shell = yield* projections.value
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (shell === null) return false;
+    const instanceConfig = settings.providerInstances[shell.providerInstanceId];
+    const driver = instanceConfig?.driver;
+    if (instanceConfig === undefined || driver === undefined) return false;
+    let verdict: "pass" | "fail" | undefined;
+    if (driver === T4_HARNESS_DRIVER_KIND) {
+      const config = Option.getOrUndefined(serverConfig);
+      const raw = instanceConfig.config as
+        | { readonly baseUrl?: unknown; readonly protocol?: unknown }
+        | undefined;
+      const baseUrl = typeof raw?.baseUrl === "string" ? raw.baseUrl : "";
+      const protocol = typeof raw?.protocol === "string" ? raw.protocol : "";
+      const model = shell.modelSelection.model;
+      if (config === undefined || baseUrl.length === 0) return false;
+      verdict = yield* Effect.gen(function* () {
+        const filePath = yield* DynamicWorkflowAdmission.dynamicWorkflowAdmissionCachePath({
+          providerStatusCacheDir: config.providerStatusCacheDir,
+          instanceId: shell.providerInstanceId,
+        });
+        const entry = yield* DynamicWorkflowAdmission.readDynamicWorkflowAdmission({
+          filePath,
+          instanceId: shell.providerInstanceId,
+          endpoint: DynamicWorkflowAdmission.dynamicWorkflowEndpointIdentity({
+            baseUrl,
+            protocol,
+            model,
+          }),
+          model,
+        });
+        return entry?.verdict;
+      }).pipe(
+        Effect.provide(NodeServices.layer),
+        Effect.orElseSucceed(() => undefined),
+      );
+    }
+    return DynamicWorkflowAdmission.dynamicWorkflowGate({
+      workflowsEnabled: settings.workflowsEnabled,
+      driver,
+      verdict,
+    }).admitted;
+  });
+  const dynamicWorkflowAllowed = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.minutes(1),
+    lookup: (threadId: ThreadId) =>
+      dynamicWorkflowAllowedFor(threadId).pipe(Effect.orElseSucceed(() => false)),
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -453,9 +517,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? false
         : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
+    const dynamicWorkflows =
+      limited.thread === undefined
+        ? false
+        : yield* Cache.get(dynamicWorkflowAllowed, limited.thread.threadId);
     return {
       ...limited,
       roomMember,
+      dynamicWorkflows,
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
@@ -1596,6 +1665,12 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
+/** P76：可见性由 EnabledWhen 与调用前置检查共同决定；注册本身总是存在。 */
+export const layerDynamicWorkflowToolkit = toolkitRegistration(
+  DynamicWorkflowToolkit,
+  DynamicWorkflowHandlers.layer,
+);
+
 /** Room tools are listed only to member threads; the handler checks membership again. */
 export const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
 
@@ -1706,6 +1781,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerRoomToolkit,
+  layerDynamicWorkflowToolkit,
 );
 
 const enabledWhenFallbackClient = {
