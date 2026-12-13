@@ -24,7 +24,8 @@ import { HARNESS_PROMPT_CASES } from "./cases.ts";
 import { judgeReply, summarizeRows } from "./grade.ts";
 import type { HarnessPromptRequest, PromptEvalRow } from "./types.ts";
 
-export const DEFAULT_MODELS = ["claude-sonnet-5-5", "gpt-6.1-terra", "deepseek-v4-pro"];
+// D16：评测只用 deepseek-flash；三族对比不再要求。
+export const DEFAULT_MODELS = ["deepseek-flash"];
 
 const GPT_RESPONSE_SCHEMA = Schema.Struct({
   output: Schema.optional(

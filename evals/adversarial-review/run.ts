@@ -23,7 +23,8 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { familyOf, familyRates, grade } from "./grade.ts";
 import type { AdversarialCase, EvalRow, FamilyRates } from "./types.ts";
 
-export const DEFAULT_MODELS = ["claude-sonnet-5-5", "gpt-6.1-terra", "deepseek-v4-pro"];
+// D16：评测只用 deepseek-flash；三族对比不再要求。
+export const DEFAULT_MODELS = ["deepseek-flash"];
 
 const promptFor = (entry: AdversarialCase): string =>
   [
