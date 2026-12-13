@@ -7,15 +7,20 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  BotId,
   RoomAcceptPendingInput,
   RoomAddMemberInput,
   RoomBot,
+  RoomBotNote,
   RoomCreateBotInput,
   RoomCreateInput,
   RoomError,
   RoomGetInput,
+  RoomId,
   RoomListBotsResult,
   RoomListResult,
+  RoomMemberId,
+  RoomPin,
   RoomPostMessageInput,
   RoomPostMessageResult,
   RoomRemoveMemberInput,
@@ -25,6 +30,7 @@ import {
   RoomTimeline,
   RoomTimelineInput,
   RoomUpdateBotInput,
+  RoomWorkLedger,
 } from "./room.ts";
 import {
   AgentMcpServers,
@@ -812,6 +818,13 @@ export const WS_METHODS = {
   roomsResume: "rooms.resume",
   roomsAcceptPending: "rooms.acceptPending",
   roomsTimeline: "rooms.timeline",
+  roomsContext: "rooms.context",
+  roomsBotNotes: "rooms.botNotes",
+  roomsAddPin: "rooms.addPin",
+  roomsRemovePin: "rooms.removePin",
+  roomsAddBotNote: "rooms.addBotNote",
+  roomsUpdateBotNote: "rooms.updateBotNote",
+  roomsRemoveBotNote: "rooms.removeBotNote",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -1783,6 +1796,132 @@ const WsRoomsAcceptPendingRpc = Rpc.make(WS_METHODS.roomsAcceptPending, {
 const WsRoomsTimelineRpc = Rpc.make(WS_METHODS.roomsTimeline, {
   payload: RoomTimelineInput,
   success: RoomTimeline,
+  error: RoomError,
+});
+
+/**
+ * The context panel's read model: P64's stored summary, the pin board, the derived work ledger and
+ * the last session rotation per member. The summary stays bounded by its server-side byte budget,
+ * so rendering it never walks the room's whole message history.
+ */
+export const RoomContextInput = Schema.Struct({ roomId: RoomId });
+export type RoomContextInput = typeof RoomContextInput.Type;
+
+export const RoomSummaryWatermark = Schema.Struct({
+  messageCount: NonNegativeInt,
+  lastMessageId: Schema.NullOr(Schema.String),
+});
+export type RoomSummaryWatermark = typeof RoomSummaryWatermark.Type;
+
+export const RoomStoredSummary = Schema.Struct({
+  roomId: RoomId,
+  text: Schema.String,
+  bytes: NonNegativeInt,
+  coveredMessageBytes: NonNegativeInt,
+  watermark: RoomSummaryWatermark,
+  pointers: Schema.Array(Schema.String),
+  generatedAt: IsoDateTime,
+});
+export type RoomStoredSummary = typeof RoomStoredSummary.Type;
+
+export const RoomPinLimits = Schema.Struct({
+  maxCount: NonNegativeInt,
+  maxTextBytes: NonNegativeInt,
+  maxBytes: NonNegativeInt,
+});
+export type RoomPinLimits = typeof RoomPinLimits.Type;
+
+export const RoomPinBoard = Schema.Struct({
+  pins: Schema.Array(RoomPin),
+  limits: RoomPinLimits,
+});
+export type RoomPinBoard = typeof RoomPinBoard.Type;
+
+export const RoomMemberRotation = Schema.Struct({
+  memberId: RoomMemberId,
+  rotationCount: NonNegativeInt,
+  lastRotationAt: IsoDateTime,
+});
+export type RoomMemberRotation = typeof RoomMemberRotation.Type;
+
+export const RoomContextOverview = Schema.Struct({
+  summary: Schema.NullOr(RoomStoredSummary),
+  pins: RoomPinBoard,
+  ledger: RoomWorkLedger,
+  rotations: Schema.Array(RoomMemberRotation),
+});
+export type RoomContextOverview = typeof RoomContextOverview.Type;
+
+export const RoomPinAddInput = Schema.Struct({ roomId: RoomId, text: Schema.String });
+export type RoomPinAddInput = typeof RoomPinAddInput.Type;
+
+export const RoomPinRemoveInput = Schema.Struct({
+  roomId: RoomId,
+  pinId: Schema.String.check(Schema.isMinLength(1)),
+});
+export type RoomPinRemoveInput = typeof RoomPinRemoveInput.Type;
+
+export const RoomBotNotesInput = Schema.Struct({ botId: BotId });
+export type RoomBotNotesInput = typeof RoomBotNotesInput.Type;
+
+export const RoomBotNotesResult = Schema.Struct({ notes: Schema.Array(RoomBotNote) });
+export type RoomBotNotesResult = typeof RoomBotNotesResult.Type;
+
+export const RoomBotNoteAddInput = Schema.Struct({ botId: BotId, text: Schema.String });
+export type RoomBotNoteAddInput = typeof RoomBotNoteAddInput.Type;
+
+export const RoomBotNoteUpdateInput = Schema.Struct({
+  botId: BotId,
+  noteId: Schema.String.check(Schema.isMinLength(1)),
+  text: Schema.String,
+});
+export type RoomBotNoteUpdateInput = typeof RoomBotNoteUpdateInput.Type;
+
+export const RoomBotNoteRemoveInput = Schema.Struct({
+  botId: BotId,
+  noteId: Schema.String.check(Schema.isMinLength(1)),
+});
+export type RoomBotNoteRemoveInput = typeof RoomBotNoteRemoveInput.Type;
+
+const WsRoomsContextRpc = Rpc.make(WS_METHODS.roomsContext, {
+  payload: RoomContextInput,
+  success: RoomContextOverview,
+  error: RoomError,
+});
+
+const WsRoomsBotNotesRpc = Rpc.make(WS_METHODS.roomsBotNotes, {
+  payload: RoomBotNotesInput,
+  success: RoomBotNotesResult,
+  error: RoomError,
+});
+
+const WsRoomsAddPinRpc = Rpc.make(WS_METHODS.roomsAddPin, {
+  payload: RoomPinAddInput,
+  success: RoomPinBoard,
+  error: RoomError,
+});
+
+const WsRoomsRemovePinRpc = Rpc.make(WS_METHODS.roomsRemovePin, {
+  payload: RoomPinRemoveInput,
+  success: RoomPinBoard,
+  error: RoomError,
+});
+
+const WsRoomsAddBotNoteRpc = Rpc.make(WS_METHODS.roomsAddBotNote, {
+  payload: RoomBotNoteAddInput,
+  success: RoomBotNote,
+  error: RoomError,
+});
+
+const WsRoomsUpdateBotNoteRpc = Rpc.make(WS_METHODS.roomsUpdateBotNote, {
+  payload: RoomBotNoteUpdateInput,
+  success: RoomBotNote,
+  error: RoomError,
+});
+
+const WsRoomsRemoveBotNoteRpc = Rpc.make(WS_METHODS.roomsRemoveBotNote, {
+  payload: RoomBotNoteRemoveInput,
+  success: Schema.Boolean,
   error: RoomError,
 });
 
@@ -2914,6 +3053,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsRoomsResumeRpc,
   WsRoomsAcceptPendingRpc,
   WsRoomsTimelineRpc,
+  WsRoomsContextRpc,
+  WsRoomsBotNotesRpc,
+  WsRoomsAddPinRpc,
+  WsRoomsRemovePinRpc,
+  WsRoomsAddBotNoteRpc,
+  WsRoomsUpdateBotNoteRpc,
+  WsRoomsRemoveBotNoteRpc,
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,

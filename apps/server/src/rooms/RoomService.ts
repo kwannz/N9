@@ -1,6 +1,6 @@
-// 职责：Bot 与 Room 的后端服务：持久化 Bot、房间与成员，单写者串行路由人类发言和 bot 工具调用，维护纪元、移交计数、水位、待投队列、滚动摘要与置顶记事。
-// 边界：只读写 bots/rooms/room_members/room_route_state/room_summaries/room_pins 与编排投影；消息投递统一走 ThreadManagementService.dispatch，不直接写事件或投影。
-// 不变量：每个房间同一时刻只有一个写者；投递使用确定性 id 与命令回执保证至多重放；暂停或纪元过期后不再唤醒任何成员；摘要或置顶失败不改路由状态。
+// 职责：Bot 与 Room 的后端服务：持久化 Bot、房间与成员，单写者串行路由人类发言和 bot 工具调用，维护纪元、移交计数、水位、待投队列、滚动摘要、置顶记事、bot 记事与会话轮换。
+// 边界：只读写 bots/rooms/room_members/room_route_state/room_summaries/room_pins/bot_notes/room_member_sessions 与编排投影；消息投递统一走 ThreadManagementService.dispatch，不直接写事件或投影。
+// 不变量：每个房间同一时刻只有一个写者；投递使用确定性 id 与命令回执保证至多重放；暂停或纪元过期后不再唤醒任何成员；摘要或置顶失败不改路由状态；编辑记事只改正文，不新增同文条目。
 import {
   BotId,
   CommandId,
@@ -12,12 +12,14 @@ import {
   type RoomAddMemberInput,
   type RoomAskInput,
   type RoomBot,
+  type RoomContextOverview,
   type RoomCreateBotInput,
   type RoomCreateInput,
   type RoomListBotsResult,
   type RoomMember,
   type RoomMessageAuthor,
   type RoomPendingDelivery,
+  type RoomPinBoard,
   type RoomPostMessageInput,
   type RoomPostMessageResult,
   type RoomSummary,
@@ -76,7 +78,7 @@ import {
 } from "./roomRouter.ts";
 import { projectRoomTimeline, tailRoomTimeline, type RoomTimelineRow } from "./roomProjection.ts";
 import { deriveWorkLedger } from "./workLedger.ts";
-import { appendBotNote, deleteBotNote, readBotNotes } from "./botNotes.ts";
+import { appendBotNote, deleteBotNote, normalizeBotNoteText, readBotNotes } from "./botNotes.ts";
 import {
   readMemberSessionCounters,
   recordDelivery,
@@ -89,10 +91,12 @@ import {
   appendRoomPin,
   checkRoomPinCapacity,
   readRoomPins,
+  ROOM_PIN_MAX_COUNT,
   ROOM_PIN_MAX_TEXT_BYTES,
+  ROOM_PINS_MAX_BYTES,
   type RoomPinRejection,
 } from "./roomPins.ts";
-import { refreshRoomSummary } from "./roomSummary.ts";
+import { readRoomSummary, refreshRoomSummary } from "./roomSummary.ts";
 
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
 
@@ -133,6 +137,20 @@ interface MemberRow {
   readonly name: string;
   readonly bot_name: string | null;
   readonly joined_at: string;
+}
+
+interface BotNoteRow {
+  readonly note_id: string;
+  readonly bot_id: string;
+  readonly text: string;
+  readonly source: "person" | "bot";
+  readonly created_at: string;
+}
+
+interface RotationRow {
+  readonly member_id: string;
+  readonly rotation_count: number;
+  readonly last_rotation_at: string | null;
 }
 
 interface RouteStateRow {
@@ -266,11 +284,26 @@ export interface RoomServiceShape {
   readonly isMemberThread: (threadId: ThreadId) => Effect.Effect<boolean, RoomError>;
   /** The derived unfinished work for every member; never stored separately from routing state. */
   readonly workLedger: (roomId: RoomId) => Effect.Effect<RoomWorkLedger, RoomError>;
+  /** Read-only view for the context panel: stored summary, pin board, work ledger and rotations. */
+  readonly context: (roomId: RoomId) => Effect.Effect<RoomContextOverview, RoomError>;
+  readonly addPin: (input: {
+    readonly roomId: RoomId;
+    readonly text: string;
+  }) => Effect.Effect<RoomPinBoard, RoomError>;
+  readonly removePin: (input: {
+    readonly roomId: RoomId;
+    readonly pinId: string;
+  }) => Effect.Effect<RoomPinBoard, RoomError>;
   readonly listBotNotes: (botId: BotId) => Effect.Effect<ReadonlyArray<RoomBotNote>, RoomError>;
   readonly addBotNote: (input: {
     readonly botId: BotId;
     readonly text: string;
     readonly source: "person" | "bot";
+  }) => Effect.Effect<RoomBotNote, RoomError>;
+  readonly updateBotNote: (input: {
+    readonly botId: BotId;
+    readonly noteId: string;
+    readonly text: string;
   }) => Effect.Effect<RoomBotNote, RoomError>;
   readonly removeBotNote: (input: {
     readonly botId: BotId;
@@ -1465,6 +1498,97 @@ const make = Effect.gen(function* () {
   const workLedger = (roomId: RoomId) =>
     loadRoom(roomId).pipe(Effect.map((loaded) => deriveWorkLedger(loaded.state)));
 
+  const readPinBoard = (roomId: RoomId): Effect.Effect<RoomPinBoard, RoomError> =>
+    provideSql(readRoomPins({ roomId })).pipe(
+      Effect.mapError(toRoomError("read room pins")),
+      Effect.map((pins) => ({
+        pins,
+        limits: {
+          maxCount: ROOM_PIN_MAX_COUNT,
+          maxTextBytes: ROOM_PIN_MAX_TEXT_BYTES,
+          maxBytes: ROOM_PINS_MAX_BYTES,
+        },
+      })),
+    );
+
+  /**
+   * Read-only assembly for the context panel (P65). The summary is P64's stored row, so opening the
+   * panel costs one bounded read regardless of how many messages the room has accumulated.
+   */
+  const context = Effect.fn("RoomService.context")(function* (roomId: RoomId) {
+    const loaded = yield* loadRoom(roomId);
+    const stored = yield* provideSql(readRoomSummary({ roomId })).pipe(
+      Effect.mapError(toRoomError("read the room summary")),
+      Effect.orElseSucceed(() => null),
+    );
+    const summary = stored === null ? null : { ...stored, roomId: RoomId.make(stored.roomId) };
+    const pins = yield* readPinBoard(roomId);
+    const rotationRows = yield* sql<RotationRow>`
+      SELECT member_id, rotation_count, last_rotation_at
+      FROM room_member_sessions
+      WHERE room_id = ${roomId} AND rotation_count > 0 AND last_rotation_at IS NOT NULL
+      ORDER BY last_rotation_at DESC, member_id
+    `.pipe(Effect.mapError(toRoomError("read room session rotations")));
+    const memberIds = new Set(loaded.members.map((member) => member.memberId));
+    return {
+      summary,
+      pins,
+      ledger: deriveWorkLedger(loaded.state),
+      // A removed member's counters may outlive the row; the panel never lists non-members.
+      rotations: rotationRows.flatMap((row) =>
+        row.last_rotation_at === null || !memberIds.has(RoomMemberId.make(row.member_id))
+          ? []
+          : [
+              {
+                memberId: RoomMemberId.make(row.member_id),
+                rotationCount: row.rotation_count,
+                lastRotationAt: row.last_rotation_at,
+              },
+            ],
+      ),
+    } satisfies RoomContextOverview;
+  });
+
+  const addPin = Effect.fn("RoomService.addPin")(function* (input: {
+    readonly roomId: RoomId;
+    readonly text: string;
+  }) {
+    return yield* lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        const author = loaded.members.find((member) => member.kind === "human");
+        yield* appendNewRoomPin({
+          roomId: input.roomId,
+          text: input.text,
+          author: { kind: "human", name: author?.name ?? "User" },
+          createdAt: yield* nowIso,
+        });
+        return yield* readPinBoard(input.roomId);
+      }),
+    );
+  });
+
+  const removePin = (input: { readonly roomId: RoomId; readonly pinId: string }) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        yield* loadRoom(input.roomId);
+        yield* sql`
+          DELETE FROM room_pins WHERE room_id = ${input.roomId} AND pin_id = ${input.pinId}
+        `.pipe(Effect.mapError(toRoomError("remove a room pin")));
+        return yield* readPinBoard(input.roomId);
+      }),
+    );
+
+  const botNoteOfRow = (row: BotNoteRow): RoomBotNote => ({
+    noteId: row.note_id,
+    botId: row.bot_id as BotId,
+    text: row.text,
+    source: row.source,
+    createdAt: row.created_at,
+  });
+
   const listBotNotes = (botId: BotId) =>
     provideSql(readBotNotes({ botId })).pipe(Effect.mapError(toRoomError("read bot notes")));
 
@@ -1487,6 +1611,62 @@ const make = Effect.gen(function* () {
       return yield* fail("invalid_request", "A bot note needs some text.");
     }
     return appended.note;
+  });
+
+  /**
+   * Edits a note in place. Editing into text that another note already holds merges the two and
+   * keeps the older row, so the bot's context block still sees exactly one copy.
+   */
+  const updateBotNote = Effect.fn("RoomService.updateBotNote")(function* (input: {
+    readonly botId: BotId;
+    readonly noteId: string;
+    readonly text: string;
+  }) {
+    const text = normalizeBotNoteText(input.text);
+    if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<BotNoteRow>`
+            SELECT note_id, bot_id, text, source, created_at
+            FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+            LIMIT 1
+          `;
+          const existing = rows[0];
+          if (existing === undefined) {
+            return yield* fail("not_found", "That note is not on this bot.");
+          }
+          if (existing.text === text) return botNoteOfRow(existing);
+          const duplicate = yield* sql<BotNoteRow>`
+            SELECT note_id, bot_id, text, source, created_at
+            FROM bot_notes
+            WHERE bot_id = ${input.botId} AND text = ${text} AND note_id <> ${input.noteId}
+            LIMIT 1
+          `;
+          const found = duplicate[0];
+          if (found !== undefined) {
+            yield* sql`
+              DELETE FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+            `;
+            return botNoteOfRow(found);
+          }
+          yield* sql`
+            UPDATE bot_notes SET text = ${text}
+            WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+          `;
+          return botNoteOfRow({ ...existing, text });
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          isRoomError(cause)
+            ? cause
+            : new RoomError({
+                code: "internal",
+                message: "The room store could not edit a bot note.",
+              }),
+        ),
+      );
   });
 
   const removeBotNote = (input: { readonly botId: BotId; readonly noteId: string }) =>
@@ -1659,8 +1839,12 @@ const make = Effect.gen(function* () {
     tell,
     isMemberThread,
     workLedger,
+    context,
+    addPin,
+    removePin,
     listBotNotes,
     addBotNote,
+    updateBotNote,
     removeBotNote,
     observeMemberMessage,
     start,

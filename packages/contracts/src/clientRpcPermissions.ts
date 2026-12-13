@@ -62,6 +62,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
+  // Pins and notes shape what every bot member reads next; reading them is not guarded here.
+  [WS_METHODS.roomsAddPin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRemovePin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsAddBotNote]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsUpdateBotNote]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRemoveBotNote]: AuthOrchestrationOperateScope,
   // A tracker credential and a project's binding are settings, saved under the same grant.
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,

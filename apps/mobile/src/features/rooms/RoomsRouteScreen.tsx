@@ -16,7 +16,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { roomEnvironment } from "./roomAtoms";
+import { RoomContextReadOnly } from "./RoomContextReadOnly";
+import { roomContextEnvironment, roomEnvironment } from "./roomAtoms";
 import { mergeRoomTimeline } from "./roomTimeline.logic";
 
 const ROOM_REFRESH_INTERVAL_MS = 4_000;
@@ -183,18 +184,28 @@ function RoomTimelineScreen(props: {
   });
   const timelineResult = useAtomValue(timelineAtom);
   const timeline = AsyncResult.getOrElse(timelineResult, () => null);
+  const contextAtom = roomContextEnvironment.context({
+    environmentId: props.environmentId,
+    input: { roomId: props.summary.room.id },
+  });
+  const contextResult = useAtomValue(contextAtom);
+  const context = AsyncResult.getOrElse(contextResult, () => null);
   const members = timeline?.members ?? props.summary.members;
   const items = mergeRoomTimeline({ members, items: timeline?.items ?? [] });
   const state = timeline?.state ?? props.summary.state;
   const room = timeline?.room ?? props.summary.room;
   const refreshTimeline = useAtomRefresh(timelineAtom);
+  const refreshContext = useAtomRefresh(contextAtom);
   const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the open room in step with its member threads while the screen is mounted
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the open room and its context in step with member threads while the screen is mounted
   useEffect(() => {
-    const timer = setInterval(refreshTimeline, ROOM_REFRESH_INTERVAL_MS);
+    const timer = setInterval(() => {
+      refreshTimeline();
+      refreshContext();
+    }, ROOM_REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [refreshTimeline]);
+  }, [refreshContext, refreshTimeline]);
 
   const send = async () => {
     const text = draft.trim();
@@ -237,6 +248,7 @@ function RoomTimelineScreen(props: {
             {members.map((member) => member.name).join(", ")}
           </Text>
         </View>
+        <RoomContextReadOnly overview={context} members={members} />
         {items.length === 0 ? (
           <Text className="py-6 text-center text-sm text-foreground-muted">
             {m(msg("No messages yet. Type @ to wake a member."))}
