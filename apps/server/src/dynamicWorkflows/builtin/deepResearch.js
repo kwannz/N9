@@ -216,7 +216,6 @@ for (const entry of usableResearch) {
       claim = { text: text, sources: [] };
       claimByText.set(key, claim);
       claims.push(claim);
-      if (claims.length >= MAX_CLAIMS) break;
     }
     const rawSources = Array.isArray(raw.sources) ? raw.sources : [];
     for (const rawSource of rawSources) {
@@ -234,6 +233,9 @@ for (const entry of usableResearch) {
         quote: shorten(rawSource.quote, MAX_QUOTE_CHARS),
       });
     }
+    // Stop after the claim that reached the cap has merged its sources; stopping earlier
+    // would drop the 12th claim's citations and file it as unverified.
+    if (claims.length >= MAX_CLAIMS) break;
   }
   if (claims.length >= MAX_CLAIMS) break;
 }

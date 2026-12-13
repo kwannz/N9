@@ -12,11 +12,16 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import {
+  T4_HARNESS_DRIVER_KIND,
+  T4_HARNESS_PI_PROVIDER_ID,
+  T4HarnessSettings,
+} from "@t4tools/provider-t4/settings";
 
 /** T4 Harness 驱动的 kind；与 provider-t4 的 settings 保持同一个常量。 */
 const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -77,6 +82,38 @@ export function dynamicWorkflowEndpointIdentity(input: {
     address = trimmed.replace(/\/\/[^/@\s]*@/u, "//");
   }
   return `${input.protocol.trim()} ${address} ${input.model.trim()}`;
+}
+
+const decodeHarnessSettings = Schema.decodeUnknownOption(T4HarnessSettings);
+
+/**
+ * The admission cache key and endpoint identity both use the configured model slug. A thread
+ * selects the provider-visible `t4-harness/<slug>`, so the gate strips that prefix; the writer
+ * already stores the bare slug.
+ */
+export function dynamicWorkflowModelKey(model: string): string {
+  const prefix = `${T4_HARNESS_PI_PROVIDER_ID}/`;
+  return model.startsWith(prefix) ? model.slice(prefix.length) : model;
+}
+
+/**
+ * Endpoint identity built from an instance's raw config with the same decoded defaults the
+ * probe writer uses. Reading raw `protocol` would miss the schema default (`openai-chat`) and
+ * never match the report a default-configured instance wrote.
+ */
+export function dynamicWorkflowEndpointIdentityFromConfig(input: {
+  readonly config: unknown;
+  readonly model: string;
+}): string | undefined {
+  const settings = decodeHarnessSettings(input.config);
+  if (Option.isNone(settings)) return undefined;
+  const baseUrl = settings.value.baseUrl.trim();
+  if (baseUrl.length === 0) return undefined;
+  return dynamicWorkflowEndpointIdentity({
+    baseUrl,
+    protocol: settings.value.protocol,
+    model: input.model,
+  });
 }
 
 /** 一个实例一份文件；文件名只由实例 id 决定。 */

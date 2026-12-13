@@ -69,6 +69,17 @@ export const planUsageLimitWait = (input: {
   };
 };
 
+/**
+ * Ends the automatic usage-limit pause. A person's pause outlives it, so while userPaused the
+ * runtime must not resume at all: resuming first would start queued agents before pausing again.
+ */
+export function releaseUsageLimitPause(input: {
+  readonly userPaused: boolean;
+  readonly runtime: { resume(): void } | undefined;
+}): void {
+  if (!input.userPaused) input.runtime?.resume();
+}
+
 export interface UsageLimitGateOptions {
   /** 等待开始与结束时的观察点；异常不得破坏等待。 */
   readonly onWait?: (resetAtMs: number) => void;

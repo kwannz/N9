@@ -423,13 +423,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     let verdict: "pass" | "fail" | undefined;
     if (driver === T4_HARNESS_DRIVER_KIND) {
       const config = Option.getOrUndefined(serverConfig);
-      const raw = instanceConfig.config as
-        | { readonly baseUrl?: unknown; readonly protocol?: unknown }
-        | undefined;
-      const baseUrl = typeof raw?.baseUrl === "string" ? raw.baseUrl : "";
-      const protocol = typeof raw?.protocol === "string" ? raw.protocol : "";
-      const model = shell.modelSelection.model;
-      if (config === undefined || baseUrl.length === 0) return false;
+      // The cache stores the configured model slug; the thread carries `t4-harness/<slug>`.
+      const model = DynamicWorkflowAdmission.dynamicWorkflowModelKey(shell.modelSelection.model);
+      const endpoint = DynamicWorkflowAdmission.dynamicWorkflowEndpointIdentityFromConfig({
+        config: instanceConfig.config,
+        model,
+      });
+      if (config === undefined || endpoint === undefined) return false;
       verdict = yield* Effect.gen(function* () {
         const filePath = yield* DynamicWorkflowAdmission.dynamicWorkflowAdmissionCachePath({
           providerStatusCacheDir: config.providerStatusCacheDir,
@@ -438,11 +438,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         const entry = yield* DynamicWorkflowAdmission.readDynamicWorkflowAdmission({
           filePath,
           instanceId: shell.providerInstanceId,
-          endpoint: DynamicWorkflowAdmission.dynamicWorkflowEndpointIdentity({
-            baseUrl,
-            protocol,
-            model,
-          }),
+          endpoint,
           model,
         });
         return entry?.verdict;

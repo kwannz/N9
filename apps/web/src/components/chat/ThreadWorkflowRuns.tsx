@@ -11,11 +11,14 @@ import {
 } from "@t4tools/client-runtime/state/subagentRuntime";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
+  DynamicWorkflowRequestError,
   type DynamicWorkflowSavedScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
 } from "@t4tools/contracts";
 import { formatTokens } from "@t4tools/shared/usageFormat";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { BookmarkPlusIcon, PauseIcon, PlayIcon, SquareIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
@@ -29,6 +32,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { saveDynamicWorkflowCommand } from "./dynamicWorkflowCommands";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+
+const isDynamicWorkflowRequestError = Schema.is(DynamicWorkflowRequestError);
 
 const resumeDynamicWorkflow = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:dynamic-workflow:resume",
@@ -107,7 +112,14 @@ export function useWorkflowRunSave(environmentId: EnvironmentId) {
     const result = await command({ environmentId, input: { runId, scope } });
     setSavingKey(null);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: gt`Could not save workflow command` });
+      const failure = Cause.squash(result.cause);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save workflow command`,
+        description: isDynamicWorkflowRequestError(failure)
+          ? (failure.detail ?? failure.reason)
+          : String(failure),
+      });
       return;
     }
     toastManager.add({

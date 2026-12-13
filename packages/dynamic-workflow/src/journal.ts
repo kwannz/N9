@@ -26,6 +26,8 @@ export interface JournalEntry {
   result?: JsonValue;
   error?: string;
   usage?: AgentUsage;
+  /** A replay hit re-emits a cached entry; it has no agent row of its own. */
+  readonly replayed?: boolean;
 }
 
 export interface JournalBeginInput {
@@ -36,6 +38,7 @@ export interface JournalBeginInput {
   readonly options?: AgentOptions;
   readonly ref?: string;
   readonly args?: JsonValue;
+  readonly replayed?: boolean;
 }
 
 export interface JournalCompletion {
@@ -113,6 +116,7 @@ export class JournalRecorder {
       ...(input.options === undefined ? {} : { options: input.options }),
       ...(input.ref === undefined ? {} : { ref: input.ref }),
       ...(input.args === undefined ? {} : { args: input.args }),
+      ...(input.replayed === true ? { replayed: true } : {}),
     };
     this.recorded.push(entry);
     return entry;

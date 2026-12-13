@@ -584,9 +584,16 @@ export function canStopWorkflowAgent(status: RuntimeSubagentStatus): boolean {
   return isActiveSubagentStatus(status) && status !== "pending";
 }
 
-/** A stopped or failed agent can be re-run from the same prompt. */
-export function canRestartWorkflowAgent(status: RuntimeSubagentStatus): boolean {
-  return status === "failed" || status === "cancelled" || status === "interrupted";
+/**
+ * A stopped or failed agent can be re-run from the same prompt, but only while the run still
+ * has a live runtime: restarting a terminal run would always fail with not-running.
+ */
+export function canRestartWorkflowAgent(
+  status: RuntimeSubagentStatus,
+  runStatus: RuntimeSubagentStatus | undefined,
+): boolean {
+  const runLive = runStatus !== undefined && !isTerminalSubagentStatus(runStatus);
+  return runLive && (status === "failed" || status === "cancelled" || status === "interrupted");
 }
 
 /** Every workflow run on a thread, oldest first, for the in-thread run list. */

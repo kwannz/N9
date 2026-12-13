@@ -23,7 +23,11 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  refuseAgentModePick,
+  refuseHumanConsentPick,
+} from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -331,6 +335,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           descriptors: providerOptionDescriptors(
             providers.find((provider) => provider.instanceId === modelSelection.instanceId),
           ),
+          held:
+            thread.modelSelection.instanceId === modelSelection.instanceId
+              ? thread.modelSelection.options
+              : undefined,
+        });
+        yield* refuseHumanConsentPick({
+          picked: modelSelection.options,
           held:
             thread.modelSelection.instanceId === modelSelection.instanceId
               ? thread.modelSelection.options

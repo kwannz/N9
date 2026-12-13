@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
 import type { OrchestrationV2Subagent } from "@t4tools/contracts";
+import { agentSignature } from "@t4tools/dynamic-workflow/journal";
 
 import { resultEnvelope, WorkflowProjector } from "./projection.ts";
 
@@ -41,6 +42,23 @@ it("aggregates a burst of agent progress into one write per interval", () => {
   p.setStatus("completed");
   assert.isAtMost(writes.length - before, 2);
   assert.strictEqual(writes.at(-1)?.workflow?.agents.length, 50);
+});
+
+it("does not attach a replay-hit seq to a new call with the same signature", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 1000);
+  p.setStatus("running");
+  const event = { prompt: "same", options: { label: "a", phase: "Find" }, line: 3 };
+  const signature = agentSignature(event.prompt, event.options);
+  // A resume replays an old call with the same signature, then starts a genuinely new one.
+  p.recordAgentJournal({ seq: 4, kind: "agent", signature, replayed: true });
+  p.recordAgentJournal({ seq: 5, kind: "agent", signature });
+  p.agentStart(event);
+  assert.strictEqual(p.agentJournalSeqAt(0), 5);
+  // A person's restart re-runs the row but must still write back to the live call's seq.
+  assert.isTrue(p.restartAgentAt(0));
+  p.finishAgentAt(0, { status: "ok", value: "done" });
+  assert.strictEqual(p.agentJournalSeqAt(0), 5);
 });
 
 it("forces a write on a phase boundary and on the terminal state", () => {

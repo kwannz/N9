@@ -100,7 +100,12 @@ const fail = (
 const isT4HarnessConformanceError = Schema.is(T4HarnessConformanceError);
 
 type T4HarnessTargetResolution =
-  | { readonly ok: true; readonly target: T4HarnessProbeTarget }
+  | {
+      readonly ok: true;
+      readonly target: T4HarnessProbeTarget;
+      /** Same identity builder and decoded defaults the MCP gate uses. */
+      readonly endpoint: string;
+    }
   | { readonly ok: false; readonly error: T4HarnessConformanceError };
 
 /**
@@ -174,6 +179,12 @@ function resolveT4HarnessProbeTarget(input: {
       model: input.model,
       apiKey,
     },
+    // Defaults from T4HarnessSettings (not the raw config) keep this equal to the gate's identity.
+    endpoint: dynamicWorkflowEndpointIdentity({
+      baseUrl,
+      protocol: settings.protocol,
+      model: input.model,
+    }),
   };
 }
 
@@ -273,6 +284,8 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
 
     const run = Effect.gen(function* () {
       const checkedAt = input.checkedAt ?? DateTime.formatIso(yield* DateTime.now);
+      // P12's report cache and the C11 admission cache have separate identity builders; each
+      // reader pairs with its own writer.
       const endpoint = t4HarnessEndpointIdentity({
         baseUrl: target.baseUrl,
         protocol: target.protocol,
@@ -338,11 +351,7 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
           instanceId: input.instanceId,
           model: input.model,
           entry: {
-            endpoint: dynamicWorkflowEndpointIdentity({
-              baseUrl: target.baseUrl,
-              protocol: target.protocol,
-              model: target.model,
-            }),
+            endpoint: resolved.endpoint,
             verdict: result.verdict,
             reason: result.reason,
             checkedAt,

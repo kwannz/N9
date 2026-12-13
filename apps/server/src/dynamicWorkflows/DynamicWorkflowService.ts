@@ -79,12 +79,13 @@ import {
   preparePersonalWorkflowDirectory,
   prepareProjectWorkflowDirectory,
   resolveProjectWorkflowLocation,
+  sanitizeSavedWorkflowName,
   saveWorkflowScript,
   SavedWorkflowError,
   type SavedWorkflowLocation,
 } from "./savedWorkflows.ts";
 import { driverSupportsPromptCache, StaggerGate } from "./stagger.ts";
-import { UsageLimitGate, type UsageLimitFailure } from "./usageLimit.ts";
+import { releaseUsageLimitPause, UsageLimitGate, type UsageLimitFailure } from "./usageLimit.ts";
 import {
   DynamicWorkflowProjection,
   driverOrUnknown,
@@ -779,6 +780,8 @@ export const make = Effect.gen(function* () {
     const restartAborts = new Set<AbortController>();
     // 重跑结果按日志 seq 记账，等运行时写完最终日志后再落库，避免被原来的 stopped 覆盖。
     const restartOutcomes = new Map<number, AgentOutcome>();
+    // 每个重跑端口用自己的键命名空间：端口内序号从 1 重新开始，沿用主端口会撞上首批键。
+    let restartPortCount = 0;
     const controlRef: {
       current?: {
         stopAgent: (input: DynamicWorkflowAgentControlInput) => Effect.Effect<AgentControlOutcome>;
@@ -879,12 +882,7 @@ export const make = Effect.gen(function* () {
         projector.note("The usage limit reset; continuing.");
         if (usagePaused) {
           usagePaused = false;
-          runtimeRef.current?.resume();
-          // A person's pause outlives the automatic usage-limit pause.
-          if (userPaused) {
-            runtimeRef.current?.pause();
-            projector.setPaused(true);
-          }
+          releaseUsageLimitPause({ userPaused, runtime: runtimeRef.current });
         }
       },
     });
@@ -1072,6 +1070,7 @@ export const make = Effect.gen(function* () {
         // 用同一份提示词与选项重跑成新的子线程；脚本此前收到的 null 无法改写（运行时语义冻结）。
         const restartPort = makeAgentPort({
           ...basePortOptions,
+          keyNamespace: `restart-${(restartPortCount += 1)}`,
           hooks: {
             ...basePortOptions.hooks,
             childStarted: (threadId: string, turnId: string) => {
@@ -1131,7 +1130,10 @@ export const make = Effect.gen(function* () {
             onAgentEnd: (event) => projector.agentEnd(event),
             onJournal: (entry) => {
               const contract = toJournalContract(entry);
-              projector.recordAgentJournal(contract);
+              projector.recordAgentJournal({
+                ...contract,
+                ...(entry.replayed === true ? { replayed: true } : {}),
+              });
               void runFork(store.upsertJournalEntry(row.runId, contract).pipe(Effect.ignore));
             },
             onLifecycle: (state) => {
@@ -1662,10 +1664,13 @@ export const make = Effect.gen(function* () {
       try: () => listSavedWorkflows(locations),
       catch: savedWorkflowFailure,
     });
+    // 内置名永远按内置实现解析，所以同名用户文件既不能进菜单也不能被启动；
+    // 菜单与 start 用同一条规则：保留名一律隐藏，只有能力门控通过时才出现内置项。
+    const available = workflows.filter((entry) => !isBuiltinWorkflowName(entry.name));
     // 内置命令与保存命令并列：只有线程的驱动声明了联网搜索工具时才出现；读不到脚本就隐藏。
     const builtin = yield* builtinEntryForThread(input.threadId);
-    if (builtin === undefined) return { workflows };
-    return { workflows: [builtin, ...workflows.filter((entry) => entry.name !== builtin.name)] };
+    if (builtin === undefined) return { workflows: available };
+    return { workflows: [builtin, ...available] };
   });
 
   /** 把一次运行的脚本保存为命令；项目级写穿符号链接会被拒绝（I34）。 */
@@ -1683,7 +1688,14 @@ export const make = Effect.gen(function* () {
     }
     const row = yield* db(store.readRun(input.runId));
     if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
-    const name = input.name ?? row.value.name;
+    const name = input.name ?? sanitizeSavedWorkflowName(row.value.name);
+    if (isBuiltinWorkflowName(name)) {
+      // 内置命令按名称解析；同名保存文件永远不会被菜单提供，也永远启动不了它。
+      return yield* failure(
+        "invalid-input",
+        `"${name}" is reserved for the built-in workflow. Choose another name.`,
+      );
+    }
     let directory: string;
     if (input.scope === "project") {
       const shell = yield* threads

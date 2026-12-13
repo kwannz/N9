@@ -22,9 +22,23 @@ import {
   type StallProbe,
 } from "./stall.ts";
 import { StaggerGate, staggerKey, driverSupportsPromptCache } from "./stagger.ts";
-import { MAX_USAGE_LIMIT_WAIT_MS, UsageLimitGate, planUsageLimitWait } from "./usageLimit.ts";
+import {
+  MAX_USAGE_LIMIT_WAIT_MS,
+  UsageLimitGate,
+  planUsageLimitWait,
+  releaseUsageLimitPause,
+} from "./usageLimit.ts";
 
 const idle: StallProbe = { activity: false, waitingOnTool: false };
+
+it("does not resume a runtime the person paused when a usage-limit wait ends", () => {
+  const calls: Array<string> = [];
+  const runtime = { resume: () => calls.push("resume") };
+  releaseUsageLimitPause({ userPaused: true, runtime });
+  assert.deepStrictEqual(calls, []);
+  releaseUsageLimitPause({ userPaused: false, runtime });
+  assert.deepStrictEqual(calls, ["resume"]);
+});
 
 it.effect("stalls only after a full window without activity or a tool call", () =>
   Effect.gen(function* () {

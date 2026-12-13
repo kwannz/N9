@@ -582,6 +582,64 @@ it("defers queued agents while paused and starts them after resume", async () =>
   expect(lifecycle).toEqual(["paused", "running", "completed"]);
 });
 
+it("keeps a paused finalize resumable while fire-and-forget nested work is pending", async () => {
+  const outerStarted = deferred<void>();
+  const outerGate = deferred<void>();
+  const innerStarted = deferred<void>();
+  const innerGate = deferred<void>();
+  let innerAgents = 0;
+  const run = startWorkflow({
+    script: script(`void workflow("inner", {}); await agent("outer"); return "outer"`),
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "outer") {
+          outerStarted.resolve();
+          await outerGate.promise;
+          return { status: "ok", value: "outer" };
+        }
+        innerAgents += 1;
+        innerStarted.resolve();
+        await innerGate.promise;
+        return { status: "ok", value: "inner" };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return {
+          script: `export const meta = { name: "inner", description: "inner" }\nreturn await agent("inner")`,
+        };
+      },
+    },
+  });
+  await outerStarted.promise;
+  await innerStarted.promise;
+  // Pause before the script returns; the launched nested agent is still pending.
+  run.pause();
+  outerGate.resolve();
+  let settled = false;
+  void run.result.then(() => {
+    settled = true;
+  });
+  // Let every pending microtask (including the old finalize) run before asserting.
+  for (let index = 0; index < 100; index++) await Promise.resolve();
+  expect(settled).toBe(false);
+  run.resume();
+  innerGate.resolve();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(innerAgents).toBe(1);
+});
+
+it("interrupts a script that runs past its deadline instead of hanging the host", async () => {
+  const result = await runWorkflow({
+    script: script(`while (true) {}`),
+    agentPort: textPort().port,
+    deadlineMs: 50,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
 it("stops queued agents before they start and leaves their journal entries unfinished", async () => {
   const started: string[] = [];
   const firstStarted = deferred<void>();

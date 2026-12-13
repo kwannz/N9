@@ -226,6 +226,45 @@ describe("the built-in deep-research script", () => {
     expect(prompts.some((prompt) => prompt.includes(question.replace(/\s+/gu, " ")))).toBe(true);
   });
 
+  it("keeps the twelfth claim's sources when research returns more claims than the cap", async () => {
+    const claims = Array.from({ length: 20 }, (_, index) => ({
+      claim: `claim-${index + 1}`,
+      sources: [
+        {
+          title: `source ${index + 1}`,
+          url: `https://example.org/claim-${index + 1}`,
+          quote: `quote ${index + 1}`,
+        },
+      ],
+    }));
+    const angles = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    const agentPort: AgentPort = {
+      agent: (request) => {
+        if (request.options.phase === "Plan") {
+          return Promise.resolve(ok({ angles }));
+        }
+        if (request.options.phase === "Research") {
+          const index = angles.indexOf(request.options.label ?? "");
+          return Promise.resolve(ok({ claims: claims.slice(index * 4, index * 4 + 4) }));
+        }
+        if (request.options.phase === "Verify") {
+          return Promise.resolve(ok({ vote: "support", reason: "checked" }));
+        }
+        return Promise.resolve({ status: "error", message: "unexpected agent" });
+      },
+    };
+    const { result, report } = await run({
+      args: { question: "What is the capital of Australia?" },
+      agentPort,
+    });
+    expect(result.status).toBe("completed");
+    expect(sectionOf(report, "Findings")).toContain("claim-12");
+    expect(sectionOf(report, "Sources")).toContain("https://example.org/claim-12");
+    expect(sectionOf(report, "Unverified")).not.toContain("claim-12");
+    // The cap drops claims past the twelfth entirely.
+    expect(report).not.toContain("claim-13");
+  });
+
   it("produces the same report for the same inputs and agent results", async () => {
     const args = { question: "What is the capital of Australia?" };
     const first = await run({ args });

@@ -145,6 +145,40 @@ it("does not wait for a reset more than 24 hours away", async () => {
   assert.strictEqual(agents.starts.length, 1);
 });
 
+it("honors a narrower script-requested runtime mode outside worktrees and never widens", async () => {
+  const narrowed = makeFakeAgents(() =>
+    Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+  );
+  const narrowPort = makeAgentPort(optionsOf(narrowed, { runtimeMode: "full-access" }));
+  await narrowPort.agent({
+    ...request(new AbortController().signal),
+    options: { runtimeMode: "approval-required" },
+  });
+  assert.strictEqual(narrowed.starts[0]?.launch?.runtimeMode, "approval-required");
+
+  const widened = makeFakeAgents(() =>
+    Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+  );
+  const cappedPort = makeAgentPort(optionsOf(widened, { runtimeMode: "approval-required" }));
+  await cappedPort.agent({
+    ...request(new AbortController().signal),
+    options: { runtimeMode: "full-access" },
+  });
+  assert.strictEqual(widened.starts[0]?.launch?.runtimeMode, "approval-required");
+});
+
+it("keeps restart ports' keys separate from the first port's sequence", async () => {
+  const agents = makeFakeAgents(() =>
+    Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+  );
+  const first = makeAgentPort(optionsOf(agents));
+  const restarted = makeAgentPort(optionsOf(agents, { keyNamespace: "restart-1" }));
+  await first.agent(request(new AbortController().signal));
+  await restarted.agent(request(new AbortController().signal));
+  assert.strictEqual(agents.starts[0]?.key, "run-1/agent/1");
+  assert.strictEqual(agents.starts[1]?.key, "run-1/restart-1/agent/1");
+});
+
 it("reports provider failures as the error reason and keeps the line number", async () => {
   const agents = makeFakeAgents(() =>
     Effect.succeed({ ending: "failed", detail: "crashed", reply: "" }),

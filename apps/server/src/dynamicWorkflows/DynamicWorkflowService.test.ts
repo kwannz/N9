@@ -91,6 +91,8 @@ interface HarnessOptions {
   readonly runtimeMode?: RuntimeMode;
   readonly enabled?: boolean;
   readonly providerDriver?: string;
+  /** Derive fake child ids from `start`'s key, so a restart proves it gets a fresh thread. */
+  readonly keyThreadIds?: boolean;
 }
 
 interface Harness {
@@ -155,11 +157,10 @@ const withHarness = <A, E>(
         state.starts.push(input);
         state.runtimeModes.push(input.launch?.runtimeMode);
         const index = state.starts.length;
-        const threadId = `child-${index}`;
+        const threadId = options.keyThreadIds === true ? input.key : `child-${index}`;
+        const turnId = options.keyThreadIds === true ? `${input.key}:turn` : `turn-${index}`;
         state.turnInputs.set(threadId, input);
-        return Queue.offer(startQueue, input).pipe(
-          Effect.as({ threadId, turnId: `turn-${index}` } as never),
-        );
+        return Queue.offer(startQueue, input).pipe(Effect.as({ threadId, turnId } as never));
       },
       result: (turn: AgentTurn) =>
         Effect.gen(function* () {
@@ -524,6 +525,43 @@ it.live("restarts a stopped agent from the same prompt and keeps the run alive",
       assert.strictEqual(detail.run.status, "completed");
       assert.strictEqual(detail.run.agents[0]?.status, "completed");
       assert.strictEqual(detail.run.agents[1]?.status, "completed");
+    }),
+  ),
+);
+
+it.live("gives a restarted agent a fresh key and child thread", () =>
+  withHarness({ keyThreadIds: true }, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      const first = yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+
+      h.state.resultMode = "immediate";
+      yield* h.service.restartAgent({ runId: started.runId, agentIndex: 0 });
+      const restarted = yield* Queue.take(h.state.startQueue);
+      // The fake derives its thread id from the key, so a fresh key also proves a fresh thread.
+      assert.notStrictEqual(restarted.key, first.key);
+      assert.include(restarted.key, "/restart-1/agent/1");
+      const restartedProjection = yield* awaitProjection(
+        h,
+        (projection) =>
+          projection.workflow?.runHandles?.runId === started.runId &&
+          projection.workflow.agents[0]?.childThreadId === restarted.key,
+      );
+      assert.strictEqual(restartedProjection.workflow?.agents[0]?.childThreadId, restarted.key);
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
     }),
   ),
 );
@@ -928,6 +966,70 @@ it.live("保存为命令 | saves a run as a project or personal command and list
       if (invalid._tag === "Failure") {
         assert.strictEqual((invalid.failure as DynamicWorkflowFailure).reason, "invalid-input");
       }
+    }),
+  ),
+);
+
+it.live("保存为命令 | sanitizes a meta.name with spaces for the default save name", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const source = [
+        `export const meta = { name: "my plan", description: "spaced name", phases: [] };`,
+        `return "own";`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      const saved = yield* h.service.save({ runId: started.runId, scope: "project" });
+      assert.strictEqual(saved.name, "my-plan");
+      assert.strictEqual(saved.path, NodePath.join(projectCommandDirectory(h), "my-plan.js"));
+    }),
+  ),
+);
+
+it.live("保存为命令 | refuses the built-in name for both the default and an explicit name", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const source = [
+        `export const meta = { name: "deep-research", description: "user copy", phases: [] };`,
+        `return "own";`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* awaitTerminal(h, started.runId);
+      for (const name of [undefined, "deep-research"] as const) {
+        const saved = yield* Effect.result(
+          h.service.save({
+            runId: started.runId,
+            scope: "personal",
+            ...(name === undefined ? {} : { name }),
+          }),
+        );
+        assert.strictEqual(saved._tag, "Failure");
+        if (saved._tag === "Failure") {
+          const failure = saved.failure as DynamicWorkflowFailure;
+          assert.strictEqual(failure.reason, "invalid-input");
+          assert.include(failure.message, "reserved");
+        }
+      }
+    }),
+  ),
+);
+
+it.live("内置命令 | hides a user file named deep-research when the built-in is unavailable", () =>
+  withHarness({ providerDriver: "pi" }, (h) =>
+    Effect.gen(function* () {
+      yield* writeSavedCommand(
+        h.personalRoot,
+        "deep-research",
+        `export const meta = { name: "deep-research", description: "user copy" }\nreturn "user"\n`,
+      );
+      const listed = yield* h.service.savedList({ threadId: ThreadId.make("parent-1") });
+      // The built-in capability gate hides the command; the menu must not offer the user file
+      // either, because start resolves the name to the built-in and would refuse it.
+      assert.isFalse(listed.workflows.some((entry) => entry.name === "deep-research"));
+      const started = yield* Effect.result(
+        h.service.start({ parentThreadId: ThreadId.make("parent-1"), name: "deep-research" }),
+      );
+      assert.strictEqual(started._tag, "Failure");
     }),
   ),
 );

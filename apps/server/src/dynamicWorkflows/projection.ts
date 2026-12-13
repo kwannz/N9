@@ -191,8 +191,11 @@ export class WorkflowProjector {
     readonly seq: number;
     readonly kind: string;
     readonly signature: string;
+    /** A replay hit re-emits an old call; no agent row will ever start for it. */
+    readonly replayed?: boolean;
   }): void {
-    if (entry.kind !== "agent" || this.recordedAgentSeqs.has(entry.seq)) return;
+    if (entry.kind !== "agent" || entry.replayed === true) return;
+    if (this.recordedAgentSeqs.has(entry.seq)) return;
     this.recordedAgentSeqs.add(entry.seq);
     const list = this.agentSeqs.get(entry.signature);
     if (list === undefined) this.agentSeqs.set(entry.signature, [entry.seq]);

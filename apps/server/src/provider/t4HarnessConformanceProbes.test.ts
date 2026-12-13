@@ -3,6 +3,7 @@
 // 不变量：语法错误与结构不符都判失败；一个代理都没调用的脚本不算通过。
 
 import { describe, expect, it } from "vite-plus/test";
+import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
 
 import {
   extractT4HarnessC11Script,
@@ -43,6 +44,22 @@ describe("T4 Harness C11 grading", () => {
     );
     expect(graded.observation.preflightOk).toBe(false);
     expect(graded.verdict).toBe("fail");
+  });
+
+  it("interrupts a script that never returns at its deadline", async () => {
+    // The C11 grading path runs model-authored scripts in-process; a loop must not hang it.
+    const result = await runWorkflow({
+      script:
+        'export const meta = { name: "loop", description: "loop" }\nawait agent("one")\nwhile (true) {}',
+      args: {},
+      agentPort: {
+        agent: async (request) => ({ status: "ok", value: request.prompt }),
+      },
+      filename: "script.js",
+      deadlineMs: 500,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.error?.message ?? "").toMatch(/interrupt/iu);
   });
 
   it("fails a script that never calls an agent", async () => {

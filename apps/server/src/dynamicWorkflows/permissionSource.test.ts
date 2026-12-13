@@ -101,6 +101,11 @@ describe("workflow message sources", () => {
       message: { ...human, creationSource: "mcp" },
       source: "agent",
     },
+    {
+      name: "a guest message the owner approved and sent",
+      message: { ...human, context: { guest: { guestMessageId: "guest:1" } } },
+      source: "guest",
+    },
   ];
 
   it.each(excluded)("never grants for $name", ({ message, source }) => {
@@ -170,6 +175,9 @@ describe("workflow message sources", () => {
       notification: fc.option(fc.constant({}), { nil: undefined }),
       idleCompaction: fc.option(fc.constant("onReturn"), { nil: undefined }),
       workflowScript: fc.option(fc.boolean(), { nil: undefined }),
+      context: fc.option(fc.constant({ guest: { guestMessageId: "guest:1" } }), {
+        nil: undefined,
+      }),
       runId: fc.option(fc.constant("run:1"), { nil: null }),
     });
     const text = fc.constantFrom("ultracode: audit", "`ultracode:`", "plain");
@@ -191,6 +199,7 @@ describe("workflow message sources", () => {
           if (permission === undefined) return;
           expect(workflowsEnabled).toBe(true);
           expect(isHumanAuthoredMessage(message)).toBe(true);
+          expect(message.context?.guest).toBeUndefined();
           // Ultracode wins; otherwise the body must carry a standalone keyword.
           if (permission.source === "keyword") {
             expect(ultracode).toBe(false);

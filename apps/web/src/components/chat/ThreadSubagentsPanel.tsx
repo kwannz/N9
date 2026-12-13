@@ -737,7 +737,7 @@ function SubagentRowItem(props: {
                         appOwnedWorkflow &&
                         workflowRunId !== null &&
                         member.agentIndex !== null &&
-                        canRestartWorkflowAgent(member.status) ? (
+                        canRestartWorkflowAgent(member.status, workflowGroup?.workflow.status) ? (
                           <RowActionButton
                             label={gt`Restart agent ${{ title: member.title }}`}
                             tooltip={<T>Restart agent</T>}

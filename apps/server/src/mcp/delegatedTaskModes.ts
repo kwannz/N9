@@ -126,6 +126,32 @@ export function refuseAgentModePick(input: {
       );
 }
 
+/**
+ * Options that carry a person's standing consent. The workflow permission trusts the thread's
+ * Ultracode selection, so an agent may repeat what the thread already holds but must never set a
+ * new value through `t4_thread_configure`; only the composer (a person's client) may.
+ */
+const HUMAN_CONSENT_OPTION_IDS: ReadonlySet<string> = new Set(["ultracode"]);
+
+export function refuseHumanConsentPick(input: {
+  readonly picked: ReadonlyArray<ProviderOptionSelection> | undefined;
+  readonly held: ReadonlyArray<ProviderOptionSelection> | undefined;
+}): Effect.Effect<void, OrchestratorMcpFailure> {
+  const pick = input.picked?.find(
+    (selection) =>
+      HUMAN_CONSENT_OPTION_IDS.has(selection.id) &&
+      !input.held?.some((held) => held.id === selection.id && held.value === selection.value),
+  );
+  return pick === undefined
+    ? Effect.void
+    : Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "runtime_mode_escalation_denied",
+          message: `Option ${pick.id} records a person's consent, which an agent cannot set on a thread. Ask the person to change it in the composer.`,
+        }),
+      );
+}
+
 /** `options` without the agent's own mode, for work that starts where only full access may pick one. */
 export const withoutAgentModePicks = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,

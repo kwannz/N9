@@ -17,7 +17,9 @@ import {
 import {
   dynamicWorkflowAdmissionCachePath,
   dynamicWorkflowEndpointIdentity,
+  dynamicWorkflowEndpointIdentityFromConfig,
   dynamicWorkflowGate,
+  dynamicWorkflowModelKey,
   readDynamicWorkflowAdmission,
 } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import { assert, describe, it } from "@effect/vitest";
@@ -256,6 +258,43 @@ describe("T4 Harness conformance writer", () => {
         }).admitted,
         true,
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads its own C11 result with the default protocol and the thread model key", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      // No explicit protocol: the writer and the gate must both decode the schema default.
+      const config = {
+        enabled: true,
+        baseUrl: harnessConfig.baseUrl,
+        apiKey: "secret-key",
+        customModels: [MODEL],
+      };
+      yield* run({
+        settings: settingsFor({ config }),
+        cacheDir,
+        probes: ["C11"],
+        runner: runnerReturning({
+          results: [],
+          c11: { verdict: "pass", reason: "Script ran.", durationMs: 12, tokens: 34 },
+        }),
+      });
+      const filePath = yield* dynamicWorkflowAdmissionCachePath({
+        providerStatusCacheDir: cacheDir,
+        instanceId: INSTANCE_ID,
+      });
+      const endpoint = dynamicWorkflowEndpointIdentityFromConfig({ config, model: MODEL });
+      assert.isDefined(endpoint);
+      const entry = yield* readDynamicWorkflowAdmission({
+        filePath,
+        instanceId: INSTANCE_ID,
+        endpoint: endpoint ?? "",
+        // The thread selects the provider-visible `t4-harness/<slug>`.
+        model: dynamicWorkflowModelKey(`t4-harness/${MODEL}`),
+      });
+      assert.equal(entry?.verdict, "pass");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

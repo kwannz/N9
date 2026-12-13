@@ -30,6 +30,9 @@ import {
   type T4HarnessProbeRunner,
 } from "./t4HarnessConformance.ts";
 
+/** A model-authored script runs in-process; a loop without a deadline would hang the server. */
+const C11_RUN_DEADLINE_MS = 60_000;
+
 const C11_SYSTEM = `${DYNAMIC_WORKFLOW_GUIDE}
 
 ---
@@ -91,7 +94,10 @@ const standInT4HarnessAgents: AgentPort = {
 const resultStructureMatches = (value: JsonValue | undefined): boolean =>
   Array.isArray(value) ? value.length > 0 : isRecord(value) && Object.keys(value).length > 0;
 
-export async function gradeT4HarnessC11Script(script: string): Promise<{
+export async function gradeT4HarnessC11Script(
+  script: string,
+  deadlineMs = C11_RUN_DEADLINE_MS,
+): Promise<{
   readonly observation: C11Observation;
   readonly verdict: "pass" | "fail";
   readonly reason: string;
@@ -104,6 +110,7 @@ export async function gradeT4HarnessC11Script(script: string): Promise<{
       args: {},
       agentPort: standInT4HarnessAgents,
       filename: "script.js",
+      deadlineMs,
     });
     agentCallCount = result.agentCalls;
     const observation: C11Observation = {
@@ -113,7 +120,13 @@ export async function gradeT4HarnessC11Script(script: string): Promise<{
       resultStructureOk: result.status === "completed" && resultStructureMatches(result.value),
     };
     const check = evaluateC11(observation);
-    return { observation, verdict: check.verdict, reason: check.reason };
+    const failure =
+      result.error === undefined ? undefined : ` The run failed: ${result.error.message}.`;
+    return {
+      observation,
+      verdict: check.verdict,
+      reason: failure === undefined ? check.reason : `${check.reason}${failure}`,
+    };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const observation: C11Observation = {

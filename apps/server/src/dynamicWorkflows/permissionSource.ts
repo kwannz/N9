@@ -1,7 +1,7 @@
 // 职责：判断一条消息是否由人从客户端亲手输入，只有这类消息才能携带关键词或 Ultracode 许可（I35）。
 // 边界：只读消息来源字段；不解析文本、不读设置，许可合成由 permission.ts 负责。
-// 不变量：定时任务、webhook 投递、其他 agent 投递、委派完成、handoff、转入评论与系统唤醒
-//           一律不算人类输入；导入历史（无 run）同样不算。
+// 不变量：定时任务、webhook 投递、客人经主人批准转发的消息、其他 agent 投递、委派完成、
+//           handoff、转入评论与系统唤醒一律不算人类输入；导入历史（无 run）同样不算。
 
 import type {
   ModelSelection,
@@ -33,6 +33,8 @@ export interface HumanMessageFields {
   readonly delegatedCompletion?: unknown;
   readonly idleCompaction?: unknown;
   readonly workflowScript?: boolean | undefined;
+  /** A guest's message is sent by the owner, but the words are the guest's, not the owner's. */
+  readonly context?: { readonly guest?: unknown } | undefined;
   /** Imported history and imported comments are written without starting a run. */
   readonly runId?: string | null | undefined;
 }
@@ -40,6 +42,7 @@ export interface HumanMessageFields {
 /** 不算人类输入的来源，按判定顺序返回；`human` 表示可以携带许可。 */
 export type WorkflowMessageSource =
   | "human"
+  | "guest"
   | "scheduled_task_or_webhook"
   | "agent"
   | "linked_agent"
@@ -53,6 +56,8 @@ export type WorkflowMessageSource =
  * 由服务端写入（agent + server，或无 run 的历史消息）。
  */
 export function workflowMessageSource(message: HumanMessageFields): WorkflowMessageSource {
+  // The owner approves and sends a guest's text; the guest cannot grant a workflow permission.
+  if (message.context?.guest !== undefined) return "guest";
   if (message.scheduledTaskId !== undefined) return "scheduled_task_or_webhook";
   if (message.senderThreadId !== undefined) return "agent";
   if (message.linkedSender !== undefined) return "linked_agent";

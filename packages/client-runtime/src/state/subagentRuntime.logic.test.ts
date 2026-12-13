@@ -405,11 +405,14 @@ describe("per-agent control states", () => {
     expect(canStopWorkflowAgent("pending")).toBe(false);
     expect(canStopWorkflowAgent("completed")).toBe(false);
 
-    expect(canRestartWorkflowAgent("failed")).toBe(true);
-    expect(canRestartWorkflowAgent("cancelled")).toBe(true);
-    expect(canRestartWorkflowAgent("interrupted")).toBe(true);
-    expect(canRestartWorkflowAgent("completed")).toBe(false);
-    expect(canRestartWorkflowAgent("running")).toBe(false);
+    expect(canRestartWorkflowAgent("failed", "running")).toBe(true);
+    expect(canRestartWorkflowAgent("cancelled", "running")).toBe(true);
+    expect(canRestartWorkflowAgent("interrupted", "waiting")).toBe(true);
+    expect(canRestartWorkflowAgent("failed", "completed")).toBe(false);
+    expect(canRestartWorkflowAgent("failed", "failed")).toBe(false);
+    expect(canRestartWorkflowAgent("failed", undefined)).toBe(false);
+    expect(canRestartWorkflowAgent("completed", "running")).toBe(false);
+    expect(canRestartWorkflowAgent("running", "running")).toBe(false);
   });
 });
 

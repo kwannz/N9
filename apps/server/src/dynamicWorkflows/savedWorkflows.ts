@@ -87,6 +87,21 @@ const isValidSavedWorkflowName = (name: string): boolean => {
   return !/[/\\\0\s]/u.test(name);
 };
 
+/**
+ * Turn a run's `meta.name` into a legal command name for the default save path.
+ * Whitespace and separators become `-`; a name with nothing usable left falls back to
+ * `workflow` instead of failing the save with no way to rename in the dialog.
+ */
+export function sanitizeSavedWorkflowName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[\s/\\\0]+/gu, "-")
+    .replace(/\.{2,}/gu, "-")
+    .replace(/^[.-]+/u, "")
+    .replace(/[.-]+$/u, "");
+  return cleaned.length > 0 ? cleaned : "workflow";
+}
+
 const assertSavedWorkflowName = (name: string): void => {
   if (!isValidSavedWorkflowName(name)) {
     throw new SavedWorkflowError(

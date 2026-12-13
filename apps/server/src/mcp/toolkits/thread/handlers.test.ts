@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t4tools/contracts";
+import * as Effect from "effect/Effect";
 
+import { refuseHumanConsentPick } from "../../delegatedTaskModes.ts";
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
@@ -19,6 +21,21 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
   expect(entry(`${"a".repeat(999)}ကါ`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
 });
+
+it.effect("refuses an agent-driven consent option change but allows repeating the held value", () =>
+  Effect.gen(function* () {
+    const ultracode = [{ id: "ultracode", value: true }];
+    const failure = yield* Effect.flip(refuseHumanConsentPick({ picked: ultracode, held: [] }));
+    expect(failure.message).toContain("person's consent");
+    // Turning a held value off is also a change only a person may make.
+    const turnedOff = yield* Effect.flip(
+      refuseHumanConsentPick({ picked: [{ id: "ultracode", value: false }], held: ultracode }),
+    );
+    expect(turnedOff.code).toBe("runtime_mode_escalation_denied");
+    yield* refuseHumanConsentPick({ picked: ultracode, held: ultracode });
+    yield* refuseHumanConsentPick({ picked: [{ id: "effort", value: "high" }], held: [] });
+  }),
+);
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {
   expect(normalizeAnswerKeys({ '"0"': "Allow" }, new Set(["0"]))).toEqual({ "0": "Allow" });

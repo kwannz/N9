@@ -78,6 +78,11 @@ export interface AgentPortOptions {
   readonly runName: string;
   readonly projectId: string;
   readonly parentThreadId: string;
+  /**
+   * Per-port key namespace. A restart gets its own port whose sequence restarts at 1, so without
+   * this the derived key would collide with the first run's and reuse its thread/turn.
+   */
+  readonly keyNamespace?: string;
   /** 发起线程的运行模式；每个子线程至多用它，不会更高（I32）。 */
   readonly runtimeMode: RuntimeMode;
   readonly model: AgentModel;
@@ -307,11 +312,15 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
                 workspace: { type: "worktree" as const, baseRef: options.branch ?? "HEAD" },
                 runtimeMode,
               }
-            : { workspace: { type: "root" as const }, runtimeMode: options.runtimeMode };
+            : { workspace: { type: "root" as const }, runtimeMode };
+      const portPrefix =
+        options.keyNamespace === undefined
+          ? `${options.runId}/agent`
+          : `${options.runId}/${options.keyNamespace}/agent`;
       const started = yield* Effect.result(
         options.agents.start({
           // A correction or restart is a new turn, so each needs its own key.
-          key: `${options.runId}/agent/${input.sequenceId}${
+          key: `${portPrefix}/${input.sequenceId}${
             input.correction === 0 ? "" : `/correct/${input.correction}`
           }${input.retry === 0 ? "" : `/retry/${input.retry}`}`,
           origin: {

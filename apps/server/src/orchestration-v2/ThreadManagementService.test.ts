@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t4tools/shared/AgentScope";
+import { registerActiveRun, unregisterActiveRun } from "../dynamicWorkflows/runStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -1387,6 +1388,65 @@ it.effect.each([
       if (teardown.at(-1) === "detach") yield* Deferred.await(tornDown);
       expect(teardowns).toEqual(teardown);
     }).pipe(Effect.provide(layerTest));
+  }),
+);
+
+it.effect("stopWorkflow stops an app-owned run projected as waiting while paused", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:thread-management:stop-paused-workflow");
+    const subagentId = NodeId.make("node:thread-management:stop-paused-workflow");
+    const runId = "run:dynamic-paused";
+    let stopCalls = 0;
+    registerActiveRun({
+      runId,
+      parentThreadId: threadId,
+      subagentId,
+      childThreads: new Set(),
+      stop: () => {
+        stopCalls += 1;
+      },
+      pause: () => {},
+      resume: () => {},
+      isPaused: () => true,
+      stopAgent: () =>
+        Effect.succeed({ ok: false as const, reason: "not-running" as const, detail: "" }),
+      restartAgent: () =>
+        Effect.succeed({ ok: false as const, reason: "not-running" as const, detail: "" }),
+      stopped: Effect.void,
+    });
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: threadId, deletedAt: null },
+              // A paused in-place run projects its coordinator as waiting.
+              subagents: [
+                {
+                  id: subagentId,
+                  threadId,
+                  origin: "app_owned",
+                  status: "waiting",
+                  workflow: { name: "audit", phases: [], agents: [] },
+                },
+              ],
+              runs: [],
+              providerThreads: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provideMerge(layerReceiptsTest),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      yield* service.stopWorkflow({ threadId, subagentId });
+      expect(stopCalls).toBe(1);
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.ensuring(Effect.sync(() => unregisterActiveRun(runId))),
+    );
   }),
 );
 

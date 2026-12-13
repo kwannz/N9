@@ -1851,12 +1851,14 @@ const make = Effect.gen(function* () {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
       }
       const task = records.subagents.find((candidate) => candidate.id === input.subagentId);
-      if (
-        task === undefined ||
-        task.threadId !== input.threadId ||
-        task.workflow === undefined ||
-        task.status !== "running"
-      ) {
+      if (task === undefined || task.threadId !== input.threadId || task.workflow === undefined) {
+        return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
+      }
+      // An app_owned run paused in place projects as waiting; its runtime is still live and
+      // stoppable, unlike a provider task that has not started.
+      const stoppable =
+        task.status === "running" || (task.origin === "app_owned" && task.status === "waiting");
+      if (!stoppable) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
       }
       if (task.origin === "app_owned") {

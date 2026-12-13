@@ -7,6 +7,7 @@
 import {
   isFail,
   newQuickJSWASMModuleFromVariant,
+  shouldInterruptAfterDeadline,
   type QuickJSContext,
   type QuickJSDeferredPromise,
   type QuickJSHandle,
@@ -69,6 +70,8 @@ export interface DynamicWorkflowRunOptions {
   readonly loadWorkflow?: WorkflowLoader;
   readonly runId?: string;
   readonly memoryLimitBytes?: number;
+  /** Wall-clock budget for guest execution; exceeding it interrupts the interpreter. */
+  readonly deadlineMs?: number;
 }
 
 export interface DynamicWorkflowError {
@@ -678,6 +681,7 @@ class GuestSession {
       signature,
       prompt: payload.prompt,
       options: payload.options,
+      ...(claim.hit ? { replayed: true } : {}),
     });
     this.emitJournal(entry);
     const deferred = this.context.newPromise();
@@ -839,6 +843,7 @@ class GuestSession {
       signature,
       ref: payload.ref,
       args: payload.args,
+      ...(claim.hit ? { replayed: true } : {}),
     });
     this.emitJournal(entry);
     const deferred = this.context.newPromise();
@@ -1233,6 +1238,23 @@ function buildPreludeSource(args: JsonValue): string {
 `;
 }
 
+/**
+ * Resolves on the next lifecycle transition. Finalize uses it to stop draining while paused:
+ * a resume wakes it to drain again, and a stop wakes it so the run can settle as stopped.
+ */
+function waitForLifecycleChange(lifecycle: RunLifecycle): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = lifecycle.onTransition(() => {
+      unsubscribe();
+      resolve();
+    });
+    if (lifecycle.state !== "paused") {
+      unsubscribe();
+      resolve();
+    }
+  });
+}
+
 async function executeGuestScript(
   shared: SharedRun,
   runtime: QuickJSRuntime,
@@ -1247,10 +1269,14 @@ async function executeGuestScript(
     session = GuestSession.create(context, runtime, shared, depth);
     let outcome = await session.run(body, args);
     if (finalize) {
-      while (
-        shared.lifecycle.state === "running" &&
-        (shared.hostTasks.size > 0 || shared.scheduler.size > 0)
-      ) {
+      // A pause landing here must not strand launched work: wait for a resume or stop instead of
+      // completing with pending host tasks, which would make the run terminal but undrainable.
+      while (!shared.lifecycle.terminal) {
+        if (shared.hostTasks.size === 0 && shared.scheduler.size === 0) break;
+        if (shared.lifecycle.state === "paused") {
+          await waitForLifecycleChange(shared.lifecycle);
+          continue;
+        }
         await shared.hostTasks.drain();
         await shared.scheduler.drain();
       }
@@ -1303,6 +1329,12 @@ async function executeRun(
     }
     runtime = module.newRuntime();
     runtime.setMemoryLimit(shared.options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES);
+    if (shared.options.deadlineMs !== undefined) {
+      // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
+      // oxlint-disable-next-line effecttsgo/global-date -- plain async runtime, not an Effect fiber; the VM needs wall-clock time
+      const deadline = Date.now() + shared.options.deadlineMs;
+      runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline));
+    }
     const outcome = await executeGuestScript(
       shared,
       runtime,
