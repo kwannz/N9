@@ -1,8 +1,12 @@
-// 职责：覆盖运行时的注入面、并行/流水线语义、确定性、上限、生命周期与重放不变量。
+// 职责：覆盖运行时的注入面、并行/流水线语义、确定性、上限、生命周期、重放与看门狗不变量。
 // 边界：替身代理在宿主侧实现，不访问网络或真实 provider。
-// 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净。
+// 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净；
+//          微任务风暴与嵌套 session 都不能绕过看门狗与调用上限。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 import { runWorkflow, startWorkflow, type DynamicWorkflowRunResult } from "./runtime.ts";
+import { MAX_JOB_STEPS_PER_BATCH, MAX_WORKFLOW_CALLS_PER_RUN } from "./limits.ts";
+import type { JournalEntry } from "./journal.ts";
 import type { AgentOutcome, AgentRequest, DynamicWorkflowHooks } from "./hooks.ts";
 
 const META = `export const meta = { name: "test-workflow", description: "test workflow" }\n`;
@@ -1027,4 +1031,296 @@ throw new Error("boom")`,
   expect(result.status).toBe("failed");
   expect(result.error?.line).toBe(4);
   expect(result.error?.message).toBe("boom");
+});
+
+/** 宏任务探针：AbortSignal 的超时回调只可能在定时器阶段（宏任务）落地。 */
+function macrotaskProbe(): { readonly fired: () => boolean } {
+  let fired = false;
+  const signal = AbortSignal.timeout(1);
+  signal.addEventListener(
+    "abort",
+    () => {
+      fired = true;
+    },
+    { once: true },
+  );
+  return { fired: () => fired };
+}
+
+it("interrupts a microtask storm that never reaches a macrotask", async () => {
+  const result = await runWorkflow({
+    script: script(`async function spin() { for (;;) { await Promise.resolve() } }
+void spin()
+return "unreachable"`),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: 50,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
+it("lets the host event loop run while the guest floods microtasks", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: 40_000, max: 120_000 }), async (steps) => {
+      const probe = macrotaskProbe();
+      const result = await runWorkflow({
+        script: script(
+          `for (let index = 0; index < ${steps}; index += 1) await Promise.resolve()\nreturn args.id`,
+        ),
+        args: { id: steps },
+        agentPort: textPort().port,
+      });
+      // 结果一落地就同步采样：之后的 await 会让探针自己跑起来，掩盖真相。
+      const firedBeforeResult = probe.fired();
+      expect(result.status).toBe("completed");
+      expect(result.value).toBe(steps);
+      if (steps > MAX_JOB_STEPS_PER_BATCH) expect(firedBeforeResult).toBe(true);
+    }),
+    { numRuns: 4 },
+  );
+});
+
+it("does not give a nested workflow() a fresh watchdog window", async () => {
+  const limitMs = 60;
+  const spinScript = (iterations: number): string =>
+    script(
+      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index\nreturn sum`,
+    );
+  const completes = async (iterations: number, budgetMs: number): Promise<boolean> => {
+    const result = await runWorkflow({
+      script: spinScript(iterations),
+      agentPort: textPort().port,
+      idleExecutionLimitMs: budgetMs,
+    });
+    return result.status === "completed";
+  };
+  // 用看门狗自己标定这台机器的吞吐：倍增探到“刚好在窗口内跑不完”的量级，不读墙钟。
+  let capacity = 20_000;
+  for (let step = 0; step < 7; step += 1) {
+    if (!(await completes(capacity * 2, limitMs))) break;
+    capacity *= 2;
+  }
+  const iterations = Math.max(1_000, capacity);
+  const result = await runWorkflow({
+    script: script(
+      `let sum = 0
+for (let index = 0; index < ${iterations}; index += 1) sum += index
+await workflow("inner", {})
+return "unreachable"`,
+    ),
+    agentPort: textPort().port,
+    idleExecutionLimitMs: limitMs,
+    loadWorkflow: {
+      async load() {
+        return { script: spinScript(iterations) };
+      },
+    },
+  });
+  // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/interrupt/u);
+});
+
+it("caps workflow() calls per run", async () => {
+  const result = await runWorkflow({
+    script: script(
+      `for (let index = 0; index < ${MAX_WORKFLOW_CALLS_PER_RUN + 8}; index += 1) { await workflow("inner", { index }) }\nreturn "unreachable"`,
+    ),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load() {
+        return { script: `${META}return 1` };
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(new RegExp(`#${MAX_WORKFLOW_CALLS_PER_RUN + 1}`));
+  expect(result.journal.filter((entry) => entry.kind === "workflow").length).toBe(
+    MAX_WORKFLOW_CALLS_PER_RUN,
+  );
+});
+
+it("reads each property exactly once, so a growing getter cannot swap in a deep value", async () => {
+  const grownOnSecondRead = `let reads = 0
+const value = {}
+Object.defineProperty(value, "deep", {
+  enumerable: true,
+  configurable: true,
+  get() {
+    reads += 1
+    if (reads === 1) return 1
+    let nested = []
+    for (let index = 0; index < 5000; index += 1) nested = [nested]
+    return nested
+  }
+})
+return value`;
+  const result = await runWorkflow({
+    script: script(grownOnSecondRead),
+    agentPort: textPort().port,
+  });
+  // 单遍序列化只读一次：拿到的是第一次的值，深层值永远不会进入宿主 C 递归。
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({ deep: 1 });
+
+  // toJSON 不再被调用：函数属性本身就是不可序列化的，报错也不能是 WASM abort。
+  const toJsonDeep = `return {
+  toJSON() {
+    let nested = []
+    for (let index = 0; index < 5000; index += 1) nested = [nested]
+    return nested
+  }
+}`;
+  const toJson = await runWorkflow({ script: script(toJsonDeep), agentPort: textPort().port });
+  expect(toJson.status).toBe("failed");
+  expect(toJson.error?.message).toMatch(/nested too deeply|not JSON-serializable/);
+  expect(toJson.error?.message).not.toMatch(/Aborted|Assertion failed/);
+
+  const after = await runWorkflow({
+    script: script(`return "still-alive"`),
+    agentPort: textPort().port,
+  });
+  expect(after.status).toBe("completed");
+  expect(after.value).toBe("still-alive");
+});
+
+it("fails a cyclic return value cleanly instead of stringifying it", async () => {
+  const result = await runWorkflow({
+    script: script(`const value = { name: "cyclic" }\nvalue.self = value\nreturn value`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/not JSON-serializable/);
+  expect(result.error?.message).not.toMatch(/Aborted|Assertion failed/);
+});
+
+it("keeps the usage of a failed call on the journal and in the budget", async () => {
+  const result = await runWorkflow({
+    script: script(`let rejected = null
+try { await agent("shaped", { schema: { type: "object", required: ["value"], properties: { value: { type: "string" } } } }) } catch (error) { rejected = error.message }
+let failed = null
+try { await agent("broken") } catch (error) { failed = error.message }
+return { rejected, failed, spent: budget.spent() }`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "broken") {
+          return { status: "error", message: "port exploded", usage: { totalTokens: 7 } };
+        }
+        return { status: "ok", value: 42, usage: { totalTokens: 5 } };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({
+    rejected: expect.stringContaining("schema validation"),
+    failed: expect.stringContaining("port exploded"),
+    spent: 12,
+  });
+  const usages = result.journal
+    .filter((entry) => entry.kind === "agent")
+    .map((entry) => entry.usage?.totalTokens);
+  expect(usages).toEqual([5, 7]);
+});
+
+it("accounts every reported usage, whatever mix of ok, null and failure arrives", async () => {
+  const outcomeKinds = fc.constantFrom("ok", "null", "error");
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.tuple(outcomeKinds, fc.nat({ max: 9 })), { minLength: 1, maxLength: 5 }),
+      async (steps) => {
+        const result = await runWorkflow({
+          script: script(`const out = []
+for (let index = 0; index < ${steps.length}; index += 1) {
+  try { out.push(await agent("a" + index)) } catch (error) { out.push("ERR") }
+}
+return { out, spent: budget.spent() }`),
+          budgetTotal: 10_000,
+          agentPort: {
+            async agent(request) {
+              const index = Number(request.prompt.slice(1));
+              const [status, tokens] = steps[index] ?? ["ok", 0];
+              const usage = { totalTokens: tokens };
+              if (status === "ok") return { status: "ok", value: request.prompt, usage };
+              if (status === "null") return { status: "null", usage };
+              return { status: "error", message: "boom", usage };
+            },
+          },
+        });
+        expect(result.status).toBe("completed");
+        const expected = steps.reduce((total, [, tokens]) => total + tokens, 0);
+        const journalUsage = result.journal
+          .filter((entry) => entry.kind === "agent")
+          .reduce((total, entry) => total + (entry.usage?.totalTokens ?? 0), 0);
+        expect(journalUsage).toBe(expected);
+        expect((result.value as { spent: number }).spent).toBe(expected);
+      },
+    ),
+    { numRuns: 6 },
+  );
+});
+
+it("replays a completed agent when the pool issued it after a later top-level call", async () => {
+  // 旧运行里批次的第二个成员先落地（group 0），顶层调用 x 落到 group 1；
+  // 续跑的池宽为 1，x 会在成员 b 之前被认领：批次未关之前必须允许跨组跳过。
+  const journal: JournalEntry[] = [
+    {
+      seq: 0,
+      group: 0,
+      kind: "parallel",
+      signature: JSON.stringify({ count: 2 }),
+      status: "completed",
+    },
+    {
+      seq: 1,
+      group: 0,
+      kind: "agent",
+      signature: "",
+      prompt: "a",
+      status: "completed",
+      result: "A",
+    },
+    {
+      seq: 2,
+      group: 0,
+      kind: "agent",
+      signature: "",
+      prompt: "b",
+      status: "completed",
+      result: "B",
+    },
+    {
+      seq: 3,
+      group: 1,
+      kind: "agent",
+      signature: "",
+      prompt: "x",
+      status: "completed",
+      result: "X",
+    },
+  ];
+  const { agentSignature } = await import("./journal.ts");
+  const signed = journal.map((entry) =>
+    entry.kind === "agent"
+      ? { ...entry, signature: agentSignature(entry.prompt ?? "", {}) }
+      : entry,
+  );
+  const calls: string[] = [];
+  const result = await runWorkflow({
+    script: script(`const batch = parallel([() => agent("a"), () => agent("b")])
+const x = await agent("x")
+await batch
+return { x }`),
+    replayJournal: signed,
+    maxConcurrency: 1,
+    agentPort: {
+      async agent(request) {
+        calls.push(request.prompt);
+        return { status: "ok", value: "rerun" };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(calls).toEqual([]);
+  expect(result.value).toEqual({ x: "X" });
 });

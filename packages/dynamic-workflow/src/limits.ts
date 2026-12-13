@@ -1,14 +1,18 @@
 /**
- * 职责：集中定义脚本运行的上限与有界工作队列，保证并发、调用数与批量规模都不越界。
+ * 职责：集中定义脚本运行的上限与有界工作队列，保证并发、调用数、批量规模与微任务批量都不越界。
  * 边界：纯宿主侧工具，不导入 QuickJS；沙箱内的并行池只是这里的并发上限的一个消费者。
- * 不变量：活跃任务数永远不超过 concurrency；第 1001 次 agent() 与第 4097 项在启动前显式报错。
+ * 不变量：活跃任务数永远不超过 concurrency；超限调用在启动前显式报错；每批微任务步数有界。
  */
 import * as NodeOS from "node:os";
 
 export const MAX_ITEMS_PER_CALL = 4096;
 export const MAX_AGENT_CALLS_PER_RUN = 1000;
+export const MAX_WORKFLOW_CALLS_PER_RUN = 64;
 export const MAX_WORKFLOW_NESTING = 1;
 export const MAX_CONCURRENCY = 256;
+
+/** 一批最多推进的访客微任务步数；满了就让出宏任务，微任务风暴无法独占事件循环。 */
+export const MAX_JOB_STEPS_PER_BATCH = 512;
 
 /** 解释器看门狗：显式墙钟到期，或访客连续执行超过 idle 预算（期间没有宿主回调落地）。 */
 export const shouldInterruptGuest = (input: {
@@ -20,7 +24,7 @@ export const shouldInterruptGuest = (input: {
   (input.deadline !== undefined && input.now >= input.deadline) ||
   input.now - input.lastHostSettleAt > input.idleLimitMs;
 
-export type LimitErrorCode = "items" | "agent-calls" | "concurrency" | "nesting";
+export type LimitErrorCode = "items" | "agent-calls" | "workflow-calls" | "concurrency" | "nesting";
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- 本包不进入 Effect 失败通道，错误由 runtime 显式转换。
 export class LimitError extends Error {
@@ -70,11 +74,16 @@ export function assertWorkflowDepth(depth: number): void {
   }
 }
 
-export class AgentCallCounter {
+/** 运行级调用计数：超额调用不占用配额，报错信息固定带上「第几次」。 */
+export class CallCounter {
+  readonly code: LimitErrorCode;
+  readonly name: string;
   readonly limit: number;
   private used = 0;
 
-  constructor(limit: number = MAX_AGENT_CALLS_PER_RUN) {
+  constructor(code: LimitErrorCode, name: string, limit: number) {
+    this.code = code;
+    this.name = name;
     this.limit = limit;
   }
 
@@ -87,11 +96,23 @@ export class AgentCallCounter {
     if (this.used > this.limit) {
       this.used = this.limit;
       throw new LimitError(
-        "agent-calls",
-        `agent() call limit exceeded: a run may call agent() at most ${this.limit} times (this would be call #${this.limit + 1})`,
+        this.code,
+        `${this.name}() call limit exceeded: a run may call ${this.name}() at most ${this.limit} times (this would be call #${this.limit + 1})`,
       );
     }
     return this.used;
+  }
+}
+
+export class AgentCallCounter extends CallCounter {
+  constructor(limit: number = MAX_AGENT_CALLS_PER_RUN) {
+    super("agent-calls", "agent", limit);
+  }
+}
+
+export class WorkflowCallCounter extends CallCounter {
+  constructor(limit: number = MAX_WORKFLOW_CALLS_PER_RUN) {
+    super("workflow-calls", "workflow", limit);
   }
 }
 

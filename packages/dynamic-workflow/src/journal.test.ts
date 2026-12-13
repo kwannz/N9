@@ -1,15 +1,18 @@
-// 职责：覆盖重放日志的记录形状与运行生命周期状态机。
+// 职责：覆盖重放日志的记录形状、用量累加与运行生命周期状态机。
 // 边界：不执行脚本；日志只接收可 JSON 序列化的值。
-// 不变量：seq 单调、终态不可迁移、签名与键顺序无关。
+// 不变量：seq 单调、终态不可迁移、签名与键顺序无关、失败条目不丢已花用量。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 import {
   agentSignature,
   canonicalJson,
   JournalRecorder,
+  mergeUsage,
   RunLifecycle,
   unitSignature,
   workflowSignature,
 } from "./journal.ts";
+import type { AgentUsage } from "./hooks.ts";
 
 it("records calls in start order and updates status in place", () => {
   const journal = new JournalRecorder();
@@ -57,6 +60,59 @@ it("keeps own __proto__ keys so different args cannot collide on one signature",
   expect(workflowSignature("w", withProto as never)).not.toBe(workflowSignature("w", { keep: 1 }));
   expect(agentSignature("p", JSON.parse('{"__proto__":{"x":1}}'))).not.toBe(
     agentSignature("p", {}),
+  );
+});
+
+it("keeps the usage a failed or retried call already spent", () => {
+  const journal = new JournalRecorder();
+  const entry = journal.begin({ group: 0, kind: "agent", signature: "a" });
+  journal.fail(entry, "first attempt failed", { totalTokens: 4, inputTokens: 3 });
+  journal.fail(entry, "retry failed too", { totalTokens: 6, outputTokens: 2 });
+  expect(entry.status).toBe("failed");
+  expect(entry.error).toBe("retry failed too");
+  expect(entry.usage).toEqual({ totalTokens: 10, inputTokens: 3, outputTokens: 2 });
+});
+
+it("sums usage field by field for any pair of reports", () => {
+  const field = fc.option(fc.nat({ max: 10_000 }), { nil: undefined });
+  const usage = fc.record(
+    { inputTokens: field, outputTokens: field, totalTokens: field },
+    { requiredKeys: [] },
+  );
+  const expected = (left: number | undefined, right: number | undefined): number | undefined =>
+    left === undefined ? right : right === undefined ? left : left + right;
+  fc.assert(
+    fc.property(
+      fc.option(usage, { nil: undefined }),
+      fc.option(usage, { nil: undefined }),
+      (left, right) => {
+        const merged = mergeUsage(left as AgentUsage | undefined, right as AgentUsage | undefined);
+        if (left === undefined && right === undefined) {
+          expect(merged).toBeUndefined();
+          return;
+        }
+        expect(merged?.inputTokens).toBe(expected(left?.inputTokens, right?.inputTokens));
+        expect(merged?.outputTokens).toBe(expected(left?.outputTokens, right?.outputTokens));
+        expect(merged?.totalTokens).toBe(expected(left?.totalTokens, right?.totalTokens));
+      },
+    ),
+  );
+});
+
+it("gives every JSON value the same signature whatever the key order", () => {
+  const jsonObject = fc.dictionary(
+    fc.string({ minLength: 1, maxLength: 6 }),
+    fc.jsonValue({ maxDepth: 2 }),
+    { maxKeys: 4 },
+  );
+  fc.assert(
+    fc.property(jsonObject, jsonObject, (left, right) => {
+      const reordered = Object.fromEntries(Object.entries(left).reverse());
+      expect(canonicalJson(reordered)).toBe(canonicalJson(left));
+      const same = canonicalJson(left) === canonicalJson(right);
+      expect(same).toBe(canonicalJson(reordered) === canonicalJson(right));
+      if (same) expect(JSON.stringify(reordered)).toBe(JSON.stringify(right));
+    }),
   );
 });
 

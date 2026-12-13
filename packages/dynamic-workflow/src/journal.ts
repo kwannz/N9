@@ -48,6 +48,29 @@ export interface JournalCompletion {
   readonly usage?: AgentUsage;
 }
 
+function sumTokens(left: number | undefined, right: number | undefined): number | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return left + right;
+}
+
+/** 累加两笔用量：失败的尝试已经花掉的 token 不能因为重试或报错而从账上消失。 */
+export function mergeUsage(
+  current: AgentUsage | undefined,
+  next: AgentUsage | undefined,
+): AgentUsage | undefined {
+  if (current === undefined) return next;
+  if (next === undefined) return current;
+  const inputTokens = sumTokens(current.inputTokens, next.inputTokens);
+  const outputTokens = sumTokens(current.outputTokens, next.outputTokens);
+  const totalTokens = sumTokens(current.totalTokens, next.totalTokens);
+  return {
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+  };
+}
+
 function normalizeJson(value: unknown, path: string): JsonValue {
   if (value === null) return null;
   switch (typeof value) {
@@ -131,12 +154,16 @@ export class JournalRecorder {
     entry.outcome = completion.outcome;
     if (completion.result !== undefined) entry.result = completion.result;
     if (completion.nullReason !== undefined) entry.nullReason = completion.nullReason;
-    if (completion.usage !== undefined) entry.usage = completion.usage;
+    const usage = mergeUsage(entry.usage, completion.usage);
+    if (usage !== undefined) entry.usage = usage;
   }
 
-  fail(entry: JournalEntry, message: string): void {
+  /** 失败的条目也保留已消耗用量：重试与报错不能让预算账少记。 */
+  fail(entry: JournalEntry, message: string, usage?: AgentUsage): void {
     entry.status = "failed";
     entry.error = message;
+    const merged = mergeUsage(entry.usage, usage);
+    if (merged !== undefined) entry.usage = merged;
   }
 }
 

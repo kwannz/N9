@@ -1,6 +1,7 @@
-// 职责：覆盖上限常量、有界工作队列与并发公式。
+// 职责：覆盖上限常量、有界工作队列、调用计数与并发公式。
 // 边界：只测宿主侧队列与计数器；沙箱内 parallel/pipeline 的并发由 runtime.test.ts 守护。
-// 不变量：活跃任务数不超过 concurrency；第 1001 次调用与第 4097 项显式报错。
+// 不变量：活跃任务数不超过 concurrency；调用计数永不越限；看门狗只在空闲窗口/截止时间后触发。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 import {
   AgentCallCounter,
@@ -12,8 +13,11 @@ import {
   MAX_AGENT_CALLS_PER_RUN,
   MAX_CONCURRENCY,
   MAX_ITEMS_PER_CALL,
+  MAX_JOB_STEPS_PER_BATCH,
+  MAX_WORKFLOW_CALLS_PER_RUN,
   resolveConcurrency,
   shouldInterruptGuest,
+  WorkflowCallCounter,
 } from "./limits.ts";
 
 async function flushMicrotasks(): Promise<void> {
@@ -122,4 +126,70 @@ it("keeps the explicit wall-clock deadline independent of host settles", () => {
       deadline: 2_000,
     }),
   ).toBe(false);
+});
+
+it("bounds the microtask batch so a guest storm cannot monopolize the host loop", () => {
+  expect(MAX_JOB_STEPS_PER_BATCH).toBeGreaterThan(0);
+  expect(Number.isInteger(MAX_JOB_STEPS_PER_BATCH)).toBe(true);
+});
+
+it("rejects the workflow() call past the per-run cap and keeps the cap shared", () => {
+  const counter = new WorkflowCallCounter();
+  for (let index = 0; index < MAX_WORKFLOW_CALLS_PER_RUN; index += 1) counter.take();
+  expect(counter.count).toBe(MAX_WORKFLOW_CALLS_PER_RUN);
+  expect(() => counter.take()).toThrow(new RegExp(`#${MAX_WORKFLOW_CALLS_PER_RUN + 1}`));
+  expect(counter.count).toBe(MAX_WORKFLOW_CALLS_PER_RUN);
+});
+
+it("never exceeds a call limit for any take sequence, and rejected calls keep no quota", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 1, max: 16 }),
+      fc.array(fc.nat({ max: 3 }), { maxLength: 24 }),
+      fc.boolean(),
+      (limit, steps, workflow) => {
+        const counter = workflow ? new WorkflowCallCounter(limit) : new AgentCallCounter(limit);
+        let accepted = 0;
+        let rejected = 0;
+        for (const step of steps) {
+          for (let index = 0; index < step; index += 1) {
+            try {
+              counter.take();
+              accepted += 1;
+            } catch (error) {
+              rejected += 1;
+              expect(error).toBeInstanceOf(LimitError);
+            }
+          }
+        }
+        expect(accepted).toBeLessThanOrEqual(limit);
+        expect(counter.count).toBe(accepted);
+        // 超限后重复尝试不会把计数推上去或重新放行。
+        if (rejected > 0) {
+          expect(accepted).toBe(limit);
+          expect(() => counter.take()).toThrow(LimitError);
+          expect(counter.count).toBe(limit);
+        }
+      },
+    ),
+  );
+});
+
+it("interrupts exactly when the idle window or the deadline is crossed", () => {
+  fc.assert(
+    fc.property(
+      fc.nat({ max: 10_000 }),
+      fc.nat({ max: 10_000 }),
+      fc.integer({ min: 0, max: 1_000 }),
+      fc.option(fc.nat({ max: 20_000 }), { nil: undefined }),
+      (settleAt, elapsed, idleLimitMs, deadline) => {
+        const now = settleAt + elapsed;
+        const expected =
+          (deadline !== undefined && now >= deadline) || now - settleAt > idleLimitMs;
+        expect(
+          shouldInterruptGuest({ now, lastHostSettleAt: settleAt, idleLimitMs, deadline }),
+        ).toBe(expected);
+      },
+    ),
+  );
 });
