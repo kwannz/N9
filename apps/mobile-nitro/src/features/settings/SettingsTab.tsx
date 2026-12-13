@@ -23,6 +23,7 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { RoomsScreen } from "../rooms/RoomsScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
@@ -270,6 +271,12 @@ export function SettingsTab() {
         component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
+      />
+      <SettingsStack.Screen
+        name="Rooms"
+        component={RoomsScreen}
+        getId={() => "Rooms"}
+        options={{ title: m(msg("Rooms")) }}
       />
       <SettingsStack.Screen
         name="Archive"

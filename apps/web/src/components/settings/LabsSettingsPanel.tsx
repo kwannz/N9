@@ -11,6 +11,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
 import { useT4ConnectAuthPrompt } from "../clerk/useT4ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -46,6 +47,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <RoomsRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
         <T4HarnessRow />
@@ -258,6 +260,28 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+/** 房间是本设备的 Labs 入口：开关只影响这个浏览器里的入口，不动服务端能力。 */
+function RoomsRow() {
+  const gt = useGT();
+  const enabled = useRoomsLabsEnabled();
+  const setEnabled = useSetRoomsLabsEnabled();
+  return (
+    <SettingsRow
+      id="rooms-labs"
+      title={gt`Rooms`}
+      devicePreference
+      description={gt`Gather bot threads in a room, address members with @, and approve their tool requests from the room. Open rooms from the command palette while this is on.`}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => setEnabled(Boolean(checked))}
+          aria-label={gt`Rooms`}
         />
       }
     />

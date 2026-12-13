@@ -1,0 +1,233 @@
+// 职责：房间页：环境与房间列表、建群入口，以及选中房间的完整视图。
+// 边界：环境用 `env` 查询参数钉住；房间选择写回 `room`；所有数据来自 client-runtime 的 rooms state。
+// 不变量：切换环境会清掉另一个环境的房间选择；Labs 关闭时入口不出现，但直链给出开启提示。
+import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@t4tools/contracts";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import { useState } from "react";
+
+import { isElectron } from "~/env";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useEnvironmentQuery } from "../../state/query";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { SidebarInset } from "../ui/sidebar";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { AddMemberDialog } from "./AddMemberDialog";
+import { CreateRoomDialog } from "./CreateRoomDialog";
+import { RoomView } from "./RoomView";
+import { roomEnvironment } from "./roomAtoms";
+import { useRoomsLabsEnabled } from "./roomLabs";
+import { Button } from "../ui/button";
+
+export interface RoomsSearch {
+  readonly env?: string | undefined;
+  readonly room?: string | undefined;
+}
+
+export function RoomsPage() {
+  const gt = useGT();
+  const search = useSearch({ from: "/_chat/rooms" });
+  const navigate = useNavigate();
+  const labsEnabled = useRoomsLabsEnabled();
+  const connectedIds = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
+
+  const connected = environments.filter((environment) =>
+    connectedIds.includes(environment.environmentId),
+  );
+  const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+  const environmentId: EnvironmentIdType | null =
+    asked !== null
+      ? (connected.find((environment) => environment.environmentId === asked)?.environmentId ??
+        null)
+      : (connected.find((environment) => environment.environmentId === primaryEnvironmentId)
+          ?.environmentId ??
+        connected[0]?.environmentId ??
+        null);
+  const go = (next: RoomsSearch) => void navigate({ to: "/rooms", search: next, replace: true });
+  const pickEnvironment = (next: EnvironmentIdType) => go({ env: next });
+  const pickRoom = (roomId: string) => {
+    if (environmentId === null) return;
+    go({ env: environmentId, room: roomId });
+  };
+
+  const listQuery = useEnvironmentQuery(
+    environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
+  );
+  const rooms = listQuery.data?.rooms ?? [];
+  const selectedRoom =
+    search.room === undefined
+      ? null
+      : (rooms.find((summary) => summary.room.id === search.room) ?? null);
+  const addingMemberRoom =
+    addingMemberTo === null
+      ? null
+      : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
+  const environmentLabel =
+    environmentId === null
+      ? null
+      : (connected.find((environment) => environment.environmentId === environmentId)?.label ??
+        environmentId);
+
+  if (!labsEnabled) {
+    return (
+      <SidebarInset {...workspaceAreaProps("rooms", 1)} className="h-dvh">
+        <WorkspacePageHeader electron={isElectron} className="border-b" />
+        <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
+          <h1 className="font-semibold text-xl">
+            <T>Rooms are off</T>
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            <T>Turn on Rooms in Labs to open a room from the command palette.</T>
+          </p>
+          <Button render={<Link to="/settings/labs" />}>
+            <T>Open Labs</T>
+          </Button>
+        </div>
+      </SidebarInset>
+    );
+  }
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("rooms", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <WorkspacePageHeader electron={isElectron} className="border-b">
+          <h1 className="min-w-0 flex-1 truncate font-semibold">
+            <T>Rooms</T>
+          </h1>
+          {connected.length > 1 && environmentId !== null ? (
+            <Select
+              value={environmentId}
+              onValueChange={(value) => {
+                if (typeof value === "string") pickEnvironment(EnvironmentId.make(value));
+              }}
+            >
+              <SelectTrigger size="sm" className="w-auto max-w-72" aria-label={gt`Environment`}>
+                <SelectValue>{environmentLabel ?? environmentId}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {connected.map((environment) => (
+                  <SelectItem key={environment.environmentId} value={environment.environmentId}>
+                    {environment.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : environmentLabel === null ? null : (
+            <span className="truncate text-muted-foreground text-xs">{environmentLabel}</span>
+          )}
+        </WorkspacePageHeader>
+        <div className="flex min-h-0 flex-1">
+          <aside
+            aria-label={gt`Rooms`}
+            className="flex w-64 min-h-0 shrink-0 flex-col border-e border-border/60"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+              <span className="font-medium text-sm">
+                <T>Rooms</T>
+              </span>
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={environmentId === null}
+                onClick={() => setCreatingRoom(true)}
+              >
+                <T>New room</T>
+              </Button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+              {environmentId === null ? (
+                <p className="p-2 text-muted-foreground text-sm">
+                  {asked === null ? (
+                    <T>Connect an environment to use rooms.</T>
+                  ) : (
+                    <T>This environment is not connected.</T>
+                  )}
+                </p>
+              ) : listQuery.error !== null ? (
+                <p role="alert" className="p-2 text-destructive text-sm">
+                  {listQuery.error}
+                </p>
+              ) : rooms.length === 0 ? (
+                <p className="p-2 text-muted-foreground text-sm">
+                  {listQuery.isPending ? <T>Loading rooms…</T> : <T>No rooms yet.</T>}
+                </p>
+              ) : (
+                rooms.map((summary) => (
+                  <button
+                    key={summary.room.id}
+                    type="button"
+                    className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
+                    data-selected={summary.room.id === search.room ? "true" : undefined}
+                    onClick={() => pickRoom(summary.room.id)}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium text-sm">{summary.room.name}</span>
+                      {summary.state.paused ? (
+                        <span className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground">
+                          <T>Stopped</T>
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="truncate text-muted-foreground text-xs">
+                      {summary.members.length} ·{" "}
+                      {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
+          {environmentId === null || selectedRoom === null ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-1 p-8 text-center">
+              <p className="font-medium">
+                <T>Pick a room</T>
+              </p>
+              <p className="max-w-sm text-muted-foreground text-sm">
+                <T>Or create one and invite bot threads to work together.</T>
+              </p>
+            </div>
+          ) : (
+            <RoomView
+              environmentId={environmentId}
+              roomId={selectedRoom.room.id}
+              onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
+            />
+          )}
+        </div>
+      </div>
+      {environmentId === null ? null : (
+        <CreateRoomDialog
+          environmentId={environmentId}
+          open={creatingRoom}
+          onOpenChange={setCreatingRoom}
+          onCreated={(roomId) => {
+            setCreatingRoom(false);
+            pickRoom(roomId);
+          }}
+        />
+      )}
+      {addingMemberRoom === null || environmentId === null ? null : (
+        <AddMemberDialog
+          environmentId={environmentId}
+          room={addingMemberRoom}
+          open={addingMemberTo !== null}
+          onOpenChange={(open) => {
+            if (!open) setAddingMemberTo(null);
+          }}
+        />
+      )}
+    </SidebarInset>
+  );
+}

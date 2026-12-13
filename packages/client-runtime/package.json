@@ -225,6 +225,10 @@
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
     },
+    "./state/rooms": {
+      "types": "./src/state/rooms.ts",
+      "default": "./src/state/rooms.ts"
+    },
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"

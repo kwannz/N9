@@ -114,6 +114,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "Rooms":
+      return "rooms";
     case "About":
     case "ClientStorage":
     case "Diagnostics":
@@ -482,6 +484,18 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
           open: openPage("Labs"),
+        },
+        {
+          id: "rooms",
+          icon: "bubble.left.and.bubble.right",
+          title: m(msg("Rooms")),
+          terms: [
+            msg({ context: "settings search keyword" })`bots`,
+            msg({ context: "settings search keyword" })`group chat`,
+            msg({ context: "settings search keyword" })`collaboration`,
+            msg({ context: "settings search keyword" })`handoff`,
+          ],
+          open: openPage("Rooms"),
         },
         {
           id: "about",

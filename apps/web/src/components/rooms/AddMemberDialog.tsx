@@ -1,0 +1,339 @@
+// 职责：拉成员对话框：选一个现有 bot 或新建 bot，再绑定房间项目里的一个线程。
+// 边界：只调用 rooms.createBot / rooms.addMember；线程的模式上限与服务端校验保持一致。
+// 不变量：已在本房间的 bot 与线程不再列出；成员线程模式高于宿主线程时禁止添加并说明原因。
+import {
+  isRuntimeModeAbove,
+  type EnvironmentId,
+  type ProviderInstanceId,
+  type RoomSummary,
+  type RuntimeMode,
+  type ThreadId,
+} from "@t4tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
+import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import { useScopedSettings } from "../settings/useScopedSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { environmentSnapshotAtom } from "../../state/shell";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Textarea } from "../ui/textarea";
+import { roomEnvironment } from "./roomAtoms";
+import { roomCommandFailure } from "./roomCommandResult";
+
+const NEW_BOT = "__new__";
+const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
+
+interface ModelChoice {
+  readonly key: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly model: string;
+  readonly label: string;
+}
+
+export function AddMemberDialog(props: {
+  readonly environmentId: EnvironmentId;
+  readonly room: RoomSummary;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const settings = useScopedSettings();
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const botsQuery = useEnvironmentQuery(
+    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  );
+  const createBot = useAtomCommand(roomEnvironment.createBot, { reportFailure: false });
+  const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
+  const canAdd = useAtomValue(roomEnvironment.addMember.permissionAtom(props.environmentId));
+  const [botChoice, setBotChoice] = useState(NEW_BOT);
+  const [newBotName, setNewBotName] = useState("");
+  const [persona, setPersona] = useState("");
+  const [modelKey, setModelKey] = useState("");
+  const [runtimeModeLimit, setRuntimeModeLimit] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE_LIMIT);
+  const [threadId, setThreadId] = useState<ThreadId | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const memberBotIds = new Set(
+    props.room.members.flatMap((member) => (member.botId === null ? [] : [member.botId])),
+  );
+  const bots = (botsQuery.data?.bots ?? []).filter((bot) => !memberBotIds.has(bot.id));
+  const usedThreadIds = new Set(props.room.members.map((member) => member.threadId));
+  const threads = (snapshot?.threads ?? [])
+    .filter(
+      (thread) =>
+        thread.projectId === props.room.room.projectId &&
+        thread.deletedAt === null &&
+        thread.archivedAt === null &&
+        !usedThreadIds.has(thread.id),
+    )
+    .sort((left, right) => left.title.localeCompare(right.title));
+  const hostMember = props.room.members.find((member) => member.kind === "human") ?? null;
+  const hostThread =
+    hostMember === null
+      ? null
+      : (snapshot?.threads.find((thread) => thread.id === hostMember.threadId) ?? null);
+  const thread = threads.find((candidate) => candidate.id === threadId) ?? null;
+  const modeAboveHost =
+    thread !== null &&
+    hostThread !== null &&
+    isRuntimeModeAbove(thread.runtimeMode, hostThread.runtimeMode);
+
+  const modelChoices: ReadonlyArray<ModelChoice> = providerInstanceEntriesFor(
+    providers,
+    settings,
+    props.room.room.projectId,
+  )
+    .filter((entry) => entry.enabled && entry.isAvailable)
+    .flatMap((entry) =>
+      entry.models
+        .filter((model) => model.supportsTextGeneration !== false)
+        .map((model) => ({
+          key: `${entry.instanceId}:${model.slug}`,
+          instanceId: entry.instanceId,
+          model: model.slug,
+          label: `${entry.displayName} · ${model.name}`,
+        })),
+    );
+  const selectedModel =
+    modelChoices.find((choice) => choice.key === modelKey) ?? modelChoices[0] ?? null;
+  const creatingNew = botChoice === NEW_BOT;
+  const existingBot = bots.find((bot) => bot.id === botChoice) ?? null;
+  const valid =
+    thread !== null &&
+    !modeAboveHost &&
+    !submitting &&
+    (creatingNew ? newBotName.trim().length > 0 && selectedModel !== null : existingBot !== null);
+
+  const submit = async () => {
+    if (!valid || thread === null) return;
+    setSubmitting(true);
+    setError(null);
+    let botId = existingBot?.id ?? null;
+    if (creatingNew && selectedModel !== null) {
+      const created = await createBot({
+        environmentId: props.environmentId,
+        input: {
+          name: newBotName.trim(),
+          persona,
+          defaultModel: {
+            instanceId: selectedModel.instanceId,
+            model: selectedModel.model,
+          },
+          runtimeModeLimit,
+        },
+      });
+      const failure = roomCommandFailure(created);
+      if (failure !== null) {
+        setSubmitting(false);
+        setError(failure);
+        return;
+      }
+      if (created._tag === "Success") botId = created.value.id;
+    }
+    if (botId === null) {
+      setSubmitting(false);
+      return;
+    }
+    const added = await addMember({
+      environmentId: props.environmentId,
+      input: { roomId: props.room.room.id, botId, threadId: thread.id },
+    });
+    setSubmitting(false);
+    const failure = roomCommandFailure(added);
+    if (failure !== null) {
+      setError(failure);
+      return;
+    }
+    setNewBotName("");
+    setPersona("");
+    setModelKey("");
+    setThreadId(null);
+    props.onOpenChange(false);
+  };
+
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogPopup className="sm:max-w-lg">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              <T>Add a member</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>A bot becomes a room member through one thread in this room's project.</T>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Bot</T>
+              </span>
+              <Select value={botChoice} onValueChange={(value) => setBotChoice(String(value))}>
+                <SelectTrigger aria-label={gt`Bot`}>
+                  <SelectValue>
+                    {creatingNew ? <T>New bot…</T> : (existingBot?.name ?? gt`Pick a bot`)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={NEW_BOT}>
+                    <T>New bot…</T>
+                  </SelectItem>
+                  {bots.map((bot) => (
+                    <SelectItem key={bot.id} value={bot.id}>
+                      {bot.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </label>
+            {creatingNew ? (
+              <>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">
+                    <T>Name</T>
+                  </span>
+                  <Input
+                    value={newBotName}
+                    onChange={(event) => setNewBotName(event.currentTarget.value)}
+                    placeholder={gt`reviewer`}
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    <T>Letters, digits, underscores or dashes, and unique on this machine.</T>
+                  </span>
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">
+                    <T>Persona</T>
+                  </span>
+                  <Textarea
+                    rows={3}
+                    value={persona}
+                    onChange={(event) => setPersona(event.currentTarget.value)}
+                    placeholder={gt`How this bot should work in rooms.`}
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">
+                    <T>Default model</T>
+                  </span>
+                  <Select
+                    value={selectedModel?.key ?? ""}
+                    onValueChange={(value) => setModelKey(String(value))}
+                  >
+                    <SelectTrigger aria-label={gt`Default model`}>
+                      <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {modelChoices.map((choice) => (
+                        <SelectItem key={choice.key} value={choice.key}>
+                          {choice.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">
+                    <T>Runtime mode limit</T>
+                  </span>
+                  <Select
+                    value={runtimeModeLimit}
+                    onValueChange={(value) =>
+                      setRuntimeModeLimit(
+                        runtimeModeOptions.includes(value as RuntimeMode)
+                          ? (value as RuntimeMode)
+                          : DEFAULT_RUNTIME_MODE_LIMIT,
+                      )
+                    }
+                  >
+                    <SelectTrigger aria-label={gt`Runtime mode limit`}>
+                      <SelectValue>{m(runtimeModeConfig[runtimeModeLimit].label)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {runtimeModeOptions.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {m(runtimeModeConfig[mode].label)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </label>
+              </>
+            ) : null}
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Member thread</T>
+              </span>
+              <Select
+                value={threadId}
+                onValueChange={(value) =>
+                  setThreadId(typeof value === "string" ? (value as ThreadId) : null)
+                }
+              >
+                <SelectTrigger aria-label={gt`Member thread`}>
+                  <SelectValue>{thread === null ? <T>Pick a thread</T> : thread.title}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {threads.map((candidate) => (
+                    <SelectItem key={candidate.id} value={candidate.id}>
+                      {candidate.title}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              {modeAboveHost ? (
+                <span className="text-xs text-destructive">
+                  <T>
+                    This thread runs in a broader mode than the room's host thread. Lower its mode
+                    first.
+                  </T>
+                </span>
+              ) : null}
+              {threads.length === 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  <T>Start another thread in this room's project first.</T>
+                </span>
+              ) : null}
+            </label>
+            {error !== null ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
+              <T>Cancel</T>
+            </Button>
+            <Button type="submit" disabled={!valid || !canAdd}>
+              <T>Add member</T>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}

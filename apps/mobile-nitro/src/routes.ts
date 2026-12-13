@@ -346,6 +346,8 @@ export type SettingsRoutes = {
   ClientStorage: undefined;
   Diagnostics: undefined;
   Labs: undefined;
+  /** Rooms: the bot-room list and one room's merged timeline (read-only plus speaking). */
+  Rooms: undefined;
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after a T4 Connect sign-in. */
   ConnectOnboarding: undefined;
