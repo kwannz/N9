@@ -63,8 +63,8 @@ const decodeCache = Schema.decodeUnknownEffect(Schema.fromJsonString(CONFORMANCE
 const encodeCache = Schema.encodeEffect(Schema.fromJsonString(CONFORMANCE_CACHE_SCHEMA));
 
 /**
- * 端点身份：协议、去凭据与查询串的地址、模型。换端点后旧档位必须失效，
- * 避免“缓存污染”把上一个端点的画像套到新端点上。
+ * 端点身份：协议、去凭据的完整地址（路径与查询串都算）、模型。换端点后旧档位必须失效，
+ * 避免“缓存污染”把上一个端点的画像套到新端点上；查询串常用来区分网关路由，不能丢。
  */
 export function t4HarnessEndpointIdentity(input: {
   readonly baseUrl: string;
@@ -77,8 +77,11 @@ export function t4HarnessEndpointIdentity(input: {
     const url = new URL(trimmed);
     url.username = "";
     url.password = "";
-    url.search = "";
     url.hash = "";
+    // Keep the query for cache identity but never carry a value that looks like a credential.
+    for (const key of url.searchParams.keys()) {
+      if (/key|token|secret|auth|password/iu.test(key)) url.searchParams.set(key, "redacted");
+    }
     address = url.toString();
   } catch {
     address = trimmed.replace(/\/\/[^/@\s]*@/u, "//");

@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { AgentModel } from "../../WorkflowAgents.ts";
+import { expandFeaturePhases } from "../../process/ultracode.ts";
 import { type AgentThread, agent, ask } from "../../workflowAgent.ts";
 import { type InRun, stop, step, subject, workflow } from "../../workflow.ts";
 import { store } from "../../stepServices.ts";
@@ -60,6 +61,8 @@ const ProcessPayload = Schema.Struct({
   ),
   /** 新线程的运行模式上限，跟随发起线程。 */
   runtimeMode: Schema.optional(RuntimeMode),
+  /** The server stamped the thread's Ultracode selection; expand the feature phases. */
+  ultracode: Schema.optional(Schema.Boolean),
 });
 export type ProcessPayload = typeof ProcessPayload.Type;
 
@@ -255,7 +258,17 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   runId: string,
   executor: ProcessExecutor<R>,
 ): Effect.fn.Return<ProcessReport, WorkflowStop, R> {
-  let state = initialState(spec.name, spec.phases);
+  const activePhases =
+    payload.ultracode === true
+      ? expandFeaturePhases(spec.phases, {
+          kind: "active",
+          implementation: "arena",
+          verification: { gate: "interrogate", reviewers: 2 },
+          route: { avoidDirect: true },
+          childOptions: [{ id: "ultracode", value: true }],
+        })
+      : spec.phases;
+  let state = initialState(spec.name, activePhases);
   let thread: AgentThread = { threadId: payload.thread.threadId };
   let fresh:
     | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
@@ -264,7 +277,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
   while (state.status !== "complete") {
     if (state.status === "awaiting-human") {
-      const phase = spec.phases[state.current];
+      const phase = activePhases[state.current];
       const answer = yield* executor.askHuman({
         name: `human/${phase?.id ?? "process"}/${attemptNo}`,
         title: `The process is stuck at ${phase?.id ?? "its last phase"}. What should happen?`,
@@ -284,7 +297,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       continue;
     }
 
-    const phase = spec.phases[state.current];
+    const phase = activePhases[state.current];
     if (phase === undefined) break;
     const name = `phase/${phase.id}/${attemptNo}`;
     const brief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);

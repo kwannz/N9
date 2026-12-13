@@ -21,6 +21,7 @@ import {
   T4_MCP_BROWSER_TOOLS_ENV,
   T4_MCP_URL_ENV,
   T4_PI_MCP_EXTENSION_PATH_ENV,
+  T4_PI_PERMISSIONS_SKIP_ENV,
   t4ExtensionEnv,
 } from "./constants.ts";
 import {
@@ -334,6 +335,8 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    // The T4 Harness permissions extension owns approvals when it is loaded.
+    if (t4ExtensionEnv(T4_PI_PERMISSIONS_SKIP_ENV) === "1") return;
     const mode = t4RuntimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;

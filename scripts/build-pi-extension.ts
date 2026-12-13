@@ -11,6 +11,17 @@ import * as NodeURL from "node:url";
 const ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const ENTRY = NodePath.join(ROOT, "packages/provider-pi/src/extension/index.ts");
 const OUTPUT = NodePath.join(ROOT, "packages/provider-pi/src/extension/piT4Extension.generated.ts");
+/** T4 Harness bindings injected after the base bridge, in load order. */
+const HARNESS_ENTRIES: ReadonlyArray<readonly [name: string, entry: string]> = [
+  ["t4-harness-tool-contract.mjs", "packages/provider-t4/src/extension/toolContract.ts"],
+  ["t4-harness-compaction.mjs", "packages/provider-t4/src/extension/compaction.ts"],
+  ["t4-harness-context.mjs", "packages/provider-t4/src/extension/contextEntry.ts"],
+  ["t4-harness-permissions.mjs", "packages/provider-t4/src/extension/permissions.ts"],
+];
+const HARNESS_OUTPUT = NodePath.join(
+  ROOT,
+  "packages/provider-t4/src/extension/harnessExtensions.generated.ts",
+);
 // Pi maps these from its own installation; everything else is inlined.
 const EXTERNAL = ["@earendil-works/pi-coding-agent", "typebox"];
 
@@ -139,20 +150,62 @@ function generatedModule(bundle: string): string {
   return `${GENERATED_HEADER}export const PI_T4_EXTENSION_BUNDLE = ${JSON.stringify(bundle)};\n`;
 }
 
+async function bundleHarnessExtension(entry: string): Promise<string> {
+  const result = await build({
+    absWorkingDir: ROOT,
+    entryPoints: [NodePath.join(ROOT, entry)],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    external: EXTERNAL,
+    write: false,
+    logLevel: "silent",
+  });
+  const file = result.outputFiles?.[0];
+  if (file === undefined) throw new Error(`esbuild produced no output for ${entry}`);
+  return file.text;
+}
+
+async function harnessGeneratedModule(): Promise<string> {
+  const bundles = [];
+  for (const [name, entry] of HARNESS_ENTRIES) {
+    bundles.push({ name, source: await bundleHarnessExtension(entry) });
+  }
+  return `${GENERATED_HEADER}export interface PiHarnessExtensionBundle {
+  readonly name: string;
+  readonly source: string;
+}
+export const PI_HARNESS_EXTENSION_BUNDLES: ReadonlyArray<PiHarnessExtensionBundle> = ${JSON.stringify(bundles)};
+`;
+}
+
 const bundle = await bundlePiExtension();
 const generated = generatedModule(bundle);
+const harnessGenerated = await harnessGeneratedModule();
 
 if (process.argv.includes("--check")) {
-  const current = await NodeFSP.readFile(OUTPUT, "utf8").catch(() => "");
-  if (current !== generated) {
-    console.error(
-      `${NodePath.relative(ROOT, OUTPUT)} is stale; run node scripts/build-pi-extension.ts`,
-    );
-    process.exitCode = 1;
-  } else {
-    console.log(`${NodePath.relative(ROOT, OUTPUT)} is up to date`);
+  let stale = false;
+  for (const [path, content] of [
+    [OUTPUT, generated],
+    [HARNESS_OUTPUT, harnessGenerated],
+  ] as const) {
+    const current = await NodeFSP.readFile(path, "utf8").catch(() => "");
+    if (current !== content) {
+      console.error(
+        `${NodePath.relative(ROOT, path)} is stale; run node scripts/build-pi-extension.ts`,
+      );
+      stale = true;
+    } else {
+      console.log(`${NodePath.relative(ROOT, path)} is up to date`);
+    }
   }
+  if (stale) process.exitCode = 1;
 } else {
   await NodeFSP.writeFile(OUTPUT, generated);
+  await NodeFSP.writeFile(HARNESS_OUTPUT, harnessGenerated);
   console.log(`wrote ${NodePath.relative(ROOT, OUTPUT)} (${bundle.length} chars)`);
+  console.log(
+    `wrote ${NodePath.relative(ROOT, HARNESS_OUTPUT)} (${harnessGenerated.length} chars)`,
+  );
 }

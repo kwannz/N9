@@ -84,6 +84,7 @@ import { SourceControlRepositoryService } from "../sourceControl/SourceControlRe
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import { PROBES, PROBE_IDS } from "@t4tools/harness-core/conformance/probes";
 import { Workflows } from "../workflows/Workflows.ts";
 import { ROUTE_SYSTEM } from "../workflows/process/router.ts";
 import { VERIFICATION_BRIEF_PREFIX } from "../workflows/builtin/playbooks/runner.ts";
@@ -305,6 +306,7 @@ export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
+  readonly "harness-conformance-probes": string;
   readonly "mcp-tool-list-json": string;
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
@@ -339,6 +341,9 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "claude-system-append": claudeSystemAppendText(),
     "codex-additional-context": codexAdditionalContextText(),
     "compaction-summary-prompt": compactionPrompt,
+    "harness-conformance-probes": PROBE_IDS.map(
+      (id) => `${PROBES[id].title}\n${PROBES[id].prompt}`,
+    ).join("\n\n"),
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,

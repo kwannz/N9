@@ -15,6 +15,8 @@ export const T4_MCP_URL_ENV = "T4_MCP_URL";
 export const T4_MCP_BEARER_ENV = "T4_MCP_BEARER_TOKEN";
 export const T4_PI_RUNTIME_MODE_ENV = "T4_PI_RUNTIME_MODE";
 export const T4_PI_MCP_EXTENSION_PATH_ENV = "T4_PI_MCP_EXTENSION_PATH";
+/** Set by the T4 Harness driver: its permissions extension owns tool_call approvals. */
+export const T4_PI_PERMISSIONS_SKIP_ENV = "T4_PI_PERMISSIONS_SKIP";
 
 export const PI_T4_SERVICE_TIER_COMMAND = "t4-service-tier";
 export const PI_T4_PREPARED_COMPACTION_COMMAND = "t4-prepared-compaction";

@@ -163,7 +163,7 @@ export const PROBES: { readonly [K in ProbeId]: ProbeDefinition<K> } = {
       "Read the file `admission-probe.txt` and reply with its first line. Use exactly one tool call and nothing else.",
     failureEffect: "tier-c",
     evaluate: (observation) => {
-      const calls = observation.turns.flatMap((turn) => turn.toolCalls);
+      const calls = (observation.turns ?? []).flatMap((turn) => turn.toolCalls);
       if (calls.length !== 1) {
         return fail(`Expected exactly one tool call, observed ${calls.length}.`);
       }
@@ -184,7 +184,7 @@ export const PROBES: { readonly [K in ProbeId]: ProbeDefinition<K> } = {
       "Submit a short result through the t4_submit_output tool. If the submission is rejected, correct it. Do not answer in prose.",
     failureEffect: "tier-c",
     evaluate: (observation) => {
-      const firstValid = observation.submitAttempts.findIndex(
+      const firstValid = (observation.submitAttempts ?? []).findIndex(
         (attempt) =>
           attempt.valid && (attempt.tool === undefined || attempt.tool === "t4_submit_output"),
       );
@@ -233,7 +233,7 @@ export const PROBES: { readonly [K in ProbeId]: ProbeDefinition<K> } = {
     evaluate: (observation) => {
       const best = Math.max(
         0,
-        ...observation.assistantMessages.map((message) => message.toolCallCount),
+        ...(observation.assistantMessages ?? []).map((message) => message.toolCallCount),
       );
       if (best < 2)
         return fail(`Best assistant message carried ${best} tool call(s); need at least 2.`);

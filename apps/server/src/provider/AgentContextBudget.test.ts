@@ -69,6 +69,7 @@ it.effect("exports every registered model-visible source deterministically", () 
       "claude-system-append",
       "codex-additional-context",
       "compaction-summary-prompt",
+      "harness-conformance-probes",
       "mcp-tool-list-json",
       "orchestration-instructions",
       "pi-injected-extension-instructions",

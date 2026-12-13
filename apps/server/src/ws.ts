@@ -2073,6 +2073,49 @@ export const layerWsRpc = (
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
+      /**
+       * Ultracode is a model option, so the server stamps it into the process payload from the
+       * thread's own selection; every surface that starts a process gets the profile.
+       */
+      const withUltracodeStart = Effect.fn("ws.withUltracodeStart")(function* (input: {
+        readonly workflow: string;
+        readonly payload: unknown;
+        readonly idempotencyKey: string;
+      }) {
+        if (input.workflow.startsWith("process-") !== true) return input;
+        const payload = input.payload as { readonly thread?: { readonly threadId?: unknown } };
+        const rawThreadId = payload.thread?.threadId;
+        if (typeof rawThreadId !== "string") return input;
+        const shell = yield* threadManagement
+          .getThreadShell(ThreadId.make(rawThreadId))
+          .pipe(Effect.orElseSucceed(() => null));
+        const selection = (
+          shell as {
+            readonly modelSelection?: {
+              readonly instanceId: string;
+              readonly model: string;
+              readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+            };
+          } | null
+        )?.modelSelection;
+        if (selection === undefined) return input;
+        const instance = yield* providerInstances
+          .getInstance(selection.instanceId as never)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const snapshot =
+          instance === undefined
+            ? undefined
+            : yield* instance.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => undefined));
+        const model = snapshot?.models.find((candidate) => candidate.slug === selection.model);
+        const declares = model?.capabilities?.optionDescriptors?.some(
+          (descriptor) => descriptor.id === "ultracode" && descriptor.type === "boolean",
+        );
+        const selected = selection.options?.some(
+          (option) => option.id === "ultracode" && option.value === true,
+        );
+        if (declares !== true || selected !== true) return input;
+        return { ...input, payload: { ...(payload as object), ultracode: true } };
+      });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const guestShares = yield* GuestShareService.GuestShareService;
@@ -3159,15 +3202,15 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
-        [WS_METHODS.workflowsStart]: (input) =>
-          Effect.annotateCurrentSpan({ "workflow.name": input.workflow }).pipe(
-            Effect.andThen(
-              workflows.start(input.workflow, input.payload, {
-                idempotencyKey: input.idempotencyKey,
-              }),
-            ),
-            Effect.mapError(toWorkflowRequestError),
-          ),
+        [WS_METHODS.workflowsStart]: Effect.fn("ws.workflowsStart")(function* (input) {
+          const enriched = yield* withUltracodeStart(input);
+          yield* Effect.annotateCurrentSpan({ "workflow.name": enriched.workflow });
+          return yield* workflows
+            .start(enriched.workflow, enriched.payload, {
+              idempotencyKey: enriched.idempotencyKey,
+            })
+            .pipe(Effect.mapError(toWorkflowRequestError));
+        }),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

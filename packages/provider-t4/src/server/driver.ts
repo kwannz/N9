@@ -33,7 +33,11 @@ import {
 import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import { readCustomModelEntries } from "@t4tools/shared/model";
-import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "@t4tools/provider-pi/server";
+import {
+  makePiAdapterV2,
+  T4_PI_PERMISSIONS_SKIP_ENV,
+  type PiAdapterV2DriverEnv,
+} from "@t4tools/provider-pi/server";
 import { PiSettings } from "@t4tools/provider-pi/settings";
 import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 
@@ -45,6 +49,7 @@ import {
 } from "../settings.ts";
 import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeT4HarnessModelsConfig } from "./modelsConfig.ts";
+import { writeHarnessExtensions } from "./extensionFiles.ts";
 
 const decodeT4HarnessSettings = Schema.decodeSync(T4HarnessSettings);
 const decodePiSettings = Schema.decodeSync(PiSettings);
@@ -221,10 +226,23 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       ),
     );
 
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      hostEnvironment,
+    // Materialize the harness extensions beside the Pi models config. They load after the
+    // base bridge, and the harness permissions extension takes over tool_call approvals.
+    const harnessExtensions = yield* writeHarnessExtensions(agentDir).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to write the T4 Harness extensions.",
+            cause,
+          }),
+      ),
     );
+    const processEnvironment = yield* mergeProviderInstanceEnvironment(environment, {
+      ...hostEnvironment,
+      [T4_PI_PERMISSIONS_SKIP_ENV]: "1",
+    });
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -237,6 +255,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       injection: {
         mapSettings,
         agentDir,
+        extensions: harnessExtensions,
       },
     }).pipe(
       Effect.mapError(
