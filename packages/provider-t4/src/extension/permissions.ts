@@ -10,6 +10,7 @@ import * as NodeURL from "node:url";
 
 import {
   EMPTY_PERMISSION_POLICY,
+  deniedByPolicyMessage,
   deniedToolNames,
   evaluateToolPermission,
   parsePermissionPolicyJson,
@@ -313,7 +314,7 @@ export function createT4HarnessPermissionEnforcer(
       });
       if (decision.action === "allow") return undefined;
       if (decision.action === "deny") {
-        return { block: true, reason: `${event.toolName} is denied by policy.` };
+        return { block: true, reason: deniedByPolicyMessage(event.toolName) };
       }
       const irreversibleRequest =
         decision.reason === "irreversible" ? ++irreversibleCount : undefined;

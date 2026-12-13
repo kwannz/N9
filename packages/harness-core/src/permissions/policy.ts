@@ -71,3 +71,9 @@ export function parseProjectPermissionRulesJson(
     return [];
   }
 }
+
+/**
+ * 模型可见：工具被规则整体拒绝时的原因。扩展绑定与模型可见面快照共用这一处文本。
+ */
+export const deniedByPolicyMessage = (toolName: string): string =>
+  `${toolName} is denied by policy.`;

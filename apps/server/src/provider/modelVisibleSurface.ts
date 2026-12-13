@@ -32,6 +32,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
 import { T4_HARNESS_IDENTITY } from "@t4tools/harness-core/context";
+import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
 import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -463,6 +464,7 @@ export interface ModelVisibleTexts {
   readonly "process-verifier-brief": string;
   readonly "room-context-block": string;
   readonly "skill-t4-workflows": string;
+  readonly "t4-harness-denied-by-policy": string;
   readonly "t4-harness-identity-prefix": string;
   readonly "t4-harness-tool-contract": string;
   readonly "t4-harness-worker-contract": string;
@@ -515,6 +517,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
     "room-context-block": roomContextBlockText(),
     "skill-t4-workflows": workflowSkill,
+    "t4-harness-denied-by-policy": deniedByPolicyMessage("bash"),
     "t4-harness-identity-prefix": T4_HARNESS_IDENTITY,
     "t4-harness-tool-contract": toolContractModelVisibleText(),
     "t4-harness-worker-contract": WORKER_CONTRACT.text,

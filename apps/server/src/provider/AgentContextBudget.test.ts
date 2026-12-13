@@ -85,6 +85,7 @@ it.effect("exports every registered model-visible source deterministically", () 
       "process-verifier-brief",
       "room-context-block",
       "skill-t4-workflows",
+      "t4-harness-denied-by-policy",
       "t4-harness-identity-prefix",
       "t4-harness-tool-contract",
       "t4-harness-worker-contract",
