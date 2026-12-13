@@ -146,14 +146,46 @@ const usageOf = (result: AgentResult): AgentUsage | undefined => {
   if (usage === undefined) return undefined;
   const inputTokens = usage.inputTokens;
   const outputTokens = usage.outputTokens;
-  const totalTokens =
-    inputTokens === undefined && outputTokens === undefined
-      ? undefined
-      : (inputTokens ?? 0) + (outputTokens ?? 0);
+  // `{ turns: n }` means provider turns existed but none reported token counts. Absent is not
+  // zero (AgentReport): treating it as a reported 0 would mark the budget as ever reported and
+  // silently disable the run's +N cap instead of letting the runtime's fallback kick in.
+  if (inputTokens === undefined && outputTokens === undefined) return undefined;
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
-    ...(totalTokens === undefined ? {} : { totalTokens }),
+    totalTokens: (inputTokens ?? 0) + (outputTokens ?? 0),
+  };
+};
+
+/**
+ * 合并同一次 agent() 内各回合（schema 纠正、用量上限重试）的用量。只保留最后一次结算会让
+ * 预算账本低于实际花费，从而在到顶后仍派得出代理；某字段从未出现时保持缺失，不当作 0。
+ */
+const sumUsage = (
+  total: AgentUsage | undefined,
+  usage: AgentUsage | undefined,
+): AgentUsage | undefined => {
+  if (usage === undefined) return total;
+  if (
+    usage.inputTokens === undefined &&
+    usage.outputTokens === undefined &&
+    usage.totalTokens === undefined
+  ) {
+    return total;
+  }
+  const tokens = usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+  const inputTokens =
+    total?.inputTokens === undefined && usage.inputTokens === undefined
+      ? undefined
+      : (total?.inputTokens ?? 0) + (usage.inputTokens ?? 0);
+  const outputTokens =
+    total?.outputTokens === undefined && usage.outputTokens === undefined
+      ? undefined
+      : (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0);
+  return {
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    totalTokens: (total?.totalTokens ?? 0) + tokens,
   };
 };
 
@@ -280,8 +312,11 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
   let sequence = 0;
 
   const endChild = (turn: StartedTurn): void => {
-    if (endedChildren.has(turn.threadId)) return;
-    endedChildren.add(turn.threadId);
+    // Dedupe per turn, not per thread: a correction continues the same thread with a new turn,
+    // and each turn gets its own childStarted. Keying by thread would swallow its end event.
+    const key = `${turn.threadId}\u0000${turn.turnId}`;
+    if (endedChildren.has(key)) return;
+    endedChildren.add(key);
     safeHook(() => options.hooks?.childEnded?.(turn.threadId));
   };
 
@@ -621,11 +656,17 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     );
 
     return Effect.gen(function* () {
+      let usageTotal: AgentUsage | undefined;
       while (true) {
         const settled = yield* supervise();
-        if (settled.kind !== "usage-limit") return settled;
+        if (settled.kind === "aborted") return settled;
+        if (settled.kind !== "stall-exhausted") {
+          usageTotal = sumUsage(usageTotal, settled.usage);
+        }
+        if (settled.kind !== "usage-limit") return { ...settled, ...usageFields(usageTotal) };
         const limited = yield* handleUsageLimit(settled);
-        if (limited !== undefined) return limited;
+        // A retry is still part of this agent() call: its spend must reach the run's budget.
+        if (limited !== undefined) return { ...limited, ...usageFields(usageTotal) };
       }
     });
   };
@@ -672,6 +713,9 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     let correction = 0;
     let continuation: string | undefined;
     let lastMisfit = "";
+    // Every correction and retry is billed to the same agent() call; keep the sum so the run's
+    // budget reflects what the provider actually spent.
+    let usageTotal: AgentUsage | undefined;
     while (correction < attempts) {
       if (options.stagger !== undefined) {
         const delay = options.stagger.schedule(prompt, yield* Clock.currentTimeMillis);
@@ -693,6 +737,9 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         requestedModelName,
       });
       if (settled.kind === "aborted") return { status: "null", reason: "workflow run stopped" };
+      if (settled.kind !== "stall-exhausted") {
+        usageTotal = sumUsage(usageTotal, settled.usage);
+      }
       if (settled.kind === "stall-exhausted") {
         return {
           status: "error",
@@ -700,24 +747,25 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
             "stalled",
             stallExhaustedDetail(settled.attempts, settled.windowMs),
           ),
+          ...usageFields(usageTotal),
         };
       }
       if (settled.kind === "error") {
         return {
           status: "error",
           message: settled.message,
-          ...usageFields(settled.usage),
+          ...usageFields(usageTotal),
         };
       }
       if (settled.kind === "null") {
         return {
           status: "null",
           ...(settled.reason === undefined ? {} : { reason: settled.reason }),
-          ...usageFields(settled.usage),
+          ...usageFields(usageTotal),
         };
       }
       if (schema === undefined) {
-        return { status: "ok", value: settled.value, ...usageFields(settled.usage) };
+        return { status: "ok", value: settled.value, ...usageFields(usageTotal) };
       }
       const validation =
         settled.output === undefined
@@ -727,7 +775,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
         return {
           status: "ok",
           value: settled.output as JsonValue,
-          ...usageFields(settled.usage),
+          ...usageFields(usageTotal),
         };
       }
       lastMisfit = validation.reason ?? "result does not match the schema";
@@ -738,6 +786,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
     return {
       status: "error",
       message: `agent output did not fit its schema after ${attempts} attempts: ${lastMisfit}`,
+      ...usageFields(usageTotal),
     };
   });
 

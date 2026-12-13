@@ -444,6 +444,118 @@ it("launches a worktree-isolated agent with the strategy and releases its child"
   assert.deepStrictEqual(endings, ["started", "ended", "started", "ended"]);
 });
 
+it("treats a turn that reported no token counts as unreported, not as zero", async () => {
+  // Claude/Codex write `{turns: 1}` (usageStatus "unavailable") when they saw no usage record.
+  // Booking that as a reported zero would mark the budget ever-reported and disable its cap.
+  const agents = makeFakeAgents(() =>
+    Effect.succeed({
+      ending: "completed" as const,
+      detail: "",
+      reply: "done",
+      usage: { turns: 1 },
+    }),
+  );
+  const port = makeAgentPort(optionsOf(agents));
+  const outcome = await port.agent(request(new AbortController().signal));
+  assert.deepStrictEqual(outcome, { status: "ok", value: "done" });
+});
+
+it("sums the usage of every schema correction behind one agent call", async () => {
+  let turns = 0;
+  const agents = makeFakeAgents(() => {
+    turns += 1;
+    const first = turns === 1;
+    return Effect.succeed({
+      ending: "completed" as const,
+      detail: "",
+      reply: "done",
+      output: (first ? { nope: true } : { ok: true }) as never,
+      usage: { turns: 1, inputTokens: first ? 10 : 1 },
+    });
+  });
+  const port = makeAgentPort(optionsOf(agents));
+  const schema = {
+    type: "object",
+    properties: { ok: { type: "boolean" } },
+    required: ["ok"],
+    additionalProperties: false,
+  };
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { schema: schema as never },
+  });
+  assert.deepStrictEqual(outcome, {
+    status: "ok",
+    value: { ok: true },
+    usage: { inputTokens: 11, totalTokens: 11 },
+  });
+});
+
+it("keeps the spend of attempts that failed before a usage-limit retry succeeded", async () => {
+  let turns = 0;
+  const agents = makeFakeAgents(() => {
+    turns += 1;
+    return Effect.succeed(
+      turns === 1
+        ? ({
+            ending: "failed" as const,
+            detail: "usage limit",
+            reply: "",
+            usage: { turns: 1, inputTokens: 10 },
+          } as never)
+        : ({
+            ending: "completed" as const,
+            detail: "",
+            reply: "done",
+            usage: { turns: 1, inputTokens: 1 },
+          } as never),
+    );
+  });
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      usageLimit: {
+        gate: new UsageLimitGate(),
+        detect: () => Effect.succeed({ resetAt: "1970-01-01T00:00:00.000Z" }),
+      },
+    }),
+  );
+  const outcome = await port.agent(request(new AbortController().signal));
+  assert.deepStrictEqual(outcome, {
+    status: "ok",
+    value: "done",
+    usage: { inputTokens: 11, totalTokens: 11 },
+  });
+  assert.strictEqual(agents.starts.length, 2);
+});
+
+it("reports the summed usage even after every schema correction failed", async () => {
+  const agents = makeFakeAgents(() =>
+    Effect.succeed({
+      ending: "completed" as const,
+      detail: "",
+      reply: "done",
+      output: { ok: "not a boolean" } as never,
+      usage: { turns: 1, inputTokens: 4 },
+    }),
+  );
+  const port = makeAgentPort(optionsOf(agents));
+  const schema = {
+    type: "object",
+    properties: { ok: { type: "boolean" } },
+    required: ["ok"],
+    additionalProperties: false,
+  };
+  const outcome = await port.agent({
+    ...request(new AbortController().signal),
+    options: { schema: schema as never },
+  });
+  assert.strictEqual(outcome.status, "error");
+  if (outcome.status === "error") {
+    assert.deepStrictEqual(outcome.usage, { inputTokens: 20, totalTokens: 20 });
+  }
+  assert.strictEqual(agents.starts.length, 5);
+});
+
 it("stops after exactly five persistently misfitting schema answers", async () => {
   const agents = makeFakeAgents(completed({ ok: "not a boolean" }));
   const port = makeAgentPort(optionsOf(agents));

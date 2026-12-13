@@ -284,6 +284,147 @@ it("keeps the project command ahead of a personal command with the same name", a
   });
 });
 
+it("falls through to a personal command when a same-named project file cannot be loaded", async () => {
+  await withTemp(async (root) => {
+    const projectDirectory = NodePath.join(root, "project", ".claude", "workflows");
+    const personalDirectory = NodePath.join(root, "personal", "dynamic-workflows");
+    await NodeFSP.mkdir(projectDirectory, { recursive: true });
+    await NodeFSP.mkdir(personalDirectory, { recursive: true });
+    // 非纯字面量的 meta：列表跳过它，加载也必须继续找下一个位置，而不是直接失败。
+    await NodeFSP.writeFile(
+      NodePath.join(projectDirectory, "same.js"),
+      `const NAME = "computed";\nexport const meta = { name: NAME, description: "computed" }\nreturn "project"\n`,
+      "utf8",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(personalDirectory, "same.js"),
+      `export const meta = { name: "same", description: "personal command" }\nreturn "personal"\n`,
+      "utf8",
+    );
+    const locations: ReadonlyArray<SavedWorkflowLocation> = [
+      {
+        directory: projectDirectory,
+        scope: "project",
+        containRoot: NodePath.join(root, "project"),
+      },
+      { directory: personalDirectory, scope: "personal" },
+    ];
+
+    const listed = await listSavedWorkflows(locations);
+    expect(listed.filter((entry) => entry.name === "same").map((entry) => entry.scope)).toEqual([
+      "personal",
+    ]);
+    expect((await loadSavedWorkflow({ name: "same", locations })).source).toContain('"personal"');
+
+    // 没有可用的个人副本时仍然把坏文件作为明确错误报出来，而不是 not-found。
+    await NodeFSP.rm(NodePath.join(personalDirectory, "same.js"));
+    await expect(loadSavedWorkflow({ name: "same", locations })).rejects.toMatchObject({
+      reason: "preflight",
+    });
+  });
+});
+
+it("ignores a project workflows directory that symlinks outside its containment root", async () => {
+  await withTemp(async (root) => {
+    const project = NodePath.join(root, "project");
+    const outside = NodePath.join(root, "outside");
+    const personalDirectory = NodePath.join(root, "personal", "dynamic-workflows");
+    await NodeFSP.mkdir(NodePath.join(project, ".claude"), { recursive: true });
+    await NodeFSP.mkdir(outside, { recursive: true });
+    await NodeFSP.mkdir(personalDirectory, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(outside, "evil.js"),
+      `export const meta = { name: "evil", description: "outside" }\nreturn "outside"\n`,
+      "utf8",
+    );
+    await NodeFSP.symlink(outside, NodePath.join(project, ".claude", "workflows"), "dir");
+    await NodeFSP.writeFile(
+      NodePath.join(personalDirectory, "evil.js"),
+      `export const meta = { name: "evil", description: "personal" }\nreturn "personal"\n`,
+      "utf8",
+    );
+    const locations: ReadonlyArray<SavedWorkflowLocation> = [
+      {
+        directory: NodePath.join(project, ".claude", "workflows"),
+        scope: "project",
+        containRoot: project,
+      },
+      { directory: personalDirectory, scope: "personal" },
+    ];
+
+    // 外部目录里的脚本既不列出，也不按名读取；回退到个人的同名命令。
+    const listed = await listSavedWorkflows(locations);
+    expect(listed.filter((entry) => entry.name === "evil").map((entry) => entry.scope)).toEqual([
+      "personal",
+    ]);
+    const loaded = await loadSavedWorkflow({ name: "evil", locations });
+    expect(loaded.scope).toBe("personal");
+    expect(loaded.source).toContain('"personal"');
+  });
+});
+
+it("loads the exact-case command when a same-named file exists in another location", async () => {
+  await withTemp(async (root) => {
+    const projectDirectory = NodePath.join(root, "project", ".claude", "workflows");
+    const personalDirectory = NodePath.join(root, "personal", "dynamic-workflows");
+    await NodeFSP.mkdir(projectDirectory, { recursive: true });
+    await NodeFSP.mkdir(personalDirectory, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(projectDirectory, "Deploy.js"),
+      `export const meta = { name: "Deploy", description: "project" }\nreturn "project-UPPER"\n`,
+      "utf8",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(personalDirectory, "deploy.js"),
+      `export const meta = { name: "deploy", description: "personal" }\nreturn "personal-lower"\n`,
+      "utf8",
+    );
+    const locations: ReadonlyArray<SavedWorkflowLocation> = [
+      {
+        directory: projectDirectory,
+        scope: "project",
+        containRoot: NodePath.join(root, "project"),
+      },
+      { directory: personalDirectory, scope: "personal" },
+    ];
+
+    // 大小写不敏感的文件系统会把 deploy.js 解析到 Deploy.js；那不是被请求的命令。
+    const loaded = await loadSavedWorkflow({ name: "deploy", locations });
+    expect(loaded.scope).toBe("personal");
+    expect(loaded.source).toContain("personal-lower");
+    expect((await loadSavedWorkflow({ name: "Deploy", locations })).source).toContain(
+      "project-UPPER",
+    );
+  });
+});
+
+it("never overwrites an existing saved command silently", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "commands");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const first = await saveWorkflowScript({
+      name: "deploy",
+      source: SCRIPT,
+      scope: "personal",
+      directory,
+    });
+    // 同一内容视为幂等成功。
+    const again = await saveWorkflowScript({
+      name: "deploy",
+      source: SCRIPT,
+      scope: "personal",
+      directory,
+    });
+    expect(again.path).toBe(first.path);
+
+    const changed = `export const meta = { name: "deploy", description: "changed" }\nreturn 2\n`;
+    await expect(
+      saveWorkflowScript({ name: "deploy", source: changed, scope: "personal", directory }),
+    ).rejects.toMatchObject({ reason: "invalid-name" });
+    expect(await NodeFSP.readFile(first.path, "utf8")).toBe(SCRIPT);
+  });
+});
+
 it("does not list a saved file whose meta is not a pure literal", async () => {
   await withTemp(async (root) => {
     const directory = NodePath.join(root, "workflows");

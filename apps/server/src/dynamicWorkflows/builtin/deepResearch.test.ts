@@ -38,6 +38,23 @@ const POPULATION_SOURCE = {
   quote: "Estimates vary and do not settle the exact population.",
 };
 
+/** 替身核对代理的“实际打开过的页面”：从提示词列出的来源行里取回 URL 与标题。 */
+const verifiedSourcesOf = (
+  prompt: string,
+): Array<{ readonly url: string; readonly title?: string }> => {
+  const seen = new Set<string>();
+  const sources: Array<{ readonly url: string; readonly title?: string }> = [];
+  for (const line of prompt.split("\n")) {
+    const match = /^- (https?:\/\/\S+)(?: \((.*)\))?$/u.exec(line.trim());
+    if (match === null || match[1] === undefined) continue;
+    const url = match[1];
+    if (seen.has(url)) continue;
+    seen.add(url);
+    sources.push({ url, ...(match[2] === undefined ? {} : { title: match[2] }) });
+  }
+  return sources;
+};
+
 const CANBERRA = "Canberra is the capital of Australia";
 const SYDNEY = "Sydney is the capital of Australia";
 const POPULATION = "Canberra has a population over one million";
@@ -85,7 +102,14 @@ function scriptedAgents(options: {
         if (request.prompt.includes(POPULATION)) {
           return Promise.resolve(ok({ vote: "unclear", reason: "estimates conflict" }));
         }
-        return Promise.resolve(ok({ vote: "support", reason: "two sources agree" }));
+        // 核对代理只报告它实际打开过的 URL：替身把提示词里给的来源当作已核对。
+        return Promise.resolve(
+          ok({
+            vote: "support",
+            reason: "two sources agree",
+            sources: verifiedSourcesOf(request.prompt),
+          }),
+        );
       }
       return Promise.resolve({ status: "error", message: "unexpected agent" });
     },
@@ -179,6 +203,79 @@ describe("the built-in deep-research script", () => {
     }
   });
 
+  it("cites only the sources the verifier reports, never a URL the researcher invented", async () => {
+    const fakeUrl = "https://fake.example/paper";
+    const realUrl = "https://real.example/record";
+    const agentPort: AgentPort = {
+      agent: (request) => {
+        if (request.options.phase === "Plan") return Promise.resolve(ok({ angles: ["alpha"] }));
+        if (request.options.phase === "Research") {
+          return Promise.resolve(
+            ok({
+              claims: [
+                {
+                  claim: CANBERRA,
+                  sources: [{ title: "Fabricated", url: fakeUrl, quote: "quote" }],
+                },
+              ],
+            }),
+          );
+        }
+        if (request.options.phase === "Verify") {
+          return Promise.resolve(
+            ok({
+              vote: "support",
+              reason: "confirmed elsewhere",
+              sources: [{ title: "Real record", url: realUrl }],
+            }),
+          );
+        }
+        return Promise.resolve({ status: "error", message: "unexpected agent" });
+      },
+    };
+    const { report } = await run({
+      args: { question: "What is the capital of Australia?" },
+      agentPort,
+    });
+    const sources = sectionOf(report, "Sources");
+    expect(sources).toContain(realUrl);
+    expect(sources).not.toContain(fakeUrl);
+    expect(sectionOf(report, "Findings")).toContain("[1]");
+  });
+
+  it("moves citation-like brackets inside a claim out of the citation syntax", async () => {
+    const agentPort: AgentPort = {
+      agent: (request) => {
+        if (request.options.phase === "Plan") return Promise.resolve(ok({ angles: ["alpha"] }));
+        if (request.options.phase === "Research") {
+          return Promise.resolve(
+            ok({
+              claims: [{ claim: `${CANBERRA} [42]`, sources: [CANBERRA_SOURCE] }],
+            }),
+          );
+        }
+        if (request.options.phase === "Verify") {
+          return Promise.resolve(
+            ok({ vote: "support", reason: "checked", sources: [{ url: CANBERRA_SOURCE.url }] }),
+          );
+        }
+        return Promise.resolve({ status: "error", message: "unexpected agent" });
+      },
+    };
+    const { report } = await run({
+      args: { question: "What is the capital of Australia?" },
+      agentPort,
+    });
+    const findings = sectionOf(report, "Findings");
+    expect(findings).toContain("(42)");
+    expect(findings).not.toContain("[42]");
+    const sources = sectionOf(report, "Sources");
+    const sourceLines = sources.split("\n").filter((line) => /^\[\d+\] /u.test(line));
+    const cited = [...findings.matchAll(/\[(\d+)\]/gu)].map((match) => Number(match[1]));
+    expect(cited).toEqual([1]);
+    expect(cited.every((number) => number >= 1 && number <= sourceLines.length)).toBe(true);
+  });
+
   it("keeps every claim out of the body when verification never completes", async () => {
     const { report } = await run({
       args: { question: "What is the capital of Australia?" },
@@ -248,7 +345,9 @@ describe("the built-in deep-research script", () => {
           return Promise.resolve(ok({ claims: claims.slice(index * 4, index * 4 + 4) }));
         }
         if (request.options.phase === "Verify") {
-          return Promise.resolve(ok({ vote: "support", reason: "checked" }));
+          return Promise.resolve(
+            ok({ vote: "support", reason: "checked", sources: verifiedSourcesOf(request.prompt) }),
+          );
         }
         return Promise.resolve({ status: "error", message: "unexpected agent" });
       },

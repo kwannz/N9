@@ -36,8 +36,14 @@ import {
   type RunId,
   ThreadId,
 } from "@t4tools/contracts";
-import type { AgentOutcome, AgentRequest, JsonValue } from "@t4tools/dynamic-workflow/hooks";
+import type {
+  AgentOutcome,
+  AgentPort,
+  AgentRequest,
+  JsonValue,
+} from "@t4tools/dynamic-workflow/hooks";
 import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
+import { computeDefaultConcurrency } from "@t4tools/dynamic-workflow/limits";
 import { preflight } from "@t4tools/dynamic-workflow/preflight";
 import {
   startWorkflow,
@@ -47,6 +53,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -422,6 +429,11 @@ const liveProjectors = new Map<string, WorkflowProjector>();
 const pendingReplays = new Map<string, ReadonlyArray<JournalEntry>>();
 /** 正在等用量重置的运行与重置时间；投影与 get 用它显示「等待重置」。 */
 const waitingForResets = new Map<string, number>();
+/**
+ * 已受理、尚未在 execute 里写成 running 的审批。两个并发 approve 是 check-then-act：
+ * 行状态检查与 fork 之间有挂起点，同步的占用集保证同一运行只 fork 一份运行时。
+ */
+const beginningApprovals = new Set<string>();
 
 /** 代理自己发起的工具调用；这些回合没有输出但不算停滞。 */
 const TOOL_TURN_ITEM_TYPES = new Set<string>([
@@ -637,6 +649,29 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * 内置命令的联网能力在 start 之后还可能变化：运行期间线程可以换到没有 web-search 的
+   * provider。approve/resume 续跑的是归档的内置脚本，必须按当前驱动重新检查、失败关闭。
+   */
+  const requireWebSearchForBuiltin = Effect.fn("DynamicWorkflowService.requireWebSearchForBuiltin")(
+    function* (row: DynamicWorkflowRunRow, shell: OrchestrationV2ThreadShell) {
+      if (!isBuiltinWorkflowName(row.name)) return;
+      const builtin = yield* Effect.try({
+        try: () => builtinWorkflowSource(row.name),
+        catch: (error) => failure("script-read", explain(error)),
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      // 只有运行的确是内置脚本时才门控；同名内联脚本不受影响。
+      if (builtin === undefined || builtin.source !== row.script) return;
+      const driver = yield* driverForShell(shell);
+      if (!driverSupportsWebSearch(driver)) {
+        return yield* failure(
+          "disabled",
+          `The ${row.name} command needs a provider with a web-search tool; this thread's provider no longer has one.`,
+        );
+      }
+    },
+  );
+
   const rootsOf = (shell: OrchestrationV2ThreadShell, projectRoot: string) => [
     projectRoot,
     ...(shell.worktreePath === null ? [] : [shell.worktreePath]),
@@ -653,15 +688,35 @@ const make = Effect.gen(function* () {
 
   /** 代理类型名称是文件名，不接受路径分隔符或 `..`；只读项目/工作树里的 `.claude/agents`。 */
   const AGENT_TYPE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  /** 定义文件是提示词前缀，只接受普通小文件；符号链接必须仍落在本根内（I34）。 */
+  const AGENT_DEFINITION_MAX_BYTES = 262144;
 
   const agentTypesFor = (roots: ReadonlyArray<string>) => ({
     resolve: (name: string): Effect.Effect<AgentTypeDefinition | undefined> => {
       if (!AGENT_TYPE_NAME.test(name) || name.includes("..")) return Effect.undefined;
       return Effect.gen(function* () {
         for (const root of roots) {
-          const path = NodePath.join(root, ".claude", "agents", `${name}.md`);
+          const candidate = NodePath.join(root, ".claude", "agents", `${name}.md`);
+          // 跟随链接后再要求目标仍在根内：仓库里的链接不能把任意本地文件读进子提示词。
+          const real = yield* Effect.tryPromise({
+            try: () => NodeFSP.realpath(candidate),
+            catch: () => "missing" as const,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (real === undefined) continue;
+          const realRoot = yield* Effect.tryPromise({
+            try: () => NodeFSP.realpath(root),
+            catch: () => "missing" as const,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (realRoot === undefined || !isWithin(realRoot, real)) continue;
+          const stat = yield* Effect.tryPromise({
+            try: () => NodeFSP.lstat(real),
+            catch: () => "missing" as const,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (stat === undefined || !stat.isFile() || stat.size > AGENT_DEFINITION_MAX_BYTES) {
+            continue;
+          }
           const source = yield* Effect.tryPromise({
-            try: () => NodeFSP.readFile(path, "utf8"),
+            try: () => NodeFSP.readFile(real, "utf8"),
             catch: () => "missing" as const,
           }).pipe(Effect.orElseSucceed(() => undefined));
           if (source === undefined) continue;
@@ -683,7 +738,8 @@ const make = Effect.gen(function* () {
       catch: savedWorkflowFailure,
     });
     const locations: SavedWorkflowLocation[] = [
-      { directory: projectLocation.directory, scope: "project" },
+      // 项目位置的真实目录必须仍在工作区内：仓库不能把 .claude/workflows 提交成外逃链接。
+      { directory: projectLocation.directory, scope: "project", containRoot: projectRoot },
       { directory: personalRoot, scope: "personal" },
       ...readOnlyPersonalRoots.map((directory): SavedWorkflowLocation => ({
         directory,
@@ -800,6 +856,33 @@ const make = Effect.gen(function* () {
   ) {
     const stopped = yield* Deferred.make<void>();
     const childThreads = new Set<string>();
+    // 未收尾的 agent() 调用（主端口与重跑端口都算）。端口 Promise 只有在中断派发完成后
+    // 才 resolve，所以 Stop 等它归零再报 stopped：运行时对停止的运行跳过调度器排空，
+    // 不 join 的话 resume 会在旧代理仍在中断时启动新一代代理。
+    let inflightAgents = 0;
+    const agentIdleWaiters: Array<() => void> = [];
+    const notifyIfAgentsIdle = (): void => {
+      if (inflightAgents !== 0) return;
+      for (const resolve of agentIdleWaiters.splice(0)) resolve();
+    };
+    const waitForAgentsIdle = (): Effect.Effect<void> =>
+      inflightAgents === 0
+        ? Effect.void
+        : Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                agentIdleWaiters.push(resolve);
+              }),
+          );
+    const trackAgentPort = (port: AgentPort): AgentPort => ({
+      agent: (request) => {
+        inflightAgents += 1;
+        return port.agent(request).finally(() => {
+          inflightAgents = Math.max(0, inflightAgents - 1);
+          notifyIfAgentsIdle();
+        });
+      },
+    });
     // Register before the first yield so a Stop that lands between start returning and the
     // runtime starting still reaches it instead of being recorded against a run nobody stops.
     let stopRequested = false;
@@ -867,6 +950,7 @@ const make = Effect.gen(function* () {
       liveProjectors.delete(row.runId);
       pendingReplays.delete(row.runId);
       waitingForResets.delete(row.runId);
+      beginningApprovals.delete(row.runId);
       unregisterActiveRun(row.runId);
       yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
       return;
@@ -1032,7 +1116,7 @@ const make = Effect.gen(function* () {
         note: (message: string) => projector.note(message),
       },
     };
-    const agentPort = makeAgentPort(basePortOptions);
+    const agentPort = trackAgentPort(makeAgentPort(basePortOptions));
     // 单代理控制只作用于本进程里活着的运行；未知下标/线程一律失败关闭。
     const controlIndex = (input: DynamicWorkflowAgentControlInput): number | undefined => {
       const byIndex = input.agentIndex;
@@ -1117,6 +1201,41 @@ const make = Effect.gen(function* () {
             detail: `Agent ${index} is ${agent.status}; only a failed or stopped agent can be restarted.`,
           };
         }
+        // A restart runs outside the runtime scheduler (it reuses the same port), so these gates
+        // keep it inside the run's invariants: stopped and paused runs start no new agent, the
+        // concurrency cap counts every running row, and an exhausted budget mints no more spend.
+        if (stopRequested) {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Run ${row.runId} is stopping; no agent can restart.`,
+          };
+        }
+        if (userPaused) {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Run ${row.runId} is paused; resume it before restarting an agent.`,
+          };
+        }
+        const runningAgents = projector
+          .snapshot()
+          .agents.filter((candidate) => candidate.status === "running").length;
+        const concurrency = computeDefaultConcurrency();
+        if (runningAgents >= concurrency) {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Agent ${index} cannot restart: the run already has ${runningAgents} agents running (limit ${concurrency}).`,
+          };
+        }
+        if (budgetTotal !== null && projector.snapshot().totalTokens >= budgetTotal) {
+          return {
+            ok: false as const,
+            reason: "agent-state" as const,
+            detail: `Agent ${index} cannot restart: the run's ${budgetTotal} token budget is exhausted.`,
+          };
+        }
         if (!projector.restartAgentAt(index)) {
           return {
             ok: false as const,
@@ -1128,18 +1247,20 @@ const make = Effect.gen(function* () {
         const controller = new AbortController();
         restartAborts.add(controller);
         // 用同一份提示词与选项重跑成新的子线程；脚本此前收到的 null 无法改写（运行时语义冻结）。
-        const restartPort = makeAgentPort({
-          ...basePortOptions,
-          keyNamespace: `restart-${(restartPortCount += 1)}`,
-          hooks: {
-            ...basePortOptions.hooks,
-            childStarted: (threadId: string, turnId: string) => {
-              childStarted(threadId);
-              projector.attachThreadAt(index, ThreadId.make(threadId), turnId);
+        const restartPort = trackAgentPort(
+          makeAgentPort({
+            ...basePortOptions,
+            keyNamespace: `restart-${(restartPortCount += 1)}`,
+            hooks: {
+              ...basePortOptions.hooks,
+              childStarted: (threadId: string, turnId: string) => {
+                childStarted(threadId);
+                projector.attachThreadAt(index, ThreadId.make(threadId), turnId);
+              },
+              childEnded: (threadId: string) => childEnded(threadId),
             },
-            childEnded: (threadId: string) => childEnded(threadId),
-          },
-        });
+          }),
+        );
         const request: AgentRequest = {
           prompt: agent.prompt,
           options: agent.options,
@@ -1173,6 +1294,12 @@ const make = Effect.gen(function* () {
       stopAgent: (input) => stopAgentControl(input),
       restartAgent: (input) => restartAgentControl(input),
     };
+    // 嵌套 workflow(ref) 与按名称启动共用同一批保存位置；缺失时运行时会给出一条明确的失败，
+    // 而不是让每次嵌套调用都以 "requires a loadWorkflow loader" 内部错误失败。
+    const nestedLocations = yield* savedLocationsFor(
+      row.projectPath,
+      workingDirectoryOf(shell, row.projectPath),
+    );
     const started = yield* Effect.try({
       try: () =>
         startWorkflow({
@@ -1183,6 +1310,16 @@ const make = Effect.gen(function* () {
           runId: row.runId,
           replayJournal: replay,
           budgetTotal,
+          loadWorkflow: {
+            load: async (ref) => {
+              const builtin = builtinWorkflowSource(ref);
+              if (builtin !== undefined) {
+                return { script: builtin.source, filename: builtin.scriptPath };
+              }
+              const saved = await loadSavedWorkflow({ name: ref, locations: nestedLocations });
+              return { script: saved.source, filename: saved.path };
+            },
+          },
           hooks: {
             onPhase: (event) => projector.phase(event.title),
             onLog: (event) => {
@@ -1225,6 +1362,7 @@ const make = Effect.gen(function* () {
       liveProjectors.delete(row.runId);
       pendingReplays.delete(row.runId);
       waitingForResets.delete(row.runId);
+      beginningApprovals.delete(row.runId);
       unregisterActiveRun(row.runId);
       yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
       return;
@@ -1252,6 +1390,12 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      // A stopped run never drains the scheduler, so its agent ports may still be dispatching
+      // interrupts. Join them (bounded) before the row becomes terminal: `stopped` then means
+      // no old-generation agent is settling, so resume cannot overlap the previous generation.
+      for (const controller of restartAborts) controller.abort();
+      restartAborts.clear();
+      yield* waitForAgentsIdle().pipe(Effect.timeoutOption(Duration.seconds(10)));
       yield* Effect.forEach(result.journal, (entry) =>
         store
           .upsertJournalEntry(row.runId, toJournalContract(entry))
@@ -1352,6 +1496,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           for (const controller of restartAborts) controller.abort();
           restartAborts.clear();
+          beginningApprovals.delete(row.runId);
           unregisterActiveRun(row.runId);
           liveProjectors.delete(row.runId);
           pendingReplays.delete(row.runId);
@@ -1428,6 +1573,7 @@ const make = Effect.gen(function* () {
       );
     }
     const shell = yield* shellOf(row.value.parentThreadId as ThreadId);
+    yield* requireWebSearchForBuiltin(row.value, shell);
     // Auto asks only the first time: approving there is itself the remembered licence (I33).
     if (
       (input.remember === true || shell.runtimeMode === "auto") &&
@@ -1441,12 +1587,40 @@ const make = Effect.gen(function* () {
         }),
       );
     }
+    // 行状态检查与 fork 之间有挂起点；两个并发 approve 都能读到 awaiting_approval。
+    // 这里在同一个同步片段里占用运行 id，保证同一运行只 fork 一份运行时；execute 写成
+    // running（或提前退出）时释放。
+    if (beginningApprovals.has(input.runId)) {
+      return yield* failure(
+        "already-running",
+        `Run ${input.runId} is already being approved.`,
+        input.runId,
+      );
+    }
+    beginningApprovals.add(input.runId);
     const replay = pendingReplays.get(input.runId) ?? [];
     pendingReplays.delete(input.runId);
-    const projector = liveProjectors.get(input.runId);
-    if (projector === undefined) {
-      return yield* failure("not-found", "This run has no live projection to resume.", input.runId);
-    }
+    // 从持久化的行重建投影：进程重启后内存里的 liveProjectors 是空的，但待审批的运行
+    // 还没启动过任何东西，必须仍然可以被批准（而不是永远返回 not-found）。
+    const projector = new WorkflowProjector({
+      transport: projectionTransport,
+      run: {
+        runId: row.value.runId,
+        subagentId: subagentIdForRun(row.value.runId),
+        parentThreadId: row.value.parentThreadId as ThreadId,
+        name: row.value.name,
+        scriptPath: row.value.scriptPath,
+        driver: yield* driverOf(shell.id, shell.activeProviderThreadId),
+        providerInstanceId: shell.providerInstanceId,
+        createdAt: Date.parse(row.value.createdAt),
+      },
+      phases: (row.value.approval?.phases ?? []).map((phase) => ({
+        title: phase.title,
+        ...(phase.detail === undefined ? {} : { detail: phase.detail }),
+        ...(phase.model === undefined ? {} : { model: phase.model }),
+      })),
+    });
+    liveProjectors.set(input.runId, projector);
     yield* execute(shell, row.value, replay, projector).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Dynamic workflow run ended abnormally", {
@@ -1649,6 +1823,7 @@ const make = Effect.gen(function* () {
       liveProjectors.delete(old.value.runId);
     }
     const shell = yield* shellOf(old.value.parentThreadId as ThreadId);
+    yield* requireWebSearchForBuiltin(old.value, shell);
     const project = yield* projectOf(shell);
     yield* ensureDirectory(managedRoot);
     const runId = NodeCrypto.randomUUID();

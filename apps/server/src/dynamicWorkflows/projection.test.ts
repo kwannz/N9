@@ -44,6 +44,75 @@ it("aggregates a burst of agent progress into one write per interval", () => {
   assert.strictEqual(writes.at(-1)?.workflow?.agents.length, 50);
 });
 
+it("gives every agent the index of the phase it runs in", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 1000);
+  p.setStatus("running");
+  p.phase("Find");
+  p.agentStart({ prompt: "a", options: { label: "a", phase: "Find" }, line: 1 });
+  p.agentEnd({
+    prompt: "a",
+    options: { label: "a", phase: "Find" },
+    line: 1,
+    outcome: { status: "ok", value: "done" },
+  });
+  p.phase("Verify");
+  p.agentStart({ prompt: "b", options: { label: "b", phase: "Verify" }, line: 2 });
+  p.setStatus("completed");
+  const agents = writes.at(-1)?.workflow?.agents ?? [];
+  assert.deepStrictEqual(
+    agents.map((agent) => agent.phaseIndex),
+    [0, 1],
+  );
+});
+
+it("coalesces a burst of failed agents into one trailing write", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const trailing: Array<() => void> = [];
+  const p = new WorkflowProjector({
+    transport: { send: (subagent) => writes.push(subagent) },
+    run: {
+      runId: "run-1",
+      subagentId: "dynamic-workflow:run-1" as never,
+      parentThreadId: ThreadId.make("parent-1"),
+      name: "audit",
+      scriptPath: "/tmp/script.js",
+      driver: ProviderDriverKind.make("claude"),
+      providerInstanceId: ProviderInstanceId.make("claude-default"),
+      createdAt: 1000,
+    },
+    phases: [{ title: "Find" }],
+    now: () => 1000,
+    intervalMs: 250,
+    timer: {
+      schedule: (_delayMs, callback) => {
+        trailing.push(callback);
+        return () => undefined;
+      },
+    },
+  });
+  p.setStatus("running");
+  const before = writes.length;
+  for (let index = 0; index < 100; index++) {
+    const options = { label: `a${index}`, phase: "Find" };
+    p.agentStart({ prompt: `p${index}`, options, line: 1 });
+    p.agentEnd({
+      prompt: `p${index}`,
+      options,
+      line: 1,
+      outcome: { status: "error", message: "provider error" },
+    });
+  }
+  // Every end lands in the same throttle window: no full-card write per failure.
+  assert.strictEqual(writes.length, before);
+  assert.strictEqual(trailing.length, 1);
+  trailing[0]?.();
+  assert.strictEqual(writes.length, before + 1);
+  const agents = writes.at(-1)?.workflow?.agents ?? [];
+  assert.strictEqual(agents.length, 100);
+  assert.isTrue(agents.every((agent) => agent.state === "failed"));
+});
+
 it("does not attach a replay-hit seq to a new call with the same signature", () => {
   const writes: Array<OrchestrationV2Subagent> = [];
   const p = projector(writes, () => 1000);

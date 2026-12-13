@@ -1,8 +1,8 @@
 /**
  * 职责：保存为命令的脚本在项目级 `.claude/workflows/` 与个人级目录里的解析、列出、加载与写入（D13）。
  * 边界：只做文件系统与预检，不启动运行；调用方给出工作目录、仓库根与个人目录的候选列表。
- * 不变量：名称不含分隔符或 `..`；项目级拒绝写穿 `.claude`、`.claude/workflows` 或目标文件的符号链接；
- *           加载的脚本真实路径必须仍在所在目录内；meta 不是纯字面量的文件不出现在列表里。
+ * 不变量：名称不含分隔符或 `..`；项目级拒绝写穿符号链接；加载路径不越出所在目录与 containRoot；
+ *           同名命令不被静默覆盖；坏文件不进列表，按名加载时跳过它继续找下一个位置。
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要 realpath/lstat 与路径操作
 import * as NodeFSP from "node:fs/promises";
@@ -55,6 +55,11 @@ export interface SavedWorkflowLocation {
   readonly scope: DynamicWorkflowSavedScope;
   /** 只读兼容目录（`~/.claude/workflows/`），保存不会写到这里。 */
   readonly readOnly?: boolean;
+  /**
+   * 该位置的真实目录必须仍落在这个根的真实路径内（I34）。项目位置用它挡住
+   * `.claude/workflows` 被提交成指向工作区外的符号链接；个人目录不设根。
+   */
+  readonly containRoot?: string;
 }
 
 export interface SavedWorkflowSource {
@@ -255,7 +260,11 @@ async function writeNoFollow(target: string, source: string): Promise<void> {
   }
 }
 
-/** 保存一次运行的脚本；先预检，写失败不留下半截命令。 */
+/**
+ * 保存一次运行的脚本；先预检，写失败不留下半截命令。
+ * 同名命令已存在且内容不同时拒绝而不是静默覆盖：个人目录不在版本控制下，覆盖无法恢复。
+ * 内容相同（同一运行被重复保存）视为幂等成功。
+ */
 export async function saveWorkflowScript(input: {
   readonly name: string;
   readonly source: string;
@@ -276,6 +285,19 @@ export async function saveWorkflowScript(input: {
     throw new SavedWorkflowError("preflight", "The script is larger than the 524288-byte limit.");
   }
   const target = NodePath.join(input.directory, `${input.name}${SAVED_WORKFLOW_EXTENSION}`);
+  // 符号链接交给 writeNoFollow 报 symlink；只有普通文件才可能是可恢复的命令。
+  if (!(await isSymbolicLink(target)) && (await fileExists(target))) {
+    const existing = await NodeFSP.readFile(target, "utf8").catch(() => undefined);
+    if (existing !== input.source) {
+      throw new SavedWorkflowError(
+        "invalid-name",
+        `"${input.name}" already names a saved workflow at ${target}. Choose another name (or delete the old command first).`,
+        target,
+      );
+    }
+    clearSavedWorkflowCache();
+    return { name: input.name, scope: input.scope, path: target };
+  }
   await writeNoFollow(target, input.source);
   clearSavedWorkflowCache();
   return { name: input.name, scope: input.scope, path: target };
@@ -292,6 +314,14 @@ const clearSavedWorkflowCache = (): void => {
   directoryCache.clear();
 };
 
+/** 位置自身的真实目录越出 `containRoot` 时整段忽略；仓库不能把命令目录重定向到外面。 */
+async function locationIsContained(location: SavedWorkflowLocation): Promise<boolean> {
+  if (location.containRoot === undefined) return true;
+  const realDirectory = await realpathOrNull(location.directory);
+  const realRoot = await realpathOrNull(location.containRoot);
+  return realDirectory !== null && realRoot !== null && isWithin(realRoot, realDirectory);
+}
+
 async function scanSavedWorkflowDirectory(
   location: SavedWorkflowLocation,
 ): Promise<ReadonlyArray<SavedWorkflow>> {
@@ -301,6 +331,7 @@ async function scanSavedWorkflowDirectory(
   } catch {
     return [];
   }
+  if (!(await locationIsContained(location))) return [];
   const realDirectory = (await realpathOrNull(location.directory)) ?? location.directory;
   const workflows: SavedWorkflow[] = [];
   for (const entry of entries) {
@@ -357,49 +388,64 @@ export async function listSavedWorkflows(
   return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** 按名称加载保存的脚本；项目位置优先于个人位置。 */
+/**
+ * 按名称加载保存的脚本；项目位置优先于个人位置。
+ * 候选存在但不可用时继续找下一个位置，与列表的遮蔽规则保持一致（列表也跳过坏文件）；
+ * 全都不行时抛出第一个错误，而不是把它伪装成 not-found。列表已把该名字藏起来的坏文件
+ * 因此不会让同名个人命令「菜单可见、启动必失败」。
+ */
 export async function loadSavedWorkflow(input: {
   readonly name: string;
   readonly locations: ReadonlyArray<SavedWorkflowLocation>;
 }): Promise<SavedWorkflowSource> {
   assertSavedWorkflowName(input.name);
+  const fileName = `${input.name}${SAVED_WORKFLOW_EXTENSION}`;
+  let firstError: SavedWorkflowError | undefined;
   for (const location of input.locations) {
-    const candidate = NodePath.join(location.directory, `${input.name}${SAVED_WORKFLOW_EXTENSION}`);
+    if (!(await locationIsContained(location))) continue;
+    const candidate = NodePath.join(location.directory, fileName);
     const real = await realpathOrNull(candidate);
     if (real === null) continue;
+    // 大小写不敏感的文件系统会把 `deploy.js` 解析到 `Deploy.js`；那不是被请求的命令。
+    if (NodePath.basename(real) !== fileName) continue;
     const realDirectory = (await realpathOrNull(location.directory)) ?? location.directory;
     if (!isWithin(realDirectory, real)) {
-      throw new SavedWorkflowError(
+      firstError ??= new SavedWorkflowError(
         "symlink",
         `Saved workflow ${candidate} resolves outside ${location.directory}.`,
         candidate,
       );
+      continue;
     }
     try {
       const stat = await NodeFSP.stat(real);
       if (!stat.isFile()) continue;
       if (stat.size > SAVED_WORKFLOW_MAX_BYTES) {
-        throw new SavedWorkflowError(
+        firstError ??= new SavedWorkflowError(
           "read",
           `Saved workflow ${candidate} exceeds the ${SAVED_WORKFLOW_MAX_BYTES}-byte limit.`,
           candidate,
         );
+        continue;
       }
       const source = await NodeFSP.readFile(real, "utf8");
       const meta = preflight(source).meta;
       return { source, path: candidate, meta, scope: location.scope };
     } catch (error) {
-      if (error instanceof SavedWorkflowError) throw error;
-      if (error instanceof PreflightError) {
-        throw new SavedWorkflowError("preflight", error.message, candidate);
-      }
-      throw new SavedWorkflowError(
-        "read",
-        `Cannot read saved workflow ${candidate}: ${explain(error)}`,
-        candidate,
-      );
+      firstError ??=
+        error instanceof PreflightError
+          ? new SavedWorkflowError("preflight", error.message, candidate)
+          : error instanceof SavedWorkflowError
+            ? error
+            : new SavedWorkflowError(
+                "read",
+                `Cannot read saved workflow ${candidate}: ${explain(error)}`,
+                candidate,
+              );
+      continue;
     }
   }
+  if (firstError !== undefined) throw firstError;
   throw new SavedWorkflowError(
     "not-found",
     `No saved workflow named "${input.name}". Save one from a run, or check .claude/workflows.`,

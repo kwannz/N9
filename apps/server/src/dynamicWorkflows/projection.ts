@@ -46,6 +46,20 @@ export interface ProjectionTransport {
   send(subagent: OrchestrationV2Subagent): void;
 }
 
+/** 节流窗口的尾巴：第一次被跳过的写入安排一次补写，burst 结束后仍能看到最终状态。 */
+export interface ProjectionTimer {
+  schedule(delayMs: number, callback: () => void): () => void;
+}
+
+const defaultTimer: ProjectionTimer = {
+  schedule: (delayMs, callback) => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- The projector is a synchronous aggregator; the trailing write runs outside any Effect fiber.
+    const timer = setTimeout(callback, delayMs);
+    (timer as { unref?: () => void }).unref?.();
+    return () => clearTimeout(timer);
+  },
+};
+
 export interface ProjectionPhase {
   readonly title: string;
   readonly detail?: string;
@@ -98,6 +112,8 @@ export class WorkflowProjector {
   private readonly info: ProjectionRunInfo;
   private readonly now: () => number;
   private readonly intervalMs: number;
+  private readonly timer: ProjectionTimer;
+  private cancelTrailing: (() => void) | undefined;
   private readonly phases: MutablePhase[];
   private readonly agents: MutableAgent[] = [];
   private status: DynamicWorkflowRunStatus = "awaiting_approval";
@@ -122,11 +138,14 @@ export class WorkflowProjector {
     readonly phases?: ReadonlyArray<ProjectionPhase>;
     readonly now?: () => number;
     readonly intervalMs?: number;
+    /** 测试注入；缺省用 `setTimeout`（unref 后不会拖住进程退出）。 */
+    readonly timer?: ProjectionTimer;
   }) {
     this.transport = options.transport;
     this.info = options.run;
     this.now = options.now ?? Date.now;
     this.intervalMs = options.intervalMs ?? PROJECTION_INTERVAL_MS;
+    this.timer = options.timer ?? defaultTimer;
     this.phases = (options.phases ?? []).map((phase) => ({
       title: phase.title,
       ...(phase.detail === undefined ? {} : { detail: phase.detail }),
@@ -243,8 +262,10 @@ export class WorkflowProjector {
         agent.phase === (event.options.phase ?? this.currentPhase),
     );
     if (row !== undefined) this.applyOutcome(row, event.outcome);
-    // A stopped or failed agent is what a person needs to see; completed ones batch normally.
-    this.flush(event.outcome.status !== "ok");
+    // Batched like any other change: a burst of failures must not write one full card per agent.
+    // A failed/stopped row schedules the trailing write, so it is still visible within one
+    // interval even when nothing else follows.
+    this.flush(false, event.outcome.status !== "ok");
   }
 
   /** 单代理控制的行快照；未知下标返回 undefined，由调用方失败关闭。 */
@@ -375,12 +396,33 @@ export class WorkflowProjector {
     };
   }
 
-  /** 只有终态或阶段切换才把写入频率抬到一次一事；其余按 interval 合并。 */
-  private flush(force: boolean): void {
+  /**
+   * 只有终态或阶段切换才把写入频率抬到一次一事；其余按 interval 合并。
+   * `trailing` 表示这次变化（失败/停止的代理行）必须在窗口尾补写一次。
+   */
+  private flush(force: boolean, trailing = false): void {
     const now = this.now();
-    if (!force && now - this.lastFlush < this.intervalMs) return;
+    if (!force && now - this.lastFlush < this.intervalMs) {
+      if (trailing) this.scheduleTrailing(now);
+      return;
+    }
+    this.flushNow(now);
+  }
+
+  private flushNow(now: number): void {
+    this.cancelTrailing?.();
+    this.cancelTrailing = undefined;
     this.lastFlush = now;
     this.transport.send(this.build());
+  }
+
+  private scheduleTrailing(now: number): void {
+    if (this.cancelTrailing !== undefined) return;
+    const delay = Math.max(0, this.intervalMs - (now - this.lastFlush));
+    this.cancelTrailing = this.timer.schedule(delay, () => {
+      this.cancelTrailing = undefined;
+      this.flushNow(this.now());
+    });
   }
 
   private markPhaseProgress(phaseTitle: string | undefined): void {
@@ -444,19 +486,28 @@ export class WorkflowProjector {
         name: this.info.name,
         runHandles: { runId: this.info.runId, scriptPath: this.info.scriptPath },
         phases: this.phases.map((phase, index) => ({ index, title: phase.title })),
-        agents: this.agents.map((agent, index) => ({
-          index,
-          label: agent.label ?? agent.id,
-          state: agent.status,
-          ...(agent.attempt > 1 ? { attempt: agent.attempt } : {}),
-          ...(agent.phase === undefined ? {} : { phaseTitle: agent.phase }),
-          ...(agent.threadId === undefined ? {} : { childThreadId: agent.threadId }),
-          ...(agent.tokens === undefined ? {} : { totalTokens: agent.tokens }),
-          ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
-          ...(agent.completedAt === undefined ? {} : { completedAt: agent.completedAt }),
-          ...(agent.prompt === undefined ? {} : { prompt: agent.prompt }),
-          ...(agent.result === undefined ? {} : { result: agent.result }),
-        })),
+        agents: this.agents.map((agent, index) => {
+          // The client groups agents strictly by phaseIndex; phaseTitle alone leaves every
+          // declared phase empty and files all agents under "unphased".
+          const phaseIndex =
+            agent.phase === undefined
+              ? undefined
+              : this.phases.findIndex((phase) => phase.title === agent.phase);
+          return {
+            index,
+            label: agent.label ?? agent.id,
+            state: agent.status,
+            ...(agent.attempt > 1 ? { attempt: agent.attempt } : {}),
+            ...(agent.phase === undefined ? {} : { phaseTitle: agent.phase }),
+            ...(phaseIndex === undefined || phaseIndex < 0 ? {} : { phaseIndex }),
+            ...(agent.threadId === undefined ? {} : { childThreadId: agent.threadId }),
+            ...(agent.tokens === undefined ? {} : { totalTokens: agent.tokens }),
+            ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
+            ...(agent.completedAt === undefined ? {} : { completedAt: agent.completedAt }),
+            ...(agent.prompt === undefined ? {} : { prompt: agent.prompt }),
+            ...(agent.result === undefined ? {} : { result: agent.result }),
+          };
+        }),
         ...(this.totalTokens === 0 ? {} : { totalTokens: this.totalTokens }),
         ...(this.paused ? { paused: true } : {}),
         ...(this.narration.length === 0 ? {} : { narration: [...this.narration] }),

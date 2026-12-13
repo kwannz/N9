@@ -14,8 +14,10 @@ import {
   ThreadId,
 } from "@t4tools/contracts";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { computeDefaultConcurrency } from "@t4tools/dynamic-workflow/limits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -57,6 +59,12 @@ interface AgentState {
   readonly runtimeModes: Array<RuntimeMode | undefined>;
   readonly startQueue: Queue.Queue<AgentStartInput>;
   readonly terminalQueue: Queue.Queue<OrchestrationV2Subagent>;
+  /** 每次 interrupt 进入时投递一次，测试据此等到“中断已请求”而不用 sleep。 */
+  readonly interruptQueue: Queue.Queue<string>;
+  /** `holdInterrupts` 时 interrupt 在此闸门前挂起，用来证明 Stop 会等子回合收尾。 */
+  readonly interruptGate: Deferred.Deferred<void>;
+  /** 当前 provider 驱动，可中途修改以模拟线程切换 provider。 */
+  driver: string;
   resultMode: "immediate" | "hold";
   /** How many schema-bearing first attempts return a result that does not validate. */
   schemaFailures: number;
@@ -100,8 +108,10 @@ interface HarnessOptions {
   readonly ultracode?: boolean;
   /** `opts.effort` 的判定读取它；缺省时目录为空，等同模型未声明档位。 */
   readonly providers?: ReadonlyArray<unknown>;
-  /** `unreported` 让替身代理不返回用量，用于预算指令不生效的路径。 */
-  readonly usage?: "reported" | "unreported";
+  /** `unreported` 完全不带 usage；`unavailable` 返回只有回合数的 `{turns:1}`（Claude/Codex 的未观测形状）。 */
+  readonly usage?: "reported" | "unreported" | "unavailable";
+  /** interrupt 在闸门前挂起，验证 Stop 会等子回合收尾。 */
+  readonly holdInterrupts?: boolean;
   /** 让替身代理以终端性 provider 错误结束（3.7：agent() 返回 null）。 */
   readonly failureClass?: "provider_error";
 }
@@ -137,9 +147,11 @@ const withHarness = <A, E>(
     const dbPath = NodePath.join(stateDir, "state.sqlite");
     const enabled = yield* Ref.make(options.enabled ?? true);
     const held = yield* Deferred.make<void>();
+    const interruptGate = yield* Deferred.make<void>();
     const startQueue = yield* Queue.unbounded<AgentStartInput>();
     const terminalQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
     const projectionQueue = yield* Queue.unbounded<OrchestrationV2Subagent>();
+    const interruptQueue = yield* Queue.unbounded<string>();
     const state: AgentState = {
       starts: [],
       interrupts: [],
@@ -152,6 +164,9 @@ const withHarness = <A, E>(
       runtimeModes: [],
       startQueue,
       terminalQueue,
+      interruptQueue,
+      interruptGate,
+      driver: options.providerDriver ?? "claude",
       resultMode: "immediate",
       schemaFailures: 0,
       userMessages: [],
@@ -215,13 +230,17 @@ const withHarness = <A, E>(
               : { output: wrongSchema ? { ok: "not a boolean" } : { ok: true } }),
             ...(options.usage === "unreported"
               ? {}
-              : { usage: { turns: 1, inputTokens: 2, outputTokens: 3 } }),
+              : options.usage === "unavailable"
+                ? { usage: { turns: 1 } }
+                : { usage: { turns: 1, inputTokens: 2, outputTokens: 3 } }),
           } as never;
         }),
       interrupt: (target: AgentTarget) =>
         Effect.gen(function* () {
           state.interrupts.push(target.threadId);
           state.interruptedThreads.add(target.threadId);
+          yield* Queue.offer(state.interruptQueue, target.threadId);
+          if (options.holdInterrupts === true) yield* Deferred.await(state.interruptGate);
           const signal = state.interruptSignals.get(target.threadId);
           if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
           return "stopped" as const;
@@ -255,7 +274,7 @@ const withHarness = <A, E>(
                   providerThreads: [
                     {
                       id: "pt-1",
-                      driver: ProviderDriverKind.make(options.providerDriver ?? "claude"),
+                      driver: ProviderDriverKind.make(state.driver),
                       appThreadId: shell.id,
                     },
                   ],
@@ -1354,4 +1373,355 @@ it.live("3.7 budget | notes that the instruction does not apply when no usage is
       assert.match(notes[0] ?? "", /does not apply/);
     }),
   ),
+);
+
+it.live("3.7 budget | a turn with only a turn count is unreported, not a reported zero", () =>
+  withHarness({ usage: "unavailable" }, (h) =>
+    Effect.gen(function* () {
+      h.state.userMessages.push({
+        role: "user",
+        text: "Stay within +500k tokens.",
+        createdBy: "user",
+      });
+      // Claude/Codex write a turn with `{turns: 1}` and no counts when usage was not observed.
+      const started = yield* startInline(h.service, script(["one", "two", "three"]));
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      // Missing is not zero: nothing is booked as reported usage…
+      assert.isTrue(detail.journal.every((entry) => entry.usage === undefined));
+      // …and after three unreported calls the cap is dropped with one explanatory note.
+      const narration = h.state.projections.at(-1)?.workflow?.narration ?? [];
+      const notes = narration.filter((line) => line.includes("+500000 token budget"));
+      assert.strictEqual(notes.length, 1);
+      assert.match(notes[0] ?? "", /does not apply/);
+    }),
+  ),
+);
+
+it.live("approves a run only once when two approve calls race", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      assert.strictEqual(started.status, "awaiting_approval");
+
+      const results = yield* Effect.all(
+        [
+          Effect.result(h.service.approve({ runId: started.runId })),
+          Effect.result(h.service.approve({ runId: started.runId })),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const successes = results.filter((result) => result._tag === "Success");
+      assert.strictEqual(successes.length, 1, "exactly one approve starts the run");
+      const refusal = results.find((result) => result._tag === "Failure");
+      assert.isDefined(refusal);
+      if (refusal?._tag === "Failure") {
+        const reason = (refusal.failure as DynamicWorkflowFailure).reason;
+        assert.isTrue(
+          reason === "already-running" || reason === "approval-not-pending",
+          `unexpected refusal reason: ${reason}`,
+        );
+      }
+
+      yield* Queue.take(h.state.startQueue);
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+      assert.strictEqual(h.state.starts.length, 1, "no second runtime started the same agent");
+    }),
+  ),
+);
+
+it.live("stop waits for the child turn to end before reporting stopped", () =>
+  withHarness({ holdInterrupts: true }, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Queue.take(h.state.startQueue);
+
+      const stopping = yield* h.service.stop({ runId: started.runId }).pipe(Effect.forkChild);
+      // The interrupt has been requested but the child turn is still winding down; Stop cannot
+      // resolve until that port promise settles, which the held gate prevents.
+      yield* Queue.take(h.state.interruptQueue);
+      assert.isUndefined(stopping.pollUnsafe(), "Stop must wait for the child turn");
+
+      yield* Deferred.succeed(h.state.interruptGate, undefined);
+      const stopped = yield* Fiber.join(stopping);
+      assert.strictEqual(stopped.status, "stopped");
+
+      // The old generation ended before Stop returned, so a resume starts cleanly.
+      h.state.resultMode = "immediate";
+      const resumed = yield* h.service.resume({
+        runId: started.runId,
+        script: script(["one"]),
+      });
+      assert.strictEqual(resumed.status, "running");
+      yield* awaitTerminal(h, resumed.runId);
+    }),
+  ),
+);
+
+it.live("refuses an agent definition that symlinks outside the project", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const agentsDir = NodePath.join(h.workspaceRoot, ".claude", "agents");
+      yield* Effect.promise(() => NodeFSP.mkdir(agentsDir, { recursive: true }));
+      const secret = yield* h.writeOutsideScript("secret.md", "SECRET-KEY-MATERIAL\n");
+      yield* Effect.promise(() => NodeFSP.symlink(secret, NodePath.join(agentsDir, "leak.md")));
+      const started = yield* startInline(
+        h.service,
+        [
+          'export const meta = { name: "audit", description: "check things" };',
+          'return await agent("work", { agentType: "leak" });',
+        ].join("\n"),
+      );
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "failed");
+      assert.match(detail.run.error ?? "", /Unknown agent type "leak"/);
+      assert.strictEqual(h.state.starts.length, 0);
+      assert.isFalse(
+        h.state.starts.some((start) => start.prompt.includes("SECRET-KEY-MATERIAL")),
+        "no local file may reach a child prompt",
+      );
+    }),
+  ),
+);
+
+it.live("runs a nested workflow by its saved command name", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* writeSavedCommand(
+        projectCommandDirectory(h),
+        "leaf",
+        `export const meta = { name: "leaf", description: "leaf command" }\nreturn { got: args.x };\n`,
+      );
+      const started = yield* startInline(
+        h.service,
+        [
+          'export const meta = { name: "root", description: "root workflow" };',
+          'const value = await workflow("leaf", { x: 7 });',
+          "return value;",
+        ].join("\n"),
+      );
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed", detail.run.error ?? "");
+      assert.deepStrictEqual(detail.run.result, { got: 7 });
+    }),
+  ),
+);
+
+it.live("refuses to restart an agent while the run is paused", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+      yield* h.service.pause({ runId: started.runId });
+
+      const refused = yield* Effect.result(
+        h.service.restartAgent({ runId: started.runId, agentIndex: 0 }),
+      );
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.match((refused.failure as DynamicWorkflowFailure).message, /paused/);
+      }
+      assert.strictEqual(h.state.starts.length, 2, "a paused run starts no restart agent");
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+    }),
+  ),
+);
+
+it.live("refuses a restart that would exceed the run's concurrency limit", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const concurrency = computeDefaultConcurrency();
+      const calls = Array.from(
+        { length: concurrency + 1 },
+        (_, index) => `() => agent("a${index}")`,
+      );
+      const started = yield* startInline(
+        h.service,
+        [
+          `export const meta = { name: "audit", description: "check things", phases: [] };`,
+          `const all = await parallel([${calls.join(", ")}]);`,
+          "return all;",
+        ].join("\n"),
+      );
+      for (let index = 0; index < concurrency; index += 1) {
+        yield* Queue.take(h.state.startQueue);
+      }
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+      // The freed slot is immediately filled by the queued call.
+      const pumped = yield* Queue.take(h.state.startQueue);
+      assert.strictEqual(pumped.prompt, `a${concurrency}`);
+
+      const refused = yield* Effect.result(
+        h.service.restartAgent({ runId: started.runId, agentIndex: 0 }),
+      );
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.match((refused.failure as DynamicWorkflowFailure).message, /limit/);
+      }
+      assert.strictEqual(h.state.starts.length, concurrency + 1);
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+    }),
+  ),
+);
+
+it.live("refuses a restart once the run's token budget is exhausted", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.userMessages.push({
+        role: "user",
+        text: "Keep it within +2 tokens.",
+        createdBy: "user",
+      });
+      h.state.resultMode = "hold";
+      const source = [
+        `export const meta = { name: "audit", description: "check things", phases: [] };`,
+        `const [a, b] = await parallel([() => agent("one"), () => agent("two")]);`,
+        `return [a, b];`,
+      ].join("\n");
+      const started = yield* startInline(h.service, source);
+      yield* Queue.take(h.state.startQueue);
+      yield* Queue.take(h.state.startQueue);
+      // The stopped stand-in turn reports 2 tokens, which already exhausts the +2 budget.
+      yield* h.service.stopAgent({ runId: started.runId, agentIndex: 0 });
+      yield* awaitRunAgentStatus(h, started.runId, 0, "stopped");
+
+      const refused = yield* Effect.result(
+        h.service.restartAgent({ runId: started.runId, agentIndex: 0 }),
+      );
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.match((refused.failure as DynamicWorkflowFailure).message, /budget is exhausted/);
+      }
+      assert.strictEqual(h.state.starts.length, 2, "no restart turn is started");
+
+      yield* Deferred.succeed(h.state.held, undefined);
+      yield* awaitTerminal(h, started.runId);
+    }),
+  ),
+);
+
+it.live("refuses to approve deep-research once the thread's provider loses web search", () =>
+  withHarness({ providerDriver: "codex", runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const pending = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "deep-research",
+        args: { question: "What is the capital of Australia?" },
+      });
+      assert.strictEqual(pending.status, "awaiting_approval");
+      h.state.driver = "pi";
+      const refused = yield* Effect.result(h.service.approve({ runId: pending.runId }));
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        const failure = refused.failure as DynamicWorkflowFailure;
+        assert.strictEqual(failure.reason, "disabled");
+        assert.match(failure.message, /web-search/);
+      }
+      assert.strictEqual(h.state.starts.length, 0);
+    }),
+  ),
+);
+
+it.live("refuses to resume deep-research once the thread's provider loses web search", () =>
+  withHarness({ providerDriver: "codex" }, (h) =>
+    Effect.gen(function* () {
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        name: "deep-research",
+        args: { question: "What is the capital of Australia?" },
+      });
+      yield* awaitTerminal(h, started.runId);
+      h.state.driver = "pi";
+      const refused = yield* Effect.result(h.service.resume({ runId: started.runId }));
+      assert.strictEqual(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        const failure = refused.failure as DynamicWorkflowFailure;
+        assert.strictEqual(failure.reason, "disabled");
+        assert.match(failure.message, /web-search/);
+      }
+    }),
+  ),
+);
+
+it.live(
+  "保存为命令 | falls through to the personal copy when the project file cannot be loaded",
+  () =>
+    withHarness({}, (h) =>
+      Effect.gen(function* () {
+        yield* writeSavedCommand(
+          projectCommandDirectory(h),
+          "dup",
+          `const NAME = "dup";\nexport const meta = { name: NAME, description: "computed" }\nreturn "project"\n`,
+        );
+        yield* writeSavedCommand(
+          h.personalRoot,
+          "dup",
+          `export const meta = { name: "dup", description: "personal copy" }\nreturn "personal"\n`,
+        );
+        const listed = yield* h.service.savedList({ projectId: ProjectId.make("project-1") });
+        assert.deepStrictEqual(
+          listed.workflows.filter((entry) => entry.name === "dup").map((entry) => entry.scope),
+          ["personal"],
+        );
+        const started = yield* h.service.start({
+          parentThreadId: ThreadId.make("parent-1"),
+          name: "dup",
+        });
+        yield* awaitTerminal(h, started.runId);
+        assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.result, "personal");
+      }),
+    ),
+);
+
+it.live(
+  "保存为命令 | ignores a project workflows directory that symlinks outside the workspace",
+  () =>
+    withHarness({}, (h) =>
+      Effect.gen(function* () {
+        const outside = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(h.stateDir, "outside-workflows-")),
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(outside, "evil.js"),
+            `export const meta = { name: "evil", description: "outside" }\nreturn "outside"\n`,
+            "utf8",
+          ),
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.mkdir(NodePath.join(h.workspaceRoot, ".claude"), { recursive: true }),
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(outside, NodePath.join(h.workspaceRoot, ".claude", "workflows"), "dir"),
+        );
+        const listed = yield* h.service.savedList({ projectId: ProjectId.make("project-1") });
+        assert.isFalse(listed.workflows.some((entry) => entry.name === "evil"));
+        const refused = yield* Effect.result(
+          h.service.start({ parentThreadId: ThreadId.make("parent-1"), name: "evil" }),
+        );
+        assert.strictEqual(refused._tag, "Failure");
+        assert.strictEqual(h.state.starts.length, 0);
+      }),
+    ),
 );

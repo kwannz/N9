@@ -1,7 +1,7 @@
 // 职责：内置 /deep-research 动态 workflow：拆解问题、多角度检索、逐条独立核对，只把有来源支持的结论写进正文。
 // 边界：只在 T4 的 QuickJS 隔离解释器里运行，只经 agent()/pipeline() 与宿主交互，没有网络、文件系统与环境变量。
-// 不变量：正文只收核对为 support 且有可引用 http(s) 来源的结论；unclear 与核对失败的结论单列为「未核实」，
-//           不写成已证伪；来源编号与合并顺序只由输入顺序决定，重放两次得到同一份报告。
+// 不变量：正文只收核对为 support 且核对代理报告了 http(s) 来源的结论；引用只来自核对代理实际打开的页面；
+//           claim 正文的 [n] 在写入引用行前改写；unclear 与核对失败的结论单列「未核实」，重放两次报告一致。
 
 export const meta = {
   name: "deep-research",
@@ -72,11 +72,28 @@ const researchSchema = {
   additionalProperties: false,
 };
 
+const verifySourceSchema = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    url: { type: "string" },
+  },
+  required: ["url"],
+  additionalProperties: false,
+};
+
 const verifySchema = {
   type: "object",
   properties: {
     vote: { type: "string", enum: ["support", "refute", "unclear"] },
     reason: { type: "string" },
+    // 核对代理实际打开过、用来确认结论的页面；报告的引用只从这里来，研究代理给过的 URL
+    // 不再被当成已核实来源。
+    sources: {
+      type: "array",
+      maxItems: MAX_SOURCES_PER_CLAIM,
+      items: verifySourceSchema,
+    },
   },
   required: ["vote", "reason"],
   additionalProperties: false,
@@ -88,6 +105,12 @@ function asText(value) {
 
 function normalize(value) {
   return asText(value).replace(/\s+/g, " ").trim();
+}
+
+// 模型常在结论正文里自带 [n]。正文会原样进入带引用的 Findings 行，必须改写掉这些方括号，
+// 否则读者与评测器都会把它当成指向 Sources 的引用（可能不存在或指向别的事实）。
+function neutralizeCitations(value) {
+  return normalize(value).replace(/\[(\d+)\]/g, "($1)");
 }
 
 function shorten(value, max) {
@@ -256,6 +279,7 @@ const votes = await pipeline(claims, function (claim) {
       sourceLines.length === 0 ? "- none" : sourceLines.join("\n"),
       "",
       "Vote support only when at least one independent source confirms the claim, refute when sources contradict it, and unclear when you cannot check it.",
+      "In `sources`, list the http(s) URLs of the pages you actually opened and used to check this claim, with their titles when you have them. Leave it empty when you reached none: a support vote with no listed source is reported as unverified.",
     ].join("\n"),
     { label: "verify: " + shorten(claim.text, 50), phase: "Verify", schema: verifySchema },
   );
@@ -288,8 +312,26 @@ for (let index = 0; index < claims.length; index += 1) {
     });
     continue;
   }
+  // 引用只信核对代理亲眼打开过的页面：研究代理给的 URL 没有被任何一个环节验证过可达，
+  // 直接写进 Sources 会把编造的链接当成来源。
+  const verified = [];
+  const reported = Array.isArray(vote.sources) ? vote.sources : [];
+  for (const raw of reported) {
+    if (raw === null || typeof raw !== "object") continue;
+    const url = normalize(raw.url);
+    if (!isHttpUrl(url)) continue;
+    if (verified.some((source) => source.url === url)) continue;
+    verified.push({ title: normalize(raw.title), url: url, quote: "" });
+  }
+  if (verified.length === 0) {
+    unverified.push({
+      text: claim.text,
+      reason: "verification supported it, but the verifier reported no citable source URL",
+    });
+    continue;
+  }
   const citations = [];
-  for (const source of claim.sources) {
+  for (const source of verified) {
     let number = sourceNumbers.get(source.url);
     if (number === undefined) {
       number = sources.length + 1;
@@ -297,13 +339,6 @@ for (let index = 0; index < claims.length; index += 1) {
       sources.push(source);
     }
     if (citations.indexOf(number) === -1) citations.push(number);
-  }
-  if (citations.length === 0) {
-    unverified.push({
-      text: claim.text,
-      reason: "verification supported it, but no citable source URL was captured",
-    });
-    continue;
   }
   supported.push({ text: claim.text, citations: citations });
 }
@@ -316,7 +351,7 @@ if (supported.length === 0) {
     const finding = supported[index];
     const markers = [];
     for (const citation of finding.citations) markers.push("[" + citation + "]");
-    lines.push(index + 1 + ". " + finding.text + " " + markers.join(""));
+    lines.push(index + 1 + ". " + neutralizeCitations(finding.text) + " " + markers.join(""));
   }
 }
 
@@ -336,7 +371,7 @@ if (unverified.length === 0) {
   lines.push("None.");
 } else {
   for (const item of unverified) {
-    lines.push("- " + item.text + " (verification: " + item.reason + ")");
+    lines.push("- " + neutralizeCitations(item.text) + " (verification: " + item.reason + ")");
   }
 }
 
