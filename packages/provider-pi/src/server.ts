@@ -1,4 +1,5 @@
 export { PiDriver, type PiDriverEnv } from "./server/driver.ts";
+export { PI_T4_MCP_EXTENSION_SOURCE } from "./server/mcpExtensionSource.ts";
 export {
   PI_PROVIDER,
   PiAdapterV2Driver,

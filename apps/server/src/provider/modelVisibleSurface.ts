@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
+import { PI_T4_MCP_EXTENSION_SOURCE } from "@t4tools/provider-pi/server";
 import { T4_HARNESS_IDENTITY } from "@t4tools/harness-core/context";
 import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
 import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
@@ -478,17 +479,18 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* path.fromFileUrl(REPO_ROOT_URL);
-  const [piExtensionSource, workflowSkill, compactionPromptSource] = yield* Effect.all([
-    fs.readFileString(path.join(repoRoot, "packages/provider-pi/src/server/mcpExtensionSource.ts")),
+  const [workflowSkill, compactionPromptSource] = yield* Effect.all([
     fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
     fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
   ]);
   const compactionPrompt = extractCompactionSummaryPrompt(compactionPromptSource);
+  // The generated bundle is what Pi actually loads; reading the source file missed every
+  // model-visible string inside the extension after P10 moved it.
   const piInstructions = [
     T4_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
     PULL_REQUEST_LINKING_INSTRUCTIONS,
     T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-    piExtensionSource,
+    PI_T4_MCP_EXTENSION_SOURCE,
   ].join("\n\n");
 
   return {
