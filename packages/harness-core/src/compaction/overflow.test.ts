@@ -35,6 +35,24 @@ describe("overflow classification", () => {
     );
   });
 
+  it("finds the overflow code inside wrapped response bodies", () => {
+    expect(
+      classifyOverflowError({
+        status: 400,
+        responseBody: { error: { code: "context_length_exceeded" } },
+      }),
+    ).toBe("context-length-exceeded");
+    expect(
+      classifyOverflowError({
+        status: 400,
+        responseBody: '{"error":{"code":"context_length_exceeded"}}',
+      }),
+    ).toBe("context-length-exceeded");
+    expect(
+      classifyOverflowError({ status: 400, details: [{ code: "context_length_exceeded" }] }),
+    ).toBe("context-length-exceeded");
+  });
+
   it("does not classify quota, auth, or unrelated 400 errors", () => {
     expect(classifyOverflowError({ status: 429, code: "rate_limit_exceeded" })).toBeUndefined();
     expect(classifyOverflowError({ status: 401, code: "invalid_api_key" })).toBeUndefined();

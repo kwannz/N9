@@ -30,6 +30,10 @@ function collectFacts(value: unknown, facts: ErrorFacts, depth: number): void {
     return;
   }
   if (typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectFacts(item, facts, depth + 1);
+    return;
+  }
 
   const record = value as Record<string, unknown>;
   for (const key of ["status", "statusCode", "httpStatus", "status_code"]) {
@@ -45,8 +49,41 @@ function collectFacts(value: unknown, facts: ErrorFacts, depth: number): void {
     const message = record[key];
     if (typeof message === "string") facts.messages.push(message);
   }
-  for (const key of ["error", "response", "cause", "data", "body"]) {
-    collectFacts(record[key], facts, depth + 1);
+  // 传输层常把错误体放在 responseBody/payload/details 等字段里；漏掉它们会错过 400 超限信号。
+  const nestedKeys = [
+    "error",
+    "response",
+    "cause",
+    "data",
+    "body",
+    "responseBody",
+    "response_body",
+    "payload",
+    "details",
+    "meta",
+    "metadata",
+  ];
+  for (const key of nestedKeys) collectFacts(record[key], facts, depth + 1);
+  // 未列名的包装层也可能带错误体；只递归对象与字符串，避免把任意数字当成 HTTP 状态码。
+  const known = new Set([
+    ...nestedKeys,
+    "status",
+    "statusCode",
+    "httpStatus",
+    "status_code",
+    "code",
+    "type",
+    "errorCode",
+    "error_code",
+    "message",
+    "detail",
+    "errorMessage",
+  ]);
+  for (const [key, nested] of Object.entries(record)) {
+    if (known.has(key)) continue;
+    if (typeof nested === "string" || (typeof nested === "object" && nested !== null)) {
+      collectFacts(nested, facts, depth + 1);
+    }
   }
 }
 
