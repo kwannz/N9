@@ -8,8 +8,9 @@ import type { AgentRequest } from "@t4tools/dynamic-workflow/hooks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as fc from "fast-check";
 
-import { WorkflowAgents, type AgentResult } from "../workflows/WorkflowAgents.ts";
+import { WorkflowAgents, type AgentReport, type AgentResult } from "../workflows/WorkflowAgents.ts";
 import { makeAgentPort, type AgentPortOptions } from "./agentPort.ts";
 import { UsageLimitGate } from "./usageLimit.ts";
 
@@ -33,21 +34,53 @@ const makeFakeAgents = (
     readonly threadId: string;
     readonly turnId: string;
   }) => Effect.Effect<AgentResult>,
+  options: {
+    /** 缺省模拟 provider 从未上报用量的线程，而不是上报 0。 */
+    readonly report?: (target: {
+      readonly threadId: string;
+      readonly since?: string | undefined;
+    }) => Effect.Effect<AgentReport>;
+  } = {},
 ) => {
   const starts: FakeTurnInput[] = [];
   const interrupts: string[] = [];
+  // 生产语义：interrupt 只派发中断，回合在稍后才结束；替身用 Deferred 模拟这个终态。
+  const stops = new Map<string, Deferred.Deferred<void>>();
   const service = WorkflowAgents.of({
-    start: (input: FakeTurnInput) => {
-      starts.push(input);
-      const index = starts.length;
-      return Effect.succeed({ threadId: `child-${index}`, turnId: `turn-${index}` });
+    start: (input: FakeTurnInput) =>
+      Effect.gen(function* () {
+        starts.push(input);
+        const index = starts.length;
+        const threadId = `child-${index}`;
+        const stop = yield* Deferred.make<void>();
+        stops.set(threadId, stop);
+        return { threadId, turnId: `turn-${index}` } as never;
+      }),
+    result: (turn: { readonly threadId: string; readonly turnId: string }) => {
+      const stop = stops.get(turn.threadId);
+      return Effect.raceFirst(
+        result(turn),
+        (stop === undefined ? Effect.never : Deferred.await(stop)).pipe(
+          Effect.map(
+            () =>
+              ({
+                ending: "stopped" as const,
+                detail: "interrupted by test",
+                reply: "",
+              }) as AgentResult,
+          ),
+        ),
+      );
     },
-    result: (turn: { readonly threadId: string; readonly turnId: string }) => result(turn),
-    interrupt: (target: { readonly threadId: string }) => {
-      interrupts.push(target.threadId);
-      return Effect.succeed("stopped" as const);
-    },
-    report: () => Effect.succeed({}),
+    interrupt: (target: { readonly threadId: string }) =>
+      Effect.gen(function* () {
+        interrupts.push(target.threadId);
+        const stop = stops.get(target.threadId);
+        if (stop !== undefined) yield* Deferred.succeed(stop, undefined);
+        return "stopped" as const;
+      }),
+    report: (target: { readonly threadId: string; readonly since?: string | undefined }) =>
+      options.report === undefined ? Effect.succeed({}) : options.report(target),
   } as never);
   return { service, starts, interrupts };
 };
@@ -635,4 +668,108 @@ it("stops after exactly five persistently misfitting schema answers", async () =
     assert.match(outcome.message, /did not fit its schema after 5 attempts/);
   }
   assert.strictEqual(agents.starts.length, 5);
+});
+
+it("bills a stalled attempt's reported tokens before the retry succeeds", async () => {
+  let calls = 0;
+  const agents = makeFakeAgents(
+    () =>
+      Effect.suspend(() => {
+        calls += 1;
+        return calls === 1
+          ? Effect.never
+          : Effect.succeed({
+              ending: "completed" as const,
+              detail: "",
+              reply: "done",
+              usage: { turns: 1, outputTokens: 1 },
+            });
+      }),
+    {
+      report: () => Effect.succeed({ usage: { turns: 1, inputTokens: 10, outputTokens: 5 } }),
+    },
+  );
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      stall: {
+        windowMs: 5,
+        intervalMs: 1,
+        probe: () => Effect.succeed({ activity: false, waitingOnTool: false }),
+      },
+    }),
+  );
+  const outcome = await port.agent(request(new AbortController().signal));
+  // 10 + 5 from the stalled attempt, 1 from the completed retry.
+  assert.deepStrictEqual(outcome.usage, {
+    inputTokens: 10,
+    outputTokens: 6,
+    totalTokens: 16,
+  });
+  assert.strictEqual(agents.starts.length, 2);
+});
+
+it("reports the reported usage when the stall watchdog exhausts every attempt", async () => {
+  const agents = makeFakeAgents(() => Effect.never, {
+    report: () => Effect.succeed({ usage: { turns: 1, inputTokens: 7 } }),
+  });
+  const port = makeAgentPort(
+    optionsOf(agents, {
+      stall: {
+        windowMs: 2,
+        intervalMs: 1,
+        maxRestarts: 2,
+        probe: () => Effect.succeed({ activity: false, waitingOnTool: false }),
+      },
+    }),
+  );
+  const outcome = await port.agent(request(new AbortController().signal));
+  assert.strictEqual(outcome.status, "error");
+  assert.deepStrictEqual(outcome.usage, { inputTokens: 21, totalTokens: 21 });
+  assert.strictEqual(agents.starts.length, 3);
+  assert.strictEqual(agents.interrupts.length, 3);
+});
+
+it("∀ stalled attempts: the outcome bills exactly what each attempt reported", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.record({
+          inputTokens: fc.nat({ max: 10_000 }),
+          outputTokens: fc.nat({ max: 10_000 }),
+        }),
+        { minLength: 1, maxLength: 3 },
+      ),
+      async (usages) => {
+        const agents = makeFakeAgents(() => Effect.never, {
+          report: (target) => {
+            const index = Number(target.threadId.slice("child-".length)) - 1;
+            const usage = usages[index] ?? { inputTokens: 0, outputTokens: 0 };
+            return Effect.succeed({
+              usage: { turns: 1, ...usage },
+            });
+          },
+        });
+        const port = makeAgentPort(
+          optionsOf(agents, {
+            stall: {
+              windowMs: 2,
+              intervalMs: 1,
+              maxRestarts: usages.length - 1,
+              probe: () => Effect.succeed({ activity: false, waitingOnTool: false }),
+            },
+          }),
+        );
+        const outcome = await port.agent(request(new AbortController().signal));
+        const expected = usages.reduce(
+          (sum, usage) => sum + usage.inputTokens + usage.outputTokens,
+          0,
+        );
+        assert.strictEqual(outcome.status, "error");
+        assert.strictEqual(outcome.usage?.totalTokens, expected);
+        assert.strictEqual(agents.starts.length, usages.length);
+        assert.strictEqual(agents.interrupts.length, usages.length);
+      },
+    ),
+    { numRuns: 12 },
+  );
 });

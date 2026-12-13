@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isHumanAuthoredMessage,
   messageWorkflowPermission,
+  messagesWorkflowPermission,
   ultracodeOptionSelected,
   workflowMessageSource,
   type HumanMessageFields,
@@ -214,4 +215,91 @@ describe("workflow message sources", () => {
       { numRuns: 400 },
     );
   });
+});
+
+it("counts a steer message's keyword licence, but only for a human steer", () => {
+  const steer = (message: HumanMessageFields, text: string) => ({ message, text });
+  const humanSteer = { ...human, inputIntent: "steer" as const };
+  expect(
+    messageWorkflowPermission({
+      message: human,
+      text: "plain request",
+      steer: [steer(humanSteer, "ultracode: audit")],
+      ...enabled,
+    }),
+  ).toEqual({ granted: true, source: "keyword" });
+  // A guest's steer is forwarded by the owner, but the words are the guest's.
+  expect(
+    messageWorkflowPermission({
+      message: human,
+      text: "plain request",
+      steer: [steer({ ...humanSteer, context: { guest: {} } }, "ultracode: audit")],
+      ...enabled,
+    }),
+  ).toBeUndefined();
+  // A non-human initiating message does not block a human steer from granting.
+  expect(
+    messageWorkflowPermission({
+      message: { ...human, notification: { source: { kind: "monitor" } } },
+      text: "",
+      steer: [steer(humanSteer, "ultracode: audit")],
+      ...enabled,
+    }),
+  ).toEqual({ granted: true, source: "keyword" });
+  // The keyword setting still applies to the steer text.
+  expect(
+    messageWorkflowPermission({
+      message: human,
+      text: "plain request",
+      steer: [steer(humanSteer, "ultracode: audit")],
+      ...enabled,
+      keywordEnabled: false,
+    }),
+  ).toBeUndefined();
+});
+
+it("∀ message lists: a grant iff some human candidate is eligible", () => {
+  const candidate = fc.record({
+    text: fc.constantFrom("ultracode: audit", "plain", "`ultracode:`", "x\n\n    ultracode: y"),
+    inputIntent: fc.constantFrom("turn_start", "queued_turn", "steer", "promoted_queued_to_steer"),
+    human: fc.boolean(),
+  });
+  fc.assert(
+    fc.property(
+      fc.array(candidate, { maxLength: 6 }),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      (candidates, workflowsEnabled, keywordEnabled, ultracode) => {
+        const messages = candidates.map((value) => ({
+          message: value.human
+            ? ({ ...human, inputIntent: value.inputIntent } satisfies HumanMessageFields)
+            : ({
+                ...human,
+                inputIntent: value.inputIntent,
+                context: { guest: { guestMessageId: "guest:1" } },
+              } satisfies HumanMessageFields),
+          text: value.text,
+        }));
+        const permission = messagesWorkflowPermission({
+          messages,
+          workflowsEnabled,
+          keywordEnabled,
+          ultracode,
+        });
+        const hasHuman = candidates.some((value) => value.human);
+        const hasKeyword = candidates.some(
+          (value) => value.human && value.text === "ultracode: audit" && keywordEnabled,
+        );
+        const expected = workflowsEnabled && hasHuman && (ultracode || hasKeyword);
+        expect(permission !== undefined).toBe(expected);
+        if (permission === undefined) return;
+        // Ultracode's standing licence wins over any keyword; otherwise the keyword is the source.
+        expect(permission.source).toBe(ultracode ? "ultracode" : "keyword");
+        expect(hasHuman).toBe(true);
+        expect(workflowsEnabled).toBe(true);
+      },
+    ),
+    { numRuns: 400 },
+  );
 });

@@ -125,6 +125,18 @@ const fileExists = async (target: string): Promise<boolean> => {
   }
 };
 
+/**
+ * 目录里真实存在的条目名。大小写不敏感的文件系统会把 `Deploy.js` 解析到 `deploy.js`，
+ * 所以存在性必须按逐条目精确比对，而不是用 lstat/realpath 猜。
+ */
+const exactEntryNames = async (directory: string): Promise<ReadonlySet<string>> => {
+  try {
+    return new Set(await NodeFSP.readdir(directory));
+  } catch {
+    return new Set();
+  }
+};
+
 const isSymbolicLink = async (target: string): Promise<boolean> => {
   try {
     return (await NodeFSP.lstat(target)).isSymbolicLink();
@@ -284,9 +296,11 @@ export async function saveWorkflowScript(input: {
   if (Buffer.byteLength(input.source, "utf8") > SAVED_WORKFLOW_MAX_BYTES) {
     throw new SavedWorkflowError("preflight", "The script is larger than the 524288-byte limit.");
   }
-  const target = NodePath.join(input.directory, `${input.name}${SAVED_WORKFLOW_EXTENSION}`);
-  // 符号链接交给 writeNoFollow 报 symlink；只有普通文件才可能是可恢复的命令。
-  if (!(await isSymbolicLink(target)) && (await fileExists(target))) {
+  const fileName = `${input.name}${SAVED_WORKFLOW_EXTENSION}`;
+  const target = NodePath.join(input.directory, fileName);
+  const exact = (await exactEntryNames(input.directory)).has(fileName);
+  // 符号链接交给 writeNoFollow 报 symlink；只有精确同名的普通文件才可能是可恢复的命令。
+  if (exact && !(await isSymbolicLink(target))) {
     const existing = await NodeFSP.readFile(target, "utf8").catch(() => undefined);
     if (existing !== input.source) {
       throw new SavedWorkflowError(
@@ -297,6 +311,14 @@ export async function saveWorkflowScript(input: {
     }
     clearSavedWorkflowCache();
     return { name: input.name, scope: input.scope, path: target };
+  }
+  // 大小写不敏感的文件系统上，lstat 命中但目录里没有精确同名条目：那是另一个命令。
+  if (!exact && (await fileExists(target))) {
+    throw new SavedWorkflowError(
+      "invalid-name",
+      `"${input.name}" differs only by case from an existing saved workflow at ${target}. Choose another name.`,
+      target,
+    );
   }
   await writeNoFollow(target, input.source);
   clearSavedWorkflowCache();
@@ -403,11 +425,12 @@ export async function loadSavedWorkflow(input: {
   let firstError: SavedWorkflowError | undefined;
   for (const location of input.locations) {
     if (!(await locationIsContained(location))) continue;
+    // 大小写不敏感的文件系统会把 `deploy.js` 解析到 `Deploy.js`；只认目录里的精确同名条目，
+    // 这样目录内的符号链接别名（ship.js -> deploy.js）仍能按菜单名字加载。
+    if (!(await exactEntryNames(location.directory)).has(fileName)) continue;
     const candidate = NodePath.join(location.directory, fileName);
     const real = await realpathOrNull(candidate);
     if (real === null) continue;
-    // 大小写不敏感的文件系统会把 `deploy.js` 解析到 `Deploy.js`；那不是被请求的命令。
-    if (NodePath.basename(real) !== fileName) continue;
     const realDirectory = (await realpathOrNull(location.directory)) ?? location.directory;
     if (!isWithin(realDirectory, real)) {
       firstError ??= new SavedWorkflowError(

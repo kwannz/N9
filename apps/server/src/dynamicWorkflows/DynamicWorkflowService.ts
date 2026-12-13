@@ -1,7 +1,8 @@
 /**
  * 职责：动态 workflow 的服务端运行生命周期：启动、审批、停止、续跑、完成回投与进度投影。
  * 边界：脚本在 packages/dynamic-workflow 隔离解释器里运行；线程操作只经 WorkflowAgents，事件只经投影端口。
- * 不变量：Labs 关闭拒绝新启动但不停进行中的运行；拒绝审批不启动子线程；续跑只命中日志前缀；脚本代理模式等于发起线程（I32）。
+ * 不变量：Labs 关闭拒绝新启动；拒绝审批不启动子线程；续跑只命中日志前缀；
+ *           并发永不超过 C（I30），旧一代代理全退出前 resume 一律拒绝（I31），代理模式不高于发起线程（I32）。
  */
 // oxlint-disable effecttsgo/node-builtin-import -- 脚本落盘需要 realpath/lstat 判断符号链接逃逸
 import * as NodeCrypto from "node:crypto";
@@ -66,6 +67,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import * as ServerConfig from "../config.ts";
+import { dynamicWorkflowInstanceConfig } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -437,8 +439,11 @@ const phasesFromApproval = (
 
 /** 活跃运行的投影器，让 get/list 在运行中看到与线程投影同一份聚合状态。 */
 const liveProjectors = new Map<string, WorkflowProjector>();
-/** 审批前的续跑日志：批准后用它重放已完成的代理。 */
-const pendingReplays = new Map<string, ReadonlyArray<JournalEntry>>();
+/**
+ * 已写终态但代理端口仍未退出的运行（I31）：resume 在这些运行清空前一律拒绝，
+ * 否则旧一代的子回合会与新一代重叠。
+ */
+const drainingRuns = new Set<string>();
 /** 正在等用量重置的运行与重置时间；投影与 get 用它显示「等待重置」。 */
 const waitingForResets = new Map<string, number>();
 /**
@@ -446,6 +451,83 @@ const waitingForResets = new Map<string, number>();
  * 行状态检查与 fork 之间有挂起点，同步的占用集保证同一运行只 fork 一份运行时。
  */
 const beginningApprovals = new Set<string>();
+
+/**
+ * 单个运行的代理并发闸门（I30）。运行时调度器只数它自己启动的代理；人触发的重跑在调度器
+ * 之外，和主端口共用这一个闸门，才能保证实际在跑的代理数永远不超过 C。
+ * 等待中的请求也占着 inflight 计数，停止时由 signal 直接放行；没拿到闸门的调用不启动子线程。
+ */
+interface AgentGate {
+  readonly acquire: (signal: AbortSignal) => Promise<boolean>;
+  readonly release: () => void;
+}
+
+const makeAgentGate = (capacity: number): AgentGate => {
+  let running = 0;
+  interface Waiter {
+    readonly signal: AbortSignal;
+    readonly resume: () => void;
+    readonly onAbort: () => void;
+  }
+  const waiting: Waiter[] = [];
+  const release = (): void => {
+    running = Math.max(0, running - 1);
+    while (waiting.length > 0) {
+      const next = waiting.shift();
+      if (next === undefined) return;
+      next.signal.removeEventListener("abort", next.onAbort);
+      if (next.signal.aborted) continue;
+      running += 1;
+      next.resume();
+      return;
+    }
+  };
+  const acquire = (signal: AbortSignal): Promise<boolean> => {
+    if (signal.aborted) return Promise.resolve(false);
+    if (running < capacity) {
+      running += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const entry: Waiter = {
+        signal,
+        resume: () => resolve(true),
+        onAbort: () => {
+          const index = waiting.indexOf(entry);
+          if (index < 0) return;
+          waiting.splice(index, 1);
+          resolve(false);
+        },
+      };
+      waiting.push(entry);
+      signal.addEventListener("abort", entry.onAbort, { once: true });
+    });
+  };
+  return { acquire, release };
+};
+
+/**
+ * 一次运行的代理调用预算（I30）。主端口的实际启动与人的重跑在同一个同步计数器上取号；
+ * 重跑在受理时先占号，主端口在拿到并发许可后取号，两边都不会超过 1000 次实际启动。
+ */
+export interface AgentCallBudget {
+  readonly used: number;
+  readonly take: () => boolean;
+}
+
+export const makeAgentCallBudget = (limit: number = MAX_AGENT_CALLS_PER_RUN): AgentCallBudget => {
+  let used = 0;
+  return {
+    get used() {
+      return used;
+    },
+    take: () => {
+      if (used >= limit) return false;
+      used += 1;
+      return true;
+    },
+  };
+};
 
 /** 代理自己发起的工具调用；这些回合没有输出但不算停滞。 */
 const TOOL_TURN_ITEM_TYPES = new Set<string>([
@@ -627,17 +709,24 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * 线程当前的 provider 驱动：优先读线程 provider 实例的配置（线程一建立就知道），
-   * 读不到再退回已启动的 provider 线程记录。内置命令的可见性按它判断。
+   * 线程 provider 的驱动与实例配置：优先读线程 provider 实例（线程一建立就知道），
+   * 读不到再退回已启动的 provider 线程记录。内置命令的可见性与 Codex 的 web_search 都按它判断。
    */
-  const driverForShell = Effect.fn("DynamicWorkflowService.driverForShell")(function* (
-    shell: OrchestrationV2ThreadShell,
-  ) {
-    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-    const configured = current?.providerInstances?.[shell.providerInstanceId]?.driver;
-    if (configured !== undefined) return driverOrUnknown(configured);
-    return yield* driverOf(shell.id, shell.activeProviderThreadId);
-  });
+  const providerFactsForShell = Effect.fn("DynamicWorkflowService.providerFactsForShell")(
+    function* (shell: OrchestrationV2ThreadShell) {
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      const configured = current?.providerInstances?.[shell.providerInstanceId];
+      if (configured !== undefined) {
+        return { driver: driverOrUnknown(configured.driver), config: configured.config };
+      }
+      const driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
+      const config =
+        current === undefined
+          ? undefined
+          : dynamicWorkflowInstanceConfig(current, shell.providerInstanceId)?.config;
+      return { driver, config };
+    },
+  );
 
   /** 内置命令的菜单项：线程存在、驱动声明了联网搜索工具、脚本可读时才返回。 */
   const builtinEntryForThread = Effect.fn("DynamicWorkflowService.builtinEntryForThread")(
@@ -645,8 +734,8 @@ const make = Effect.gen(function* () {
       if (threadId === undefined) return undefined;
       const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
       if (shell === null) return undefined;
-      const driver = yield* driverForShell(shell);
-      if (!driverSupportsWebSearch(driver)) return undefined;
+      const facts = yield* providerFactsForShell(shell);
+      if (!driverSupportsWebSearch(facts.driver, facts.config)) return undefined;
       const builtin = yield* Effect.try({
         try: () => builtinWorkflowSource(DEEP_RESEARCH_NAME),
         catch: (error) => failure("script-read", explain(error)),
@@ -674,8 +763,8 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.orElseSucceed(() => undefined));
       // 只有运行的确是内置脚本时才门控；同名内联脚本不受影响。
       if (builtin === undefined || builtin.source !== row.script) return;
-      const driver = yield* driverForShell(shell);
-      if (!driverSupportsWebSearch(driver)) {
+      const facts = yield* providerFactsForShell(shell);
+      if (!driverSupportsWebSearch(facts.driver, facts.config)) {
         return yield* failure(
           "disabled",
           `The ${row.name} command needs a provider with a web-search tool; this thread's provider no longer has one.`,
@@ -841,7 +930,6 @@ const make = Effect.gen(function* () {
       phases: input.prepared.phases,
     });
     liveProjectors.set(input.runId, projector);
-    pendingReplays.set(input.runId, input.replay);
     projector.setStatus(status);
     if (policy === "ask") {
       return {
@@ -873,31 +961,56 @@ const make = Effect.gen(function* () {
   ) {
     const stopped = yield* Deferred.make<void>();
     const childThreads = new Set<string>();
-    // 未收尾的 agent() 调用（主端口与重跑端口都算）。端口 Promise 只有在中断派发完成后
-    // 才 resolve，所以 Stop 等它归零再报 stopped：运行时对停止的运行跳过调度器排空，
-    // 不 join 的话 resume 会在旧代理仍在中断时启动新一代代理。
+    // 未收尾的 agent() 调用（主端口与重跑端口都算）。端口 Promise 要等中断后的子回合真正
+    // 结束（agentPort 的有界等待）才 resolve，所以 Stop 等它归零再报 stopped：运行时对停止的
+    // 运行跳过调度器排空，不 join 的话 resume 会在旧代理仍在中断时启动新一代代理。
     let inflightAgents = 0;
+    const agentGate = makeAgentGate(computeDefaultConcurrency());
+    const agentCallBudget = makeAgentCallBudget();
     const agentIdleWaiters: Array<() => void> = [];
     const notifyIfAgentsIdle = (): void => {
       if (inflightAgents !== 0) return;
       for (const resolve of agentIdleWaiters.splice(0)) resolve();
     };
     const waitForAgentsIdle = (): Effect.Effect<void> =>
-      inflightAgents === 0
-        ? Effect.void
-        : Effect.promise(
-            () =>
-              new Promise<void>((resolve) => {
-                agentIdleWaiters.push(resolve);
-              }),
-          );
-    const trackAgentPort = (port: AgentPort): AgentPort => ({
-      agent: (request) => {
+      Effect.suspend(() => {
+        if (inflightAgents === 0) return Effect.void;
+        return Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              // 在同一个同步片段里复查并登记，端口刚好归零时不会丢掉唤醒。
+              if (inflightAgents === 0) resolve();
+              else agentIdleWaiters.push(resolve);
+            }),
+        );
+      });
+    const trackAgentPort = (
+      port: AgentPort,
+      options: { readonly reserveCall: boolean },
+    ): AgentPort => ({
+      agent: async (request) => {
         inflightAgents += 1;
-        return port.agent(request).finally(() => {
+        try {
+          // 调度器的容量只覆盖它自己启动的调用；主端口与重跑端口共用一个闸门。
+          if (!(await agentGate.acquire(request.signal))) {
+            return { status: "null", reason: "workflow run stopped" };
+          }
+          try {
+            // 重跑在受理时已经取过号；主端口在这里取号，两者共享同一个 1000 次上限。
+            if (options.reserveCall && !agentCallBudget.take()) {
+              return {
+                status: "error",
+                message: `agent() call limit exceeded: a run may start at most ${MAX_AGENT_CALLS_PER_RUN} agent turns.`,
+              };
+            }
+            return await port.agent(request);
+          } finally {
+            agentGate.release();
+          }
+        } finally {
           inflightAgents = Math.max(0, inflightAgents - 1);
           notifyIfAgentsIdle();
-        });
+        }
       },
     });
     // Register before the first yield so a Stop that lands between start returning and the
@@ -922,7 +1035,6 @@ const make = Effect.gen(function* () {
     // 运行时里的 agent() 调用：排队中也算占用并发预算，所以用日志里未结算的条目计数，
     // 而不是只看投影里已经 running 的行。重跑不在运行时调度器内，单独预留名额。
     const liveAgentEntries = new Set<number>();
-    const seenAgentEntries = new Set<number>();
     let restartInFlight = 0;
     const controlRef: {
       current?: {
@@ -978,7 +1090,6 @@ const make = Effect.gen(function* () {
     ) {
       projector.setStatus("stopped");
       liveProjectors.delete(row.runId);
-      pendingReplays.delete(row.runId);
       waitingForResets.delete(row.runId);
       beginningApprovals.delete(row.runId);
       unregisterActiveRun(row.runId);
@@ -1150,7 +1261,7 @@ const make = Effect.gen(function* () {
         note: (message: string) => projector.note(message),
       },
     };
-    const agentPort = trackAgentPort(makeAgentPort(basePortOptions));
+    const agentPort = trackAgentPort(makeAgentPort(basePortOptions), { reserveCall: true });
     // 单代理控制只作用于本进程里活着的运行；未知下标/线程一律失败关闭。
     const controlIndex = (input: DynamicWorkflowAgentControlInput): number | undefined => {
       const byIndex = input.agentIndex;
@@ -1263,12 +1374,12 @@ const make = Effect.gen(function* () {
             detail: `Agent ${index} cannot restart: the run already has ${activeAgents} agents started or queued (limit ${concurrency}).`,
           };
         }
-        // 重跑同样是这次运行里的一次 agent 回合，占用运行时的 1000 次调用上限。
-        if (seenAgentEntries.size >= MAX_AGENT_CALLS_PER_RUN) {
+        // 重跑与主端口共享同一个 1000 次总预算；受理时同步占号，主端口不能再绕开。
+        if (agentCallBudget.used >= MAX_AGENT_CALLS_PER_RUN) {
           return {
             ok: false as const,
             reason: "agent-state" as const,
-            detail: `Agent ${index} cannot restart: the run already made ${seenAgentEntries.size} agent() calls (limit ${MAX_AGENT_CALLS_PER_RUN}).`,
+            detail: `Agent ${index} cannot restart: the run already started ${agentCallBudget.used} agent turns (limit ${MAX_AGENT_CALLS_PER_RUN}).`,
           };
         }
         if (budgetTotal !== null && projector.snapshot().totalTokens >= budgetTotal) {
@@ -1287,6 +1398,8 @@ const make = Effect.gen(function* () {
         }
         // 预留名额必须在同一个同步片段里完成，两个并发 restart 才不会都看到空闲槽位。
         restartInFlight += 1;
+        // 上面的 used 检查与本行之间没有挂起点；取号一定成功，重跑端口不再重复取号。
+        agentCallBudget.take();
         projector.note(`Agent ${agent.label} was restarted by request.`);
         const controller = new AbortController();
         restartAborts.add(controller);
@@ -1304,6 +1417,7 @@ const make = Effect.gen(function* () {
               childEnded: (threadId: string) => childEnded(threadId),
             },
           }),
+          { reserveCall: false },
         );
         const request: AgentRequest = {
           prompt: agent.prompt,
@@ -1352,6 +1466,12 @@ const make = Effect.gen(function* () {
       row.projectPath,
       workingDirectoryOf(shell, row.projectPath),
     );
+    // 嵌套 workflow("deep-research") 与按名称启动走同一套能力门禁：脚本不能绕过菜单的检查。
+    const webSearchFacts = yield* providerFactsForShell(shell);
+    const webSearchAvailable = driverSupportsWebSearch(
+      webSearchFacts.driver,
+      webSearchFacts.config,
+    );
     const started = yield* Effect.try({
       try: () =>
         startWorkflow({
@@ -1366,6 +1486,11 @@ const make = Effect.gen(function* () {
             load: async (ref) => {
               const builtin = builtinWorkflowSource(ref);
               if (builtin !== undefined) {
+                if (isBuiltinWorkflowName(ref) && !webSearchAvailable) {
+                  throw new Error(
+                    `The ${ref} command needs a provider with a web-search tool; this thread's provider does not have one.`,
+                  );
+                }
                 return { script: builtin.source, filename: builtin.scriptPath };
               }
               const saved = await loadSavedWorkflow({ name: ref, locations: nestedLocations });
@@ -1385,7 +1510,6 @@ const make = Effect.gen(function* () {
             onAgentEnd: (event) => projector.agentEnd(event),
             onJournal: (entry) => {
               if (entry.kind === "agent") {
-                seenAgentEntries.add(entry.seq);
                 if (entry.status === "started") liveAgentEntries.add(entry.seq);
                 else liveAgentEntries.delete(entry.seq);
               }
@@ -1417,7 +1541,6 @@ const make = Effect.gen(function* () {
       projector.setResult(undefined, started.failure);
       projector.setStatus("failed");
       liveProjectors.delete(row.runId);
-      pendingReplays.delete(row.runId);
       waitingForResets.delete(row.runId);
       beginningApprovals.delete(row.runId);
       unregisterActiveRun(row.runId);
@@ -1452,7 +1575,15 @@ const make = Effect.gen(function* () {
       // no old-generation agent is settling, so resume cannot overlap the previous generation.
       for (const controller of restartAborts) controller.abort();
       restartAborts.clear();
-      yield* waitForAgentsIdle().pipe(Effect.timeoutOption(Duration.seconds(10)));
+      const idle = yield* waitForAgentsIdle().pipe(Effect.timeoutOption(Duration.seconds(5)));
+      // 超时说明子回合还活着：终态行可以写，但运行 id 留在 drainingRuns 里，直到端口真的归零。
+      if (Option.isNone(idle)) {
+        drainingRuns.add(row.runId);
+        yield* waitForAgentsIdle().pipe(
+          Effect.ensuring(Effect.sync(() => drainingRuns.delete(row.runId))),
+          Effect.forkIn(scope),
+        );
+      }
       yield* Effect.forEach(result.journal, (entry) =>
         store
           .upsertJournalEntry(row.runId, toJournalContract(entry))
@@ -1556,7 +1687,6 @@ const make = Effect.gen(function* () {
           beginningApprovals.delete(row.runId);
           unregisterActiveRun(row.runId);
           liveProjectors.delete(row.runId);
-          pendingReplays.delete(row.runId);
           waitingForResets.delete(row.runId);
           yield* Deferred.succeed(stopped, undefined).pipe(Effect.ignore);
         }),
@@ -1593,8 +1723,8 @@ const make = Effect.gen(function* () {
     }
     const shell = yield* shellOf(input.parentThreadId);
     if (input.name !== undefined && isBuiltinWorkflowName(input.name)) {
-      const driver = yield* driverForShell(shell);
-      if (!driverSupportsWebSearch(driver)) {
+      const facts = yield* providerFactsForShell(shell);
+      if (!driverSupportsWebSearch(facts.driver, facts.config)) {
         // 失败关闭：能力名单外的驱动按名称也起不了内置命令，不给菜单之外的绕过路径。
         return yield* failure(
           "disabled",
@@ -1663,6 +1793,13 @@ const make = Effect.gen(function* () {
     // 批准的是启动时那一份提示词；预算随审批 JSON 持久化，不再读取批准时刻的最新消息。
     const budgetTotal =
       row.value.approval?.budgetTotal ?? (yield* budgetForThread(row.value.parentThreadId));
+    // 续跑前缀一律从 resumeOfRunId 的持久化日志重建：进程重启后内存里没有待审批的重放，
+    // 但归档还在。新运行（无 resumeOfRunId）没有前缀可重放。读取放在占用运行 id 之前，
+    // 占用与 fork 之间不再有挂起点。
+    const replay =
+      row.value.resumeOfRunId === undefined
+        ? []
+        : ((yield* db(store.readJournal(row.value.resumeOfRunId))) as ReadonlyArray<JournalEntry>);
     // 行状态检查与 fork 之间有挂起点；两个并发 approve 都能读到 awaiting_approval。
     // 这里在同一个同步片段里占用运行 id，保证同一运行只 fork 一份运行时；execute 写成
     // running（或提前退出）时释放。
@@ -1674,8 +1811,6 @@ const make = Effect.gen(function* () {
       );
     }
     beginningApprovals.add(input.runId);
-    const replay = pendingReplays.get(input.runId) ?? [];
-    pendingReplays.delete(input.runId);
     // 从持久化的行重建投影：进程重启后内存里的 liveProjectors 是空的，但待审批的运行
     // 还没启动过任何东西，必须仍然可以被批准（而不是永远返回 not-found）。
     const projector = new WorkflowProjector({
@@ -1739,7 +1874,6 @@ const make = Effect.gen(function* () {
       projector.setStatus("denied");
       liveProjectors.delete(input.runId);
     }
-    pendingReplays.delete(input.runId);
     return { runId: input.runId, status: "denied" as const, scriptPath: row.value.scriptPath };
   });
 
@@ -1761,7 +1895,6 @@ const make = Effect.gen(function* () {
         projector.setStatus("stopped");
         liveProjectors.delete(input.runId);
       }
-      pendingReplays.delete(input.runId);
       return { runId: input.runId, status: "stopped" as const, scriptPath: row.value.scriptPath };
     }
     const active = activeRunOf(input.runId);
@@ -1773,7 +1906,6 @@ const make = Effect.gen(function* () {
       yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
       liveProjectors.get(input.runId)?.setStatus("stopped");
       liveProjectors.delete(input.runId);
-      pendingReplays.delete(input.runId);
     }
     const after = yield* db(store.readRun(input.runId));
     return {
@@ -1877,7 +2009,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(old)) {
       return yield* failure("nothing-to-resume", `No run ${input.runId} is archived.`, input.runId);
     }
-    if (activeRunOf(input.runId) !== undefined) {
+    if (activeRunOf(input.runId) !== undefined || drainingRuns.has(input.runId)) {
       return yield* failure(
         "already-running",
         `Run ${input.runId} still has agents running; stop it before resuming.`,

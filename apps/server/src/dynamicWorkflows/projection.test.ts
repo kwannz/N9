@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
 import type { OrchestrationV2Subagent } from "@t4tools/contracts";
 import { agentSignature } from "@t4tools/dynamic-workflow/journal";
+import * as fc from "fast-check";
 
 import { resultEnvelope, WorkflowProjector } from "./projection.ts";
 
@@ -182,4 +183,145 @@ it("inlines a small result and points at the fetch RPC for a large one", () => {
   assert.include(large.text, '"resultOmitted":true');
   assert.include(large.text, '"rpc":"dynamicWorkflow.get"');
   assert.notInclude(large.text, "xxxxxxxxxxxxxxxxxxxxxxxx");
+});
+
+it("settles every phase when the run reaches a terminal status", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 1000);
+  p.setStatus("running");
+  p.phase("Find");
+  p.agentStart({ prompt: "a", options: { label: "a" }, line: 1 });
+  // The agent never ends: a failed run must not leave its phase "running" forever.
+  p.setStatus("failed");
+  assert.deepStrictEqual(
+    p.snapshot().phases.map((phase) => phase.status),
+    ["pending", "pending"],
+  );
+  p.setStatus("completed");
+  assert.deepStrictEqual(
+    p.snapshot().phases.map((phase) => phase.status),
+    ["completed", "completed"],
+  );
+});
+
+it("settles an agent that ends after the script moved to the next phase", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 1000);
+  p.setStatus("running");
+  p.phase("Find");
+  const options = { label: "a" };
+  p.agentStart({ prompt: "a", options, line: 1 });
+  p.phase("Verify");
+  p.agentEnd({
+    prompt: "a",
+    options,
+    line: 1,
+    outcome: { status: "ok", value: "done", usage: { inputTokens: 2, outputTokens: 3 } },
+  });
+  p.setStatus("completed");
+  const snapshot = p.snapshot();
+  assert.strictEqual(snapshot.agents[0]?.status, "completed");
+  assert.strictEqual(snapshot.agents[0]?.tokens, 5);
+  assert.strictEqual(snapshot.totalTokens, 5);
+  assert.deepStrictEqual(
+    snapshot.phases.map((phase) => phase.status),
+    ["completed", "completed"],
+  );
+});
+
+it("∀ narration lines: note() truncates by grapheme and keeps the frame bounded", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.string({ unit: "binary", maxLength: 900 }), { maxLength: 15 }),
+      (lines) => {
+        const writes: Array<OrchestrationV2Subagent> = [];
+        const p = projector(writes, () => 1000);
+        p.setStatus("running");
+        for (const line of lines) p.note(line);
+        p.setStatus("completed");
+        const narration = writes.at(-1)?.workflow?.narration ?? [];
+        assert.isAtMost(narration.length, 10);
+        for (const [index, line] of narration.entries()) {
+          const original = [...(lines.slice(-narration.length)[index] ?? "")];
+          const written = [...line];
+          assert.isAtMost(written.length, 501);
+          // The written line is the original prefix (never cut inside a cluster) plus one ellipsis.
+          if (original.length > 500) assert.strictEqual(written.at(-1), "…");
+          if (written.at(-1) === "…") {
+            const prefix = written.slice(0, -1).join("");
+            assert.strictEqual(prefix, original.slice(0, written.length - 1).join(""));
+          }
+        }
+        const progress = writes.at(-1)?.progress ?? "";
+        assert.isAtMost(progress.length, 2000);
+      },
+    ),
+    { numRuns: 60 },
+  );
+});
+
+it("∀ agent prompts: build() truncates a long prompt to the display limit", () => {
+  fc.assert(
+    fc.property(fc.string({ unit: "binary", minLength: 0, maxLength: 3000 }), (prompt) => {
+      const writes: Array<OrchestrationV2Subagent> = [];
+      const p = projector(writes, () => 1000);
+      p.setStatus("running");
+      p.agentStart({ prompt, options: { label: "a" }, line: 1 });
+      p.setStatus("completed");
+      const written = writes.at(-1)?.workflow?.agents[0]?.prompt ?? "";
+      assert.isAtMost([...written].length, 2001);
+    }),
+    { numRuns: 60 },
+  );
+});
+
+it("∀ action sequences: a terminal status leaves no phase running and totals equal row sums", () => {
+  const action = fc.oneof(
+    fc.record({ kind: fc.constant("phase" as const), title: fc.constantFrom("Find", "Verify") }),
+    fc.record({
+      kind: fc.constant("start" as const),
+      prompt: fc.constantFrom("a", "b", "c"),
+      phase: fc.option(fc.constantFrom("Find", "Verify"), { nil: undefined }),
+    }),
+    fc.record({
+      kind: fc.constant("end" as const),
+      prompt: fc.constantFrom("a", "b", "c"),
+      tokens: fc.nat({ max: 1000 }),
+    }),
+  );
+  fc.assert(
+    fc.property(fc.array(action, { maxLength: 24 }), (actions) => {
+      const writes: Array<OrchestrationV2Subagent> = [];
+      const p = projector(writes, () => 1000);
+      p.setStatus("running");
+      for (const entry of actions) {
+        if (entry.kind === "phase") p.phase(entry.title);
+        else if (entry.kind === "start") {
+          p.agentStart({
+            prompt: entry.prompt,
+            options: {
+              label: entry.prompt,
+              ...(entry.phase === undefined ? {} : { phase: entry.phase }),
+            },
+            line: 1,
+          });
+        } else {
+          p.agentEnd({
+            prompt: entry.prompt,
+            options: { label: entry.prompt },
+            line: 1,
+            outcome: { status: "ok", value: "done", usage: { inputTokens: entry.tokens } },
+          });
+        }
+      }
+      p.setStatus("stopped");
+      const snapshot = p.snapshot();
+      assert.isTrue(snapshot.phases.every((phase) => phase.status !== "running"));
+      assert.strictEqual(
+        snapshot.totalTokens,
+        snapshot.agents.reduce((sum, row) => sum + (row.tokens ?? 0), 0),
+      );
+    }),
+    { numRuns: 60 },
+  );
 });
