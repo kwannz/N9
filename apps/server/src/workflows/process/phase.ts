@@ -46,6 +46,8 @@ export type Gate =
       readonly kind: "rerun";
       readonly field: string;
       readonly expect: "fails" | "passes";
+      /** 必须重跑的更早阶段命令名：修复验证只能用复现时的同一条命令。 */
+      readonly sameAs?: string;
     }
   | { readonly kind: "interrogate"; readonly reviewers: number }
   | { readonly kind: "lint"; readonly rules: ReadonlyArray<ReplyRule> }

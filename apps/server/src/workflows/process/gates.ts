@@ -82,6 +82,8 @@ export interface GateChecks {
   readonly schemaValid?: boolean;
   readonly evidence?: ReadonlyArray<EvidenceCheck>;
   readonly reruns?: ReadonlyArray<RerunCheck>;
+  /** 更早阶段通过门禁的命令，按命令名索引；`rerun.sameAs` 用它绑定同一条命令。 */
+  readonly sameCommands?: Readonly<Record<string, string>> | undefined;
   readonly scripts?: ReadonlyArray<ScriptCheck>;
   readonly interrogation?: InterrogationCheck;
   readonly human?: { readonly verified: boolean; readonly detail?: string };
@@ -167,6 +169,19 @@ const judgeRerun = (
   const command = commandOf(submission, gate.field);
   if (command === undefined) {
     return notVerified(`The result has no command named "${gate.field}".`);
+  }
+  if (gate.sameAs !== undefined) {
+    const bound = checks.sameCommands?.[gate.sameAs];
+    if (bound === undefined) {
+      return inconclusive(
+        `The command named "${gate.sameAs}" is not on record, so this gate cannot bind to it.`,
+      );
+    }
+    if (command.command !== bound) {
+      return notVerified(
+        `This gate re-runs the command named "${gate.sameAs}" (${bound}); "${command.command}" is a different command.`,
+      );
+    }
   }
   if (checks.reruns === undefined) {
     return inconclusive(`The verifier did not re-run "${gate.field}".`);

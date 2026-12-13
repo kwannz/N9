@@ -126,6 +126,59 @@ const verifiedAttempt = (): PhaseAttempt => ({
   thread: { threadId: "thread-1" },
 });
 
+it.effect("a fix reruns the command that reproduced the bug", () =>
+  Effect.gen(function* () {
+    const reproduced: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "Reproduced.",
+        commands: [{ name: "reproduce", command: "pnpm test rate-limit", exitCode: 1 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const fixedElsewhere: PhaseAttempt = {
+      outcome: "done",
+      value: {
+        summary: "The lint passed.",
+        commands: [{ name: "fix", command: "pnpm lint", exitCode: 0 }],
+      } as PhaseSubmission,
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [reproduced, fixedElsewhere, fixedElsewhere],
+      verifications: [
+        { reruns: [{ command: "pnpm test rate-limit", exitCode: 1 }] },
+        { reruns: [{ command: "pnpm lint", exitCode: 0 }] },
+      ],
+      humanAnswers: ["stop"],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([
+          phase("reproduce", [
+            { kind: "schema" },
+            { kind: "rerun", field: "reproduce", expect: "fails" },
+          ]),
+          phase("fix", [
+            { kind: "schema" },
+            { kind: "rerun", field: "fix", expect: "passes", sameAs: "reproduce" },
+          ]),
+        ]),
+        payload,
+        "run-same-command",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isFailure(exit));
+    const fixBriefs = state.inputs.filter((input) => input.name.startsWith("phase/fix/"));
+    assert.isTrue(fixBriefs.length >= 1);
+    for (const input of fixBriefs) {
+      assert.include(input.brief, "pnpm test rate-limit");
+      assert.include(input.brief, `named "reproduce"`);
+    }
+  }),
+);
+
 it.effect("a lazy model that announces completion without evidence asks a person", () =>
   Effect.gen(function* () {
     const lazy: PhaseAttempt = {

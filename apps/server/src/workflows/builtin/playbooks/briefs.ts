@@ -123,6 +123,10 @@ export const BUG_FIX_BRIEF = phaseBrief(
   ["principle-fix-root-causes", "principle-sequence-verifiable-units"],
 );
 
+/** 修复验证与复现绑定：门禁只接受与复现相同的那条命令。 */
+export const SAME_COMMAND_BRIEF = (source: string, field: string, command: string): string =>
+  `The command that reproduced this bug is the one named "${source}": \`${command}\`. Submit that exact command again as "${field}"; the gate compares the two and rejects a different command.`;
+
 export const BUG_ADVERSARIAL_BRIEF = phaseBrief(
   `Try to break the fix: adjacent callers, the state that produced the bug, and the assertions that would have caught it. Report what you tried and what survived.`,
   ["principle-attack-the-premise", "principle-prove-it-works"],
@@ -245,6 +249,7 @@ export const PROCESS_MODEL_VISIBLE_TEXT = [
   BUG_REPRODUCE_BRIEF,
   BUG_LOCATE_BRIEF,
   BUG_FIX_BRIEF,
+  SAME_COMMAND_BRIEF("reproduce", "fix", "pnpm test"),
   BUG_ADVERSARIAL_BRIEF,
   BUG_REPORT_BRIEF,
   FEATURE_DESIGN_BRIEF,

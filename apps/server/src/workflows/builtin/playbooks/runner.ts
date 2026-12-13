@@ -28,12 +28,14 @@ import {
 } from "../../process/phase.ts";
 import {
   type GateChecks,
+  type GateVerdict,
   VerificationReport,
   evaluateGates,
   needsVerification,
 } from "../../process/gates.ts";
 import { handoffSummary } from "../../process/handoff.ts";
 import type { WorkflowStop } from "../../workflow.ts";
+import { SAME_COMMAND_BRIEF } from "./briefs.ts";
 
 /** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
 const PROCESS_VERSION = 1;
@@ -238,6 +240,46 @@ const verificationChecks = (report: VerificationReport | undefined): GateChecks 
         ...(report.scripts === undefined ? {} : { scripts: report.scripts }),
       };
 
+/** 已通过的重跑门禁命令，按门禁字段名索引；后续 `sameAs` 门禁据此绑定同一条命令。 */
+const bindVerifiedCommands = (
+  bound: Map<string, string>,
+  phase: PhaseDefinition,
+  submission: PhaseSubmission | undefined,
+  verdicts: ReadonlyArray<GateVerdict>,
+) => {
+  phase.gates.forEach((gate, index) => {
+    if (gate.kind !== "rerun" || verdicts[index]?.verdict !== "VERIFIED") return;
+    const command = (submission?.commands ?? []).find((entry) => entry.name === gate.field);
+    if (command !== undefined) bound.set(gate.field, command.command);
+  });
+};
+
+const sameCommandsOf = (
+  phase: PhaseDefinition,
+  bound: ReadonlyMap<string, string>,
+): Readonly<Record<string, string>> => {
+  const entries: Record<string, string> = {};
+  for (const gate of phase.gates) {
+    if (gate.kind !== "rerun" || gate.sameAs === undefined) continue;
+    const command = bound.get(gate.sameAs);
+    if (command !== undefined) entries[gate.sameAs] = command;
+  }
+  return entries;
+};
+
+const boundCommandNote = (
+  phase: PhaseDefinition,
+  bound: ReadonlyMap<string, string>,
+): string | undefined => {
+  const lines: Array<string> = [];
+  for (const gate of phase.gates) {
+    if (gate.kind !== "rerun" || gate.sameAs === undefined) continue;
+    const command = bound.get(gate.sameAs);
+    if (command !== undefined) lines.push(SAME_COMMAND_BRIEF(gate.sameAs, gate.field, command));
+  }
+  return lines.length === 0 ? undefined : lines.join("\n");
+};
+
 const reportOf = (state: ProcessState, outcome: "completed" | "stopped"): ProcessReport => ({
   outcome,
   playbook: state.playbook,
@@ -274,6 +316,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     | { readonly project: string; readonly model: AgentModel; readonly runtimeMode?: RuntimeMode }
     | undefined;
   let attemptNo = 0;
+  // 通过重跑门禁的命令；崩溃重放时试着与裁决都来自 journal，重算结果相同。
+  const boundCommands = new Map<string, string>();
 
   while (state.status !== "complete") {
     if (state.status === "awaiting-human") {
@@ -300,7 +344,9 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const phase = activePhases[state.current];
     if (phase === undefined) break;
     const name = `phase/${phase.id}/${attemptNo}`;
-    const brief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);
+    const baseBrief = fresh === undefined ? phase.brief : handoffSummary(state, phase.brief);
+    const binding = boundCommandNote(phase, boundCommands);
+    const brief = binding === undefined ? baseBrief : `${baseBrief}\n\n${binding}`;
     const startedFresh = fresh !== undefined;
     const attempt = yield* executor.attempt({
       name,
@@ -325,16 +371,20 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     }
 
     const submitted = attempt.outcome === "done" ? readSubmission(attempt.value) : undefined;
+    const sameCommands = sameCommandsOf(phase, boundCommands);
     const checks: GateChecks =
       submitted !== undefined && needsVerification(phase.gates)
-        ? verificationChecks(
-            yield* executor.verify({
-              name: `verify/${phase.id}/${attemptNo}`,
-              thread,
-              brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
-              returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
-            }),
-          )
+        ? {
+            ...verificationChecks(
+              yield* executor.verify({
+                name: `verify/${phase.id}/${attemptNo}`,
+                thread,
+                brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
+                returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
+              }),
+            ),
+            ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
+          }
         : {};
 
     // 没有提交就没有可确认的东西：只对完整的阶段提交问人。
@@ -365,6 +415,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
             },
           }),
     });
+    bindVerifiedCommands(boundCommands, phase, submitted, verdicts);
     yield* executor.journal({ name: `gate/${phase.id}/${attemptNo}`, value: verdicts });
     // A submission that declares itself inconclusive cannot pass, whatever its gates say.
     if (submitted !== undefined && phase.inconclusiveWhen?.(submitted) === true) {

@@ -60,7 +60,7 @@ const phases: ReadonlyArray<PhaseDefinition> = [
     returns: phaseReturns(Fix),
     gates: [
       { kind: "schema" },
-      { kind: "rerun", field: "fix", expect: "passes" },
+      { kind: "rerun", field: "fix", expect: "passes", sameAs: "reproduce" },
       { kind: "script", scriptId: "test" },
     ],
     maxCorrections: 2,

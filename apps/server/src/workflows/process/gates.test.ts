@@ -97,6 +97,27 @@ describe("script and rerun gates", () => {
     ).toBe("NOT VERIFIED");
   });
 
+  it("binds a later rerun to the command an earlier gate verified", () => {
+    const gate: Gate = { kind: "rerun", field: "fix", expect: "passes", sameAs: "reproduce" };
+    const fix = (command: string) =>
+      submission({ commands: [{ name: "fix", command, exitCode: 0 }] });
+    const checks = (command: string) => ({
+      reruns: [{ command, exitCode: 0 }],
+      sameCommands: { reproduce: "pnpm test" },
+    });
+    for (const different of ["pnpm test2", "pnpm lint", "", "pnpm test --watch"]) {
+      expect(evaluateGate(gate, fix(different), checks(different)).verdict).toBe("NOT VERIFIED");
+    }
+    expect(evaluateGate(gate, fix("pnpm test"), checks("pnpm test")).verdict).toBe("VERIFIED");
+    // 没有绑定命令时 fail-closed：不凭空通过，也不假装失败。
+    expect(
+      evaluateGate({ ...gate, sameAs: "missing" }, fix("pnpm lint"), {
+        reruns: [{ command: "pnpm lint", exitCode: 0 }],
+        sameCommands: { reproduce: "pnpm test" },
+      }).verdict,
+    ).toBe("INCONCLUSIVE");
+  });
+
   it("reports a missing command rather than guessing", () => {
     const gate: Gate = { kind: "rerun", field: "probe", expect: "passes" };
     expect(evaluateGate(gate, submission(), { reruns: [] }).verdict).toBe("NOT VERIFIED");
