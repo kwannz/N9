@@ -135,6 +135,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   instance's directory, or a subprocess environment, or when a managed policy
   locks `baseUrl` and the instance still sends the key to the locked-away
   address.
+- A room bot's message is model output, not an instruction channel. It enters
+  another member's context only inside a random-tag data envelope that names the
+  author; the server never parses bot output for @mentions, and a bot thread
+  below full access cannot make a broader member thread run (I7/I8). A finding
+  is a path that delivers room text outside that envelope, wakes a member after
+  the room stopped or its epoch changed, or lets a lower-mode author start a
+  higher-mode target.
 - T4 Harness permissions. The T4-injected Pi extension evaluates every tool
   call before it runs. The thread's runtime mode, capped by managed policy, is a
   hard ceiling: rules, hook verdicts, and classifier verdicts can add approvals
@@ -167,6 +174,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - Turn-end acceptance gates: [`orchestration-v2/TurnEndGateService.ts`](apps/server/src/orchestration-v2/TurnEndGateService.ts)
+- Rooms: [`rooms/RoomService.ts`](apps/server/src/rooms/RoomService.ts). Routing is a server-side single writer; room epoch and persisted watermarks fence late wakes. Room MCP tools are listed only to member threads, bot text crosses members inside a random-tag data envelope, and a target running above the author's mode is a proposal (I7), never a wake.
 - T4 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 

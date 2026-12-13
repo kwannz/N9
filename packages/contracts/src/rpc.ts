@@ -7,6 +7,26 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  RoomAcceptPendingInput,
+  RoomAddMemberInput,
+  RoomBot,
+  RoomCreateBotInput,
+  RoomCreateInput,
+  RoomError,
+  RoomGetInput,
+  RoomListBotsResult,
+  RoomListResult,
+  RoomPostMessageInput,
+  RoomPostMessageResult,
+  RoomRemoveMemberInput,
+  RoomResumeInput,
+  RoomStopInput,
+  RoomSummary,
+  RoomTimeline,
+  RoomTimelineInput,
+  RoomUpdateBotInput,
+} from "./room.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -756,6 +776,20 @@ export const WS_METHODS = {
   issuesSetState: "issues.setState",
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
+
+  roomsListBots: "rooms.listBots",
+  roomsCreateBot: "rooms.createBot",
+  roomsUpdateBot: "rooms.updateBot",
+  roomsList: "rooms.list",
+  roomsGet: "rooms.get",
+  roomsCreate: "rooms.create",
+  roomsAddMember: "rooms.addMember",
+  roomsRemoveMember: "rooms.removeMember",
+  roomsPostMessage: "rooms.postMessage",
+  roomsStop: "rooms.stop",
+  roomsResume: "rooms.resume",
+  roomsAcceptPending: "rooms.acceptPending",
+  roomsTimeline: "rooms.timeline",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -1651,6 +1685,84 @@ const IssueTrackerRpcError = Schema.Union([
   IssueTrackerConnectionError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsRoomsListBotsRpc = Rpc.make(WS_METHODS.roomsListBots, {
+  payload: Schema.Struct({}),
+  success: RoomListBotsResult,
+  error: RoomError,
+});
+
+const WsRoomsCreateBotRpc = Rpc.make(WS_METHODS.roomsCreateBot, {
+  payload: RoomCreateBotInput,
+  success: RoomBot,
+  error: RoomError,
+});
+
+const WsRoomsUpdateBotRpc = Rpc.make(WS_METHODS.roomsUpdateBot, {
+  payload: RoomUpdateBotInput,
+  success: RoomBot,
+  error: RoomError,
+});
+
+const WsRoomsListRpc = Rpc.make(WS_METHODS.roomsList, {
+  payload: Schema.Struct({}),
+  success: RoomListResult,
+  error: RoomError,
+});
+
+const WsRoomsGetRpc = Rpc.make(WS_METHODS.roomsGet, {
+  payload: RoomGetInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsCreateRpc = Rpc.make(WS_METHODS.roomsCreate, {
+  payload: RoomCreateInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsAddMemberRpc = Rpc.make(WS_METHODS.roomsAddMember, {
+  payload: RoomAddMemberInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsRemoveMemberRpc = Rpc.make(WS_METHODS.roomsRemoveMember, {
+  payload: RoomRemoveMemberInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsPostMessageRpc = Rpc.make(WS_METHODS.roomsPostMessage, {
+  payload: RoomPostMessageInput,
+  success: RoomPostMessageResult,
+  error: RoomError,
+});
+
+const WsRoomsStopRpc = Rpc.make(WS_METHODS.roomsStop, {
+  payload: RoomStopInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsResumeRpc = Rpc.make(WS_METHODS.roomsResume, {
+  payload: RoomResumeInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsAcceptPendingRpc = Rpc.make(WS_METHODS.roomsAcceptPending, {
+  payload: RoomAcceptPendingInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsTimelineRpc = Rpc.make(WS_METHODS.roomsTimeline, {
+  payload: RoomTimelineInput,
+  success: RoomTimeline,
+  error: RoomError,
+});
 
 /** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
@@ -2725,6 +2837,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesUpdateRpc,
   WsIssuesSetStateRpc,
   WsIssuesReactRpc,
+  WsRoomsListBotsRpc,
+  WsRoomsCreateBotRpc,
+  WsRoomsUpdateBotRpc,
+  WsRoomsListRpc,
+  WsRoomsGetRpc,
+  WsRoomsCreateRpc,
+  WsRoomsAddMemberRpc,
+  WsRoomsRemoveMemberRpc,
+  WsRoomsPostMessageRpc,
+  WsRoomsStopRpc,
+  WsRoomsResumeRpc,
+  WsRoomsAcceptPendingRpc,
+  WsRoomsTimelineRpc,
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,

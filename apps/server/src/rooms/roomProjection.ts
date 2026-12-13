@@ -1,0 +1,167 @@
+// 职责：把房间成员线程里带房间标记的消息与路由状态合流成房间时间线，按全局事件序排列并按发言编号去重人类发言。
+// 边界：纯函数，不查库、不派发；输入是已解码的消息行和 RoomService 读出的路由状态。
+// 不变量：同一条消息只出现一次；人类发言按 utteranceNumber 只保留一份；暂停与提议永远排在已有消息之后。
+import * as DateTime from "effect/DateTime";
+import type {
+  Room,
+  RoomMember,
+  RoomMessageAuthor,
+  RoomTimelineItem,
+  OrchestrationV2ConversationMessage,
+} from "@t4tools/contracts";
+import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@t4tools/contracts";
+
+import type { RoomRouteState } from "./roomRouter.ts";
+
+export interface RoomTimelineRow {
+  readonly message: OrchestrationV2ConversationMessage;
+  /** The sequence of the first orchestration event that carried this message. */
+  readonly eventSequence: number;
+}
+
+export interface RoomProjectionInput {
+  readonly room: Room;
+  readonly members: ReadonlyArray<RoomMember>;
+  readonly state: RoomRouteState;
+  readonly rows: ReadonlyArray<RoomTimelineRow>;
+}
+
+export function roomStoppedNotice(handoffCount: number): string {
+  return `房间已停止，回复以继续（已移交 ${handoffCount} 次）`;
+}
+
+export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<RoomTimelineItem> {
+  const memberByThread = new Map(input.members.map((member) => [member.threadId, member]));
+  const items: Array<RoomTimelineItem> = [];
+  const seenHumanUtterances = new Set<number>();
+  const seenBotSources = new Set<string>();
+  const seenAssistantMessages = new Set<string>();
+
+  // The routing state holds the canonical copy of each human utterance, so it appears once even
+  // before any member thread commits its copy.
+  for (const utterance of input.state.humanUtterances) {
+    seenHumanUtterances.add(utterance.utteranceNumber);
+    items.push({
+      type: "message",
+      order: utterance.eventSequence,
+      eventSequence: utterance.eventSequence,
+      messageId: utterance.messageId,
+      threadId: input.room.hostThreadId,
+      role: "user",
+      author: { kind: "human", name: utterance.authorName },
+      text: utterance.text,
+      createdAt: utterance.createdAt,
+      utteranceNumber: utterance.utteranceNumber,
+    });
+  }
+
+  const roomRunIds = new Set<string>();
+  for (const { message } of input.rows) {
+    const marker = roomMarkerOf(message.context);
+    if (marker === null || marker.roomId !== input.room.id) continue;
+    if (message.role === "user" && marker.kind === "human") {
+      if (marker.utteranceNumber !== undefined) {
+        seenHumanUtterances.add(marker.utteranceNumber);
+      }
+    }
+    if (message.role !== "assistant" && message.runId !== null) roomRunIds.add(message.runId);
+  }
+
+  for (const { message, eventSequence } of input.rows) {
+    if (message.role === "assistant") {
+      if (message.streaming || message.runId === null || !roomRunIds.has(message.runId)) continue;
+      if (seenAssistantMessages.has(message.id)) continue;
+      const member = memberByThread.get(message.threadId);
+      if (member === undefined) continue;
+      seenAssistantMessages.add(message.id);
+      const author: RoomMessageAuthor =
+        member.kind === "bot" && member.botId !== null
+          ? { kind: "bot", botId: member.botId, name: member.name }
+          : { kind: "human", name: member.name };
+      items.push({
+        type: "message",
+        order: eventSequence,
+        eventSequence,
+        messageId: message.id,
+        threadId: message.threadId,
+        role: "assistant",
+        author,
+        text: message.text,
+        createdAt: DateTime.formatIso(message.createdAt),
+      });
+      continue;
+    }
+
+    const marker = roomMarkerOf(message.context);
+    if (marker === null || marker.roomId !== input.room.id) continue;
+    if (marker.kind === "human") {
+      // The canonical copy already stands in from the routing state; copies in other member
+      // threads share the utterance number, so they are dropped here.
+      if (marker.utteranceNumber !== undefined && seenHumanUtterances.has(marker.utteranceNumber)) {
+        continue;
+      }
+      items.push({
+        type: "message",
+        order: eventSequence,
+        eventSequence,
+        messageId: message.id,
+        threadId: message.threadId,
+        role: "user",
+        author: marker.author,
+        text: roomEnvelopePayload(message.text).replace(/^\[Room [^\]]+\] [^:]+: /u, ""),
+        createdAt: DateTime.formatIso(message.createdAt),
+        utteranceNumber: marker.utteranceNumber,
+      });
+      continue;
+    }
+    const sourceKey = marker.sourceMessageId ?? message.id;
+    if (seenBotSources.has(sourceKey)) continue;
+    seenBotSources.add(sourceKey);
+    items.push({
+      type: "message",
+      order: eventSequence,
+      eventSequence,
+      messageId: message.id,
+      threadId: message.threadId,
+      role: "user",
+      author: marker.author,
+      text: roomEnvelopePayload(message.text),
+      createdAt: DateTime.formatIso(message.createdAt),
+    });
+  }
+
+  items.sort((left, right) => left.order - right.order || left.type.localeCompare(right.type));
+  const maxOrder = items.reduce((max, item) => Math.max(max, item.order), 0);
+  let order = maxOrder;
+  if (input.state.paused) {
+    order += 1;
+    items.push({
+      type: "notice",
+      order,
+      kind: input.state.stopReason === "handoff_limit" ? "handoff_limit" : "stopped",
+      handoffCount: input.state.handoffCount,
+      text:
+        input.state.stopReason === "handoff_limit"
+          ? roomHandoffPausedNotice(input.state.handoffCount)
+          : roomStoppedNotice(input.state.handoffCount),
+    });
+  }
+  for (const delivery of input.state.pending) {
+    if (delivery.status !== "proposal") continue;
+    order += 1;
+    items.push({
+      type: "proposal",
+      order,
+      delivery: { ...delivery, text: roomEnvelopePayload(delivery.text) },
+    });
+  }
+  return items;
+}
+
+/** Newest `limit` items, still in ascending order; the default keeps a whole room in reason. */
+export function tailRoomTimeline(
+  items: ReadonlyArray<RoomTimelineItem>,
+  limit = 200,
+): ReadonlyArray<RoomTimelineItem> {
+  return items.length <= limit ? items : items.slice(items.length - limit);
+}
