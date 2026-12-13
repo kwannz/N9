@@ -246,8 +246,8 @@ export interface RunT4HarnessInstanceConformanceInput {
   readonly probes?: ReadonlyArray<T4HarnessConformanceProbeId>;
   readonly providerStatusCacheDir: string;
   readonly runner: T4HarnessProbeRunner;
-  /** 写完成功或失败的 C11 结论后调用，用来让工具可见性缓存立刻失效。 */
-  readonly onAdmissionWritten?: Effect.Effect<void>;
+  /** 任一缓存落盘后调用一次：准入档位、工具可见性与实例快照都要重读刚写的结论。 */
+  readonly onCachesWritten?: Effect.Effect<void>;
   readonly checkedAt?: string;
 }
 
@@ -357,9 +357,10 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
             checkedAt,
           },
         });
-        if (input.onAdmissionWritten !== undefined) {
-          yield* input.onAdmissionWritten;
-        }
+      }
+      // 报告与 C11 结论分写两个文件，但读方是同一实例快照：两者都落盘后统一通知一次。
+      if ((report !== undefined || c11 !== null) && input.onCachesWritten !== undefined) {
+        yield* input.onCachesWritten;
       }
 
       const currentTokens = current.reduce((total, result) => total + result.tokens, 0);
