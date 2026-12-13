@@ -3990,6 +3990,20 @@ describe("OrchestratorMcpService provider resolution", () => {
               ],
             },
           },
+          {
+            name: "Ultracode boolean is inherited by a delegated child",
+            parent: {
+              ...inherited,
+              model: "ultracode-model",
+              options: [{ id: "ultracode", value: true }],
+            },
+            target: { model: "ultracode-model" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "ultracode-model",
+              options: [{ id: "ultracode", value: true }],
+            },
+          },
         ] as const;
         for (const testCase of cases) {
           const commands: Array<unknown> = [];
@@ -4111,7 +4125,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
-            assert.deepEqual(capabilities.inheritedOptions, inherited.options);
+            assert.deepEqual(
+              capabilities.inheritedOptions,
+              ("parent" in testCase ? testCase.parent : inherited).options,
+            );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
               target: yield* decodeTarget(testCase.target),
