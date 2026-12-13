@@ -26,7 +26,8 @@ import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeI
 
 // Each driver's fixtures run from its own <Provider>ReplayFixtures.integration.test.ts,
 // so a focused run loads one adapter. A fixture for a driver missing here would
-// silently never run, so loading this module fails instead.
+// silently never run, so loading this module fails instead. `t4` runs its recorded
+// handshake from T4HarnessReplayFixtures.integration.test.ts against the real driver.
 const DRIVERS_WITH_REPLAY_FIXTURE_FILES = new Set([
   "acpRegistry",
   "claudeAgent",
@@ -37,6 +38,7 @@ const DRIVERS_WITH_REPLAY_FIXTURE_FILES = new Set([
   "muse",
   "opencode",
   "pi",
+  "t4",
 ]);
 for (const fixture of ORCHESTRATOR_REPLAY_FIXTURES) {
   for (const provider of fixture.providers) {

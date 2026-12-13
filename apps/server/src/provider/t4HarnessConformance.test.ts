@@ -91,7 +91,7 @@ const run = (input: {
   readonly cacheDir: string;
   readonly runner: T4HarnessProbeRunner;
   readonly probes?: ReadonlyArray<T4HarnessConformanceProbeId>;
-  readonly onAdmissionWritten?: Effect.Effect<void>;
+  readonly onCachesWritten?: Effect.Effect<void>;
 }) =>
   runT4HarnessInstanceConformance({
     settings: input.settings,
@@ -101,9 +101,7 @@ const run = (input: {
     runner: input.runner,
     checkedAt: CHECKED_AT,
     ...(input.probes === undefined ? {} : { probes: input.probes }),
-    ...(input.onAdmissionWritten === undefined
-      ? {}
-      : { onAdmissionWritten: input.onAdmissionWritten }),
+    ...(input.onCachesWritten === undefined ? {} : { onCachesWritten: input.onCachesWritten }),
   });
 
 describe("T4 Harness conformance writer", () => {
@@ -258,6 +256,35 @@ describe("T4 Harness conformance writer", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // P53-1：写盘之后必须主动通知，前端开关与服务端守卫才能立刻重读同一份结论。
+  it.effect("notifies once after the caches land and never for a rejected run", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const notices = yield* Ref.make(0);
+      const onCachesWritten = Ref.update(notices, (value) => value + 1);
+
+      yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        probes: ["C1"],
+        runner: runnerReturning(passing(["C1"])),
+        onCachesWritten,
+      });
+      assert.equal(yield* Ref.get(notices), 1);
+
+      // 被拒的运行什么都没写，通知会把一个未变化的快照当成新结论推给客户端。
+      yield* run({
+        settings: settingsFor({ driver: ProviderDriverKind.make("claudeAgent") }),
+        cacheDir,
+        probes: ["C1"],
+        runner: runnerReturning(passing(["C1"])),
+        onCachesWritten,
+      }).pipe(Effect.flip);
+      assert.equal(yield* Ref.get(notices), 1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("runs C11 through the same admission cache the tool gate reads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -271,7 +298,7 @@ describe("T4 Harness conformance writer", () => {
           results: [],
           c11: { verdict: "pass", reason: "Script ran.", durationMs: 12, tokens: 34 },
         }),
-        onAdmissionWritten: Ref.update(bumps, (value) => value + 1),
+        onCachesWritten: Ref.update(bumps, (value) => value + 1),
       });
       assert.equal(outcome.tier, null);
       assert.deepEqual(outcome.c11?.verdict, "pass");

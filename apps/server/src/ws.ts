@@ -1417,6 +1417,71 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
     ),
 );
 
+/** 同线程流程启动的三种结果：已启动、被同线程的并发启动占位、线程已有活跃流程运行。 */
+export type ProcessStartAdmission<A> =
+  | { readonly kind: "started"; readonly value: A }
+  | { readonly kind: "busy" }
+  | { readonly kind: "active" };
+
+export interface ProcessStartAdmissionShape {
+  readonly run: <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<ProcessStartAdmission<A>, E, R>;
+  readonly isHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
+}
+
+/** 被并发启动挡住时的对外理由；两个入口共用同一句，客户端不必猜是哪一条消息赢了。 */
+export const PROCESS_START_BUSY_MESSAGE =
+  "This thread is already starting a process run. Wait for it to appear in the thread and try again.";
+
+/** 线程已有活跃流程时的对外理由：同一线程不允许双开。 */
+export const PROCESS_RUN_ACTIVE_MESSAGE =
+  "This thread already has an active process run. Finish or stop it before starting another one.";
+
+/**
+ * 同线程流程启动互斥：占位与“已有活跃 process-* 运行”的检查在同一段临界区里完成，
+ * 因此两条并发普通消息、或“/命令 + 普通消息”不会各自看到“当前没有流程”再一起启动。
+ * 占位只在 `effect` 结束（含失败与缺陷）时释放；调用方必须把真正启动的工作交给它。
+ */
+export const makeProcessStartAdmission = (
+  activeProcessRun: (threadId: ThreadId) => Effect.Effect<boolean>,
+): Effect.Effect<ProcessStartAdmissionShape> =>
+  Effect.map(Ref.make(new Set<string>()), (held) => {
+    const reserve = (threadId: ThreadId) =>
+      Ref.modify(held, (current) =>
+        current.has(threadId) ? [false, current] : [true, new Set(current).add(threadId)],
+      );
+    const release = (threadId: ThreadId) =>
+      Ref.update(held, (current) => {
+        if (!current.has(threadId)) return current;
+        const next = new Set(current);
+        next.delete(threadId);
+        return next;
+      });
+    return {
+      run: Effect.fn("ProcessStartAdmission.run")(function* <A, E, R>(
+        threadId: ThreadId,
+        effect: Effect.Effect<A, E, R>,
+      ): Effect.fn.Return<ProcessStartAdmission<A>, E, R> {
+        if (!(yield* reserve(threadId))) return { kind: "busy" } as const;
+        return yield* Effect.gen(function* () {
+          if (yield* activeProcessRun(threadId)) return { kind: "active" } as const;
+          return { kind: "started", value: yield* effect } as const;
+        }).pipe(Effect.ensuring(release(threadId)));
+      }),
+      isHeld: Effect.fn("ProcessStartAdmission.isHeld")(function* (threadId: ThreadId) {
+        return (yield* Ref.get(held)).has(threadId);
+      }),
+    } satisfies ProcessStartAdmissionShape;
+  });
+
+const processStartThreadId = (workflow: string, payload: unknown): ThreadId | undefined => {
+  if (!workflow.startsWith("process-")) return undefined;
+  const thread = (payload as { readonly thread?: { readonly threadId?: unknown } } | null)?.thread;
+  return typeof thread?.threadId === "string" ? ThreadId.make(thread.threadId) : undefined;
+};
+
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (input: {
     readonly threadId: ThreadId;
@@ -2192,6 +2257,15 @@ export const layerWsRpc = (
       // 流程启动的富化与准入只有这一条服务端管线；MCP 与 CLI 也走同一个服务。
       const processStartLookup = yield* lookupFromServices();
       const processStartGuards = makeProcessStartGuards(processStartLookup);
+      // 两个入口（直接 workflows.start 与自动路由）共用同一把同线程锁，否则各守一半就互相绕过。
+      const processStarts = yield* makeProcessStartAdmission((threadId) =>
+        workflows.about({ subject: threadId }).pipe(
+          Effect.map(({ runs }) =>
+            runs.some((run) => run.workflow.startsWith("process-") && run.endedAt === null),
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
+      );
       const autoRouteSettings = serverSettings.getSettings.pipe(
         Effect.map((settings): AutoRouteSettings => ({
           processModeDefault: settings.processModeDefault,
@@ -2264,10 +2338,16 @@ export const layerWsRpc = (
               }),
             );
           if (!enriched.ok) return { kind: "refused", reason: enriched.reason } as const;
-          const started = yield* workflows.start(enriched.value.workflow, enriched.value.payload, {
-            idempotencyKey: enriched.value.idempotencyKey,
-          });
-          return { kind: "started", runId: started.runId } as const;
+          // 占位在启动窗口内完成：同时到达的第二条消息会拿到 refused，回到普通回合。
+          const admitted = yield* processStarts.run(
+            input.threadId,
+            workflows.start(enriched.value.workflow, enriched.value.payload, {
+              idempotencyKey: enriched.value.idempotencyKey,
+            }),
+          );
+          return admitted.kind === "started"
+            ? ({ kind: "started", runId: admitted.value.runId } as const)
+            : ({ kind: "refused", reason: PROCESS_START_BUSY_MESSAGE } as const);
         }),
         postNotice: (input: PostNoticeInput) =>
           threadManagement
@@ -3334,11 +3414,24 @@ export const layerWsRpc = (
             .enrich(input)
             .pipe(Effect.mapError((error) => new WorkflowRequestError({ message: error.message })));
           yield* Effect.annotateCurrentSpan({ "workflow.name": enriched.workflow });
-          return yield* workflows
-            .start(enriched.workflow, enriched.payload, {
-              idempotencyKey: enriched.idempotencyKey,
-            })
-            .pipe(Effect.mapError(toWorkflowRequestError));
+          const start = () =>
+            workflows
+              .start(enriched.workflow, enriched.payload, {
+                idempotencyKey: enriched.idempotencyKey,
+              })
+              .pipe(Effect.mapError(toWorkflowRequestError));
+          const threadId = processStartThreadId(enriched.workflow, enriched.payload);
+          if (threadId === undefined) return yield* start();
+          // 幂等重试沿用已存在的运行：它不新开流程，不能被同线程的启动互斥挡掉。
+          if (yield* workflows.started([enriched.workflow], enriched.idempotencyKey)) {
+            return yield* start();
+          }
+          const admitted = yield* processStarts.run(threadId, start());
+          if (admitted.kind === "started") return admitted.value;
+          return yield* new WorkflowRequestError({
+            message:
+              admitted.kind === "busy" ? PROCESS_START_BUSY_MESSAGE : PROCESS_RUN_ACTIVE_MESSAGE,
+          });
         }),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
@@ -3693,9 +3786,18 @@ export const layerWsRpc = (
             ...(input.probes === undefined ? {} : { probes: input.probes }),
             providerStatusCacheDir: config.providerStatusCacheDir,
             runner: productionT4HarnessProbeRunner,
-            ...(Option.isSome(admissionRevision)
-              ? { onAdmissionWritten: admissionRevision.value.bump }
-              : {}),
+            // 落盘后立刻重读：准入修订号让工具可见性失效，实例快照让前端的 Ultracode 开关跟上。
+            // 两者都必须 await；RPC 作用域一关闭就会中断 fork，客户端拿到的仍是旧开关。
+            onCachesWritten: Effect.all(
+              [
+                Option.isSome(admissionRevision) ? admissionRevision.value.bump : Effect.void,
+                providerRegistry.refreshInstance(input.instanceId).pipe(
+                  Effect.asVoid,
+                  Effect.orElseSucceed(() => undefined),
+                ),
+              ],
+              { discard: true },
+            ),
           });
         }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),

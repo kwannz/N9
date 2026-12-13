@@ -91,6 +91,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -110,6 +111,7 @@ import {
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 import { vi } from "vite-plus/test";
+import * as fc from "fast-check";
 
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
@@ -4888,6 +4890,14 @@ const workflowStep: WorkflowStep = {
 type WorkflowClientOptions = {
   /** A real Workflows runtime, for a test that runs a shipped playbook rather than recording calls. */
   readonly workflows?: Layer.Layer<Workflows.Workflows>;
+  /** Held open by the mock's start so a test can keep the start window occupied. */
+  readonly startGate?: Deferred.Deferred<void>;
+  /** Completed by the mock's start before it waits on the gate: the slot is held by then. */
+  readonly startEntered?: Deferred.Deferred<void>;
+  /** Runs the mock's `about` reports; `endedAt: null` is an active run. */
+  readonly processRuns?: ReadonlyArray<{ readonly workflow: string; readonly endedAt?: null }>;
+  /** Keys the mock's `started` already holds, for the idempotent-retry path. */
+  readonly startedKeys?: ReadonlyArray<string>;
 };
 
 const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptions) =>
@@ -4925,10 +4935,25 @@ const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptio
         ] as never),
     }),
     Layer.mock(Workflows.Workflows)({
-      start: (workflow, input, options) =>
-        Effect.sync(() => {
-          calls.push({ start: workflow, input, options });
+      start: (workflow, input, startOptions) =>
+        Effect.gen(function* () {
+          if (options.startEntered !== undefined) {
+            yield* Deferred.succeed(options.startEntered, void 0);
+          }
+          if (options.startGate !== undefined) yield* Deferred.await(options.startGate);
+          calls.push({ start: workflow, input, options: startOptions });
           return { runId: "run-started" };
+        }),
+      started: (workflows, idempotencyKey) =>
+        Effect.succeed(
+          workflows.length > 0 && (options.startedKeys ?? []).includes(idempotencyKey),
+        ),
+      about: () =>
+        Effect.succeed({
+          runs: (options.processRuns ?? []).map(
+            (run) => ({ workflow: run.workflow, endedAt: null }) as unknown as WorkflowRun,
+          ),
+          questions: [],
         }),
       get: (runId) =>
         runId === workflowRun.runId
@@ -5155,7 +5180,10 @@ it.effect("a session that can operate starts the built-in process-bug-fix playbo
       approvedScripts: [],
       task: "Do the task.",
       workspace: { type: "root", branch: "thread-branch" },
-      reviewers: [],
+      reviewers: [
+        { instanceId: "pi", model: "deepseek", vendor: "deepseek" },
+        { instanceId: "pi", model: "deepseek", vendor: "deepseek" },
+      ],
     };
     assert.deepEqual(calls, [
       {
@@ -5170,6 +5198,125 @@ it.effect("a session that can operate starts the built-in process-bug-fix playbo
       },
     ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const PROCESS_START_INPUT = {
+  workflow: "process-bug-fix",
+  payload: { thread: { threadId: "thread-1" } },
+  idempotencyKey: "thread-1:message-1",
+} as const;
+
+// P31-b12：同线程不双开。第一个请求占着启动窗口时，第二个必须被互斥守卫挡下，而不是各起一个流程。
+it.effect("two process starts for one thread never overlap, and the slot frees afterwards", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const gate = yield* Deferred.make<void>();
+    const entered = yield* Deferred.make<void>();
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+      { startGate: gate, startEntered: entered },
+    );
+
+    const first = yield* Effect.forkChild(client[WS_METHODS.workflowsStart](PROCESS_START_INPUT));
+    yield* Deferred.await(entered);
+
+    const refused = yield* client[WS_METHODS.workflowsStart](PROCESS_START_INPUT).pipe(Effect.flip);
+    assert.strictEqual(
+      refused._tag === "WorkflowRequestError" ? refused.message : refused._tag,
+      Ws.PROCESS_START_BUSY_MESSAGE,
+    );
+    assert.lengthOf(calls, 0);
+
+    yield* Deferred.succeed(gate, void 0);
+    assert.deepEqual(yield* Fiber.join(first), { runId: "run-started" });
+
+    // 释放后同线程可以再启动：锁不会把线程永久占住。
+    const next = yield* client[WS_METHODS.workflowsStart]({
+      ...PROCESS_START_INPUT,
+      idempotencyKey: "thread-1:message-2",
+    });
+    assert.deepEqual(next, { runId: "run-started" });
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("refuses a process start while the thread already runs one", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+      { processRuns: [{ workflow: "process-bug-fix" }] },
+    );
+    const refused = yield* client[WS_METHODS.workflowsStart](PROCESS_START_INPUT).pipe(Effect.flip);
+    assert.strictEqual(
+      refused._tag === "WorkflowRequestError" ? refused.message : refused._tag,
+      Ws.PROCESS_RUN_ACTIVE_MESSAGE,
+    );
+    assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("lets an idempotent retry reach its own active run", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+      {
+        processRuns: [{ workflow: "process-bug-fix" }],
+        startedKeys: [PROCESS_START_INPUT.idempotencyKey],
+      },
+    );
+    assert.deepEqual(yield* client[WS_METHODS.workflowsStart](PROCESS_START_INPUT), {
+      runId: "run-started",
+    });
+    assert.lengthOf(calls, 1);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+// 全称规约：任意并发批次的启动里，同一线程同时最多只有一个启动跑在启动窗口内；
+// 被拦下的请求全部拿到 busy，且批次结束后线程仍可启动。
+it.effect("holds at most one start per thread for any concurrent batch", () =>
+  Effect.gen(function* () {
+    // 固定 seed 的采样：批次内容仍然是任意的，但失败可复现，也不需要在测试里自建运行时。
+    const sequences = fc.sample(fc.array(fc.integer({ min: 1, max: 4 }), { maxLength: 12 }), {
+      numRuns: 40,
+      seed: 20_260_213,
+    });
+    for (const batches of sequences) {
+      const threadId = ThreadId.make("thread-1");
+      const active = yield* Ref.make(0);
+      const peak = yield* Ref.make(0);
+      const admission = yield* Ws.makeProcessStartAdmission((candidate) =>
+        Ref.get(active).pipe(Effect.map((count) => count > 0 && candidate === threadId)),
+      );
+      const start = admission.run(
+        threadId,
+        Effect.gen(function* () {
+          const now = yield* Ref.updateAndGet(active, (count) => count + 1);
+          yield* Ref.update(peak, (value) => Math.max(value, now));
+          yield* Effect.yieldNow;
+          yield* Ref.update(active, (count) => count - 1);
+          return "started" as const;
+        }),
+      );
+      for (const size of batches) {
+        const results = yield* Effect.all(
+          Array.from({ length: size }, () => start),
+          { concurrency: "unbounded" },
+        );
+        const started = results.filter((entry) => entry.kind === "started").length;
+        assert.isAtLeast(started, 1);
+        assert.strictEqual(results.filter((entry) => entry.kind === "busy").length, size - started);
+      }
+      assert.isAtMost(yield* Ref.get(peak), 1);
+      assert.isFalse(yield* admission.isHeld(threadId));
+      assert.strictEqual((yield* start).kind, "started");
+      // 释放后的这次启动一定跑过，所以峰值到此必须正好是 1。
+      assert.strictEqual(yield* Ref.get(peak), 1);
+    }
+  }),
 );
 
 it.effect("workflows.start runs the shipped process-bug-fix playbook for its thread", () =>

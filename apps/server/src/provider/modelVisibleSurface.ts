@@ -41,7 +41,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
 import { PI_T4_MCP_EXTENSION_SOURCE } from "@t4tools/provider-pi/server";
-import { buildSummaryRequest } from "@t4tools/harness-core/compaction";
+import { buildSummaryRequest, serializeMessagesForSummary } from "@t4tools/harness-core/compaction";
 import {
   renderInstructionSections,
   renderPathRulesReminder,
@@ -216,6 +216,20 @@ const extractDeepResearchPrompts = (source: string): string => {
       return source.slice(start, close + '].join("\\n")'.length);
     })
     .join("\n---\n");
+};
+
+/**
+ * Deep-research's limits and the three schemas it hands to `agent()` are model-visible: a schema
+ * field name or a `maxItems` bound changes what the model answers. Slice the declarations that
+ * carry them straight out of the script, which QuickJS keeps unimportable.
+ */
+const extractDeepResearchLimits = (source: string): string => {
+  const start = source.indexOf("const MAX_ANGLES");
+  const end = source.indexOf("function asText");
+  if (start < 0 || end <= start) {
+    throw new Error("Could not find the deep-research limits and schemas in deepResearch.js.");
+  }
+  return source.slice(start, end).trimEnd();
 };
 
 /** Pulls the single-quoted literal that contains `marker`; provider adapters keep these private. */
@@ -663,6 +677,43 @@ const compactionSummaryUserPromptText = (): string =>
     maxInputTokens: 8000,
   }).userPrompt;
 
+/**
+ * `serializeMessagesForSummary` writes the role labels, the tool-call/result headers, the
+ * truncation marker and the omitted-message header itself. Snapshot them through the function so
+ * a renamed label shows up as a surface change instead of hiding behind the prompt snapshot.
+ */
+const compactionSummarySerializationText = (): string =>
+  [
+    serializeMessagesForSummary(
+      [
+        { role: "system", content: "You are a coding agent." },
+        { role: "user", content: "Keep the parser tests green." },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "I will run the parser suite." },
+            { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "pnpm test" } },
+          ],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "call-1",
+          toolName: "bash",
+          content: "1 failed",
+        },
+      ],
+      1_000,
+    ),
+    // A tight budget is the only way the truncation and elision markers become visible.
+    serializeMessagesForSummary(
+      [
+        { role: "user", content: `Older request: ${"x".repeat(200)}` },
+        { role: "user", content: `Newest request: ${"y".repeat(200)}` },
+      ],
+      120,
+    ),
+  ].join("\n---\n");
+
 /** P21 renders these envelopes around dynamic reminders and instruction files. */
 const harnessContextEnvelopeText = (): string =>
   [
@@ -787,7 +838,9 @@ export interface ModelVisibleTexts {
   readonly "claude-system-append-with-browser-and-device-tools": string;
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
+  readonly "compaction-summary-serialization": string;
   readonly "dynamic-workflow-correction-prompt": string;
+  readonly "dynamic-workflow-deep-research-limits": string;
   readonly "dynamic-workflow-deep-research-prompts": string;
   readonly "dynamic-workflow-guide": string;
   readonly "dynamic-workflow-handler-errors": string;
@@ -861,10 +914,14 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "compaction-summary-prompt": [compactionPrompt, compactionSummaryUserPromptText()].join(
       "\n---\n",
     ),
+    // The prompt is only half of it: every role label and elision marker the serialized
+    // conversation carries is model-visible too, and none of them appear in the prompt.
+    "compaction-summary-serialization": compactionSummarySerializationText(),
     "dynamic-workflow-correction-prompt": [
       correctionPrompt(""),
       correctionPrompt("missing field: ok"),
     ].join("\n---\n"),
+    "dynamic-workflow-deep-research-limits": extractDeepResearchLimits(deepResearchSource),
     "dynamic-workflow-deep-research-prompts": extractDeepResearchPrompts(deepResearchSource),
     "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
     "dynamic-workflow-handler-errors": Object.values(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES).join(

@@ -1,10 +1,11 @@
 // 职责：T4 Harness 准入探针的生产 runner：端点协议传输跑 C1–C10，真实运行时替身代理跑 C11。
 // 边界：不读写缓存，只返回结果；设置校验、合并与写盘在 t4HarnessConformance.ts。
-// 不变量：C11 的模型调用失败或脚本不过关都记为该探针失败，不中断其它探针。
+// 不变量：C11 的结果按 harness-core 的 checkC11Result 深校验，平凡返回一律 fail。
 
 import {
   C11_PROBE_ID,
   C11_PROMPT,
+  checkC11Result,
   evaluateC11,
   type C11Observation,
 } from "@t4tools/harness-core/conformance/dynamicWorkflow";
@@ -91,13 +92,6 @@ const standInT4HarnessAgents: AgentPort = {
     ),
 };
 
-const resultStructureMatches = (value: JsonValue | undefined): boolean =>
-  typeof value === "string"
-    ? value.trim().length > 0
-    : Array.isArray(value)
-      ? value.length > 0
-      : isRecord(value) && Object.keys(value).length > 0;
-
 export async function gradeT4HarnessC11Script(
   script: string,
   deadlineMs = C11_RUN_DEADLINE_MS,
@@ -118,11 +112,15 @@ export async function gradeT4HarnessC11Script(
       deadlineMs,
     });
     agentCallCount = result.agentCalls;
+    const completed = result.status === "completed";
+    // 调用方的浅层“非空”判定会放行 `{}`、`[]` 与 `{ findings: [] }`；契约深校验只看 checkC11Result。
+    const checked = completed ? checkC11Result(result.value) : undefined;
     const observation: C11Observation = {
       preflightOk: true,
       agentCallCount,
-      completed: result.status === "completed",
-      resultStructureOk: result.status === "completed" && resultStructureMatches(result.value),
+      completed,
+      resultStructureOk: checked?.ok === true,
+      ...(completed ? { result: result.value } : {}),
     };
     const check = evaluateC11(observation);
     const failure =
