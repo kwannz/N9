@@ -2955,10 +2955,32 @@ export const failedEarly = (expect: McpToolUseCase["expect"], run: SampleRun, pa
     pasted,
   ).some((check) => !check.pass && SETTLED.test(check.check));
 
+/**
+ * DeepSeek's Anthropic-compatible endpoint rejects a user message that ends with a tool_result and
+ * carries no text block, reporting it as "content[].thinking must be passed back". Claude Code
+ * sends tool results alone, so the replay appends a neutral continuation block for DeepSeek only.
+ */
+export const deepSeekContinuationMessages = (messages: unknown): unknown => {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((message) => {
+    if (!isRecord(message) || message.role !== "user" || !Array.isArray(message.content)) {
+      return message;
+    }
+    const content = message.content;
+    const last = content.at(-1);
+    if (!isRecord(last) || last.type !== "tool_result") return message;
+    return { ...message, content: [...content, { type: "text", text: "Continue." }] };
+  });
+};
+
 const requestBody = ({ base, tools }: Sample, effort: string, messages: unknown) => ({
   model: base.model,
   max_tokens: 16_000,
-  thinking: { type: "adaptive", display: "summarized" },
+  // DeepSeek's Anthropic-compatible endpoint treats an explicit thinking request as a demand to
+  // replay every assistant thinking block verbatim. Captured Claude Code turns carry none, so the
+  // request 400s ("content[].thinking ... must be passed back"). Without the parameter the model
+  // still thinks and accepts both plain and thinking-bearing history.
+  ...(isDeepSeekModel(base.model) ? {} : { thinking: { type: "adaptive", display: "summarized" } }),
   output_config: { effort },
   cache_control: { type: "ephemeral" },
   // Like Claude Code, cache the shared system prompt so every sample reuses it.
@@ -2966,7 +2988,7 @@ const requestBody = ({ base, tools }: Sample, effort: string, messages: unknown)
     i === base.system.length - 1 ? { ...block, cache_control: { type: "ephemeral" } } : block,
   ),
   tools,
-  messages,
+  messages: isDeepSeekModel(base.model) ? deepSeekContinuationMessages(messages) : messages,
 });
 
 const codexRequest = (base: Base, input: ReadonlyArray<Block>) => ({

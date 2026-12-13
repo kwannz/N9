@@ -20,6 +20,7 @@ import {
   answerToolCall,
   buildBase,
   buildMessages,
+  deepSeekContinuationMessages,
   failedEarly,
   executeCodex,
   gradeSample,
@@ -1097,3 +1098,26 @@ it.effect(
       }
     }),
 );
+
+it("gives DeepSeek a text block after a lone tool result and leaves other messages alone", () => {
+  const messages = [
+    { role: "user", content: [{ type: "text", text: "start" }] },
+    { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] },
+  ];
+  const fixed = deepSeekContinuationMessages(messages) as typeof messages;
+  expect(fixed[2]?.content.at(-1)).toEqual({ type: "text", text: "Continue." });
+  expect(fixed[0]).toEqual(messages[0]);
+  expect(fixed[1]).toEqual(messages[1]);
+
+  const withText = [
+    {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "t", content: "ok" },
+        { type: "text", text: "tool loaded" },
+      ],
+    },
+  ];
+  expect(deepSeekContinuationMessages(withText)).toEqual(withText);
+});
