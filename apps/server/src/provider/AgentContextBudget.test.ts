@@ -75,6 +75,7 @@ it.effect("exports every registered model-visible source deterministically", () 
       "compaction-summary-prompt",
       "dynamic-workflow-correction-prompt",
       "dynamic-workflow-guide",
+      "dynamic-workflow-handler-errors",
       "dynamic-workflow-permission-reminder",
       "dynamic-workflow-result-envelope",
       "harness-conformance-probes",

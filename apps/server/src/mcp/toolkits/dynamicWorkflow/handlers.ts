@@ -11,11 +11,23 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DYNAMIC_WORKFLOW_GUIDE } from "./guide.ts";
 import { DynamicWorkflowToolkit } from "./tools.ts";
 
+/**
+ * P75-8: the model-visible error text this handler writes itself, registered by
+ * modelVisibleSurface.ts. The handler reads these constants so the snapshot cannot drift.
+ */
+export const DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES = {
+  unavailable:
+    "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows and a model that passed the C11 admission test; Claude-driven threads use Claude Code's native workflows instead.",
+  resumeFromAnotherThread:
+    "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
+  missingArguments:
+    "Give `script`, `scriptPath`, a saved `name`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
+} as const;
+
 const unavailable = () =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
-    message:
-      "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows and a model that passed the C11 admission test; Claude-driven threads use Claude Code's native workflows instead.",
+    message: DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.unavailable,
   });
 
 const invalid = (message: string) =>
@@ -77,7 +89,7 @@ const handlers = {
               .pipe(Effect.mapError(toFailure));
             if (detail.run.parentThreadId !== target) {
               return yield* invalid(
-                "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
+                DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.resumeFromAnotherThread,
               );
             }
             const resumed = yield* service
@@ -95,9 +107,7 @@ const handlers = {
             input.scriptPath === undefined &&
             input.name === undefined
           ) {
-            return yield* invalid(
-              "Give `script`, `scriptPath`, a saved `name`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
-            );
+            return yield* invalid(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.missingArguments);
           }
           const started = yield* service
             .start({

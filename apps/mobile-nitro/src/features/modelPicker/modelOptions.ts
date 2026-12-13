@@ -7,6 +7,7 @@ import {
   type ModelCapabilities,
   type ModelSelection,
   type ProjectId,
+  type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type RuntimeMode,
   type ServerConfig,
@@ -177,6 +178,19 @@ export function optionDescriptors(option: ModelOption | null, selection: ModelSe
   return option?.capabilities
     ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
     : [];
+}
+
+/**
+ * P77-2: with Labs → Workflows off, Ultracode has nothing to grant and its switch leaves the
+ * picker. The saved selection keeps the option; only the control is hidden.
+ */
+export function visibleProviderOptionDescriptors(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  workflowsEnabled: boolean,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  return workflowsEnabled
+    ? descriptors
+    : descriptors.filter((descriptor) => descriptor.id !== "ultracode");
 }
 
 /** `selection` with option `id` set to `value`, replacing any earlier value. */

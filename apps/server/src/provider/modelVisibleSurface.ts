@@ -40,6 +40,7 @@ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DynamicWorkflowService } from "../dynamicWorkflows/DynamicWorkflowService.ts";
 import { DYNAMIC_WORKFLOW_GUIDE } from "../mcp/toolkits/dynamicWorkflow/guide.ts";
+import { DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES } from "../mcp/toolkits/dynamicWorkflow/handlers.ts";
 import { dynamicWorkflowToolVisible } from "../mcp/toolkits/dynamicWorkflow/tools.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -458,6 +459,7 @@ export interface ModelVisibleTexts {
   readonly "compaction-summary-prompt": string;
   readonly "dynamic-workflow-correction-prompt": string;
   readonly "dynamic-workflow-guide": string;
+  readonly "dynamic-workflow-handler-errors": string;
   readonly "dynamic-workflow-permission-reminder": string;
   readonly "dynamic-workflow-result-envelope": string;
   readonly "harness-conformance-probes": string;
@@ -506,6 +508,9 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
       correctionPrompt("missing field: ok"),
     ].join("\n---\n"),
     "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
+    "dynamic-workflow-handler-errors": Object.values(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES).join(
+      "\n---\n",
+    ),
     "dynamic-workflow-permission-reminder": (["small", "medium", "large", "unrestricted"] as const)
       .flatMap((scale) =>
         (["keyword", "ultracode"] as const).map((source) =>

@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderOptionSelection,
   resolveProviderOptionDescriptors,
+  visibleProviderOptionDescriptors,
   withImplicitFastModeSelection,
 } from "../../lib/providerOptions";
 import {
@@ -109,6 +110,52 @@ describe("fast mode switch", () => {
       saved: [{ id: "fastMode", value: false }],
       afterToggle: [{ id: "fastMode", value: true }],
     });
+  });
+});
+
+describe("workflow option visibility", () => {
+  it("hides Ultracode while Labs Workflows are off without clearing the saved option", () => {
+    const capabilities = {
+      optionDescriptors: [
+        effortDescriptor,
+        { id: "fastMode", label: "Fast", type: "boolean" } as const,
+        { id: "ultracode", label: "Ultracode", type: "boolean" } as const,
+      ],
+    };
+    const saved = [{ id: "ultracode", value: true }] as const;
+    const descriptors = resolveProviderOptionDescriptors({ capabilities, selections: saved });
+
+    expect(visibleProviderOptionDescriptors(descriptors, false).map((entry) => entry.id)).toEqual([
+      "effort",
+      "fastMode",
+    ]);
+    expect(visibleProviderOptionDescriptors(descriptors, true).map((entry) => entry.id)).toEqual([
+      "effort",
+      "fastMode",
+      "ultracode",
+    ]);
+    expect(saved).toEqual([{ id: "ultracode", value: true }]);
+  });
+
+  it("keeps the hidden Ultracode selection when another option changes", () => {
+    const capabilities = {
+      optionDescriptors: [
+        effortDescriptor,
+        { id: "fastMode", label: "Fast", type: "boolean" } as const,
+        { id: "ultracode", label: "Ultracode", type: "boolean" } as const,
+      ],
+    };
+    const descriptors = resolveProviderOptionDescriptors({
+      capabilities,
+      selections: [{ id: "ultracode", value: true }],
+    });
+    const visible = visibleProviderOptionDescriptors(descriptors, false);
+    expect(visible.map((entry) => entry.id)).not.toContain("ultracode");
+
+    // The sheet applies changes from every descriptor, so the hidden value survives a pick.
+    const next = applyProviderOptionSelection(descriptors, { id: "fastMode", value: true });
+    expect(next).toContainEqual({ id: "fastMode", value: true });
+    expect(next).toContainEqual({ id: "ultracode", value: true });
   });
 });
 

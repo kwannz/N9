@@ -76,7 +76,10 @@ import {
 } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t4tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import {
+  resolveProviderOptionDescriptors,
+  visibleProviderOptionDescriptors,
+} from "../../lib/providerOptions";
 import {
   rememberModelOptions,
   withRememberedModelOptions,
@@ -535,13 +538,18 @@ function ThreadSettingsSessionProvider(
   const isDisplayed = (option: ModelOption) =>
     pendingModel ? option.key === pendingModel.key : isApplied(option);
 
-  const displayedDescriptors = pendingModel
+  // Every descriptor applies option changes; the visible subset only decides which controls show.
+  const allDescriptors = pendingModel
     ? resolveProviderOptionDescriptors({
         capabilities: pendingModel.capabilities,
         selections: pendingModel.selection.options,
       })
     : props.optionDescriptors;
-  const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
+  const displayedDescriptors = visibleProviderOptionDescriptors(
+    allDescriptors,
+    settings?.workflowsEnabled === true,
+  );
+  const promptTraits = getPromptControlledTraits(allDescriptors, displayedPrompt);
   const appliedModel =
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
@@ -608,11 +616,11 @@ function ThreadSettingsSessionProvider(
   };
 
   const applyOptionChange = (id: string, value: string | boolean) => {
-    const descriptor = displayedDescriptors.find((entry) => entry.id === id);
+    const descriptor = allDescriptors.find((entry) => entry.id === id);
     const change =
       descriptor?.type === "select" && typeof value === "string"
         ? getTraitSelectChange(
-            { ...promptTraits, descriptors: displayedDescriptors },
+            { ...promptTraits, descriptors: allDescriptors },
             descriptor,
             displayedPrompt,
             value,
@@ -630,7 +638,7 @@ function ThreadSettingsSessionProvider(
     }
     const next = change
       ? (change.modelOptions ?? [])
-      : applyProviderOptionSelection(displayedDescriptors, { id, value });
+      : applyProviderOptionSelection(allDescriptors, { id, value });
     if (!next) {
       return;
     }

@@ -25,6 +25,19 @@ export function resolveProviderOptionDescriptors(input: {
   });
 }
 
+/**
+ * P77-2: with Labs → Workflows off, Ultracode has nothing to grant and its switch leaves the
+ * sheet. The saved selection keeps the option; only the control is hidden.
+ */
+export function visibleProviderOptionDescriptors(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  workflowsEnabled: boolean,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  return workflowsEnabled
+    ? descriptors
+    : descriptors.filter((descriptor) => descriptor.id !== "ultracode");
+}
+
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */
 export function withImplicitFastModeSelection(
   selection: ModelSelection,

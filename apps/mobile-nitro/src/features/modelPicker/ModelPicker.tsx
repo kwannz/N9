@@ -74,6 +74,7 @@ import {
   groupByProvider,
   type ModelOption,
   optionDescriptors,
+  visibleProviderOptionDescriptors,
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
@@ -724,7 +725,10 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const descriptors = optionDescriptors(current, selection);
+  const descriptors = visibleProviderOptionDescriptors(
+    optionDescriptors(current, selection),
+    config?.settings.workflowsEnabled === true,
+  );
   // Runtime applies at once, to the applied model, so a pick narrows the choices rather than
   // offering a mode the applied model lacks.
   const supportsRuntimeMode = (option: ModelOption | null, mode: RuntimeMode) =>
