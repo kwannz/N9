@@ -94,13 +94,16 @@ Top-level await works. The file is JavaScript, not TypeScript. Do not use \`impo
 
 ## Saved commands
 
-A user can save a finished run as a named command. Project commands live in the project's
-\`.claude/workflows/\` folder and personal ones in the user's own workflow folder. When the user
-writes \`/name\` followed by arguments (for example \`/triage-issues 1024 1025\`), run that saved
-command instead of writing a new script: pass \`name\` to the workflow tool and put the rest of the
-line into \`args\` as structured data, such as \`{ "issues": [1024, 1025] }\`, not as prose. The
-approval card shows the command's source path. The same command keeps one remembered approval
-until one byte of its script changes.
+A user can save a finished run as a named command. Project commands live in the nearest existing
+\`.claude/workflows/\` folder between the working directory and the repository root; personal ones
+in T4's own \`dynamic-workflows/\` folder (\`~/.claude/workflows/\` is read-only, so both sides of a
+machine share commands). When the user writes \`/name\` followed by arguments (for example
+\`/triage-issues 1024 1025\`), run that saved command instead of writing a new script: pass \`name\`
+to the workflow tool and put the rest of the line into \`args\` as structured data, such as
+\`{ "issues": [1024, 1025] }\`, not as prose. The approval card shows the resolved source file a
+\`name\` or \`scriptPath\` run executes, so a project copy is told apart from a personal one; an
+inline \`script\` has no source file. The same command keeps one remembered approval until one byte
+of its script changes.
 
 ## Default to pipeline
 

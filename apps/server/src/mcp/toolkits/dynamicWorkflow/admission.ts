@@ -1,8 +1,14 @@
 // 职责：t4_dynamic_workflow 的准入：Labs 开关、驱动类型与 C11 结论，以及 C11 结论的实例级缓存。
-// 边界：只读 provider 状态缓存目录；非 T4 Harness 驱动的线程不查探针，Claude 线程一律不注入（D14）。
+// 边界：只读 provider 状态缓存目录；非 T4 Harness 驱动的线程不查探针，所有驱动共用同一条准入。
 // 不变量：T4 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
 
-import { ProviderDriverKind, type ProviderInstanceId, type ThreadId } from "@t4tools/contracts";
+import {
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  type ServerSettings,
+  type ThreadId,
+} from "@t4tools/contracts";
 import {
   admitDynamicWorkflow,
   type DynamicWorkflowProbeVerdict,
@@ -17,15 +23,12 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import { isClaudeAcpConfig } from "@t4tools/provider-acp-registry/settings";
 import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
 } from "@t4tools/provider-t4/settings";
-
-/** T4 Harness 驱动的 kind；与 provider-t4 的 settings 保持同一个常量。 */
-const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
+import { deriveProviderInstanceConfigMap } from "../../../provider/ProviderInstanceRegistryHydration.ts";
 
 /** 状态缓存目录下的子目录；与 P12 的准入缓存并列，互不覆盖。 */
 const ADMISSION_CACHE_DIRECTORY = "t4-harness-conformance";
@@ -194,8 +197,6 @@ export interface DynamicWorkflowGateInput {
   readonly driver: ProviderDriverKind | undefined;
   /** T4 Harness 模型的 C11 结论；非 T4 Harness 驱动忽略。 */
   readonly verdict: DynamicWorkflowProbeVerdict | undefined;
-  /** 驱动实例的原始配置；ACP 接入的 Claude Code（acpRegistry）也按 Claude 处理（D14）。 */
-  readonly config?: unknown;
 }
 
 export interface DynamicWorkflowGate {
@@ -205,17 +206,9 @@ export interface DynamicWorkflowGate {
 }
 
 /**
- * 准入规则：Labs 关闭拒绝；Claude 驱动拒绝（D14）；非 T4 Harness 的 CLI 驱动没有探针，
- * 直接准入；T4 Harness 驱动只认显式 pass。
+ * 准入规则：Labs 关闭拒绝；未知驱动拒绝；非 T4 Harness 的 CLI 驱动没有探针，直接准入；
+ * T4 Harness 驱动只认显式 C11 pass。所有驱动（含 Claude）走同一条规则（D14 覆写）。
  */
-/** Claude 驱动的线程沿用 Claude Code 原生 workflow（D14）；ACP 接入的 Claude Code 也算。 */
-export const isClaudeDrivenThread = (
-  driver: ProviderDriverKind | undefined,
-  config?: unknown,
-): boolean =>
-  driver === CLAUDE_DRIVER_KIND ||
-  (driver === ProviderDriverKind.make("acpRegistry") && isClaudeAcpConfig(config));
-
 export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWorkflowGate {
   if (!input.workflowsEnabled) {
     return {
@@ -227,17 +220,97 @@ export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWor
   if (input.driver === undefined) {
     return { admitted: false, reason: "The calling thread's provider is unknown." };
   }
-  if (isClaudeDrivenThread(input.driver, input.config)) {
-    return {
-      admitted: false,
-      reason:
-        "Claude-driven threads use Claude Code's native workflows; T4's dynamic workflow tool is not injected here.",
-    };
-  }
   if (input.driver !== T4_HARNESS_DRIVER_KIND) return { admitted: true, reason: "" };
   const admission = admitDynamicWorkflow(input.verdict);
   return { admitted: admission.admitted, reason: admission.reason };
 }
+
+/**
+ * 实例配置的稳定摘要：对象键排序后再序列化，任一字段变化都换缓存键（P76）。
+ * 只用于缓存键，不需要抗碰撞。
+ */
+export function dynamicWorkflowInstanceConfigDigest(config: unknown): string {
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value)
+        .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([key, entry]) => [key, canonical(entry)]),
+    );
+  };
+  return JSON.stringify(canonical(config)) ?? "";
+}
+
+/**
+ * 线程 provider 实例的解析后配置。内置默认实例（Claude、Codex、Pi…）通常不写进
+ * `settings.providerInstances`，必须按默认实例规则补出来；未知实例仍返回 undefined，
+ * 没有默认实例的驱动（`t4`、`acpRegistry`）也不会被凭空造出来。
+ */
+export const dynamicWorkflowInstanceConfig = (
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+): ProviderInstanceConfig | undefined => deriveProviderInstanceConfigMap(settings)[instanceId];
+
+/** 一个线程的准入输入：/mcp 的可见性与每轮的许可提醒都从同一份事实出发。 */
+export interface DynamicWorkflowThreadFacts {
+  readonly workflowsEnabled: boolean;
+  readonly driver: ProviderDriverKind | undefined;
+  readonly config: unknown;
+  /** 线程当前选择的模型（可以是 `t4-harness/<slug>`）。 */
+  readonly model: string;
+  readonly instanceId: ProviderInstanceId;
+  /** provider 状态缓存目录；缺失时 T4 Harness 拿不到探针结论。 */
+  readonly providerStatusCacheDir: string | undefined;
+}
+
+/**
+ * 线程准入的唯一定论：读一次 C11 缓存再走 `dynamicWorkflowGate`。读失败按没有结论处理，
+ * 因此 /mcp 的可见性与 appContext 里那条许可提醒不会各判各的（P77）。
+ */
+export const dynamicWorkflowThreadAdmission = Effect.fn("dynamicWorkflowThreadAdmission")(
+  function* (
+    input: DynamicWorkflowThreadFacts,
+  ): Effect.fn.Return<DynamicWorkflowGate, never, FileSystem.FileSystem | Path.Path> {
+    if (!input.workflowsEnabled || input.driver === undefined) {
+      return dynamicWorkflowGate({
+        workflowsEnabled: input.workflowsEnabled,
+        driver: input.driver,
+        verdict: undefined,
+      });
+    }
+    const cacheDirectory = input.providerStatusCacheDir;
+    let verdict: DynamicWorkflowProbeVerdict | undefined;
+    if (input.driver === T4_HARNESS_DRIVER_KIND && cacheDirectory !== undefined) {
+      // The cache stores the configured model slug; the thread carries `t4-harness/<slug>`.
+      const model = dynamicWorkflowModelKey(input.model);
+      const endpoint = dynamicWorkflowEndpointIdentityFromConfig({
+        config: input.config,
+        model,
+      });
+      if (endpoint !== undefined) {
+        verdict = yield* Effect.gen(function* () {
+          const filePath = yield* dynamicWorkflowAdmissionCachePath({
+            providerStatusCacheDir: cacheDirectory,
+            instanceId: input.instanceId,
+          });
+          const entry = yield* readDynamicWorkflowAdmission({
+            filePath,
+            instanceId: input.instanceId,
+            endpoint,
+            model,
+          });
+          return entry?.verdict;
+        }).pipe(Effect.orElseSucceed(() => undefined));
+      }
+    }
+    return dynamicWorkflowGate({
+      workflowsEnabled: input.workflowsEnabled,
+      driver: input.driver,
+      verdict,
+    });
+  },
+);
 
 /** 供界面与日志用的线程标识；与 `McpInvocationScope.thread` 同形。 */
 export interface DynamicWorkflowThreadRef {

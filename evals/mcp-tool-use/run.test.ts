@@ -15,6 +15,7 @@ import {
 } from "effect/http";
 import { callMessagesModel, redactEvalSecrets } from "../shared/messages.ts";
 import { assert, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 
 import {
   answerToolCall,
@@ -35,6 +36,7 @@ import {
   summarize,
   t4SystemAppend,
   withDevices,
+  workflowAgentCallSites,
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -1009,14 +1011,9 @@ it.effect(
 );
 
 it.effect(
-  "I26 property: for all model families and config combinations, endpoint and key stay paired and non-printable characters fail closed",
+  "I26 property: for every model family, key and endpoint, routing stays paired and dirty keys fail closed",
   () =>
     Effect.gen(function* () {
-      let state = 1369947887;
-      const pick = <T>(items: ReadonlyArray<T>): T => {
-        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-        return items[state % items.length]!;
-      };
       const antPrefix = ["sk", "ant", ""].join("-");
       const anthropicHost = ["api", "anthropic", "com"].join(".");
       const models = [
@@ -1027,17 +1024,6 @@ it.effect(
         "claude-haiku-5-5",
       ] as const;
       const nonPrintable = [9, 10, 13, 31, 32, 127, 160, 8203, 8232, 65279];
-      const candidates = [
-        undefined,
-        "",
-        `${antPrefix}alpha`,
-        "ds_beta",
-        "proxy_gamma",
-        ...nonPrintable.map((code, idx) => `ds_case_${idx}${String.fromCharCode(code)}end`),
-        ...nonPrintable.map(
-          (code, idx) => `${antPrefix}case_${idx}${String.fromCharCode(code)}end`,
-        ),
-      ];
       const urls = [
         undefined,
         "https://custom-proxy.example/v1",
@@ -1045,12 +1031,40 @@ it.effect(
         "https://api.deepseek.com./anthropic/v1",
         `https://${anthropicHost}.`,
       ];
+      // 键的生成域必须比手工枚举更宽：任意字符串（可能夹空白、控制字符与非 ASCII）加上
+      // 两个厂商的形状，才真的覆盖“跨族/跨密钥”的全称规约，而不是固定几例。
+      const keyArbitrary = fc.oneof(
+        { weight: 5, arbitrary: fc.constant(undefined) },
+        { weight: 1, arbitrary: fc.constantFrom("", "ds_beta", "proxy_gamma") },
+        { weight: 2, arbitrary: fc.constantFrom(`${antPrefix}alpha`, `${antPrefix}beta`) },
+        {
+          weight: 3,
+          arbitrary: fc
+            .string({ maxLength: 12 })
+            .map((value) =>
+              value.length === 0
+                ? value
+                : `${value}${String.fromCharCode(nonPrintable[value.length % nonPrintable.length]!)}`,
+            ),
+        },
+      );
+      const urlArbitrary = fc.oneof(
+        { weight: 1, arbitrary: fc.constant(undefined) },
+        { weight: 3, arbitrary: fc.constantFrom(...urls) },
+        { weight: 1, arbitrary: fc.webUrl() },
+      );
+      const cases = fc.sample(
+        fc.record({
+          model: fc.constantFrom(...models),
+          dsCandidate: keyArbitrary,
+          antCandidate: keyArbitrary,
+          urlCandidate: urlArbitrary,
+        }),
+        // 与旧的固定种子同一个整数，换成 fast-check 后可复现、可缩小。
+        { numRuns: 450, seed: 1369947887 },
+      );
 
-      for (let i = 0; i < 450; i++) {
-        const model = pick(models);
-        const dsCandidate = pick(candidates);
-        const antCandidate = pick(candidates);
-        const urlCandidate = pick(urls);
+      for (const { model, dsCandidate, antCandidate, urlCandidate } of cases) {
         const configMap: Record<string, string> = {
           ...(dsCandidate !== undefined ? { DEEPSEEK_API_KEY: dsCandidate } : {}),
           ...(antCandidate !== undefined ? { ANTHROPIC_API_KEY: antCandidate } : {}),
@@ -1082,10 +1096,12 @@ it.effect(
         const host = new URL(request.url).hostname.toLowerCase().replace(/\.+$/, "");
 
         if (isDeepSeek) {
+          // 跨族：DeepSeek 模型只去 DeepSeek，绝不带 Anthropic 形状的钥匙。
           assert.equal(host, "api.deepseek.com");
           assert.equal(headerVal, dsCandidate);
           assert.isFalse(headerVal.startsWith(antPrefix));
         } else {
+          // 跨族：Claude 模型绝不去 DeepSeek，钥匙只可能是它自己那一把。
           assert.isFalse(host === "deepseek.com" || host.endsWith(".deepseek.com"));
           assert.equal(headerVal, antCandidate);
           if (host === anthropicHost) {
@@ -1093,6 +1109,7 @@ it.effect(
           }
         }
 
+        // 失败文本永远脱敏：钥匙字面量不得出现在任何诊断里。
         const scrubbed = redactEvalSecrets(`Failure with ${headerVal}`, [headerVal]);
         assert.notInclude(scrubbed, headerVal);
       }
@@ -1120,6 +1137,68 @@ it("gives DeepSeek a text block after a lone tool result and leaves other messag
     },
   ];
   expect(deepSeekContinuationMessages(withText)).toEqual(withText);
+});
+
+const decodeWorkflowCase = Schema.decodeUnknownSync(McpToolUseCase);
+const workflowCases = () =>
+  NodeFS.readFileSync(new URL("./cases/dynamic-workflow.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeWorkflowCase(JSON.parse(line) as unknown));
+
+/**
+ * P77: `small` 规模建议少于 5 个代理。脚本的静态扇出按 `agent(` 调用点数，案例因此能在不执行
+ * 脚本的前提下判分；这条规约要把计数与评分一起钉住。
+ */
+it("counts a workflow script's agent call sites statically", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 0, max: 8 }), (sites) => {
+      const script = `export const meta = { name: "n", description: "d" };
+const rows = await pipeline(args.items, (item) => agent("Audit " + item, { label: item }));
+${Array.from({ length: sites }, (_, i) => `await agent("extra ${i}");`).join("\n")}
+return rows;`;
+      // pipeline 的回调里有一个调用点，其余每个字面调用再加一个。
+      expect(workflowAgentCallSites(script)).toBe(sites + 1);
+    }),
+    { numRuns: 5, seed: 0x51ad_0c3e },
+  );
+  expect(workflowAgentCallSites('await agent ("spaced"); await workflow("other")')).toBe(1);
+  expect(workflowAgentCallSites('await workflow("nested"); // agent( in prose')).toBe(1);
+  expect(workflowAgentCallSites('const label = "agent(";')).toBe(1);
+});
+
+it("grades the small-scale workflow case by its static agent count", () => {
+  const testCase = workflowCases().find(
+    (candidate) => candidate.id === "ultracode-keyword-starts-workflow",
+  );
+  expect(testCase?.expect.workflowAgents).toEqual({ min: 1, max: 4 });
+  const small = `const rows = await pipeline(args.items, (item) => agent("Audit " + item));
+return rows;`;
+  const sample = (script: string): SampleRun => ({
+    calls: [{ step: 0, tool: "t4_dynamic_workflow", input: { script }, failed: false }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const expectOf = testCase!.expect;
+  // One call site over three handlers is the intended small run.
+  expect(failed(expectOf, sample(small))).toEqual([]);
+  // Ten literal agents is not a small run, and the static score says so without running it.
+  const wide = Array.from({ length: 10 }, (_, i) => `await agent("Handler ${i}");`).join("\n");
+  expect(failed(expectOf, sample(wide))).toEqual(["workflowAgents 1..4"]);
+  // A scriptPath run has no readable body, so the static score cannot pass vacuously.
+  const pathOnly: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "t4_dynamic_workflow",
+        input: { scriptPath: "/tmp/audit.js" },
+        failed: false,
+      },
+    ],
+    text: "",
+    stopReason: "end_turn",
+  };
+  expect(failed(expectOf, pathOnly)).toContain("workflowAgents 1..4");
 });
 
 it("honors the case files' (?i) convention instead of crashing the grader", () => {

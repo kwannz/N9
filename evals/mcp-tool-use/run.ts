@@ -290,6 +290,17 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /**
+   * Static agent-count bounds on the workflow scripts the agent writes. The count is the number of
+   * `agent(` call sites in an inline `script`, so it needs no run; a case that sets this needs one
+   * inline script (a `scriptPath` has no readable body here).
+   */
+  workflowAgents: Schema.optional(
+    Schema.Struct({
+      min: Schema.optional(Schema.Number),
+      max: Schema.optional(Schema.Number),
+    }),
+  ),
 });
 
 /**
@@ -611,7 +622,7 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T4 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
-// T4 lists the dynamic workflow tool only where Labs is on, the driver is not Claude, and C11 passed.
+// T4 lists the dynamic workflow tool where Labs is on, the provider is known, and T4 Harness passed C11.
 const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
 /**
  * `tools` is T4 as shipped. `raw` takes away T4's PR, CI and issue tools and their instructions,
@@ -787,8 +798,8 @@ export const buildBase = (
   if (systemTexts.filter((value) => value.includes(RUNTIME_MARKER)).length !== 1 || !deferredList) {
     throw new Error(`The template needs one ${RUNTIME_MARKER} block and a deferred tool list.`);
   }
-  // A thread that gets T4's dynamic workflow tool is driven by a non-Claude CLI (D14), so it does
-  // not carry Claude Code's native Workflow tool. Drop it here to test the tool the product injects.
+  // A Claude thread that gets T4's dynamic workflow tool also carries Claude Code's native
+  // Workflow tool (D14 覆写). Drop the native one here so a case measures the tool T4 injects.
   const isNativeWorkflow = (name: string) =>
     options.dynamicWorkflows === true && name.toLowerCase().endsWith("workflow");
   const nativeDeferred = deferredList
@@ -2823,6 +2834,9 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
 };
 
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
+export const workflowAgentCallSites = (script: string): number =>
+  (script.match(/\bagent\s*\(/gu) ?? []).length;
+
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
   run: SampleRun,
@@ -2898,6 +2912,22 @@ export const gradeSample = (
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
   for (const [t, n] of Object.entries(expect.maxCalls ?? {}))
     add(`maxCalls ${t} <= ${n}`, count(t) <= n);
+  if (expect.workflowAgents !== undefined) {
+    // 静态近似：只数源码里的 `agent(` 调用点（注释与字符串里的同名文本也计入），不执行脚本。
+    const { min = 1, max = Number.POSITIVE_INFINITY } = expect.workflowAgents;
+    const scripts = calls.flatMap((call) =>
+      call.tool === "t4_dynamic_workflow" &&
+      isRecord(call.input) &&
+      typeof call.input.script === "string"
+        ? [call.input.script]
+        : [],
+    );
+    const counts = scripts.map(workflowAgentCallSites);
+    add(
+      `workflowAgents ${min}..${max === Number.POSITIVE_INFINITY ? "any" : max}`,
+      counts.length > 0 && counts.every((sites) => sites >= min && sites <= max),
+    );
+  }
   if (expect.newThreads !== undefined) {
     const requests = newThreadRequests(calls);
     add(
