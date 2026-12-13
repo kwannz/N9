@@ -13,7 +13,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
-import { useScopedSettings } from "../settings/useScopedSettings";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
@@ -53,7 +53,8 @@ export function AddMemberDialog(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const settings = useScopedSettings();
+  // 房间页面不在 SettingsScopeProvider 内；用环境设置即可满足 provider 条目的项目覆盖。
+  const settings = useEnvironmentSettings(props.environmentId);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const botsQuery = useEnvironmentQuery(
