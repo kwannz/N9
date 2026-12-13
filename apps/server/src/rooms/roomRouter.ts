@@ -164,7 +164,7 @@ const boundedPush = <A>(items: ReadonlyArray<A>, item: A, limit: number): Readon
  * A member's response or new handoff closes its oldest delivered open handoff, once (I38). A
  * handoff still queued behind a busy run was never received, so the member cannot answer it.
  */
-export function closeOldestOpenTell(state: RoomRouteState, memberId: RoomMemberId): RoomRouteState {
+function closeOldestOpenTell(state: RoomRouteState, memberId: RoomMemberId): RoomRouteState {
   const queued = new Set<string>(state.pending.map((entry) => entry.deliveryId));
   const open = state.openTells.find(
     (tell) => tell.targetMemberId === memberId && !queued.has(tell.tellId),
