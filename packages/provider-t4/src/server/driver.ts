@@ -47,6 +47,7 @@ import {
   T4HarnessSettings,
   t4HarnessAgentDirName,
 } from "../settings.ts";
+import { appContextDirectory, withAppContextAdapter } from "./appContextFiles.ts";
 import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeT4HarnessModelsConfig } from "./modelsConfig.ts";
 import { writeHarnessExtensions } from "./extensionFiles.ts";
@@ -212,6 +213,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       host.paths.stateDir,
       t4HarnessAgentDirName(String(instanceId)),
     );
+    const appContextDir = appContextDirectory(agentDir, pathService);
     yield* writeT4HarnessModelsConfig(agentDir, effectiveConfig).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
@@ -239,10 +241,25 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           }),
       ),
     );
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(environment, {
-      ...hostEnvironment,
-      [T4_PI_PERMISSIONS_SKIP_ENV]: "1",
-    });
+    yield* fileSystem.makeDirectory(appContextDir, { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to create the instance's appContext directory.",
+            cause,
+          }),
+      ),
+    );
+    const processEnvironment = {
+      ...(yield* mergeProviderInstanceEnvironment(environment, {
+        ...hostEnvironment,
+        [T4_PI_PERMISSIONS_SKIP_ENV]: "1",
+      })),
+      // T4 owns this path; an instance environment must not redirect it.
+      T4_HARNESS_APP_CONTEXT_DIR: appContextDir,
+    };
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -269,10 +286,14 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       ),
     );
     // The Pi flavor keeps Pi's event vocabulary; the registry still needs this driver's kind.
-    const orchestrationAdapter = ProviderAdapter.ProviderAdapterV2.of({
-      ...piAdapter,
-      driver: DRIVER_KIND,
-    });
+    // The wrapper writes each turn's appContext for the in-process extension to consume.
+    const orchestrationAdapter = withAppContextAdapter(
+      ProviderAdapter.ProviderAdapterV2.of({
+        ...piAdapter,
+        driver: DRIVER_KIND,
+      }),
+      appContextDir,
+    );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const initialSnapshot = buildSnapshot(

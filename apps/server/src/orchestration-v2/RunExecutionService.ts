@@ -699,6 +699,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /**
+   * The room context block for a room member thread, sent through appContext on drivers that
+   * consume it. Drivers that do not receive it inline from the turn start instead.
+   */
+  readonly roomAppContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
 }
 
 type RunBaselineInput = Pick<
@@ -2322,10 +2327,13 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
+        const mcpAppContext = yield* McpAppModelContext.forProvider(
           mcpAppModelContext,
           input.run.threadId,
         );
+        // The room block is a second appContext source; deterministic text and key mean a driver
+        // only resends it when the stored room state changed.
+        const appContext = [...mcpAppContext, ...(input.roomAppContext ?? [])];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

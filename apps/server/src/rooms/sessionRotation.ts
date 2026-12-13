@@ -1,0 +1,169 @@
+// 职责：决定房间 bot 何时在回合边界换新 provider 会话，并维护跨轮换的唤醒计数与投递字节。
+// 边界：纯决策函数加 room_member_sessions 的读写；不打断进行中的回合，不触碰路由的待投队列。
+// 不变量：回合进行中永不轮换；轮换只重置计数，pending 队列逐项不变（I39）；用量阈值取在 provider 自动压缩之前。
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import type { RoomRouteState } from "./roomRouter.ts";
+
+/** Rotate before the provider's own auto-compaction, not after it. */
+export const ROOM_ROTATION_USAGE_RATIO = 0.7;
+export const ROOM_ROTATION_MAX_WAKES = 24;
+export const ROOM_ROTATION_MAX_DELIVERY_BYTES = 96 * 1024;
+
+export interface RoomMemberSessionCounters {
+  readonly wakesSinceRotation: number;
+  readonly deliveredBytesSinceRotation: number;
+  readonly rotationCount: number;
+  readonly lastRotationAt: string | null;
+}
+
+export const emptySessionCounters: RoomMemberSessionCounters = {
+  wakesSinceRotation: 0,
+  deliveredBytesSinceRotation: 0,
+  rotationCount: 0,
+  lastRotationAt: null,
+};
+
+export interface RoomSessionUsage {
+  readonly usedTokens: number;
+  readonly maxTokens?: number | null;
+  readonly autoCompactThreshold?: number | null;
+}
+
+export type RoomRotationReason = "usage" | "wake_count" | "delivery_bytes" | "compaction";
+
+export interface RoomRotationInput {
+  /** A member with a run or request in flight is mid-turn; a turn boundary is required (I39). */
+  readonly turnActive: boolean;
+  /** Null when the provider reported no usage; counts then decide instead. */
+  readonly usage: RoomSessionUsage | null;
+  /** True when the thread's stored turns include a completed provider compaction. */
+  readonly observedCompaction: boolean;
+  readonly counters: RoomMemberSessionCounters;
+  readonly limits?: {
+    readonly usageRatio?: number;
+    readonly maxWakes?: number;
+    readonly maxDeliveryBytes?: number;
+  };
+}
+
+export type RoomRotationDecision =
+  | { readonly rotate: false }
+  | { readonly rotate: true; readonly reason: RoomRotationReason };
+
+/** The usage trigger only fires when a real window or provider threshold is known. */
+function usageExceeded(input: RoomRotationInput): boolean {
+  const usage = input.usage;
+  if (usage === null) return false;
+  const ceiling = usage.autoCompactThreshold ?? usage.maxTokens ?? null;
+  if (ceiling === null || ceiling <= 0) return false;
+  const ratio = input.limits?.usageRatio ?? ROOM_ROTATION_USAGE_RATIO;
+  return usage.usedTokens >= Math.floor(ceiling * ratio);
+}
+
+export function rotationDecision(input: RoomRotationInput): RoomRotationDecision {
+  if (input.turnActive) return { rotate: false };
+  if (usageExceeded(input)) return { rotate: true, reason: "usage" };
+  // A provider compaction is a bonus signal: it may arrive late or never, so it never gates correctness.
+  if (input.observedCompaction) return { rotate: true, reason: "compaction" };
+  // Counters stand in only while the provider does not report usage.
+  if (input.usage === null) {
+    if (input.counters.wakesSinceRotation >= (input.limits?.maxWakes ?? ROOM_ROTATION_MAX_WAKES)) {
+      return { rotate: true, reason: "wake_count" };
+    }
+    if (
+      input.counters.deliveredBytesSinceRotation >=
+      (input.limits?.maxDeliveryBytes ?? ROOM_ROTATION_MAX_DELIVERY_BYTES)
+    ) {
+      return { rotate: true, reason: "delivery_bytes" };
+    }
+  }
+  return { rotate: false };
+}
+
+/** One delivery to the member: count it as a wake and add its UTF-8 size. */
+export function recordDelivery(
+  counters: RoomMemberSessionCounters,
+  deliveredBytes: number,
+): RoomMemberSessionCounters {
+  return {
+    ...counters,
+    wakesSinceRotation: counters.wakesSinceRotation + 1,
+    deliveredBytesSinceRotation:
+      counters.deliveredBytesSinceRotation + Math.max(0, Math.floor(deliveredBytes)),
+  };
+}
+
+export function recordRotation(
+  counters: RoomMemberSessionCounters,
+  rotatedAt: string,
+): RoomMemberSessionCounters {
+  return {
+    wakesSinceRotation: 0,
+    deliveredBytesSinceRotation: 0,
+    rotationCount: counters.rotationCount + 1,
+    lastRotationAt: rotatedAt,
+  };
+}
+
+/**
+ * A rotation changes only the provider session, never the room's queue: the same state comes back.
+ */
+export function applyRotationToRouteState(state: RoomRouteState): RoomRouteState {
+  return state;
+}
+
+interface MemberSessionRow {
+  readonly wakes_since_rotation: number;
+  readonly delivered_bytes_since_rotation: number;
+  readonly rotation_count: number;
+  readonly last_rotation_at: string | null;
+}
+
+const rowToCounters = (row: MemberSessionRow): RoomMemberSessionCounters => ({
+  wakesSinceRotation: row.wakes_since_rotation,
+  deliveredBytesSinceRotation: row.delivered_bytes_since_rotation,
+  rotationCount: row.rotation_count,
+  lastRotationAt: row.last_rotation_at,
+});
+
+export const readMemberSessionCounters = Effect.fn("sessionRotation.read")(function* (input: {
+  readonly roomId: string;
+  readonly memberId: string;
+}): Effect.fn.Return<RoomMemberSessionCounters, SqlError.SqlError, SqlClient.SqlClient> {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<MemberSessionRow>`
+    SELECT wakes_since_rotation, delivered_bytes_since_rotation, rotation_count, last_rotation_at
+    FROM room_member_sessions WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+    LIMIT 1
+  `;
+  const row = rows[0];
+  return row === undefined ? emptySessionCounters : rowToCounters(row);
+});
+
+export const saveMemberSessionCounters = Effect.fn("sessionRotation.save")(function* (input: {
+  readonly roomId: string;
+  readonly memberId: string;
+  readonly counters: RoomMemberSessionCounters;
+  readonly updatedAt: string;
+}): Effect.fn.Return<void, SqlError.SqlError, SqlClient.SqlClient> {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO room_member_sessions (
+      room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
+      rotation_count, last_rotation_at, updated_at
+    ) VALUES (
+      ${input.roomId}, ${input.memberId}, ${input.counters.wakesSinceRotation},
+      ${input.counters.deliveredBytesSinceRotation}, ${input.counters.rotationCount},
+      ${input.counters.lastRotationAt}, ${input.updatedAt}
+    )
+    ON CONFLICT(room_id, member_id) DO UPDATE SET
+      wakes_since_rotation = excluded.wakes_since_rotation,
+      delivered_bytes_since_rotation = excluded.delivered_bytes_since_rotation,
+      rotation_count = excluded.rotation_count,
+      last_rotation_at = excluded.last_rotation_at,
+      updated_at = excluded.updated_at
+  `;
+});

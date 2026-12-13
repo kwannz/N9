@@ -2,6 +2,7 @@
 // 边界：纯文本处理；模型调用由绑定层注入，本文件不读网络、设置或 Pi 类型。
 // 不变量：审计只认确定性规则（章节齐全、标识符逐字出现）；同一批消息两次生成逐字节相同。
 
+import { containsDataEnvelope, truncateKeepingEnvelopes } from "./envelopes.ts";
 import { safeJson } from "./estimate.ts";
 import {
   type AgentMessageLike,
@@ -173,8 +174,12 @@ function formatMessageForSummary(message: AgentMessageLike): string {
 
 function truncateMiddle(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
-  if (maxChars <= 20) return text.slice(0, Math.max(0, maxChars));
   const marker = "\n[... truncated ...]\n";
+  // A data envelope is one unit: keep it whole or drop it whole, never rewrite its inside.
+  if (containsDataEnvelope(text)) {
+    return truncateKeepingEnvelopes(text, maxChars, maxChars > 20 ? marker : "");
+  }
+  if (maxChars <= 20) return text.slice(0, Math.max(0, maxChars));
   const available = maxChars - marker.length;
   const head = Math.floor(available * 0.7);
   return text.slice(0, head) + marker + text.slice(text.length - (available - head));
