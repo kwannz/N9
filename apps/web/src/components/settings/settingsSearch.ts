@@ -627,6 +627,23 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "dynamic-workflow-keyword",
+    title: msg("Dynamic workflow keyword"),
+    to: "/settings/labs",
+    // Shown only while workflows are on, so search lands on the switch that turns them on.
+    targetId: "workflows-beta",
+    scope: "environment-defaults",
+    searchTerms: [msg("ultracode keyword dynamic workflow permission allow agents")],
+  },
+  {
+    id: "dynamic-workflow-scale",
+    title: msg("Dynamic workflow scale suggestion"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "environment-defaults",
+    searchTerms: [msg("dynamic workflow size agents small medium large unrestricted")],
+  },
+  {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "/settings/labs",

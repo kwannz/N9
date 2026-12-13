@@ -2040,6 +2040,19 @@ code {
   margin: 0.65rem 0;
 }
 
+.composer-tiptap .composer-ultracode-keyword {
+  cursor: pointer;
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in oklab, var(--color-primary) 55%, transparent);
+  text-underline-offset: 2px;
+}
+
+.composer-tiptap .composer-ultracode-keyword:hover {
+  background: color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
 :is(.chat-markdown, .composer-tiptap) h1,
 :is(.chat-markdown, .composer-tiptap) h2,
 :is(.chat-markdown, .composer-tiptap) h3,

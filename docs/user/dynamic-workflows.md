@@ -16,6 +16,17 @@ t4 dynamic-workflow start --script ./audit.js --thread <thread-id>
 
 The command returns a run id and either `running` or `awaiting_approval`.
 
+## Asking for a workflow
+
+A model starts a dynamic workflow only when you allow it for the task:
+
+- Type a standalone `ultracode:` in your message, outside backticks or a code block. The web composer highlights it; click the highlight (on mobile, dismiss the notice) to remove it and cancel the request.
+- Or turn on **Ultracode** in the model controls. It is a standing permission: while it is on, the agent plans a workflow for substantive tasks without asking again. It does not skip the approval card, and it hides the large-run reminder.
+
+**Settings → Labs → Dynamic workflow keyword** turns the keyword off. **Settings → Labs → Dynamic workflow scale suggestion** tells the model how large to plan: small (fewer than 5 agents), medium (about 10), large (about 50), or unrestricted (no suggestion). These are suggestions, not caps.
+
+The keyword and Ultracode work only for messages you type yourself. Scheduled tasks, webhook deliveries, messages from other agents, and imported comments never grant permission.
+
 ## Approval
 
 Before a run starts its first child thread, T4 may show an approval card with the workflow's name, its phases, a large-run reminder, and the script. When it asks depends on the initiating thread's runtime mode:

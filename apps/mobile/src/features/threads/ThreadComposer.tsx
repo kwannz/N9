@@ -31,6 +31,8 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
+import { hasUltracodeKeyword, removeFirstUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
+import { Notice } from "../../components/ui/Notice";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -306,6 +308,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     attachments: draftAttachments,
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
+  const ultracodeKeywordEnabled =
+    props.serverConfig?.settings.workflowsEnabled === true &&
+    props.serverConfig.settings.dynamicWorkflowKeywordEnabled === true;
+  const hasUltracodeKeywordToken = ultracodeKeywordEnabled && hasUltracodeKeyword(draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
@@ -885,6 +891,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             tone="text"
             onPress={openSettings}
           />
+        ) : null}
+
+        {hasUltracodeKeywordToken ? (
+          <View className="px-4 pb-3">
+            <Notice
+              message={gt`This message allows a dynamic workflow.`}
+              icon="brain"
+              floating
+              onDismiss={() =>
+                props.onChangeDraftMessage(removeFirstUltracodeKeyword(draftMessage))
+              }
+              dismissLabel={gt`Remove the Ultracode keyword`}
+            />
+          </View>
         ) : null}
 
         <ComposerSurface

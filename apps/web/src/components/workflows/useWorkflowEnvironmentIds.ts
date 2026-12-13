@@ -51,6 +51,18 @@ export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(workflowEnvironmentIdsAtom);
 }
 
+const dynamicWorkflowKeywordEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const settings = get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings;
+    return settings?.workflowsEnabled === true && settings.dynamicWorkflowKeywordEnabled === true;
+  }),
+);
+
+/** P77: the keyword works only while Labs Workflows and its keyword switch are both on. */
+export function useDynamicWorkflowKeywordEnabled(environmentId: EnvironmentId): boolean {
+  return useAtomValue(dynamicWorkflowKeywordEnabledAtom(environmentId));
+}
+
 /**
  * Whether the app is still starting up for `asked`, or with none asked for any environment that
  * could have workflows: until then the page cannot say one is away or has workflows off.

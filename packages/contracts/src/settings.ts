@@ -89,6 +89,16 @@ export const DiffLayout = Schema.Literals(["stacked", "split"]);
 export type DiffLayout = typeof DiffLayout.Type;
 const DEFAULT_DIFF_LAYOUT: DiffLayout = "stacked";
 
+/** 动态 workflow 允许发起时给模型的规模建议；`unrestricted` 表示不设建议。 */
+export const DynamicWorkflowScaleSuggestion = Schema.Literals([
+  "small",
+  "medium",
+  "large",
+  "unrestricted",
+]);
+export type DynamicWorkflowScaleSuggestion = typeof DynamicWorkflowScaleSuggestion.Type;
+export const DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION: DynamicWorkflowScaleSuggestion = "medium";
+
 export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
@@ -1584,6 +1594,14 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T4 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Beta: a standalone `ultracode:` in a message a person typed allows dynamic workflows for that task. */
+  dynamicWorkflowKeywordEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  /** What a dynamic workflow permission reminder suggests: small (<5 agents), medium (10), large (50), unrestricted (none). */
+  dynamicWorkflowScaleSuggestion: DynamicWorkflowScaleSuggestion.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION)),
+  ),
   /** 流程模式默认对所有线程开启；线程上可改路由或关闭（反向状态）。 */
   processModeDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** pstack 角色模型表，每角色一行，沿用 pstack 的 `role: model` 格式。 */
@@ -2307,6 +2325,8 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+  dynamicWorkflowKeywordEnabled: Schema.optionalKey(Schema.Boolean),
+  dynamicWorkflowScaleSuggestion: Schema.optionalKey(DynamicWorkflowScaleSuggestion),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),

@@ -49,6 +49,7 @@ import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
 import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
+import { workflowPermissionReminder } from "../dynamicWorkflows/permissionReminder.ts";
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
 import { renderRoomContextBlock } from "../rooms/roomContextBlock.ts";
@@ -455,6 +456,7 @@ export interface ModelVisibleTexts {
   readonly "compaction-summary-prompt": string;
   readonly "dynamic-workflow-correction-prompt": string;
   readonly "dynamic-workflow-guide": string;
+  readonly "dynamic-workflow-permission-reminder": string;
   readonly "dynamic-workflow-result-envelope": string;
   readonly "harness-conformance-probes": string;
   readonly "mcp-tool-list-json": string;
@@ -502,6 +504,13 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
       correctionPrompt("missing field: ok"),
     ].join("\n---\n"),
     "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
+    "dynamic-workflow-permission-reminder": (["small", "medium", "large", "unrestricted"] as const)
+      .flatMap((scale) =>
+        (["keyword", "ultracode"] as const).map((source) =>
+          workflowPermissionReminder({ source, scale }),
+        ),
+      )
+      .join("\n---\n"),
     "dynamic-workflow-result-envelope": resultEnvelope({
       runId: "run-sample",
       name: "sample",

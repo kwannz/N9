@@ -704,6 +704,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
    * consume it. Drivers that do not receive it inline from the turn start instead.
    */
   readonly roomAppContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  /**
+   * P77: the dynamic workflow permission note for a human-authored message, delivered as
+   * appContext on drivers that consume it.
+   */
+  readonly workflowAppContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
 }
 
 type RunBaselineInput = Pick<
@@ -2331,9 +2336,13 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
-        // The room block is a second appContext source; deterministic text and key mean a driver
-        // only resends it when the stored room state changed.
-        const appContext = [...mcpAppContext, ...(input.roomAppContext ?? [])];
+        // The room block and the dynamic workflow permission note are further appContext sources;
+        // deterministic text and keys mean a driver only resends one when it changed.
+        const appContext = [
+          ...mcpAppContext,
+          ...(input.workflowAppContext ?? []),
+          ...(input.roomAppContext ?? []),
+        ];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

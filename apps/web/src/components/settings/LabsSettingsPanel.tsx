@@ -6,6 +6,7 @@ import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type DynamicWorkflowScaleSuggestion,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t4tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -15,6 +16,7 @@ import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
 import { useT4ConnectAuthPrompt } from "../clerk/useT4ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -46,6 +48,8 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T4 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
+        <DynamicWorkflowKeywordRow />
+        <DynamicWorkflowScaleRow />
         <WorkflowSkippedRunsRow />
         <RoomsRow />
         <BackgroundCompactionRow />
@@ -336,6 +340,106 @@ function WorkflowSkippedRunsRow() {
             </NumberFieldGroup>
           </NumberField>
         </div>
+      }
+    />
+  );
+}
+
+/** The keyword works only while Workflows are on, so its row follows the switch that turns them on. */
+function DynamicWorkflowKeywordRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (!settings.workflowsEnabled) return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("dynamic-workflow-keyword")}
+      settingKeys={["dynamicWorkflowKeywordEnabled"]}
+      description={gt`A standalone ultracode: in a message you type allows the agent to plan a dynamic workflow for that task. Inside backticks or a code block it is ordinary text. The agent still asks for approval according to the thread's runtime mode.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["dynamicWorkflowKeywordEnabled"]}
+          checked={settings.dynamicWorkflowKeywordEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ dynamicWorkflowKeywordEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Dynamic workflow keyword`}
+        />
+      }
+    />
+  );
+}
+
+const DYNAMIC_WORKFLOW_SCALES: ReadonlyArray<DynamicWorkflowScaleSuggestion> = [
+  "small",
+  "medium",
+  "large",
+  "unrestricted",
+];
+
+/** The size hint the permission reminder gives the model; never a hard limit. */
+function DynamicWorkflowScaleRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (!settings.workflowsEnabled) return null;
+  const scaleLabel = (scale: DynamicWorkflowScaleSuggestion): string => {
+    switch (scale) {
+      case "small":
+        return gt`Small`;
+      case "medium":
+        return gt`Medium`;
+      case "large":
+        return gt`Large`;
+      case "unrestricted":
+        return gt`Unrestricted`;
+    }
+  };
+  const scaleDetail = (scale: DynamicWorkflowScaleSuggestion): string => {
+    switch (scale) {
+      case "small":
+        return gt`fewer than 5 agents`;
+      case "medium":
+        return gt`about 10 agents`;
+      case "large":
+        return gt`about 50 agents`;
+      case "unrestricted":
+        return gt`no agent-count suggestion`;
+    }
+  };
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("dynamic-workflow-scale")}
+      settingKeys={["dynamicWorkflowScaleSuggestion"]}
+      description={gt`How large a dynamic workflow the agent is nudged to plan. This is a suggestion to the model, not a cap.`}
+      control={
+        <Select
+          value={settings.dynamicWorkflowScaleSuggestion}
+          onValueChange={(value) =>
+            updateSettings({
+              dynamicWorkflowScaleSuggestion: value as DynamicWorkflowScaleSuggestion,
+            })
+          }
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-36"
+            aria-label={gt`Dynamic workflow scale suggestion`}
+          >
+            <SelectValue>{scaleLabel(settings.dynamicWorkflowScaleSuggestion)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {DYNAMIC_WORKFLOW_SCALES.map((scale) => (
+              <SelectItem key={scale} value={scale}>
+                {scaleLabel(scale)} - {scaleDetail(scale)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
       }
     />
   );

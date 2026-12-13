@@ -50,6 +50,7 @@ import {
   replaceTextRange,
 } from "@t4tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t4tools/shared/usageLimits";
+import { hasUltracodeKeyword, removeFirstUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
 import { trimMessageText } from "@t4tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -735,6 +736,10 @@ export function Composer(props: {
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, composerKey]);
   const environmentId = props.threadRef.environmentId;
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const dynamicWorkflowKeywordEnabled =
+    serverConfigs.get(environmentId)?.settings.workflowsEnabled === true &&
+    serverConfigs.get(environmentId)?.settings.dynamicWorkflowKeywordEnabled === true;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -1441,6 +1446,13 @@ export function Composer(props: {
           {message}
         </Text>
       )}
+      {dynamicWorkflowKeywordEnabled && hasUltracodeKeyword(draft) ? (
+        <ComposerNotice
+          icon="brain"
+          text={m(msg("This message allows a dynamic workflow."))}
+          onDismiss={() => replaceDraft(removeFirstUltracodeKeyword(draft))}
+        />
+      ) : null}
       <ComposerSurface radius={pillRadius}>
         {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
         {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (

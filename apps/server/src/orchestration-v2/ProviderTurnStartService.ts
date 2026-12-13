@@ -43,6 +43,14 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
+  DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+  workflowPermissionReminder,
+} from "../dynamicWorkflows/permissionReminder.ts";
+import {
+  messageWorkflowPermission,
+  ultracodeOptionSelected,
+} from "../dynamicWorkflows/permissionSource.ts";
+import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterV2.ts";
@@ -3283,6 +3291,33 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      // P77：把发起许可作为每轮 appContext 交给模型。Claude 驱动的线程走原生 workflow（D14），
+      // 不注入这条文本；来源过滤保证只有人亲手输入的消息能置位。
+      const workflowSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const workflowPermission =
+        workflowSettings === undefined || session.driver === CLAUDE_PROVIDER
+          ? undefined
+          : messageWorkflowPermission({
+              message,
+              text: message.text,
+              workflowsEnabled: workflowSettings.workflowsEnabled,
+              keywordEnabled: workflowSettings.dynamicWorkflowKeywordEnabled,
+              ultracode: ultracodeOptionSelected(run.modelSelection),
+            });
+      const workflowAppContext =
+        workflowSettings === undefined || workflowPermission === undefined
+          ? undefined
+          : [
+              {
+                key: DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
+                text: workflowPermissionReminder({
+                  source: workflowPermission.source,
+                  scale: workflowSettings.dynamicWorkflowScaleSuggestion,
+                }),
+              },
+            ];
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3346,6 +3381,7 @@ export const layer: Layer.Layer<
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        ...(workflowAppContext === undefined ? {} : { workflowAppContext }),
         ...(roomAppContext === undefined ? {} : { roomAppContext }),
       });
     });

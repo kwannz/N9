@@ -165,6 +165,7 @@ import {
   type AssistantCitationOccurrence,
 } from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
+import { composerUltracodeKeyword } from "./composerUltracodeKeyword";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -217,6 +218,10 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** Highlights a standalone `ultracode:` and lets a click remove it (P77). */
+  ultracodeKeywordEnabled?: boolean;
+  /** Click title for the keyword highlight, localized by the caller. */
+  ultracodeKeywordLabel?: string;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1256,6 +1261,8 @@ function ComposerPromptEditorTiptapInner(
     workspaceUnavailable = false,
     placeholder,
     ariaLabel,
+    ultracodeKeywordEnabled = false,
+    ultracodeKeywordLabel = "",
     suggestionListId,
     activeSuggestionId,
     isPathQueryActive,
@@ -1278,6 +1285,15 @@ function ComposerPromptEditorTiptapInner(
   } = props;
   const richText = !literalText && (richTextEnabled ?? false);
   const editorMode: ComposerEditorMode = literalText ? "literal" : richText ? "rich" : "plain";
+  // The editor is created once; this stable getter keeps the extension on the latest setting.
+  const readUltracodeKeywordConfig = useStableCallback(() => ({
+    enabled: ultracodeKeywordEnabled,
+    title: ultracodeKeywordLabel,
+  }));
+  const composerExtensions = [
+    ...(richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS),
+    composerUltracodeKeyword({ getConfig: readUltracodeKeywordConfig }),
+  ];
   const expandEditorCursor = (text: string, position: number) =>
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
@@ -1564,7 +1580,7 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: composerExtensions,
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,

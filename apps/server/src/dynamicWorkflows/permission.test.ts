@@ -5,12 +5,7 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  keywordPermission,
-  stripFencedCode,
-  stripInlineCode,
-  workflowPermission,
-} from "./permission.ts";
+import { keywordPermission, workflowPermission } from "./permission.ts";
 
 const enabled = { keywordEnabled: true };
 
@@ -36,9 +31,7 @@ describe("keyword permission", () => {
     expect(keywordPermission({ text: "ultracode: audit", keywordEnabled: false })).toBeUndefined();
   });
 
-  it("strips inline and fenced code before matching", () => {
-    expect(stripInlineCode("a `ultracode:` b")).not.toContain("ultracode");
-    expect(stripFencedCode("```\nultracode: x\n```")).not.toContain("ultracode");
+  it("ignores inline and fenced code before matching", () => {
     expect(keywordPermission({ ...enabled, text: "`ultracode: audit`" })).toBeUndefined();
     expect(keywordPermission({ ...enabled, text: "```js\nultracode: audit\n```" })).toBeUndefined();
     expect(

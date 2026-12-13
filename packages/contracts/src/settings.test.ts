@@ -37,6 +37,25 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("dynamic workflow permission settings", () => {
+  it("defaults the keyword on and the scale suggestion to medium", () => {
+    const settings = decodeServerSettings({});
+    expect(settings.dynamicWorkflowKeywordEnabled).toBe(true);
+    expect(settings.dynamicWorkflowScaleSuggestion).toBe("medium");
+    expect(DEFAULT_SERVER_SETTINGS.dynamicWorkflowKeywordEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.dynamicWorkflowScaleSuggestion).toBe("medium");
+  });
+
+  it("accepts every scale suggestion and rejects unknown ones", () => {
+    for (const scale of ["small", "medium", "large", "unrestricted"] as const) {
+      expect(decodeServerSettingsPatch({ dynamicWorkflowScaleSuggestion: scale })).toEqual({
+        dynamicWorkflowScaleSuggestion: scale,
+      });
+    }
+    expect(() => decodeServerSettingsPatch({ dynamicWorkflowScaleSuggestion: "huge" })).toThrow();
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

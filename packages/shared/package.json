@@ -356,6 +356,10 @@
       "types": "./src/composerInlineTokens.ts",
       "import": "./src/composerInlineTokens.ts"
     },
+    "./ultracodeKeyword": {
+      "types": "./src/ultracodeKeyword.ts",
+      "import": "./src/ultracodeKeyword.ts"
+    },
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"

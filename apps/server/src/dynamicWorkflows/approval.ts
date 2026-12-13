@@ -35,3 +35,10 @@ export const isLargeRun = (input: {
 }): boolean =>
   (input.estimatedAgents ?? 0) > LARGE_RUN_AGENT_THRESHOLD ||
   (input.estimatedTokens ?? 0) > LARGE_RUN_TOKEN_THRESHOLD;
+
+/** P77-2：Ultracode 开启时（常设许可）不再显示大型运行提醒；审批仍按运行模式走。 */
+export const largeRunReminder = (input: {
+  readonly estimatedAgents?: number;
+  readonly estimatedTokens?: number;
+  readonly ultracode: boolean;
+}): boolean => !input.ultracode && isLargeRun(input);

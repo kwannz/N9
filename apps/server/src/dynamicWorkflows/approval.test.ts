@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { isRuntimeModeAbove, RuntimeMode } from "@t4tools/contracts";
 
 import { cappedRuntimeMode } from "./agentPort.ts";
-import { approvalPolicy, isLargeRun } from "./approval.ts";
+import { approvalPolicy, isLargeRun, largeRunReminder } from "./approval.ts";
 
 const MODES = RuntimeMode.literals;
 
@@ -76,4 +76,25 @@ it("warns about large runs without blocking them", () => {
   assert.isTrue(isLargeRun({ estimatedTokens: 1_500_001 }));
   // The reminder is advisory: policy never reads it.
   assert.strictEqual(approvalPolicy({ runtimeMode: "full-access", remembered: false }), "allow");
+});
+
+it("suppresses the large-run reminder only while Ultracode is on", () => {
+  const runs = [
+    { estimatedAgents: 0, estimatedTokens: 0 },
+    { estimatedAgents: 26, estimatedTokens: 0 },
+    { estimatedAgents: 0, estimatedTokens: 1_500_001 },
+    { estimatedAgents: 1_000, estimatedTokens: 99_000_000 },
+  ] as const;
+  for (const run of runs) {
+    const large = isLargeRun(run);
+    assert.strictEqual(largeRunReminder({ ...run, ultracode: false }), large);
+    assert.isFalse(largeRunReminder({ ...run, ultracode: true }));
+  }
+  // Suppressing the reminder never changes the approval decision.
+  for (const runtimeMode of MODES) {
+    assert.strictEqual(
+      approvalPolicy({ runtimeMode, remembered: false }),
+      runtimeMode === "full-access" ? "allow" : "ask",
+    );
+  }
 });

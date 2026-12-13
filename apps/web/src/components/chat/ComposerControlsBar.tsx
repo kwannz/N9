@@ -78,6 +78,8 @@ export function ComposerControlsBar(props: {
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
   selectedModelForPickerWithCustomFallback: string;
+  /** P77-2: Labs Workflows off makes the Ultracode toggle unavailable. */
+  workflowsEnabled: boolean;
   lockedProvider: ChatComposerProps["lockedProvider"];
   lockedContinuationGroupKey: string | null;
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -123,6 +125,7 @@ export function ComposerControlsBar(props: {
     onProviderModelSelect,
     activeThreadModelSelection,
     selectedModelForPickerWithCustomFallback,
+    workflowsEnabled,
     lockedProvider,
     lockedContinuationGroupKey,
     providerInstanceEntries,
@@ -230,6 +233,7 @@ export function ComposerControlsBar(props: {
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
+          workflowsEnabled={workflowsEnabled}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}

@@ -18,7 +18,10 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import {
+  useDynamicWorkflowKeywordEnabled,
+  useWorkflowEnvironmentIds,
+} from "../workflows/useWorkflowEnvironmentIds";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -796,6 +799,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
   const workflowsEnabled = useWorkflowEnvironmentIds().includes(environmentId);
+  const ultracodeKeywordEnabled = useDynamicWorkflowKeywordEnabled(environmentId);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -3243,6 +3247,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedInstanceId={selectedInstanceId}
         selectedModel={selectedModel}
         selectedProviderModels={selectedProviderModels}
+        workflowsEnabled={workflowsEnabled}
         composerModelOptions={composerModelOptions}
         reportedModelSelection={reportedModelSelection}
         promptUltrathink={promptUltrathink}
@@ -4863,6 +4868,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       editorRef={composerEditorRef}
                       richTextEnabled={settings.composerRichTextEnabled}
                       literalText={isLiteralPendingAnswer}
+                      ultracodeKeywordEnabled={ultracodeKeywordEnabled}
+                      ultracodeKeywordLabel={gt`Remove Ultracode keyword`}
                       isPathQueryActive={isPathQueryActiveStable}
                       value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                       cursor={composerCursor}

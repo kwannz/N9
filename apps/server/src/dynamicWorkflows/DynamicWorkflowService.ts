@@ -58,7 +58,8 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
-import { approvalPolicy, isLargeRun } from "./approval.ts";
+import { approvalPolicy, largeRunReminder } from "./approval.ts";
+import { ultracodeOptionSelected } from "./permissionSource.ts";
 import { makeAgentPort, type StartedTurn } from "./agentPort.ts";
 import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
 import { scriptDigest } from "./consent.ts";
@@ -619,7 +620,10 @@ export const make = Effect.gen(function* () {
         ...(phase.model === undefined ? {} : { model: phase.model }),
       })),
       canRemember: input.prepared.canRemember,
-      largeRun: isLargeRun({ estimatedAgents: input.prepared.phases.length }),
+      largeRun: largeRunReminder({
+        estimatedAgents: input.prepared.phases.length,
+        ultracode: ultracodeOptionSelected(input.shell.modelSelection),
+      }),
     };
     const now = isoNow();
     const status: DynamicWorkflowRunStatus = policy === "ask" ? "awaiting_approval" : "running";
