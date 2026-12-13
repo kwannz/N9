@@ -2881,17 +2881,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // The message goes first: the phase's first queue step then waits behind its turn instead of
     // racing it. The composer's send is async, so wait for the turn to be accepted before starting.
     if (processPlan !== undefined) {
-      void Promise.resolve(sent).then(async () => {
-        const result = await startWorkflow({ environmentId, input: processPlan });
-        if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add({
-            type: "error",
-            title: gt`Could not start the process`,
-            description: error instanceof Error ? error.message : gt`An error occurred.`,
-          });
-        }
-      });
+      void Promise.resolve(sent)
+        .then(async () => {
+          // A send the provider refused, or one that threw, did not put the task in the
+          // thread; starting a process on top of it would run phases with nothing to do.
+          if (providerInputRejectedRef.current) return;
+          const result = await startWorkflow({ environmentId, input: processPlan });
+          if (result._tag === "Failure") {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add({
+              type: "error",
+              title: gt`Could not start the process`,
+              description: error instanceof Error ? error.message : gt`An error occurred.`,
+            });
+          }
+        })
+        .catch(() => undefined);
     }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
