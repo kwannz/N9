@@ -20,13 +20,7 @@ export interface PermissionRuleSet {
   readonly project: ReadonlyArray<PermissionRule>;
 }
 
-export const EMPTY_PERMISSION_RULES: PermissionRuleSet = {
-  managed: [],
-  user: [],
-  project: [],
-};
-
-export function isPermissionRuleEffect(value: unknown): value is PermissionRuleEffect {
+function isPermissionRuleEffect(value: unknown): value is PermissionRuleEffect {
   return value === "allow" || value === "ask" || value === "deny";
 }
 
@@ -66,7 +60,7 @@ export function tighteningRules(
   return (rules ?? []).filter((rule) => rule.effect !== "allow");
 }
 
-export function ruleMatches(rule: PermissionRule, toolName: string, callText: string): boolean {
+function ruleMatches(rule: PermissionRule, toolName: string, callText: string): boolean {
   const tool = rule.tool ?? "*";
   if (tool !== "*" && tool !== toolName) return false;
   if (rule.match === undefined) return true;

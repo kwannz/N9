@@ -31,7 +31,6 @@ export type DynamicWorkflowWsMethod =
 
 export const DYNAMIC_WORKFLOW_SCRIPT_MAX_CHARS = 524288;
 export const DYNAMIC_WORKFLOW_RESULT_INLINE_BYTES = 16000;
-export const DYNAMIC_WORKFLOW_AGENT_CALL_LIMIT = 1000;
 
 export const DynamicWorkflowRunStatus = Schema.Literals([
   "awaiting_approval",

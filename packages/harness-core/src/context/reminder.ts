@@ -14,8 +14,8 @@ export interface PiMessageLike {
   readonly [key: string]: unknown;
 }
 
-export const SYSTEM_REMINDER_OPEN = "<system-reminder>";
-export const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
+const SYSTEM_REMINDER_OPEN = "<system-reminder>";
+const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;

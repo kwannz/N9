@@ -27,9 +27,9 @@ import * as NodeCrypto from "node:crypto";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 
-export const PROJECTION_INTERVAL_MS = 250;
+const PROJECTION_INTERVAL_MS = 250;
 /** 旁白行只保留最近几条：运行卡片的用途是说明当前状态，不是日志流。 */
-export const PROJECTION_NARRATION_LIMIT = 10;
+const PROJECTION_NARRATION_LIMIT = 10;
 
 export interface ProjectionRunInfo {
   readonly runId: string;

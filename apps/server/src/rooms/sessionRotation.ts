@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 /** Rotate before the provider's own auto-compaction, not after it. */
-export const ROOM_ROTATION_USAGE_RATIO = 0.7;
+const ROOM_ROTATION_USAGE_RATIO = 0.7;
 export const ROOM_ROTATION_MAX_WAKES = 24;
 export const ROOM_ROTATION_MAX_DELIVERY_BYTES = 96 * 1024;
 

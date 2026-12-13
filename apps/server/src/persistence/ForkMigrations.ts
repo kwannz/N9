@@ -22,7 +22,7 @@ export type ForkMigration = readonly [
 ];
 
 // F001 是账本基线，保证空账本也能被创建并留下可审计的第一行。
-export const forkMigrations: ReadonlyArray<ForkMigration> = [
+const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F001_ForkLedgerBaseline", Effect.void],
   ["F002_LocalIssues", F002_LocalIssues],
   ["F003_Rooms", F003_Rooms],

@@ -231,7 +231,7 @@ const readScriptSource = Effect.fn("DynamicWorkflowService.readScriptSource")(fu
 });
 
 /** 把脚本抄进受管目录，返回真实路径；调用方拿到的 scriptPath 永远是这份可审计的副本。 */
-export const persistScript = Effect.fn("DynamicWorkflowService.persistScript")(function* (input: {
+const persistScript = Effect.fn("DynamicWorkflowService.persistScript")(function* (input: {
   readonly managedRoot: string;
   readonly runId: string;
   readonly source: string;
@@ -485,7 +485,7 @@ export class DynamicWorkflowService extends Context.Service<
 
 type Agents = import("../workflows/WorkflowAgents.ts").WorkflowAgents["Service"];
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;

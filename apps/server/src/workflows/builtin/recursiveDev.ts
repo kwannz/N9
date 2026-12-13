@@ -35,15 +35,15 @@ export type ModelRef = typeof ModelRef.Type;
 
 /** 默认深度上限；调用方可降到更低，但 5 是硬上限。 */
 export const DEFAULT_MAX_DEPTH = 3;
-export const MAX_DEPTH_CAP = 5;
+const MAX_DEPTH_CAP = 5;
 /** 一棵递归树默认可派发的任务数上限，冲突解决任务也计入。 */
 export const DEFAULT_TASK_BUDGET = 30;
 /** 同一任务在问你之前的自动验证尝试次数。 */
-export const MAX_TASK_ATTEMPTS = 3;
+const MAX_TASK_ATTEMPTS = 3;
 /** 同时执行子任务的并发池大小。 */
-export const TASK_CONCURRENCY = 3;
+const TASK_CONCURRENCY = 3;
 /** 引擎的全局池名：所有执行代理共享 3 个位置。 */
-export const TASK_POOL = "recursive-dev-tasks";
+const TASK_POOL = "recursive-dev-tasks";
 
 export const ApprovedScript = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -364,7 +364,7 @@ export const combineVerdicts = (verdicts: ReadonlyArray<Verdict>): Verdict =>
       ? "NOT VERIFIED"
       : "INCONCLUSIVE";
 
-export const EVALUATION_BRIEF_PREFIX =
+const EVALUATION_BRIEF_PREFIX =
   "You are the architecture evaluator for one recursive development run.";
 
 export interface EvaluationBriefInput {
@@ -526,7 +526,7 @@ export interface RecursiveExecutor<R = never> {
  * 建 issue 的幂等标记：run 内每个子任务的 issue 正文都带这一行，
  * 崩溃重放时先按它找回已提交的 issue，而不是再建一个。
  */
-export const issueMarkerOf = (runId: string, taskId: string) =>
+const issueMarkerOf = (runId: string, taskId: string) =>
   `t4-recursive-dev-run-${runId}-task-${taskId}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
 
 /** 真实执行者：每一步都经 step/agent/ask/invoke；建 issue 另带幂等标记，重放不重复创建。 */

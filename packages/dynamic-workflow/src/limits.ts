@@ -9,7 +9,6 @@ export const MAX_ITEMS_PER_CALL = 4096;
 export const MAX_AGENT_CALLS_PER_RUN = 1000;
 export const MAX_WORKFLOW_NESTING = 1;
 export const MAX_CONCURRENCY = 256;
-export const MAX_STRUCTURED_OUTPUT_ATTEMPTS = 5;
 
 export type LimitErrorCode = "items" | "agent-calls" | "concurrency" | "nesting";
 

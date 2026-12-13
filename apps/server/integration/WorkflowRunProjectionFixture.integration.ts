@@ -14,8 +14,8 @@ import {
 import * as DateTime from "effect/DateTime";
 
 export const WORKFLOW_BENCHMARK_THREAD_ID = ThreadId.make("bench-workflow-thread");
-export const WORKFLOW_BENCHMARK_SUBAGENT_ID = NodeId.make("bench-workflow-subagent-100");
-export const WORKFLOW_BENCHMARK_RUN_ID = "bench-workflow-run-100";
+const WORKFLOW_BENCHMARK_SUBAGENT_ID = NodeId.make("bench-workflow-subagent-100");
+const WORKFLOW_BENCHMARK_RUN_ID = "bench-workflow-run-100";
 export const WORKFLOW_BENCHMARK_AGENT_COUNT = 100;
 const AGENTS_PER_PHASE = 10;
 

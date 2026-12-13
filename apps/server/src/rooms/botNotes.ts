@@ -7,7 +7,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 export const BOT_NOTE_MAX_CHARS = 2_000;
-export const BOT_NOTE_SOURCES = ["person", "bot"] as const;
 
 interface BotNoteRow {
   readonly note_id: string;

@@ -5,10 +5,10 @@
  */
 import type { AgentOptions, AgentUsage, JsonValue } from "./hooks.ts";
 
-export const JOURNAL_KINDS = ["agent", "parallel", "pipeline", "workflow"] as const;
+const JOURNAL_KINDS = ["agent", "parallel", "pipeline", "workflow"] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
 
-export const JOURNAL_STATUSES = ["started", "completed", "failed"] as const;
+const JOURNAL_STATUSES = ["started", "completed", "failed"] as const;
 export type JournalStatus = (typeof JOURNAL_STATUSES)[number];
 
 export interface JournalEntry {
@@ -136,13 +136,7 @@ export class JournalRecorder {
   }
 }
 
-export const RUN_LIFECYCLE_STATES = [
-  "running",
-  "paused",
-  "stopped",
-  "completed",
-  "failed",
-] as const;
+const RUN_LIFECYCLE_STATES = ["running", "paused", "stopped", "completed", "failed"] as const;
 export type RunLifecycleState = (typeof RUN_LIFECYCLE_STATES)[number];
 
 const ALLOWED_TRANSITIONS: Record<RunLifecycleState, readonly RunLifecycleState[]> = {

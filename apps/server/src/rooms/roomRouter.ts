@@ -16,7 +16,7 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t4tools/contracts";
-import { isRuntimeModeAbove, roomHandoffPausedNotice } from "@t4tools/contracts";
+import { isRuntimeModeAbove } from "@t4tools/contracts";
 
 /** A member as routing sees it: identity, display name, thread and the thread's runtime mode. */
 export interface RoomRouteMember {
@@ -63,11 +63,11 @@ export interface RoomRouteResult {
   readonly refusal: RoomRouteRefusal | null;
 }
 
-export const ROOM_UTTERANCE_HISTORY = 200;
-export const ROOM_DELIVERY_HISTORY = 1_000;
-export const ROOM_COMMAND_RECEIPTS = 50;
+const ROOM_UTTERANCE_HISTORY = 200;
+const ROOM_DELIVERY_HISTORY = 1_000;
+const ROOM_COMMAND_RECEIPTS = 50;
 /** 待投递条目（含未接受的提案）上限；超过就按移交上限暂停，避免路由状态无界增长。 */
-export const ROOM_PENDING_LIMIT = 200;
+const ROOM_PENDING_LIMIT = 200;
 
 export const emptyRoomRouteState = (roomId: string, handoffLimit: number): RoomRouteState => ({
   roomId,
@@ -458,7 +458,7 @@ export const resumeRoom = (state: RoomRouteState): RoomRouteState => {
   };
 };
 
-export const pauseAtHandoffLimit = (state: RoomRouteState): RoomRouteState => ({
+const pauseAtHandoffLimit = (state: RoomRouteState): RoomRouteState => ({
   ...state,
   paused: true,
   stopReason: "handoff_limit",
@@ -560,19 +560,6 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
     },
     refusal: null,
   };
-}
-
-export function removePending(state: RoomRouteState, deliveryId: MessageId): RoomRouteState {
-  return {
-    ...state,
-    pending: withoutPending(state, deliveryId),
-    openTells: state.openTells.filter((tell) => tell.tellId !== deliveryId),
-  };
-}
-
-/** The notice a stopped room shows; the count is the cap that was reached. */
-export function handoffPausedNotice(state: RoomRouteState): string | null {
-  return state.stopReason === "handoff_limit" ? roomHandoffPausedNotice(state.handoffCount) : null;
 }
 
 function boundedCommandReceipts(

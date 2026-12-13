@@ -183,7 +183,7 @@ function isoFromEpochMillis(value: number | undefined): string | null {
 }
 
 /** 运行卡片只保留最近几条旁白；完整说明由运行详情 RPC 提供。 */
-export const WORKFLOW_NARRATION_LINES = 5;
+const WORKFLOW_NARRATION_LINES = 5;
 
 function workflowAgentStatus(
   state: OrchestrationV2SubagentWorkflow["agents"][number]["state"],

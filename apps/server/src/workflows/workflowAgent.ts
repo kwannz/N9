@@ -37,7 +37,7 @@ export interface AgentThread {
   readonly environment?: string | undefined;
 }
 
-export const DEFAULT_CORRECTIONS = 2;
+const DEFAULT_CORRECTIONS = 2;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;

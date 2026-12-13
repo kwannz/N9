@@ -24,7 +24,7 @@ export type PermissionDecisionReason =
   | "classifier"
   | "policy-unreadable";
 
-export const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
+const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
   "read",
   "grep",
   "find",
@@ -35,7 +35,7 @@ export const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
 
 export const DEFAULT_FILE_CHANGE_TOOL_NAMES: ReadonlyArray<string> = ["edit", "write"];
 
-export const DEFAULT_COMMAND_TOOL_NAMES: ReadonlyArray<string> = [
+const DEFAULT_COMMAND_TOOL_NAMES: ReadonlyArray<string> = [
   "bash",
   "sh",
   "shell",

@@ -3,19 +3,19 @@
 // 不变量：同一输入逐位相同；结果满足 0 < 单条结果预算 ≤ 微压缩保留量 ≤ 裁剪目标 ≤ 底座上限 ≤ 可用窗口。
 
 /** 单条工具结果最多占可用窗口的这一比例；超出部分由结果预算守卫截断。 */
-export const RESULT_BUDGET_RATIO = 0.1;
+const RESULT_BUDGET_RATIO = 0.1;
 
 /** 最近这么多比例的窗口内，工具结果保持原文；更早的结果由微压缩折叠。 */
-export const MICROCOMPACT_KEEP_RATIO = 0.3;
+const MICROCOMPACT_KEEP_RATIO = 0.3;
 
 /** 裁剪后保留的尾部令牌上限占可用窗口的比例（摘要另算）。 */
-export const PRUNE_TARGET_RATIO = 0.5;
+const PRUNE_TARGET_RATIO = 0.5;
 
 /** 底座（不可压缩的系统开销与最后一条消息）达到压缩触发点（可用窗口）即快速失败。 */
-export const BASE_LIMIT_RATIO = 1;
+const BASE_LIMIT_RATIO = 1;
 
 /** 摘要本身最多占可用窗口的比例；它从裁剪目标里扣除，避免摘要抵消裁剪效果。 */
-export const SUMMARY_MAX_RATIO = 0.08;
+const SUMMARY_MAX_RATIO = 0.08;
 
 export interface CompactionThresholds {
   readonly contextWindow: number;

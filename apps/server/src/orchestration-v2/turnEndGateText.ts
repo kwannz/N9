@@ -9,7 +9,7 @@ export const GATE_MAX_CONTINUATIONS = 3;
 export const GATE_FAILURE_BUDGET = GATE_MAX_CONTINUATIONS + 1;
 export const GATE_OUTPUT_MAX_BYTES = 4_096;
 
-export const GATE_ITEM_TITLE = "Acceptance gate";
+const GATE_ITEM_TITLE = "Acceptance gate";
 
 export function gateAttemptTitle(attempt: number): string {
   return `${GATE_ITEM_TITLE} · attempt ${attempt} of ${GATE_FAILURE_BUDGET}`;

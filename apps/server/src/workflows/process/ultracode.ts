@@ -111,7 +111,7 @@ export const ULTRACODE_RUBRIC: ReadonlyArray<string> = [
   "The summary cites real files, commits, or commands.",
 ];
 
-export const ARENA_WINNER_BRIEF = (
+const ARENA_WINNER_BRIEF = (
   winner: { readonly index: number; readonly vendor: string; readonly commit: string },
   competitors: number,
 ): string =>

@@ -33,7 +33,7 @@ export function reconcileConformanceModel(models: ReadonlyArray<string>, selecte
 }
 
 /** 分档只看 C1–C10；C11 由单独的小按钮运行。 */
-export const CONFORMANCE_TIER_PROBE_IDS: ReadonlyArray<T4HarnessConformanceProbeId> =
+const CONFORMANCE_TIER_PROBE_IDS: ReadonlyArray<T4HarnessConformanceProbeId> =
   T4_HARNESS_CONFORMANCE_PROBE_IDS.filter((probe) => probe !== "C11");
 
 export function probesForConformanceAction(

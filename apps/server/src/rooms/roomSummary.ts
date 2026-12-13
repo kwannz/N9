@@ -27,11 +27,11 @@ import { roomDataEnvelope, utf8Bytes } from "./roomContextBlock.ts";
 export const ROOM_SUMMARY_MAX_BYTES = budget.roomSummaryBytes;
 export const ROOM_SUMMARY_TRIGGER_MESSAGES = 12;
 export const ROOM_SUMMARY_TRIGGER_BYTES = 6 * 1024;
-export const ROOM_SUMMARY_MAX_RAW_MESSAGES = 200;
-export const ROOM_SUMMARY_MAX_CONCLUSIONS = 12;
-export const ROOM_SUMMARY_MAX_QUESTIONS = 12;
-export const ROOM_SUMMARY_MAX_WORK_ITEMS = 16;
-export const ROOM_SUMMARY_MAX_GOALS = 4;
+const ROOM_SUMMARY_MAX_RAW_MESSAGES = 200;
+const ROOM_SUMMARY_MAX_CONCLUSIONS = 12;
+const ROOM_SUMMARY_MAX_QUESTIONS = 12;
+const ROOM_SUMMARY_MAX_WORK_ITEMS = 16;
+const ROOM_SUMMARY_MAX_GOALS = 4;
 const ROOM_SUMMARY_MAX_LISTED_OMISSIONS = 20;
 const ROOM_SUMMARY_EXCERPT_SHARE = 0.5;
 
@@ -106,7 +106,7 @@ export interface StoredRoomSummary extends BuiltRoomSummary {
 
 export const summaryMessageBytes = (text: string): number => utf8Bytes(text);
 
-export const roomSummaryMessageBytes = (messages: ReadonlyArray<RoomSummaryMessage>): number =>
+const roomSummaryMessageBytes = (messages: ReadonlyArray<RoomSummaryMessage>): number =>
   messages.reduce((sum, message) => sum + utf8Bytes(message.text), 0);
 
 /** Pure trigger: only new messages or new bytes since the stored watermark count; time is not an input. */

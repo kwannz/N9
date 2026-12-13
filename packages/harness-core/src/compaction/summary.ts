@@ -19,7 +19,7 @@ import {
 } from "./prompt.ts";
 
 /** 审计要求的固定章节；与 prompt.ts 里的提示词逐项对应。 */
-export const REQUIRED_SUMMARY_SECTIONS = [
+const REQUIRED_SUMMARY_SECTIONS = [
   "Goal",
   "Progress",
   "Files",
@@ -28,7 +28,7 @@ export const REQUIRED_SUMMARY_SECTIONS = [
 ] as const;
 
 /** 标识符要求的上限，防止一次压缩要求摘要塞进整棵目录树。 */
-export const MAX_REQUIRED_IDENTIFIERS = 200;
+const MAX_REQUIRED_IDENTIFIERS = 200;
 
 const MAX_CONSTRAINTS = 50;
 const BACKTICK_PATTERN = /`([^`\n]{2,120})`/g;

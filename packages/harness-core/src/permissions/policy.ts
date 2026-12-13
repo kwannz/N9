@@ -27,7 +27,7 @@ const MALFORMED_PERMISSION_POLICY: PermissionPolicy = {
  * 策略文件形状：`{ "managed": [...], "user": [...] }`，未知键忽略。
  * 顶层不是对象、或任一规则数组非法，都按不可读处理：丢失一条 deny 会放宽权限。
  */
-export function parsePermissionPolicy(value: unknown): PermissionPolicy {
+function parsePermissionPolicy(value: unknown): PermissionPolicy {
   if (value === undefined) return EMPTY_PERMISSION_POLICY;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return MALFORMED_PERMISSION_POLICY;
@@ -52,7 +52,7 @@ export function parsePermissionPolicyJson(raw: string | undefined): PermissionPo
  * 项目层文件形状：`{ "rules": [...] }` 或裸数组。只保留 ask/deny。
  * 解析失败返回空数组：项目层只能收紧，丢弃它不会放宽任何现有权限。
  */
-export function parseProjectPermissionRules(value: unknown): ReadonlyArray<PermissionRule> {
+function parseProjectPermissionRules(value: unknown): ReadonlyArray<PermissionRule> {
   const raw =
     typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as Record<string, unknown>)["rules"]

@@ -228,13 +228,6 @@ export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWor
   return { admitted: admission.admitted, reason: admission.reason };
 }
 
-/** 工具可见性与调用拦截共用的判断：线程内、非子代理、准入通过。 */
-export const threadAllowsDynamicWorkflow = (input: {
-  readonly isThread: boolean;
-  readonly isSubagent: boolean;
-  readonly gate: DynamicWorkflowGate;
-}): boolean => input.isThread && !input.isSubagent && input.gate.admitted;
-
 /** 供界面与日志用的线程标识；与 `McpInvocationScope.thread` 同形。 */
 export interface DynamicWorkflowThreadRef {
   readonly threadId: ThreadId;

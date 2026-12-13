@@ -14,7 +14,7 @@ export interface IrreversibleOperation {
   readonly reason: string;
 }
 
-export const IRREVERSIBLE_OPERATION_REASONS: Record<IrreversibleOperationKind, string> = {
+const IRREVERSIBLE_OPERATION_REASONS: Record<IrreversibleOperationKind, string> = {
   "force-push": "This force-pushes or deletes a shared branch.",
   deploy: "This deploys or publishes a release.",
   "delete-data": "This deletes data.",

@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
-export const DISMISSED_ROOM_PROPOSALS_STORAGE_KEY = "t4code:rooms-dismissed-proposals:v1";
+const DISMISSED_ROOM_PROPOSALS_STORAGE_KEY = "t4code:rooms-dismissed-proposals:v1";
 
 const DISMISSED_PROPOSALS_MAX = 200;
 const DismissedProposalIds = Schema.Array(Schema.String);

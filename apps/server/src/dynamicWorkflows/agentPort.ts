@@ -40,7 +40,7 @@ import {
 import type { StaggerGate } from "./stagger.ts";
 import type { UsageLimitFailure, UsageLimitGate } from "./usageLimit.ts";
 
-export const MAX_SCHEMA_ATTEMPTS = 5;
+const MAX_SCHEMA_ATTEMPTS = 5;
 
 /**
  * 3.7 `agent()` 行：被跳过或遇到终端性 API 错误返回 null。`unknown` 可能是宿主故障，

@@ -8,7 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-export const MAX_USAGE_LIMIT_WAITS = 2;
+const MAX_USAGE_LIMIT_WAITS = 2;
 export const MAX_USAGE_LIMIT_WAIT_MS = 24 * 60 * 60 * 1000;
 
 export interface UsageLimitFailure {

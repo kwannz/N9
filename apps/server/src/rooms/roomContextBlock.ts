@@ -96,7 +96,7 @@ const FNV_OFFSET_BASIS = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 const UINT64_MASK = 0xffffffffffffffffn;
 
-export function fnv1a64(text: string): string {
+function fnv1a64(text: string): string {
   let hash = FNV_OFFSET_BASIS;
   for (const byte of textEncoder.encode(text)) {
     hash ^= BigInt(byte);
@@ -380,7 +380,7 @@ export function renderRoomContextBlock(input: RoomContextBlockInput): RoomContex
 }
 
 /** Drivers known to consume the thread-level appContext channel (Claude, Codex, ACP, T4 Harness). */
-export const ROOM_CONTEXT_APPCONTEXT_DRIVERS: ReadonlySet<string> = new Set([
+const ROOM_CONTEXT_APPCONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
   "codex",
   "acp",

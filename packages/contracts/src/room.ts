@@ -304,8 +304,8 @@ export const RoomTimeline = Schema.Struct({
 });
 export type RoomTimeline = typeof RoomTimeline.Type;
 
-export const ROOM_CONTEXT_KIND = "t4-room";
-export const ROOM_CONTEXT_ID = "room-marker";
+const ROOM_CONTEXT_KIND = "t4-room";
+const ROOM_CONTEXT_ID = "room-marker";
 
 export const RoomMessageMarker = Schema.Struct({
   roomId: RoomId,
@@ -333,7 +333,7 @@ export function roomMarkerRecord(marker: RoomMessageMarker, label: string) {
   };
 }
 
-export const RoomMarkerDecode = Schema.decodeUnknownOption(RoomMessageMarker);
+const RoomMarkerDecode = Schema.decodeUnknownOption(RoomMessageMarker);
 
 export function roomMarkerOf(
   context: OrchestrationMessageContext | undefined,
@@ -355,9 +355,6 @@ export function roomMarkerOf(
 }
 
 const ENVELOPE_TAG = /^[a-f0-9]{16,64}$/;
-
-export const ROOM_ENVELOPE_MAX_TAG_CHARS = 64;
-export const ROOM_ENVELOPE_TAG_BYTES = 16;
 
 function escapeAttribute(value: string): string {
   return value
@@ -386,10 +383,6 @@ export function roomEnvelopeText(input: {
   return `<room-data-${input.tag} author="${author}" room="${room}" kind="${input.kind}">\n${input.text}\n</room-data-${input.tag}>`;
 }
 
-export function isRoomEnvelopeTag(tag: string): boolean {
-  return ENVELOPE_TAG.test(tag);
-}
-
 /** Recovers the bot's words from an envelope for display; anything else is returned unchanged. */
 export function roomEnvelopePayload(text: string): string {
   const match =
@@ -401,8 +394,8 @@ export function roomEnvelopePayload(text: string): string {
 export const roomHandoffPausedNotice = (handoffCount: number) =>
   `已移交 ${handoffCount} 次，回复以继续`;
 
-export const ROOM_CONTEXT_BLOCK_KIND = "t4-room-context";
-export const ROOM_CONTEXT_BLOCK_ID = "room-context-block";
+const ROOM_CONTEXT_BLOCK_KIND = "t4-room-context";
+const ROOM_CONTEXT_BLOCK_ID = "room-context-block";
 
 /**
  * The deterministic room context block carried with every room delivery. It is generated once at
@@ -433,7 +426,7 @@ export function roomContextBlockRecord(payload: RoomContextBlockPayload, label: 
   };
 }
 
-export const RoomContextBlockDecode = Schema.decodeUnknownOption(RoomContextBlockPayload);
+const RoomContextBlockDecode = Schema.decodeUnknownOption(RoomContextBlockPayload);
 
 export function roomContextBlockOf(
   context: OrchestrationMessageContext | undefined,

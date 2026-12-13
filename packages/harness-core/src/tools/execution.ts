@@ -13,7 +13,7 @@ export function toolConcurrencyClass(toolName: string): ToolConcurrencyClass {
   return READ_ONLY_TOOLS.has(toolName) ? "read-only" : "serial";
 }
 
-export function batchContainsSerialTool(toolNames: ReadonlyArray<string>): boolean {
+function batchContainsSerialTool(toolNames: ReadonlyArray<string>): boolean {
   return toolNames.some((toolName) => toolConcurrencyClass(toolName) === "serial");
 }
 

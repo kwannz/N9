@@ -142,7 +142,7 @@ interface ArenaCandidateOut {
 }
 
 /** 候选的启动参数；每个候选拿到自己的 worktree，且不高于调用方模式。 */
-export const candidateOptions = (payload: ArenaPayload, candidate: ModelRef, brief: string) => ({
+const candidateOptions = (payload: ArenaPayload, candidate: ModelRef, brief: string) => ({
   project: payload.project,
   workspace: { type: "worktree" as const, baseRef: payload.baseRef },
   runtimeMode: payload.runtimeMode,
@@ -151,7 +151,7 @@ export const candidateOptions = (payload: ArenaPayload, candidate: ModelRef, bri
   returns: CandidateReport,
 });
 
-export const judgeOptions = (payload: ArenaPayload, brief: string) => ({
+const judgeOptions = (payload: ArenaPayload, brief: string) => ({
   project: payload.project,
   runtimeMode: payload.runtimeMode,
   model: { instanceId: payload.judge.instanceId, model: payload.judge.model },

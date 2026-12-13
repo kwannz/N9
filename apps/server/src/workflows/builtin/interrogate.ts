@@ -130,7 +130,7 @@ const rootCauseKey = (finding: Finding): string =>
     .trim();
 
 /** 无 command 的发现直接丢弃；可运行的发现留下。 */
-export const partitionRunnable = (
+const partitionRunnable = (
   reports: ReadonlyArray<ReviewerReport | undefined>,
 ): {
   readonly runnable: ReadonlyArray<Finding & { command: string }>;
@@ -159,7 +159,7 @@ export const partitionRunnable = (
  * `missing` 列出验证者报告里没有结果条目的命令：空报告或部分报告都不是「未复现」，
  * 而是没验证过，调用方必须把这一轮判成缺口。
  */
-export const retainReproduced = (
+const retainReproduced = (
   findings: ReadonlyArray<Finding & { command: string }>,
   report: VerifierReport | undefined,
 ): {
@@ -203,7 +203,7 @@ export const retainReproduced = (
   return { kept, dropped, missing: [...missing] };
 };
 
-export const mergeByRootCause = (
+const mergeByRootCause = (
   findings: ReadonlyArray<Finding & { command: string }>,
 ): ReadonlyArray<Finding & { command: string }> => {
   const seen = new Set<string>();

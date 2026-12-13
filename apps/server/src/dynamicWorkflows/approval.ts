@@ -6,8 +6,8 @@
  */
 import type { RuntimeMode } from "@t4tools/contracts";
 
-export const LARGE_RUN_AGENT_THRESHOLD = 25;
-export const LARGE_RUN_TOKEN_THRESHOLD = 1_500_000;
+const LARGE_RUN_AGENT_THRESHOLD = 25;
+const LARGE_RUN_TOKEN_THRESHOLD = 1_500_000;
 
 export interface ApprovalPolicyInput {
   readonly runtimeMode: RuntimeMode;

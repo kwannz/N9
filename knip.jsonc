@@ -19,11 +19,14 @@
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
     "evals": {
-      // The grader loads these answers by path, as the server loads a definitions file.
+      // The grader loads these answers by path, as the server loads a definitions file,
+      // and the eval runners discover their case modules by filename.
       "entry": [
         "workflow-authoring/fixtures/*.ts",
         "process-phases/cases/*.ts",
         "process-routing/cases/*.ts",
+        "adversarial-review/cases/*.ts",
+        "harness-prompt/cases/*.ts",
       ],
     },
     "scripts": {
@@ -61,6 +64,16 @@
       // The extension is bundled by scripts/build-pi-extension.ts, not imported at runtime.
       "entry": ["src/extension/index.ts"],
     },
+    "packages/provider-t4": {
+      // The harness extension modules are bundled by scripts/build-pi-extension.ts by
+      // path, not imported at runtime.
+      "entry": [
+        "src/extension/compaction.ts",
+        "src/extension/contextEntry.ts",
+        "src/extension/permissions.ts",
+        "src/extension/toolContract.ts",
+      ],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
@@ -69,6 +82,7 @@
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
+        "scripts/record-t4-harness-replay-fixture.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",

@@ -6,14 +6,14 @@
 import type { OrchestrationV2ConversationMessage } from "@t4tools/contracts";
 
 /** 单次运行允许声明的最大预算，避免一条指令把线程锁死在不可能完成的任务上。 */
-export const MAX_BUDGET_TOKENS = 10_000_000;
+const MAX_BUDGET_TOKENS = 10_000_000;
 
 const BUDGET_INSTRUCTION = /(?:^|[^\w.+])\+(\d+(?:\.\d+)?)\s?([kmb])?\b/gi;
 
 const MULTIPLIERS: Record<string, number> = { k: 1_000, m: 1_000_000, b: 1_000_000_000 };
 
 /** 无单位时也接受的裸 token 数下限；`+1 同意` 之类的普通语气词不算指令。 */
-export const MIN_BARE_BUDGET_TOKENS = 10_000;
+const MIN_BARE_BUDGET_TOKENS = 10_000;
 
 /** 小额的裸数字只有在正文明确提到 token/budget/预算时才算指令。 */
 const BUDGET_KEYWORD = /\b(?:tokens?|budget)\b|预算/iu;

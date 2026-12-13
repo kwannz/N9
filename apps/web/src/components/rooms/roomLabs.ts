@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
-export const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
+const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
 
 export function useRoomsLabsEnabled(): boolean {
   const [enabled] = useLocalStorage(ROOMS_LABS_STORAGE_KEY, false, Schema.Boolean);

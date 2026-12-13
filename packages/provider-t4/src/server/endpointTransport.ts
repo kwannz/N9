@@ -15,7 +15,7 @@ import {
 } from "./conformance.ts";
 
 /** 探针只支持有录制夹具的三种线协议。 */
-export const T4_HARNESS_PROBE_PROTOCOLS = ["openai-chat", "anthropic", "openai-responses"] as const;
+const T4_HARNESS_PROBE_PROTOCOLS = ["openai-chat", "anthropic", "openai-responses"] as const;
 export type T4HarnessProbeProtocol = (typeof T4_HARNESS_PROBE_PROTOCOLS)[number];
 
 export interface T4HarnessEndpointTarget {
@@ -496,7 +496,7 @@ const makeConversationWithClient = Effect.fn("makeConversationWithClient")(funct
   return { send, abortAndSettle };
 });
 
-export const makeT4HarnessEndpointConversation = Effect.fn("makeT4HarnessEndpointConversation")(
+const makeT4HarnessEndpointConversation = Effect.fn("makeT4HarnessEndpointConversation")(
   function* (input: {
     readonly target: T4HarnessEndpointTarget;
     readonly probe: string;

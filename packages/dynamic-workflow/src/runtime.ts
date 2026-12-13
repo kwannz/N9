@@ -172,7 +172,7 @@ const UNREPORTED_BUDGET_CALL_LIMIT = 3;
  * 3.7「预算」一行的旁白：端点不上报用量时 budget.total 为 null，指令不生效。
  * 文案与服务端 `apps/server/src/dynamicWorkflows/budget.ts` 的 `budgetNotAppliedNote` 保持一致。
  */
-export const budgetNotAppliedMessage = (total: number): string =>
+const budgetNotAppliedMessage = (total: number): string =>
   `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;
 
 function usageTokens(usage: AgentUsage | undefined): number {

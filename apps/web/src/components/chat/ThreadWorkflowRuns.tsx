@@ -65,7 +65,7 @@ export function canContinueWorkflowRun(entry: {
 }
 
 /** In-place pause/resume for the live run; distinct from replayed Continue. */
-export function useWorkflowRunPauseResume(environmentId: EnvironmentId) {
+function useWorkflowRunPauseResume(environmentId: EnvironmentId) {
   const gt = useGT();
   const pauseCommand = useAtomCommand(pauseDynamicWorkflow);
   const resumeCommand = useAtomCommand(resumePausedDynamicWorkflow);
@@ -91,7 +91,7 @@ export function useWorkflowRunPauseResume(environmentId: EnvironmentId) {
 }
 
 /** Run-level control state for one projected run, ignoring permissions. */
-export function workflowRunControlsForEntry(entry: ThreadWorkflowRunEntry): WorkflowRunControls {
+function workflowRunControlsForEntry(entry: ThreadWorkflowRunEntry): WorkflowRunControls {
   return workflowRunControls({
     origin: entry.origin,
     runId: entry.runId,
@@ -101,7 +101,7 @@ export function workflowRunControlsForEntry(entry: ThreadWorkflowRunEntry): Work
 }
 
 /** 把一次运行的脚本保存为项目级或个人级命令；成功后递增命令列表版本。 */
-export function useWorkflowRunSave(environmentId: EnvironmentId) {
+function useWorkflowRunSave(environmentId: EnvironmentId) {
   const gt = useGT();
   const command = useAtomCommand(saveDynamicWorkflowCommand);
   const [savingKey, setSavingKey] = useState<string | null>(null);

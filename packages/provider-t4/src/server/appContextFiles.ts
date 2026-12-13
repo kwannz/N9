@@ -7,13 +7,13 @@ import * as Path from "effect/Path";
 
 import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 
-export const APP_CONTEXT_DIR_NAME = "app-context";
+const APP_CONTEXT_DIR_NAME = "app-context";
 
 export function appContextDirectory(agentDir: string, path: Path.Path): string {
   return path.join(agentDir, APP_CONTEXT_DIR_NAME);
 }
 
-export function appContextFile(directory: string, threadId: string, path: Path.Path): string {
+function appContextFile(directory: string, threadId: string, path: Path.Path): string {
   return path.join(directory, `${threadId.replace(/[^\w.-]/gu, "_")}.json`);
 }
 
@@ -23,7 +23,7 @@ interface AppContextEntry {
   readonly updatedAt?: string;
 }
 
-export const writeAppContextFile = Effect.fn("T4Harness.writeAppContextFile")(function* (input: {
+const writeAppContextFile = Effect.fn("T4Harness.writeAppContextFile")(function* (input: {
   readonly directory: string;
   readonly threadId: string;
   readonly entries: ReadonlyArray<AppContextEntry> | undefined;
@@ -60,7 +60,7 @@ const APP_CONTEXT_TURN_METHODS = ["startTurn", "resumeTurn", "steerTurn"] as con
  * Wraps a session so every prompt carries the current turn's appContext in the extension's file.
  * The extension dedupes by content and resets on a new session or after compaction.
  */
-export function withAppContextFiles(
+function withAppContextFiles(
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   directory: string,
 ): ProviderAdapter.ProviderAdapterV2SessionRuntime {

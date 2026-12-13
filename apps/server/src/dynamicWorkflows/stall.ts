@@ -8,9 +8,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 /** Claude Code 未公布默认窗口；T4 自定为 2 分钟并在 3.7 对齐表登记为差异。 */
-export const DEFAULT_STALL_WINDOW_MS = 120_000;
+const DEFAULT_STALL_WINDOW_MS = 120_000;
 export const MAX_STALL_RESTARTS = 5;
-export const DEFAULT_STALL_PROBE_INTERVAL_MS = 1_000;
+const DEFAULT_STALL_PROBE_INTERVAL_MS = 1_000;
 
 /** 第 6 次尝试仍失败时 agent() 只会报这三类原因之一。 */
 export const STALL_FAILURE_REASONS = ["stalled", "error", "usage_limit"] as const;
@@ -35,7 +35,7 @@ export const resolveStallWindow = (requested?: number): number => {
   return requested <= 0 ? 0 : requested;
 };
 
-export const resolveStallInterval = (windowMs: number, intervalMs?: number): number => {
+const resolveStallInterval = (windowMs: number, intervalMs?: number): number => {
   const ceiling = Math.max(1, Math.floor(windowMs));
   const requested = intervalMs ?? DEFAULT_STALL_PROBE_INTERVAL_MS;
   return Math.max(1, Math.min(requested, ceiling));

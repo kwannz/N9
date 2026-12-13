@@ -75,7 +75,7 @@ const isGateContinuationRun = (run: OrchestrationV2Run): boolean =>
   String(run.userMessageId).startsWith(`${GATE_CONTINUATION_MESSAGE_PREFIX}:`);
 
 /** The failure number that produced this continuation message, when a restart lost the in-memory count. */
-export function gateContinuationAttempt(messageId: string): number | null {
+function gateContinuationAttempt(messageId: string): number | null {
   const parts = messageId.split(":");
   if (parts[0] !== GATE_CONTINUATION_MESSAGE_PREFIX) return null;
   const attempt = Number(parts.at(-1));

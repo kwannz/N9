@@ -27,10 +27,6 @@ export function normalizeT4HarnessRuntimeMode(
   return value === "auto-accept-edits" || value === "full-access" ? value : "approval-required";
 }
 
-export function t4HarnessRuntimeModeRank(mode: T4HarnessRuntimeMode): number {
-  return MODE_RANK[mode];
-}
-
 /** 两个模式中更严格的一个；用于把托管上限压在线程模式之上。 */
 export function stricterT4HarnessRuntimeMode(
   left: string | null | undefined,
@@ -39,15 +35,4 @@ export function stricterT4HarnessRuntimeMode(
   const a = normalizeT4HarnessRuntimeMode(left);
   const b = right === undefined || right === null ? a : normalizeT4HarnessRuntimeMode(right);
   return MODE_RANK[a] <= MODE_RANK[b] ? a : b;
-}
-
-/** 规范值是否不高于上限；未知上限按 approval-required 处理。 */
-export function isT4HarnessRuntimeModeWithin(
-  mode: string | null | undefined,
-  ceiling: string | null | undefined,
-): boolean {
-  return (
-    MODE_RANK[normalizeT4HarnessRuntimeMode(mode)] <=
-    MODE_RANK[normalizeT4HarnessRuntimeMode(ceiling)]
-  );
 }

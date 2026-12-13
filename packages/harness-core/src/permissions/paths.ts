@@ -6,7 +6,7 @@
 import * as NodePath from "node:path";
 
 /** 整段受保护的目录名：出现任一段即视为权限/钩子或版本库内部。 */
-export const PROTECTED_PATH_SEGMENTS: ReadonlyArray<string> = [
+const PROTECTED_PATH_SEGMENTS: ReadonlyArray<string> = [
   ".git",
   ".claude",
   ".pi",
@@ -17,7 +17,7 @@ export const PROTECTED_PATH_SEGMENTS: ReadonlyArray<string> = [
 ];
 
 /** 即使不在受保护目录里，这些文件名也算权限或钩子配置。 */
-export const PROTECTED_FILE_NAMES: ReadonlyArray<string> = [
+const PROTECTED_FILE_NAMES: ReadonlyArray<string> = [
   "settings.json",
   "settings.local.json",
   "permissions.json",

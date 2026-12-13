@@ -53,12 +53,12 @@ export interface LoadedPathRules {
   readonly diagnostics: readonly InstructionDiagnostic[];
 }
 
-export const MAX_INSTRUCTION_DEPTH = 4;
+const MAX_INSTRUCTION_DEPTH = 4;
 
 const DRIVE_PREFIX = /^[A-Za-z]:/;
 
 /** 统一分隔符并折叠 `.`/`..`；绝对路径保持绝对，相对路径保持相对。 */
-export function normalizePath(value: string): string {
+function normalizePath(value: string): string {
   const slashed = value.replaceAll("\\", "/");
   const driveMatch = /^([A-Za-z]:)(?:\/|$)/.exec(slashed);
   const drive = driveMatch?.[1] ?? "";
@@ -82,7 +82,7 @@ export function normalizePath(value: string): string {
   return absolute ? `/${joined}` : joined === "" ? "." : joined;
 }
 
-export function isAbsolutePath(value: string): boolean {
+function isAbsolutePath(value: string): boolean {
   const normalized = value.replaceAll("\\", "/");
   return normalized.startsWith("/") || DRIVE_PREFIX.test(normalized);
 }
@@ -100,7 +100,7 @@ export function isPathInside(root: string, candidate: string): boolean {
   );
 }
 
-export function dirnamePath(value: string): string {
+function dirnamePath(value: string): string {
   const normalized = normalizePath(value);
   const index = normalized.lastIndexOf("/");
   if (index < 0) return ".";
@@ -109,7 +109,7 @@ export function dirnamePath(value: string): string {
   return DRIVE_PREFIX.test(head) ? `${head}/` : head;
 }
 
-export function joinPath(base: string, reference: string): string {
+function joinPath(base: string, reference: string): string {
   return isAbsolutePath(reference)
     ? normalizePath(reference)
     : normalizePath(`${base}/${reference}`);

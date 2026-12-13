@@ -3,9 +3,9 @@
  * 边界：纯调度计算，不睡眠、不接触线程服务；只对声明支持提示词缓存的驱动启用。
  * 不变量：每个代理的等待不超过 5 秒；不同前缀互不影响；同一前缀按到达顺序排队。
  */
-export const MAX_STAGGER_MS = 5_000;
-export const STAGGER_STEP_MS = 1_000;
-export const STAGGER_PREFIX_CHARS = 128;
+const MAX_STAGGER_MS = 5_000;
+const STAGGER_STEP_MS = 1_000;
+const STAGGER_PREFIX_CHARS = 128;
 
 export const staggerKey = (prompt: string): string => prompt.slice(0, STAGGER_PREFIX_CHARS);
 

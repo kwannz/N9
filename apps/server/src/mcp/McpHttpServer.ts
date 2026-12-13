@@ -1685,13 +1685,13 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
 /** P76：可见性由 EnabledWhen 与调用前置检查共同决定；注册本身总是存在。 */
-export const layerDynamicWorkflowToolkit = toolkitRegistration(
+const layerDynamicWorkflowToolkit = toolkitRegistration(
   DynamicWorkflowToolkit,
   DynamicWorkflowHandlers.layer,
 );
 
 /** Room tools are listed only to member threads; the handler checks membership again. */
-export const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
+const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,

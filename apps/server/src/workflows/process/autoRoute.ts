@@ -91,7 +91,7 @@ type MessageDispatch = Extract<OrchestrationV2Command, { readonly type: "message
  * 只有普通的人类聊天回合才分类。显式命令、附件/上下文（会随普通回合送给模型，流程载荷
  * 带不走）、steer、服务端续跑与旁路消息都不碰。
  */
-export const isAutoRouteCandidate = (
+const isAutoRouteCandidate = (
   command: OrchestrationV2Command,
   settings: AutoRouteSettings,
 ): command is MessageDispatch => {

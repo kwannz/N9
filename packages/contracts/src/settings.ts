@@ -97,7 +97,7 @@ export const DynamicWorkflowScaleSuggestion = Schema.Literals([
   "unrestricted",
 ]);
 export type DynamicWorkflowScaleSuggestion = typeof DynamicWorkflowScaleSuggestion.Type;
-export const DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION: DynamicWorkflowScaleSuggestion = "medium";
+const DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION: DynamicWorkflowScaleSuggestion = "medium";
 
 export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;

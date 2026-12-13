@@ -54,7 +54,7 @@ export function parseAppContextFile(raw: string | undefined): ParsedAppContextFi
 }
 
 /** Injected or stray closing tags must stay inert inside the data envelope. */
-export function escapeAppContextBody(text: string): string {
+function escapeAppContextBody(text: string): string {
   return text.replace(/<(\/?)(external_[A-Za-z0-9_-]*)/gu, "&lt;$1$2");
 }
 

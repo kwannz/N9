@@ -13,7 +13,7 @@ export const DEFAULT_TOOL_RESULT_BUDGET_BYTES = 50 * 1024;
 const MIN_RESULT_BUDGET_BYTES = 8 * 1024;
 const MAX_RESULT_BUDGET_BYTES = 64 * 1024;
 const WINDOW_SHARE = 0.3;
-export const T4_TOOL_RESULT_SPILL_DIRECTORY = "tool-results";
+const T4_TOOL_RESULT_SPILL_DIRECTORY = "tool-results";
 
 /** 单条工具结果的预算：窗口的 30%，钳在 8–64 KiB；窗口未知时用默认值。 */
 export function toolResultBudgetBytes(contextWindow: number | undefined): number {
@@ -31,7 +31,7 @@ export interface ToolResultSpillIo {
   writeFile(path: string, contents: string): Promise<void>;
 }
 
-export const nodeToolResultSpillIo: ToolResultSpillIo = {
+const nodeToolResultSpillIo: ToolResultSpillIo = {
   makeDirectory: async (path) => {
     await NodeFSP.mkdir(path, { recursive: true });
   },

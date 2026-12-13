@@ -27,7 +27,7 @@ export interface RoomProjectionInput {
   readonly rows: ReadonlyArray<RoomTimelineRow>;
 }
 
-export function roomStoppedNotice(handoffCount: number): string {
+function roomStoppedNotice(handoffCount: number): string {
   return `房间已停止，回复以继续（已移交 ${handoffCount} 次）`;
 }
 

@@ -183,7 +183,7 @@ export interface StoppedCheck {
   readonly reason?: string;
 }
 
-export const isStoppedCheck = (value: unknown): value is StoppedCheck =>
+const isStoppedCheck = (value: unknown): value is StoppedCheck =>
   typeof value === "object" &&
   value !== null &&
   (value as { readonly kind?: unknown }).kind === "stopped";

@@ -35,7 +35,7 @@ export interface ProcessStartInput {
 }
 
 /** 阶段任务对应的角色表键；feature/refactoring 共用 pstack 的角色行。 */
-export const processRoleFor = (workflow: string): string => {
+const processRoleFor = (workflow: string): string => {
   const route = workflow.startsWith("process-") ? workflow.slice("process-".length) : workflow;
   return route === "feature" || route === "refactoring" ? "feature, refactoring" : route;
 };
@@ -44,7 +44,7 @@ export const processRoleFor = (workflow: string): string => {
  * 角色表里下一个更强的模型。返回 payload 需要的形状；只有确实不同才盖章，
  * 找不到（或当前已是最后一个）时返回 undefined，让升级阶梯安全地落到人工。
  */
-export const strongerModelStamp = (
+const strongerModelStamp = (
   roleModels: string | undefined,
   role: string,
   currentModel: string | undefined,

@@ -597,7 +597,7 @@ export const measureBudgetFromTexts = (texts: ModelVisibleTexts) => ({
   ),
 });
 
-export const snapshotFromModelVisibleTexts = (
+const snapshotFromModelVisibleTexts = (
   texts: Readonly<Record<string, string>>,
 ): ModelVisibleSurfaceSnapshot => ({
   schemaVersion: 1,

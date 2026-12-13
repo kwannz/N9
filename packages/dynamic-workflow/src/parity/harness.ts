@@ -9,7 +9,7 @@ import {
   type DynamicWorkflowRunResult,
 } from "../runtime.ts";
 
-export const PARITY_META = 'export const meta = { name: "parity", description: "parity case" }\n';
+const PARITY_META = 'export const meta = { name: "parity", description: "parity case" }\n';
 
 export function parityScript(body: string): string {
   return `${PARITY_META}${body}`;

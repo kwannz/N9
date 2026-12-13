@@ -37,7 +37,7 @@ export interface ToolPairViolations {
 
 const CONTENT_BLOCK_TYPES = new Set(["text", "image", "toolCall", "thinking"]);
 
-export function contentBlocks(message: AgentMessageLike): ReadonlyArray<Record<string, unknown>> {
+function contentBlocks(message: AgentMessageLike): ReadonlyArray<Record<string, unknown>> {
   const content = message.content;
   if (typeof content === "string") return [];
   if (!Array.isArray(content)) return [];
