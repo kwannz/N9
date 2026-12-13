@@ -9155,6 +9155,11 @@
   "3711f35d0ee40449": "添付したコンテキストをまだこのメッセージに取り込んでいます。",
   "1d6c2422201ab3f4": "チップが確定したら、もう一度送信してください。",
   "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
+  "70dd1c7f0c5ac267": [
+    "Workflows are off on this server, so ",
+    ["command"],
+    " ran as a plain message. Turn on Settings → Labs → Workflows to start the process."
+  ],
   "b7622f0cfa6e15b3": "プロセスを開始できませんでした",
   "62a79f2a27bb1017": [["titles"], " に返信中"],
   "4735b9b3b4d00deb": "返信先",

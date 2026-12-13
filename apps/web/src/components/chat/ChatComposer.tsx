@@ -2877,6 +2877,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
     setComposerSubmissionError(submission.validationMessage);
+    // A process command on a server with Workflows off still sends the message, but say so:
+    // otherwise the user sees a plain turn and cannot tell why no phase started.
+    if (submission.didDispatch && processCommand !== undefined && !workflowsEnabled) {
+      setComposerSubmissionError(
+        gt`Workflows are off on this server, so ${{ command: processCommand.command }} ran as a plain message. Turn on Settings → Labs → Workflows to start the process.`,
+      );
+    }
     if (!submission.didDispatch) return false;
     // The message goes first: the phase's first queue step then waits behind its turn instead of
     // racing it. The composer's send is async, so wait for the turn to be accepted before starting.

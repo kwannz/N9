@@ -9071,6 +9071,11 @@
   "3711f35d0ee40449": "첨부한 컨텍스트를 아직 이 메시지로 가져오는 중입니다.",
   "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
   "5a2924bb33182de8": ["Add a task after ", ["command"], ", for example: ", ["example"], "."],
+  "70dd1c7f0c5ac267": [
+    "Workflows are off on this server, so ",
+    ["command"],
+    " ran as a plain message. Turn on Settings → Labs → Workflows to start the process."
+  ],
   "b7622f0cfa6e15b3": "프로세스를 시작할 수 없습니다",
   "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
   "4735b9b3b4d00deb": "답장 대상",
