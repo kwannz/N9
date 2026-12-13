@@ -51,11 +51,11 @@ const tempRepo = Effect.fn("test.merge.tempRepo")(function* () {
   return cwd;
 });
 
-const commitOn = (cwd: string, branch: string, file: string, contents: string) =>
+const commitOn = (cwd: string, branch: string, file: string, contents: string, force = false) =>
   Effect.gen(function* () {
     yield* git(cwd, ["switch", "-q", "-c", branch]);
     yield* write(cwd, file, contents);
-    yield* git(cwd, ["add", "."]);
+    yield* git(cwd, force ? ["add", "-f", "."] : ["add", "."]);
     yield* git(cwd, ["commit", "-q", "-m", `${branch} work`]);
     return (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
   });
@@ -113,7 +113,8 @@ it.effect("merges the verified commit, and refuses a branch head that is not it"
     assert.deepEqual(parents.slice(1), [before, feature]);
     assert.equal(merged.commit, parents[0]);
 
-    // The verified commit is `feature`'s old head; the branch moving past it is refused.
+    // The verified commit is already in the target's history: moving the source branch does not
+    // make a replay of that merge a different merge.
     yield* git(cwd, ["switch", "-q", "feature"]);
     yield* write(cwd, "feature.txt", "feature moved\n");
     yield* git(cwd, ["add", "."]);
@@ -121,14 +122,69 @@ it.effect("merges the verified commit, and refuses a branch head that is not it"
     const moved = yield* headOf(cwd);
     yield* git(cwd, ["switch", "-q", "main"]);
     const mainHead = yield* headOf(cwd);
-    const refused = yield* mergeOf(cwd, "feature", feature, { target: "main" }).pipe(Effect.flip);
+    const replayed = yield* mergeOf(cwd, "feature", feature, { target: "main" });
+    assert.equal(replayed.status, "merged");
+    if (replayed.status === "merged") assert.equal(replayed.commit, mainHead);
+    assert.equal(yield* headOf(cwd), mainHead);
+
+    // A commit that is not in the target's history still refuses a source that moved past it.
+    yield* git(cwd, ["switch", "-q", "feature"]);
+    yield* write(cwd, "feature.txt", "feature moved again\n");
+    yield* git(cwd, ["add", "."]);
+    yield* git(cwd, ["commit", "-q", "-m", "yet more work"]);
+    const movedAgain = yield* headOf(cwd);
+    yield* git(cwd, ["switch", "-q", "main"]);
+    const refused = yield* mergeOf(cwd, "feature", moved, { target: "main" }).pipe(Effect.flip);
     assert.equal(refused._tag, "GitMergeRefusedError");
     assert.equal(yield* headOf(cwd), mainHead);
     // The refusal names both the expected commit and the head it found.
     if (refused._tag === "GitMergeRefusedError") {
-      assert.equal(refused.expected, feature);
-      assert.equal(refused.head, moved);
+      assert.equal(refused.expected, moved);
+      assert.equal(refused.head, movedAgain);
     }
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("refuses a merge that would overwrite an ignored local file", () =>
+  Effect.gen(function* () {
+    const cwd = yield* tempRepo();
+    yield* write(cwd, ".gitignore", ".env\n");
+    yield* git(cwd, ["add", ".gitignore"]);
+    yield* git(cwd, ["commit", "-q", "-m", "ignore .env"]);
+    yield* write(cwd, ".env", "SECRET=local\n");
+
+    const feature = yield* commitOn(cwd, "feature", ".env", "SECRET=agent\n", true);
+    yield* git(cwd, ["switch", "-q", "main"]);
+    // The target checkout keeps its own ignored local file; switching back dropped feature's copy.
+    yield* write(cwd, ".env", "SECRET=local\n");
+
+    const refused = yield* mergeOf(cwd, "feature", feature, { target: "main" }).pipe(Effect.flip);
+    assert.equal(refused._tag, "GitMergeRefusedError");
+    if (refused._tag === "GitMergeRefusedError") assert.match(refused.reason, /ignored local/u);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    assert.equal(yield* fileSystem.readFileString(path.join(cwd, ".env")), "SECRET=local\n");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("accepts SHA-256 and uppercase commit ids", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "git-merge-sha256-test-" }),
+    );
+    yield* git(cwd, ["init", "-q", "-b", "main", "--object-format=sha256"]);
+    yield* git(cwd, ["config", "user.email", "test@example.com"]);
+    yield* git(cwd, ["config", "user.name", "Test"]);
+    yield* write(cwd, "README.md", "base\n");
+    yield* git(cwd, ["add", "."]);
+    yield* git(cwd, ["commit", "-q", "-m", "base"]);
+    const feature = yield* commitOn(cwd, "feature", "feature.txt", "feature\n");
+    assert.equal(feature.length, 64);
+    yield* git(cwd, ["switch", "-q", "main"]);
+
+    const merged = yield* mergeOf(cwd, "feature", feature.toUpperCase(), { target: "main" });
+    assert.equal(merged.status, "merged");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

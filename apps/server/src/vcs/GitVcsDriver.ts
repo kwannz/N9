@@ -533,7 +533,7 @@ const mergeVerified = (
 
       // The verified commit is a full SHA and the source is a branch name. Resolving a moving
       // ref here would let a branch that already advanced past the verification merge anyway.
-      if (!/^[0-9a-f]{40}$/u.test(input.commit)) {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(input.commit)) {
         return yield* new GitMergeRefusedError({
           reason: `A merge needs the full commit SHA that was verified, not ${input.commit}.`,
           cwd: input.cwd,
@@ -541,7 +541,7 @@ const mergeVerified = (
         });
       }
       if (
-        /^[0-9a-f]{40}$/u.test(input.source) ||
+        /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(input.source) ||
         input.source.startsWith("refs/") ||
         input.source.startsWith("-") ||
         input.source.includes("..")
@@ -553,6 +553,24 @@ const mergeVerified = (
         });
       }
       const expected = yield* commitOf(input.commit, "GitVcsDriver.merge.resolve");
+      // 重放必须与首次调用同结果：源分支在此之后前进或删除，不能把一个已落地的合并变成拒绝。
+      const head = yield* commitOf("HEAD", "GitVcsDriver.merge.head");
+      const ancestor = yield* run(
+        "GitVcsDriver.merge.ancestor",
+        ["merge-base", "--is-ancestor", expected, "HEAD"],
+        true,
+      );
+      if (ancestor.exitCode === 0) {
+        yield* driver.invalidateRefs(input.cwd);
+        return { status: "merged" as const, commit: head };
+      }
+      if (ancestor.exitCode !== 1) {
+        return yield* commandError(
+          "GitVcsDriver.merge.ancestor",
+          ancestor.stderr.trim() || "git merge-base failed",
+          ancestor.exitCode,
+        );
+      }
       const sourceHead = yield* commitOf(
         `refs/heads/${input.source}`,
         "GitVcsDriver.merge.resolveSource",
@@ -582,23 +600,48 @@ const mergeVerified = (
         });
       }
 
-      const head = yield* commitOf("HEAD", "GitVcsDriver.merge.head");
-      // Already in the target's history, so a replay of this merge is the first one.
-      const ancestor = yield* run(
-        "GitVcsDriver.merge.ancestor",
-        ["merge-base", "--is-ancestor", expected, "HEAD"],
+      // `git status` 不列出被忽略的未跟踪文件；合并写到同一路径会静默覆盖它们，
+      // 冲突中止还会把它们删掉。逐个检查本次合并会触及的路径。
+      const changedResult = yield* run(
+        "GitVcsDriver.merge.changedPaths",
+        ["diff", "--name-only", "-z", "--no-renames", "HEAD", expected],
         true,
       );
-      if (ancestor.exitCode === 0) {
-        yield* driver.invalidateRefs(input.cwd);
-        return { status: "merged" as const, commit: head };
-      }
-      if (ancestor.exitCode !== 1) {
+      if (changedResult.exitCode !== 0) {
         return yield* commandError(
-          "GitVcsDriver.merge.ancestor",
-          ancestor.stderr.trim() || "git merge-base failed",
-          ancestor.exitCode,
+          "GitVcsDriver.merge.changedPaths",
+          changedResult.stderr.trim() || "git diff failed",
+          changedResult.exitCode,
         );
+      }
+      const changedPaths = splitNullSeparatedGitStdoutPaths(changedResult).filter(
+        (changedPath) => changedPath !== "",
+      );
+      for (let offset = 0; offset < changedPaths.length; offset += 100) {
+        const chunk = changedPaths.slice(offset, offset + 100);
+        const ignored = yield* run(
+          "GitVcsDriver.merge.ignoredPaths",
+          ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...chunk],
+          true,
+        );
+        if (ignored.exitCode !== 0) {
+          return yield* commandError(
+            "GitVcsDriver.merge.ignoredPaths",
+            ignored.stderr.trim() || "git ls-files failed",
+            ignored.exitCode,
+          );
+        }
+        const collisions = splitNullSeparatedGitStdoutPaths(ignored).filter(
+          (ignoredPath) => ignoredPath !== "",
+        );
+        if (collisions.length > 0) {
+          return yield* new GitMergeRefusedError({
+            reason: `The merge would overwrite ignored local files: ${collisions.slice(0, 5).join(", ")}.`,
+            cwd: input.cwd,
+            source: input.source,
+            expected,
+          });
+        }
       }
 
       const message =
