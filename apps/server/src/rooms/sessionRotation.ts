@@ -5,8 +5,6 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import type { RoomRouteState } from "./roomRouter.ts";
-
 /** Rotate before the provider's own auto-compaction, not after it. */
 export const ROOM_ROTATION_USAGE_RATIO = 0.7;
 export const ROOM_ROTATION_MAX_WAKES = 24;
@@ -106,13 +104,6 @@ export function recordRotation(
     rotationCount: counters.rotationCount + 1,
     lastRotationAt: rotatedAt,
   };
-}
-
-/**
- * A rotation changes only the provider session, never the room's queue: the same state comes back.
- */
-export function applyRotationToRouteState(state: RoomRouteState): RoomRouteState {
-  return state;
 }
 
 interface MemberSessionRow {

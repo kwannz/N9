@@ -1,15 +1,12 @@
 // 职责：I39 的属性与单元测试：轮换只在回合边界发生，触发条件正确，轮换前后待投队列逐项不变。
-// 边界：只测纯决策与计数函数；真实 provider 用量与压缩信号由 RoomService 集成测试覆盖。
+// 边界：只测纯决策与计数函数；待投队列逐项不变、真实用量与压缩信号由 RoomService 集成测试覆盖。
 // 不变量：turnActive 时永不轮换；用量阈值取在自动压缩阈值之前；计数只在不上报用量时生效。
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, MessageId, RoomMemberId } from "@t4tools/contracts";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { applyBotDelivery, emptyRoomRouteState, type RoomRouteMember } from "./roomRouter.ts";
 import {
-  applyRotationToRouteState,
   emptySessionCounters,
   recordDelivery,
   recordRotation,
@@ -18,15 +15,6 @@ import {
   ROOM_ROTATION_MAX_WAKES,
   type RoomMemberSessionCounters,
 } from "./sessionRotation.ts";
-
-const bot = (id: string): RoomRouteMember => ({
-  memberId: RoomMemberId.make(`bot:${id}`),
-  botId: BotId.make(`bot-id:${id}`),
-  name: id,
-  threadId: `thread:${id}` as RoomRouteMember["threadId"],
-  kind: "bot",
-  runtimeMode: "full-access",
-});
 
 const InputShape = Schema.Struct({
   turnActive: Schema.Boolean,
@@ -105,30 +93,6 @@ describe("session rotation", () => {
         }),
         { rotate: false },
       );
-    }),
-  );
-
-  it.effect("a rotation leaves the pending queue unchanged", () =>
-    Effect.sync(() => {
-      const red = bot("red");
-      const blue = bot("blue");
-      const withPending = applyBotDelivery(emptyRoomRouteState("room:rotate", 10), {
-        tool: "tell",
-        sourceKey: "tell:1",
-        sourceMessageId: MessageId.make("source:1"),
-        target: blue,
-        author: { kind: "bot", botId: red.botId!, name: red.name },
-        authorMemberId: red.memberId,
-        authorRuntimeMode: "full-access",
-        text: "pending",
-        envelopeText: "pending",
-        createdAt: "2026-12-13T00:00:00.000Z",
-        epoch: 0,
-      }).state;
-      assert.lengthOf(withPending.pending, 1);
-      const rotated = applyRotationToRouteState(withPending);
-      assert.deepStrictEqual(rotated.pending, withPending.pending);
-      assert.strictEqual(rotated, withPending);
     }),
   );
 
