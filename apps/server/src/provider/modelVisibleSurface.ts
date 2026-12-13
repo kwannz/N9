@@ -14,6 +14,8 @@ import {
   T4_CODE_ORCHESTRATION_INSTRUCTIONS,
   t4AcpPromptWithInstructions,
   t4CodeOrchestrationSections,
+  t4OrchestrationPrompt,
+  t4OrchestrationSystemPrompt,
 } from "@t4tools/provider-core/server/orchestrationInstructions";
 import {
   buildRuntimeInstructions,
@@ -32,7 +34,13 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
 import { PI_T4_MCP_EXTENSION_SOURCE } from "@t4tools/provider-pi/server";
-import { T4_HARNESS_IDENTITY } from "@t4tools/harness-core/context";
+import { buildSummaryRequest } from "@t4tools/harness-core/compaction";
+import {
+  renderInstructionSections,
+  renderPathRulesReminder,
+  renderSystemReminder,
+  T4_HARNESS_IDENTITY,
+} from "@t4tools/harness-core/context";
 import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
 import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
@@ -58,6 +66,7 @@ import { buildRoomSummary } from "../rooms/roomSummary.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolExposure from "../mcp/McpToolExposure.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import {
@@ -156,6 +165,65 @@ const extractCompactionSummaryPrompt = (source: string): string => {
   return match[1];
 };
 
+/**
+ * Role fallback declarations are module-private in OrchestratorMcpService, but their template
+ * literals are model-visible through `delegate_task`. Snapshot the literal text, not a copy.
+ */
+const extractRoleModelDeclarations = (source: string): string => {
+  const names = [
+    "roleFallbackDeclaration",
+    "roleInheritDeclaration",
+    "roleUnusableDeclaration",
+  ] as const;
+  return names
+    .map((name) => {
+      const match = new RegExp(`const ${name} =[\\s\\S]*?=>\\s*\`([\\s\\S]*?)\`;`).exec(source);
+      if (match?.[1] === undefined) {
+        throw new Error(`Could not find ${name} in OrchestratorMcpService.`);
+      }
+      return match[1];
+    })
+    .join("\n---\n");
+};
+
+/**
+ * The built-in deep-research script runs inside QuickJS, so its prompts cannot be imported.
+ * Snapshot each `agent(...)`/`ask(...)` prompt array verbatim; that over-approximates the static
+ * text with the concatenated variables, which keeps any prompt edit visible to the comparison.
+ */
+const extractDeepResearchPrompts = (source: string): string => {
+  const markers = [
+    '"Plan a web research run.',
+    '"Research one angle with web search.',
+    '"Verify one claim independently.',
+  ];
+  return markers
+    .map((marker) => {
+      const markerIndex = source.indexOf(marker);
+      const start = markerIndex < 0 ? -1 : source.lastIndexOf("[", markerIndex);
+      // The closing `].join` distinguishes the prompt array from a nested `.join` call.
+      const close = markerIndex < 0 ? -1 : source.indexOf('].join("\\n")', markerIndex);
+      if (markerIndex < 0 || start < 0 || close < 0) {
+        throw new Error(`Could not find the deep-research prompt ${marker} in deepResearch.js.`);
+      }
+      return source.slice(start, close + '].join("\\n")'.length);
+    })
+    .join("\n---\n");
+};
+
+/** Pulls the single-quoted literal that contains `marker`; provider adapters keep these private. */
+const extractQuotedTextContaining = (source: string, marker: string): string => {
+  const markerIndex = source.indexOf(marker);
+  let start = markerIndex;
+  while (start >= 0 && source[start] !== "'") start -= 1;
+  let end = markerIndex;
+  while (end < source.length && (source[end] !== "'" || source[end - 1] === "\\")) end += 1;
+  if (markerIndex < 0 || start < 0 || end >= source.length) {
+    throw new Error(`Could not find the quoted model-visible text ${marker}.`);
+  }
+  return source.slice(start + 1, end);
+};
+
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 const sha256Hex = (text: string): string =>
   NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
@@ -215,13 +283,23 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)));
 
-export const layerModelVisibleSurface = McpHttpServer.layerTools.pipe(
+// `layerToolSearch` sits outside `layerTools` because ordinary threads never list its tools, but a
+// deferred-proxy session does; merge it here and keep it out of the budget entries by name.
+export const layerModelVisibleSurface = Layer.mergeAll(
+  McpHttpServer.layerTools,
+  McpHttpServer.layerToolSearch,
+).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(NodeServices.layer),
   Layer.provide(toolHandlerServices),
 );
 
-const claudeSystemAppendText = (): string => {
+const claudeSystemAppendText = (
+  tools: {
+    readonly browserToolsAvailable?: boolean;
+    readonly deviceToolsAvailable?: boolean;
+  } = {},
+): string => {
   const { systemPrompt } = makeClaudeQueryOptions({
     modelSelection: {
       instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
@@ -231,6 +309,7 @@ const claudeSystemAppendText = (): string => {
     resume: false,
     cwd: null,
     mcpServers: { "t4-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    ...tools,
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
 };
@@ -251,10 +330,20 @@ type McpServerInstance = Context.Service.Shape<typeof McpServer.McpServer>;
  * The budget's baseline is a thread without Labs, C11 or a forge: tools gated on those stay out.
  * The dynamic workflow tool is measured separately so its listing cost is explicit (P76-2).
  */
+const mcpToolJsonEntry = ({ tool }: McpServerInstance["tools"][number]) => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: tool.inputSchema,
+});
+
 const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = false): string =>
   JSON.stringify(
     mcp.tools
-      .filter(({ annotations }) => {
+      .filter(({ annotations, tool }) => {
+        // A thread outside deferred mode lists everything except the search/proxy pair.
+        if (tool.name === McpToolExposure.TOOL_SEARCH || tool.name === McpToolExposure.TOOL_CALL) {
+          return false;
+        }
         const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
         return (
           enabledWhen !== McpInvocationContext.hiddenFromThreads &&
@@ -262,12 +351,29 @@ const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = fa
           (includeDynamicWorkflow || enabledWhen !== dynamicWorkflowToolVisible)
         );
       })
-      .map(({ tool }) => ({
+      .map(mcpToolJsonEntry),
+  );
+
+/**
+ * What a deferred-proxy session lists: the core direct tools plus the tool_search/tool_call
+ * definitions. The exposure service owns that set; ask it instead of duplicating the names.
+ */
+const mcpToolListDeferredProxyJsonText = (mcp: McpServerInstance): string => {
+  const exposure = McpToolExposure.make(
+    () =>
+      mcp.tools.map(({ tool }) => ({
         name: tool.name,
-        description: tool.description,
+        description: tool.description ?? "",
         inputSchema: tool.inputSchema,
       })),
+    () => Effect.void,
   );
+  return JSON.stringify(
+    mcp.tools
+      .filter(({ tool }) => exposure.isListed("model-visible-surface", tool.name, "deferred-proxy"))
+      .map(mcpToolJsonEntry),
+  );
+};
 
 const roomSummarySample = buildRoomSummary({
   room: {
@@ -451,28 +557,97 @@ const orchestrationInstructionsText = (): string =>
     }),
     taskPrompt({ task: "Implement feature", role: "general" }),
     taskPrompt({ task: "Implement feature", role: "implementation" }),
+    // Cursor rides its instructions on the user prompt; these samples pin the wrapper tags and
+    // the order in which provider instructions join the first turn.
+    t4OrchestrationPrompt({
+      prompt: "task",
+      hasT4Mcp: true,
+      hasDeviceTools: true,
+      hasBrowserTools: true,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      providerInstructions: "Provider-specific guidance.",
+      providerInstructionsDelivered: false,
+    }),
+    t4OrchestrationPrompt({
+      prompt: "task",
+      hasT4Mcp: true,
+      hasDeviceTools: true,
+      hasBrowserTools: true,
+      orchestrationDelivered: true,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      providerInstructionsDelivered: true,
+    }),
+    t4OrchestrationSystemPrompt(true, true, true),
+    t4OrchestrationSystemPrompt(true, false, false),
+  ].join("\n---\n");
+
+/** The fixed sentences and data envelope that `buildSummaryRequest` adds around the summary. */
+const compactionSummaryUserPromptText = (): string =>
+  buildSummaryRequest({
+    messages: [
+      { role: "user", content: "Keep the parser tests green. Do not edit src/parser.ts." },
+      { role: "assistant", content: "Running the parser suite now." },
+    ],
+    requiredIdentifiers: ["src/parser.ts", "pnpm test parser"],
+    previousSummary: "## Goal\nKeep the parser tests green.",
+    customInstructions: "Focus on the tokenizer.",
+    maxTokens: 2000,
+    maxInputTokens: 8000,
+  }).userPrompt;
+
+/** P21 renders these envelopes around dynamic reminders and instruction files. */
+const harnessContextEnvelopeText = (): string =>
+  [
+    renderSystemReminder("Path-gated rules apply to the file you are editing."),
+    renderSystemReminder(
+      renderPathRulesReminder([
+        {
+          id: "parser",
+          file: ".claude/rules/parser.md",
+          realFile: "/workspace/app/.claude/rules/parser.md",
+          body: "Run the parser tests after editing src/parser.ts.",
+        },
+      ]),
+    ),
+    renderInstructionSections([
+      {
+        path: "AGENTS.md",
+        realPath: "/workspace/app/AGENTS.md",
+        content: "Use pnpm test.",
+        depth: 0,
+      },
+    ]),
   ].join("\n---\n");
 
 export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
+  readonly "claude-system-append-with-browser-and-device-tools": string;
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
   readonly "dynamic-workflow-correction-prompt": string;
+  readonly "dynamic-workflow-deep-research-prompts": string;
   readonly "dynamic-workflow-guide": string;
   readonly "dynamic-workflow-handler-errors": string;
   readonly "dynamic-workflow-permission-reminder": string;
   readonly "dynamic-workflow-result-envelope": string;
   readonly "harness-conformance-probes": string;
+  readonly "mcp-tool-list-deferred-proxy-json": string;
   readonly "mcp-tool-list-json": string;
   readonly "mcp-tool-list-with-dynamic-workflow-json": string;
   readonly "orchestration-instructions": string;
   readonly "pi-injected-extension-instructions": string;
   readonly "process-routing-prompt": string;
   readonly "process-verifier-brief": string;
+  readonly "provider-background-wait-instructions": string;
   readonly "room-context-block": string;
   readonly "skill-t4-workflows": string;
   readonly "t4-harness-denied-by-policy": string;
   readonly "t4-harness-identity-prefix": string;
+  readonly "t4-harness-reminder-and-instruction-envelopes": string;
+  readonly "t4-harness-role-model-declarations": string;
   readonly "t4-harness-tool-contract": string;
   readonly "t4-harness-worker-contract": string;
   readonly "workflow-builtin-briefs": string;
@@ -485,9 +660,22 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* path.fromFileUrl(REPO_ROOT_URL);
-  const [workflowSkill, compactionPromptSource] = yield* Effect.all([
+  const [
+    workflowSkill,
+    compactionPromptSource,
+    orchestratorMcpSource,
+    deepResearchSource,
+    cursorSource,
+    openCodeSource,
+  ] = yield* Effect.all([
     fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
     fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
+    fs.readFileString(path.join(repoRoot, "apps/server/src/mcp/OrchestratorMcpService.ts")),
+    fs.readFileString(
+      path.join(repoRoot, "apps/server/src/dynamicWorkflows/builtin/deepResearch.js"),
+    ),
+    fs.readFileString(path.join(repoRoot, "packages/provider-cursor/src/server/adapter.ts")),
+    fs.readFileString(path.join(repoRoot, "packages/provider-opencode/src/server/v2/adapter.ts")),
   ]);
   const compactionPrompt = extractCompactionSummaryPrompt(compactionPromptSource);
   // The generated bundle is what Pi actually loads; reading the source file missed every
@@ -501,12 +689,20 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
 
   return {
     "claude-system-append": claudeSystemAppendText(),
+    "claude-system-append-with-browser-and-device-tools": claudeSystemAppendText({
+      browserToolsAvailable: true,
+      deviceToolsAvailable: true,
+    }),
     "codex-additional-context": codexAdditionalContextText(),
-    "compaction-summary-prompt": compactionPrompt,
+    // The system prompt alone misses buildSummaryRequest's fixed sentences and data envelope.
+    "compaction-summary-prompt": [compactionPrompt, compactionSummaryUserPromptText()].join(
+      "\n---\n",
+    ),
     "dynamic-workflow-correction-prompt": [
       correctionPrompt(""),
       correctionPrompt("missing field: ok"),
     ].join("\n---\n"),
+    "dynamic-workflow-deep-research-prompts": extractDeepResearchPrompts(deepResearchSource),
     "dynamic-workflow-guide": DYNAMIC_WORKFLOW_GUIDE,
     "dynamic-workflow-handler-errors": Object.values(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES).join(
       "\n---\n",
@@ -527,16 +723,23 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "harness-conformance-probes": PROBE_IDS.map(
       (id) => `${PROBES[id].title}\n${PROBES[id].prompt}`,
     ).join("\n\n"),
+    "mcp-tool-list-deferred-proxy-json": mcpToolListDeferredProxyJsonText(mcp),
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
     "mcp-tool-list-with-dynamic-workflow-json": mcpToolListJsonText(mcp, true),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
     "process-routing-prompt": ROUTE_SYSTEM,
     "process-verifier-brief": VERIFICATION_BRIEF_PREFIX,
+    "provider-background-wait-instructions": [
+      extractQuotedTextContaining(cursorSource, "To wait for a background shell you started"),
+      extractQuotedTextContaining(openCodeSource, "To wait for a background shell you started"),
+    ].join("\n---\n"),
     "room-context-block": roomContextBlockText(),
     "skill-t4-workflows": workflowSkill,
     "t4-harness-denied-by-policy": deniedByPolicyMessage("bash"),
     "t4-harness-identity-prefix": T4_HARNESS_IDENTITY,
+    "t4-harness-reminder-and-instruction-envelopes": harnessContextEnvelopeText(),
+    "t4-harness-role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
     "t4-harness-tool-contract": toolContractModelVisibleText(),
     "t4-harness-worker-contract": WORKER_CONTRACT.text,
     "workflow-builtin-briefs": [
