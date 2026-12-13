@@ -1,6 +1,7 @@
 // 职责：定义 Bot、Room、房间成员、路由状态与房间时间线的线上契约，以及消息里的房间标记和随机标签数据信封。
 // 边界：纯 Schema 与纯函数，不依赖数据库、Effect 服务或客户端运行时；服务端与客户端共用同一套字段。
-// 不变量：房间时间线不单独落表，由成员线程里带房间标记的消息合流；人类发言以发言编号去重；Bot 名称环境内唯一。
+// 不变量：房间时间线不单独落表，由成员线程里带房间标记的消息合流；人类发言以发言编号去重；Bot 名称环境内唯一；
+//         增量游标只按条目 order 非负前进。
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -301,6 +302,8 @@ export const RoomTimeline = Schema.Struct({
   members: Schema.Array(RoomMember),
   state: RoomRouteStateSummary,
   items: Schema.Array(RoomTimelineItem),
+  /** The highest item `order` this window carries; ask again with `afterSequence` set to it. */
+  latestSequence: Schema.optional(NonNegativeInt),
 });
 export type RoomTimeline = typeof RoomTimeline.Type;
 
@@ -528,6 +531,8 @@ export const RoomTimelineInput = Schema.Struct({
   roomId: RoomId,
   /** At most this many of the newest items. */
   limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  /** Only items whose `order` is above this; omitted asks for the newest window. */
+  afterSequence: Schema.optional(NonNegativeInt),
 });
 export type RoomTimelineInput = typeof RoomTimelineInput.Type;
 

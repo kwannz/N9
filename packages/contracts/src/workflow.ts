@@ -48,6 +48,25 @@ export const WorkflowRunProgress = Schema.Struct({
 });
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
 
+/** One reviewer seat an `interrogate` run filled; the vendor is what cross-vendor diversity counts. */
+export const WorkflowInterrogateSeat = Schema.Struct({
+  vendor: Schema.String,
+});
+export type WorkflowInterrogateSeat = typeof WorkflowInterrogateSeat.Type;
+
+/**
+ * What an `interrogate` run found, as its run page shows it: the seats that reported, the findings
+ * verification kept, and how many were discarded. Absent for runs of other workflows.
+ */
+export const WorkflowInterrogateSummary = Schema.Struct({
+  seats: Schema.Array(WorkflowInterrogateSeat),
+  /** Findings that survived verification. */
+  survived: Schema.Number,
+  /** Findings discarded for lacking a command or failing to rerun. */
+  dropped: Schema.Number,
+});
+export type WorkflowInterrogateSummary = typeof WorkflowInterrogateSummary.Type;
+
 export const WorkflowRun = Schema.Struct({
   runId: Schema.String,
   workflow: Schema.String,
@@ -73,6 +92,8 @@ export const WorkflowRun = Schema.Struct({
   subject: Schema.optional(WorkflowRunSubject),
   /** In lists only: where the run is. Absent for a run with no steps yet. */
   progress: Schema.optional(WorkflowRunProgress),
+  /** In lists only: what an `interrogate` run reviewed and found. Absent for other workflows. */
+  interrogate: Schema.optional(WorkflowInterrogateSummary),
   startedAt: Schema.String,
   updatedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
@@ -238,6 +259,7 @@ export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
   /** What the list leaves out now. Absent when it leaves nothing out. */
   unlisted: Schema.optional(WorkflowRunsUnlisted),
 });
+export type WorkflowRunsChange = typeof WorkflowRunsChange.Type;
 
 /**
  * A frame of `workflows.subscribe`: the whole list, or with `changes` asked for, what changed
