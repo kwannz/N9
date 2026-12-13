@@ -1,0 +1,87 @@
+// 职责：覆盖 schema 矛盾检测与代理结果校验。
+// 边界：只接受 JSON 数据；远程 $ref 与未知关键字不在本单元范围。
+// 不变量：判定为矛盾的 schema 不存在可满足值，且必须在代理启动前报错。
+import { expect, it } from "vite-plus/test";
+import {
+  assertAgentSchema,
+  assertSchemaContradictionFree,
+  SchemaContradictionError,
+  validateJsonSchema,
+} from "./schemaCheck.ts";
+
+it("finds the required-key contradiction documented for additionalProperties: false", () => {
+  expect(() =>
+    assertSchemaContradictionFree({
+      type: "object",
+      properties: {},
+      required: ["missing"],
+      additionalProperties: false,
+    }),
+  ).toThrow(/required property "missing" is ruled out/);
+});
+
+it("finds const, enum, bound and allOf contradictions", () => {
+  expect(() =>
+    assertSchemaContradictionFree({
+      type: "object",
+      properties: { x: { type: "string", const: 1 } },
+      required: ["x"],
+    }),
+  ).toThrow(SchemaContradictionError);
+  expect(() => assertSchemaContradictionFree({ type: "string", enum: [] })).toThrow(
+    /enum is empty/,
+  );
+  expect(() => assertSchemaContradictionFree({ type: "number", minimum: 10, maximum: 1 })).toThrow(
+    /minimum 10/,
+  );
+  expect(() => assertSchemaContradictionFree({ allOf: [{ const: "a" }, { const: "b" }] })).toThrow(
+    /two different constants/,
+  );
+  expect(() => assertSchemaContradictionFree({ not: {} })).toThrow(/forbids every value/);
+  expect(() => assertSchemaContradictionFree({ type: [] })).toThrow(/type list is empty/);
+});
+
+it("accepts satisfiable schemas", () => {
+  expect(() =>
+    assertSchemaContradictionFree({
+      type: "object",
+      properties: {
+        files: { type: "array", items: { type: "string" } },
+        count: { type: "integer", minimum: 0, maximum: 10 },
+      },
+      required: ["files"],
+      additionalProperties: false,
+    }),
+  ).not.toThrow();
+});
+
+it("requires an object root for agent schemas", () => {
+  expect(() => assertAgentSchema({ type: "string" })).toThrow(/object at the root/);
+  expect(() => assertAgentSchema(null)).toThrow(/object literal/);
+  expect(() => assertAgentSchema({ type: "object", properties: {} })).not.toThrow();
+});
+
+it("validates agent results against the schema", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      files: { type: "array", items: { type: "string" } },
+      count: { type: "integer", minimum: 1 },
+    },
+    required: ["files"],
+    additionalProperties: false,
+  };
+  expect(validateJsonSchema(schema, { files: ["a"], count: 2 })).toEqual({ valid: true });
+  expect(validateJsonSchema(schema, { files: [1] }).valid).toBe(false);
+  expect(validateJsonSchema(schema, {}).valid).toBe(false);
+  expect(validateJsonSchema(schema, { files: [], extra: true }).valid).toBe(false);
+  expect(validateJsonSchema({ type: "string", minLength: 3 }, "ab").valid).toBe(false);
+  expect(validateJsonSchema({ anyOf: [{ type: "string" }, { type: "number" }] }, true).valid).toBe(
+    false,
+  );
+  expect(validateJsonSchema({ oneOf: [{ type: "number" }, { type: "integer" }] }, 1).valid).toBe(
+    false,
+  );
+  expect(validateJsonSchema({ not: { type: "string" } }, "x").valid).toBe(false);
+  expect(validateJsonSchema({ not: { type: "string" } }, 1).valid).toBe(true);
+});

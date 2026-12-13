@@ -1,0 +1,84 @@
+// 职责：覆盖重放日志的记录形状与运行生命周期状态机。
+// 边界：不执行脚本；日志只接收可 JSON 序列化的值。
+// 不变量：seq 单调、终态不可迁移、签名与键顺序无关。
+import { expect, it } from "vite-plus/test";
+import {
+  agentSignature,
+  canonicalJson,
+  JournalRecorder,
+  RunLifecycle,
+  unitSignature,
+  workflowSignature,
+} from "./journal.ts";
+
+it("records calls in start order and updates status in place", () => {
+  const journal = new JournalRecorder();
+  const first = journal.begin({ group: 0, kind: "agent", signature: "a", prompt: "a" });
+  const second = journal.begin({ group: 1, kind: "agent", signature: "b", prompt: "b" });
+  journal.complete(first, { outcome: "ok", result: "A", usage: { totalTokens: 3 } });
+  journal.fail(second, "boom");
+  expect(journal.entries.map((entry) => [entry.seq, entry.group, entry.status])).toEqual([
+    [0, 0, "completed"],
+    [1, 1, "failed"],
+  ]);
+  expect(journal.entries[0]?.result).toBe("A");
+  expect(journal.entries[1]?.error).toBe("boom");
+  journal.complete(second, { outcome: "null" });
+  expect(journal.entries[1]?.status).toBe("completed");
+  expect(journal.entries[1]?.outcome).toBe("null");
+});
+
+it("returns a snapshot that does not alias the live log", () => {
+  const journal = new JournalRecorder();
+  const entry = journal.begin({ group: 0, kind: "agent", signature: "a" });
+  const snapshot = journal.snapshot();
+  journal.complete(entry, { outcome: "ok", result: "value" });
+  expect(snapshot[0]?.status).toBe("started");
+  expect(journal.entries[0]?.status).toBe("completed");
+});
+
+it("canonicalizes signatures independent of key order", () => {
+  expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe(
+    canonicalJson({ a: { c: 3, d: 2 }, b: 1 }),
+  );
+  expect(agentSignature("p", { label: "x", schema: { b: 1, a: 2 } })).toBe(
+    agentSignature("p", { schema: { a: 2, b: 1 }, label: "x" }),
+  );
+  expect(agentSignature("p", { label: "x" })).not.toBe(agentSignature("p", { label: "y" }));
+  expect(agentSignature("p", {})).not.toBe(agentSignature("q", {}));
+  expect(workflowSignature("w", { a: 1 })).not.toBe(workflowSignature("w", { a: 2 }));
+  expect(unitSignature("pipeline", 3, 2)).toContain('"stages":2');
+  expect(() => canonicalJson({ fn: () => 1 })).toThrow(/not JSON serializable/);
+});
+
+it("drives the run lifecycle through allowed transitions only", () => {
+  const lifecycle = new RunLifecycle();
+  const transitions: string[] = [];
+  lifecycle.onTransition((state, previous) => transitions.push(`${previous}->${state}`));
+  expect(lifecycle.state).toBe("running");
+  expect(lifecycle.pause()).toBe(true);
+  expect(lifecycle.state).toBe("paused");
+  expect(lifecycle.resume()).toBe(true);
+  expect(lifecycle.state).toBe("running");
+  expect(lifecycle.complete()).toBe(true);
+  expect(lifecycle.state).toBe("completed");
+  expect(lifecycle.terminal).toBe(true);
+  expect(lifecycle.stop()).toBe(false);
+  expect(lifecycle.fail()).toBe(false);
+  expect(lifecycle.pause()).toBe(false);
+  expect(transitions).toEqual(["running->paused", "paused->running", "running->completed"]);
+});
+
+it("allows stop and failure from paused, but never leaves a terminal state", () => {
+  const stopped = new RunLifecycle();
+  stopped.pause();
+  expect(stopped.stop()).toBe(true);
+  expect(stopped.state).toBe("stopped");
+  expect(stopped.resume()).toBe(false);
+
+  const failed = new RunLifecycle();
+  failed.pause();
+  expect(failed.fail()).toBe(true);
+  expect(failed.state).toBe("failed");
+  expect(failed.complete()).toBe(false);
+});

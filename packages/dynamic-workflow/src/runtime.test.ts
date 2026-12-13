@@ -1,0 +1,716 @@
+// 职责：覆盖运行时的注入面、并行/流水线语义、确定性、上限、生命周期与重放不变量。
+// 边界：替身代理在宿主侧实现，不访问网络或真实 provider。
+// 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净。
+import { expect, it } from "vite-plus/test";
+import { runWorkflow, startWorkflow, type DynamicWorkflowRunResult } from "./runtime.ts";
+import type { AgentOutcome, AgentRequest, DynamicWorkflowHooks } from "./hooks.ts";
+
+const META = `export const meta = { name: "test-workflow", description: "test workflow" }\n`;
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolver) => {
+    resolve = resolver;
+  });
+  return { promise, resolve };
+}
+
+function textPort(values: Record<string, string> = {}): {
+  port: { agent(request: AgentRequest): Promise<AgentOutcome> };
+  calls: string[];
+} {
+  const calls: string[] = [];
+  return {
+    calls,
+    port: {
+      async agent(request) {
+        calls.push(request.prompt);
+        return { status: "ok", value: values[request.prompt] ?? `echo:${request.prompt}` };
+      },
+    },
+  };
+}
+
+function script(body: string): string {
+  return `${META}${body}`;
+}
+
+it("runs the documented script shape with a schema agent and a pipeline", async () => {
+  const calls: string[] = [];
+  const result = await runWorkflow({
+    script: script(`const found = await agent("List every .ts file", {
+  schema: {
+    type: "object",
+    required: ["files"],
+    properties: { files: { type: "array", items: { type: "string" } } },
+  },
+})
+const audits = await pipeline(found.files, (file) => agent("Audit " + file, { label: file }))
+return audits.filter(Boolean)`),
+    agentPort: {
+      async agent(request) {
+        calls.push(request.prompt);
+        if (request.prompt === "List every .ts file") {
+          return { status: "ok", value: { files: ["a.ts", "b.ts"] } };
+        }
+        return { status: "ok", value: `audit:${request.prompt}` };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual(["audit:Audit a.ts", "audit:Audit b.ts"]);
+  expect(calls).toEqual(["List every .ts file", "Audit a.ts", "Audit b.ts"]);
+});
+
+it("injects args and keeps the host copy isolated", async () => {
+  const args = { nested: { n: 1 }, hello: "world" };
+  const result = await runWorkflow({
+    script: script(`args.nested.n = 99; args.added = true; return args`),
+    args,
+    agentPort: textPort().port,
+  });
+  expect(result.value).toEqual({ nested: { n: 99 }, hello: "world", added: true });
+  expect(args).toEqual({ nested: { n: 1 }, hello: "world" });
+  const defaulted = await runWorkflow({
+    script: script(`return args`),
+    agentPort: textPort().port,
+  });
+  expect(defaulted.value).toBeNull();
+});
+
+it("forwards every documented agent option to the port", async () => {
+  let seen: AgentRequest | undefined;
+  const result = await runWorkflow({
+    script: script(
+      `return await agent("p", { label: "L", phase: "P", schema: { type: "object" }, model: "m", effort: "high", isolation: "worktree", agentType: "general-purpose", stallMs: 1234 })`,
+    ),
+    agentPort: {
+      async agent(request) {
+        seen = request;
+        return { status: "ok", value: { ok: true } };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(seen?.options).toEqual({
+    label: "L",
+    phase: "P",
+    schema: { type: "object" },
+    model: "m",
+    effort: "high",
+    isolation: "worktree",
+    agentType: "general-purpose",
+    stallMs: 1234,
+  });
+  expect(seen?.line).toBe(2);
+});
+
+it("returns null for skipped agents and rejects invalid structured output", async () => {
+  const skipped = await runWorkflow({
+    script: script(`return await agent("skip-me")`),
+    agentPort: {
+      async agent() {
+        return { status: "null", reason: "user skipped" };
+      },
+    },
+  });
+  expect(skipped.status).toBe("completed");
+  expect(skipped.value).toBeNull();
+
+  const invalid = await runWorkflow({
+    script: script(
+      `return await agent("schema", { schema: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "string" } } } } })`,
+    ),
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: { files: [42] } };
+      },
+    },
+  });
+  expect(invalid.status).toBe("failed");
+  expect(invalid.error?.message).toMatch(/failed schema validation/);
+});
+
+it("parallel waits for every thunk, never rejects, and maps failures to null", async () => {
+  const order: string[] = [];
+  const hooks: DynamicWorkflowHooks = {
+    onAgentEnd: (event) => order.push(`end:${event.prompt}`),
+    onLog: (event) => order.push(`log:${event.message}`),
+  };
+  const result = await runWorkflow({
+    script: script(`const values = await parallel([
+  () => agent("one"),
+  () => { throw new Error("thunk failed") },
+  () => agent("two"),
+])
+log("parallel-done")
+return values`),
+    hooks,
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual(["echo:one", null, "echo:two"]);
+  expect(order.indexOf("log:parallel-done")).toBeGreaterThan(order.indexOf("end:one"));
+  expect(order.indexOf("log:parallel-done")).toBeGreaterThan(order.indexOf("end:two"));
+});
+
+it("pipeline has no barrier between items and stages", async () => {
+  const item0Stage2 = deferred<void>();
+  const releaseGate = deferred<void>();
+  const logs: string[] = [];
+  const resultPromise = runWorkflow({
+    script: script(`return await pipeline(
+  [0, 1],
+  (item) => item === 1 ? agent("gate") : Promise.resolve("fast"),
+  (previous, item, index) => { log("stage2:" + index); return previous + ":s2" },
+)`),
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "gate") await releaseGate.promise;
+        return { status: "ok", value: `resolved:${request.prompt}` };
+      },
+    },
+    hooks: {
+      onLog: (event) => {
+        logs.push(event.message);
+        if (event.message === "stage2:0") item0Stage2.resolve();
+      },
+    },
+  });
+  // 若 item0 的第二阶段要等 item1 的第一阶段，这个 await 永远不返回。
+  await item0Stage2.promise;
+  expect(logs).toEqual(["stage2:0"]);
+  releaseGate.resolve();
+  const settled = await resultPromise;
+  expect(settled.status).toBe("completed");
+  expect(settled.value).toEqual(["fast:s2", "resolved:gate:s2"]);
+  expect(logs.sort()).toEqual(["stage2:0", "stage2:1"]);
+});
+
+it("pipeline replaces throwing items with null and skips their later stages", async () => {
+  const logs: string[] = [];
+  const result = await runWorkflow({
+    script: script(`return await pipeline(
+  [1, 2, 3],
+  (item) => { if (item === 2) throw new Error("boom"); return item * 2 },
+  (previous, item, index) => { log("stage2:" + index); return previous + 1 },
+)`),
+    agentPort: textPort().port,
+    hooks: {
+      onLog: (event) => logs.push(event.message),
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual([3, null, 7]);
+  expect(logs.sort()).toEqual(["stage2:0", "stage2:2"]);
+});
+
+it("passes previous result, original item and index to every stage", async () => {
+  const result = await runWorkflow({
+    script: script(`return await pipeline(
+  ["a", "b"],
+  (previous, item, index) => previous + ":" + item + ":" + index,
+  (previous, item, index) => previous + "|" + item + ":" + index,
+)`),
+    agentPort: textPort().port,
+  });
+  expect(result.value).toEqual(["a:a:0|a:0", "b:b:1|b:1"]);
+});
+
+it("emits log and phase hooks with script line numbers", async () => {
+  const logs: Array<{ message: string; line: number }> = [];
+  const phases: Array<{ title: string; line: number }> = [];
+  const result = await runWorkflow({
+    script: script(`phase("Scan")
+log("hello")
+return "done"`),
+    agentPort: textPort().port,
+    hooks: {
+      onLog: (event) => logs.push(event),
+      onPhase: (event) => phases.push(event),
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(phases).toEqual([{ title: "Scan", line: 2 }]);
+  expect(logs).toEqual([{ message: "hello", line: 3 }]);
+});
+
+it("makes wall-clock and randomness unavailable but keeps dates deterministic in UTC", async () => {
+  const result = await runWorkflow({
+    script: script(`const outcomes = {}
+try { Date.now() } catch (error) { outcomes.now = error.message }
+try { Math.random() } catch (error) { outcomes.random = error.message }
+try { new Date() } catch (error) { outcomes.emptyDate = error.message }
+try { Date() } catch (error) { outcomes.callDate = error.message }
+const date = new Date(2020, 0, 1)
+outcomes.ymd = { time: date.getTime(), hours: date.getHours(), offset: date.getTimezoneOffset(), text: date.toString() }
+return outcomes`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({
+    now: expect.stringContaining("Date.now()"),
+    random: expect.stringContaining("Math.random()"),
+    emptyDate: expect.stringContaining("new Date()"),
+    callDate: expect.stringContaining("Date()"),
+    ymd: {
+      time: 1577836800000,
+      hours: 0,
+      offset: 0,
+      text: "2020-01-01T00:00:00.000Z",
+    },
+  });
+});
+
+it("decorates host errors with the script line and reports script errors with lines", async () => {
+  const hostFailure = await runWorkflow({
+    script: script(`const value = await agent("boom")\nreturn value`),
+    agentPort: {
+      async agent() {
+        throw new Error("port exploded");
+      },
+    },
+  });
+  expect(hostFailure.status).toBe("failed");
+  expect(hostFailure.error?.message).toContain("port exploded (script line 2)");
+  expect(hostFailure.error?.line).toBe(2);
+
+  const scriptFailure = await runWorkflow({
+    script: script(`const value = 1
+throw new Error("script exploded")
+return value`),
+    agentPort: textPort().port,
+  });
+  expect(scriptFailure.status).toBe("failed");
+  expect(scriptFailure.error?.message).toContain("script exploded");
+  expect(scriptFailure.error?.line).toBe(3);
+});
+
+it("reports a rejection that the script never awaited", async () => {
+  const result = await runWorkflow({
+    script: script(`agent("fire-and-forget")\nreturn "done"`),
+    agentPort: {
+      async agent() {
+        throw new Error("nobody awaits me");
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.name).toBe("UnhandledRejection");
+  expect(result.unhandledRejections).toEqual([expect.stringContaining("nobody awaits me")]);
+});
+
+it("reports a null budget when usage is not tracked and spends reported tokens", async () => {
+  const untracked = await runWorkflow({
+    script: script(
+      `return { total: budget.total, spent: budget.spent(), remaining: budget.remaining() }`,
+    ),
+    agentPort: textPort().port,
+  });
+  expect(untracked.value).toEqual({ total: null, spent: 0, remaining: null });
+
+  const tracked = await runWorkflow({
+    script: script(`await agent("a")
+const middle = { spent: budget.spent(), remaining: budget.remaining() }
+let exhausted = null
+try { await agent("b") } catch (error) { exhausted = error.message }
+try { await agent("c") } catch (error) { exhausted = error.message }
+return { middle, exhausted }`),
+    budgetTotal: 150,
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: "x", usage: { totalTokens: 100 } };
+      },
+    },
+  });
+  expect(tracked.status).toBe("completed");
+  expect(tracked.value).toEqual({
+    middle: { spent: 100, remaining: 50 },
+    exhausted: expect.stringContaining("budget exhausted: spent 200 of 150"),
+  });
+});
+
+it("accepts 4096 pipeline items and rejects 4097 without truncating", async () => {
+  const accepted = await runWorkflow({
+    script: script(
+      `const values = await pipeline(new Array(4096).fill(0), (item) => item + 1)\nreturn values.length`,
+    ),
+    agentPort: textPort().port,
+  });
+  expect(accepted.status).toBe("completed");
+  expect(accepted.value).toBe(4096);
+
+  const rejected = await runWorkflow({
+    script: script(`await pipeline(new Array(4097).fill(0), (item) => item)\nreturn "unreachable"`),
+    agentPort: textPort().port,
+  });
+  expect(rejected.status).toBe("failed");
+  expect(rejected.error?.message).toMatch(/4097 items; the limit is 4096/);
+});
+
+it("rejects the 1001st agent call explicitly", async () => {
+  const calls = textPort();
+  const result = await runWorkflow({
+    script: script(
+      `for (let index = 0; index < 1001; index += 1) { await agent("a" + index) }\nreturn "unreachable"`,
+    ),
+    agentPort: calls.port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/#1001/);
+  expect(result.agentCalls).toBe(1000);
+  expect(calls.calls.length).toBe(1000);
+});
+
+it("runs one level of workflow() with shared agents and rejects a second level", async () => {
+  const inner = `export const meta = { name: "inner", description: "inner" }
+const value = await agent("inner-agent")
+return { ref: workflowRef, value }`;
+  const loaderCalls: string[] = [];
+  const result = await runWorkflow({
+    script: script(`return await workflow("inner", { n: 1 })`),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load(ref) {
+        loaderCalls.push(ref);
+        return { script: inner.replace("workflowRef", JSON.stringify(ref)) };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({ ref: "inner", value: "echo:inner-agent" });
+  expect(loaderCalls).toEqual(["inner"]);
+
+  const nested = await runWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load() {
+        return {
+          script: `export const meta = { name: "inner", description: "inner" }\nreturn await workflow("inner2", {})`,
+        };
+      },
+    },
+  });
+  expect(nested.status).toBe("failed");
+  expect(nested.error?.message).toMatch(/nested workflow depth limit|only one level/);
+
+  const noLoader = await runWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    agentPort: textPort().port,
+  });
+  expect(noLoader.status).toBe("failed");
+  expect(noLoader.error?.message).toMatch(/loadWorkflow/);
+});
+
+it("replays a completed journal without calling the port", async () => {
+  const first = await runWorkflow({
+    script: script(
+      `const a = await agent("one")\nconst b = await parallel([() => agent("two"), () => agent("three")])\nreturn [a, b]`,
+    ),
+    agentPort: textPort().port,
+  });
+  const replayCalls = textPort();
+  const second = await runWorkflow({
+    script: script(
+      `const a = await agent("one")\nconst b = await parallel([() => agent("two"), () => agent("three")])\nreturn [a, b]`,
+    ),
+    replayJournal: first.journal,
+    agentPort: replayCalls.port,
+  });
+  expect(second.status).toBe("completed");
+  expect(second.value).toEqual(first.value);
+  expect(replayCalls.calls).toEqual([]);
+});
+
+it("replays only the matching prefix after a prompt edit", async () => {
+  const base = script(`const a = await agent("a")
+const b = await agent("b")
+const c = await agent("c")
+return [a, b, c]`);
+  const first = await runWorkflow({ script: base, agentPort: textPort().port });
+  const edited = base.replace('agent("b")', 'agent("b-edited")');
+  const calls = textPort();
+  const second = await runWorkflow({
+    script: edited,
+    replayJournal: first.journal,
+    agentPort: calls.port,
+  });
+  expect(second.status).toBe("completed");
+  expect(calls.calls).toEqual(["b-edited", "c"]);
+});
+
+it("reruns a failed or unfinished agent and everything after it", async () => {
+  const base = script(`try { await agent("a") } catch (error) {}
+try { await agent("b") } catch (error) {}
+await agent("c")
+return "done"`);
+  const first = await runWorkflow({
+    script: base,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "b") return { status: "error", message: "b failed" };
+        return { status: "ok", value: `echo:${request.prompt}` };
+      },
+    },
+  });
+  const failedCalls = textPort();
+  const failedReplay = await runWorkflow({
+    script: base,
+    replayJournal: first.journal,
+    agentPort: failedCalls.port,
+  });
+  expect(failedReplay.status).toBe("completed");
+  expect(failedCalls.calls).toEqual(["b", "c"]);
+
+  const startedJournal = structuredClone(first.journal);
+  const failedEntry = startedJournal.find((entry) => entry.prompt === "b");
+  if (failedEntry === undefined) throw new Error("expected a journal entry for b");
+  failedEntry.status = "started";
+  delete failedEntry.error;
+  const startedCalls = textPort();
+  await runWorkflow({
+    script: base,
+    replayJournal: startedJournal,
+    agentPort: startedCalls.port,
+  });
+  expect(startedCalls.calls).toEqual(["b", "c"]);
+});
+
+it("produces the same host call sequence across two replays", async () => {
+  const pipelineScript = script(`return await pipeline(
+  [1, 2, 3],
+  (item) => agent("stage1:" + item),
+  (previous) => agent("stage2:" + previous),
+)`);
+  const first = await runWorkflow({
+    script: pipelineScript,
+    agentPort: textPort().port,
+    maxConcurrency: 3,
+  });
+  const firstCalls = textPort();
+  const replayOne = await runWorkflow({
+    script: pipelineScript,
+    replayJournal: first.journal,
+    agentPort: firstCalls.port,
+    maxConcurrency: 3,
+  });
+  const secondCalls = textPort();
+  const replayTwo = await runWorkflow({
+    script: pipelineScript,
+    replayJournal: first.journal,
+    agentPort: secondCalls.port,
+    maxConcurrency: 3,
+  });
+  const prompts = (result: DynamicWorkflowRunResult): string[] =>
+    result.journal.filter((entry) => entry.kind === "agent").map((entry) => entry.prompt ?? "");
+  expect(firstCalls.calls).toEqual([]);
+  expect(secondCalls.calls).toEqual([]);
+  expect(replayOne.value).toEqual(first.value);
+  expect(prompts(replayOne)).toEqual(prompts(replayTwo));
+});
+
+it("bounds active agents by maxConcurrency", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const reached = deferred<void>();
+  const result = await runWorkflow({
+    script: script(
+      `return await parallel([0,1,2,3,4,5,6,7,8,9].map((index) => () => agent("a" + index)))`,
+    ),
+    maxConcurrency: 2,
+    agentPort: {
+      async agent(request) {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        if (active === 2) reached.resolve();
+        await reached.promise;
+        active -= 1;
+        return { status: "ok", value: request.prompt };
+      },
+    },
+  });
+  expect(result.status).toBe("completed");
+  expect(maxActive).toBe(2);
+  expect((result.value as string[]).length).toBe(10);
+});
+
+it("defers queued agents while paused and starts them after resume", async () => {
+  const started: string[] = [];
+  const gates = new Map<string, () => void>();
+  const twoStarted = deferred<void>();
+  const thirdCalled = deferred<void>();
+  const lifecycle: string[] = [];
+  const run = startWorkflow({
+    script: script(
+      `return await parallel([() => agent("one"), () => agent("two"), () => agent("three")])`,
+    ),
+    maxConcurrency: 2,
+    agentPort: {
+      async agent(request) {
+        started.push(request.prompt);
+        if (started.length === 2) twoStarted.resolve();
+        if (request.prompt !== "three") {
+          await new Promise<void>((resolve) => gates.set(request.prompt, resolve));
+        }
+        return { status: "ok", value: request.prompt };
+      },
+    },
+    hooks: {
+      onLifecycle: (state) => lifecycle.push(state),
+      onJournal: (entry) => {
+        if (entry.kind === "agent" && entry.prompt === "three") thirdCalled.resolve();
+      },
+    },
+  });
+  await twoStarted.promise;
+  run.pause();
+  expect(run.state).toBe("paused");
+  gates.get("one")?.();
+  gates.get("two")?.();
+  await thirdCalled.promise;
+  expect(started).toEqual(["one", "two"]);
+  run.resume();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(started).toEqual(["one", "two", "three"]);
+  expect(lifecycle).toEqual(["paused", "running", "completed"]);
+});
+
+it("stops queued agents before they start and leaves their journal entries unfinished", async () => {
+  const started: string[] = [];
+  const firstStarted = deferred<void>();
+  const gate = deferred<void>();
+  const lifecycle: string[] = [];
+  const run = startWorkflow({
+    script: script(
+      `return await parallel([() => agent("blocked"), () => agent("queued-1"), () => agent("queued-2")])`,
+    ),
+    maxConcurrency: 1,
+    agentPort: {
+      async agent(request) {
+        started.push(request.prompt);
+        if (request.prompt === "blocked") {
+          firstStarted.resolve();
+          await gate.promise;
+        }
+        return { status: "ok", value: request.prompt };
+      },
+    },
+    hooks: {
+      onLifecycle: (state) => lifecycle.push(state),
+    },
+  });
+  await firstStarted.promise;
+  run.stop();
+  const result = await run.result;
+  gate.resolve();
+  expect(result.status).toBe("stopped");
+  expect(started).toEqual(["blocked"]);
+  const agentEntries = result.journal.filter((entry) => entry.kind === "agent");
+  expect(agentEntries.every((entry) => entry.status === "started")).toBe(true);
+  expect(lifecycle).toEqual(["stopped"]);
+});
+
+it("stops a nested workflow without leaking its interpreter", async () => {
+  const innerStarted = deferred<void>();
+  const gate = deferred<void>();
+  const run = startWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    agentPort: {
+      async agent() {
+        innerStarted.resolve();
+        await gate.promise;
+        return { status: "ok", value: "never" };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return {
+          script: `export const meta = { name: "inner", description: "inner" }\nreturn await agent("inner-blocked")`,
+        };
+      },
+    },
+  });
+  await innerStarted.promise;
+  run.stop();
+  const result = await run.result;
+  gate.resolve();
+  expect(result.status).toBe("stopped");
+  const workflowEntry = result.journal.find((entry) => entry.kind === "workflow");
+  expect(workflowEntry?.status).toBe("started");
+});
+
+it("replays a workflow call without invoking the loader", async () => {
+  const innerScript = `export const meta = { name: "inner", description: "inner" }\nreturn await agent("inner-agent")`;
+  const first = await runWorkflow({
+    script: script(`return await workflow("inner", { n: 1 })`),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      async load() {
+        return { script: innerScript };
+      },
+    },
+  });
+  const replayCalls = textPort();
+  const replay = await runWorkflow({
+    script: script(`return await workflow("inner", { n: 1 })`),
+    replayJournal: first.journal,
+    agentPort: replayCalls.port,
+    loadWorkflow: {
+      async load() {
+        throw new Error("the loader must not run during replay");
+      },
+    },
+  });
+  expect(replay.status).toBe("completed");
+  expect(replay.value).toEqual(first.value);
+  expect(replayCalls.calls).toEqual([]);
+});
+
+it("rejects unsupported agent options before the agent starts", async () => {
+  const calls = textPort();
+  const lifecycle: string[] = [];
+  const result = await runWorkflow({
+    script: script(`return await agent("x", { isolation: "container" })`),
+    agentPort: calls.port,
+    hooks: { onLifecycle: (state) => lifecycle.push(state) },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/isolation must be "worktree"/);
+  expect(calls.calls).toEqual([]);
+  expect(lifecycle).toEqual(["failed"]);
+});
+
+it("rejects a return value that is not JSON serializable", async () => {
+  const result = await runWorkflow({
+    script: script(`return Symbol("not-json")`),
+    agentPort: textPort().port,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/not JSON-serializable/);
+});
+
+it("returns a failed result instead of throwing for preflight errors", async () => {
+  const result = await runWorkflow({ script: "const value = 1;", agentPort: textPort().port });
+  expect(result.status).toBe("failed");
+  expect(result.meta).toBeNull();
+  expect(result.error?.message).toMatch(/first statement/);
+});
+
+it("disposes every interpreter cleanly across repeated runs", async () => {
+  for (let index = 0; index < 5; index += 1) {
+    const result = await runWorkflow({
+      script: script(`return await agent("run-" + args.id)`),
+      args: { id: index },
+      agentPort: textPort().port,
+    });
+    expect(result.status).toBe("completed");
+    expect(result.value).toBe(`echo:run-${index}`);
+  }
+});
