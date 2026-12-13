@@ -7,8 +7,11 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import { renderSyncReport, syncPstack } from "../../../scripts/sync-pstack.ts";
+import { PstackSyncError, renderSyncReport, syncPstack } from "../../../scripts/sync-pstack.ts";
+
+const isPstackSyncError = Schema.is(PstackSyncError);
 
 const buildFixture = Effect.fn("buildFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -89,6 +92,45 @@ it.layer(NodeServices.layer)("pstack sync", (it) => {
       assert.strictEqual(yield* fs.readFileString(path.join(packageDir, "VERSION")), "0.0.0\n");
       assert.isFalse(yield* fs.exists(path.join(packageDir, "vendor/worker.md.txt")));
       assert.isFalse(yield* fs.exists(path.join(packageDir, "LICENSE")));
+    }),
+  );
+
+  it.effect("refuses to write through a managed file replaced by a symlink", () =>
+    Effect.gen(function* () {
+      const { fs, path, packageDir, source } = yield* buildFixture();
+      const outside = path.join(path.dirname(packageDir), "outside.txt");
+      yield* fs.writeFileString(outside, "ORIGINAL\n");
+      const linked = path.join(packageDir, "vendor/playbooks/playbook-00.md.txt");
+      yield* fs.remove(linked);
+      yield* fs.symlink(outside, linked);
+
+      const error = yield* syncPstack({ sourceDir: source, packageDir, write: true }).pipe(
+        Effect.flip,
+      );
+
+      assert.isTrue(isPstackSyncError(error));
+      assert.strictEqual(yield* fs.readFileString(outside), "ORIGINAL\n");
+      assert.isTrue(yield* fs.exists(linked));
+    }),
+  );
+
+  it.effect("refuses to write through a managed directory replaced by a symlink", () =>
+    Effect.gen(function* () {
+      const { fs, path, packageDir, source } = yield* buildFixture();
+      const outsideDir = path.join(path.dirname(packageDir), "outside-dir");
+      yield* fs.makeDirectory(outsideDir, { recursive: true });
+      const outsideFile = path.join(outsideDir, "SKILL.md.txt");
+      yield* fs.writeFileString(outsideFile, "ORIGINAL\n");
+      const principles = path.join(packageDir, "vendor/principles");
+      yield* fs.makeDirectory(principles, { recursive: true });
+      yield* fs.symlink(outsideDir, path.join(principles, "principle-fixture-00"));
+
+      const error = yield* syncPstack({ sourceDir: source, packageDir, write: true }).pipe(
+        Effect.flip,
+      );
+
+      assert.isTrue(isPstackSyncError(error));
+      assert.strictEqual(yield* fs.readFileString(outsideFile), "ORIGINAL\n");
     }),
   );
 });

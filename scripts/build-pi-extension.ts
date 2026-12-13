@@ -35,6 +35,9 @@ const INLINE_CONSTANTS: Record<string, ReadonlyArray<string>> = {
   "@t4tools/provider-core/server/runtimeInstructions": ["PULL_REQUEST_LINKING_INSTRUCTIONS"],
   "@t4tools/shared/composerInlineTokens": ["SKILL_TRAILING_PUNCTUATION"],
   "@t4tools/shared/markdownLinks": ["SCRIPT_PUNCTUATION"],
+  // Permissions only needs the global name; importing the module normally drags the
+  // provider-core, markdown and Effect graph into the harness extension.
+  "@t4tools/provider-pi/extension/constants": ["T4_PERMISSIONS_ACTIVE_GLOBAL"],
 };
 
 function serializeConstant(value: unknown): string {
@@ -53,7 +56,12 @@ function serializeConstant(value: unknown): string {
   );
 }
 
-function inlineT4Constants(): Plugin {
+function inlineT4Constants(
+  options: {
+    /** Harness extensions intentionally bundle harness-core sources; only listed modules inline. */
+    readonly allowUnlistedT4Modules?: boolean;
+  } = {},
+): Plugin {
   return {
     name: "t4-inline-constants",
     setup(build) {
@@ -64,6 +72,7 @@ function inlineT4Constants(): Plugin {
         }
         const names = INLINE_CONSTANTS[args.path];
         if (names === undefined) {
+          if (options.allowUnlistedT4Modules === true) return undefined;
           throw new Error(`Pi extension cannot import T4 module '${args.path}'`);
         }
         const resolved = await build.resolve(args.path, {
@@ -150,7 +159,23 @@ function generatedModule(bundle: string): string {
   return `${GENERATED_HEADER}export const PI_T4_EXTENSION_BUNDLE = ${JSON.stringify(bundle)};\n`;
 }
 
-async function bundleHarnessExtension(entry: string): Promise<string> {
+/** 与基础扩展相同的不变量：产物不得内联第三方包或残留 T4 导入。 */
+function assertHarnessBundleIsSelfContained(bundle: string, entry: string): void {
+  if (/^\/\/ node_modules\//mu.test(bundle)) {
+    throw new Error(
+      `Harness extension '${entry}' inlined third-party packages; list their constants as inline or mark them external`,
+    );
+  }
+  for (const line of bundle.split("\n")) {
+    if (line.startsWith("import ") && line.includes("@t4tools/")) {
+      throw new Error(
+        `Harness extension '${entry}' still imports T4 code; mark it inline or not external`,
+      );
+    }
+  }
+}
+
+export async function bundleHarnessExtension(entry: string): Promise<string> {
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: [NodePath.join(ROOT, entry)],
@@ -159,11 +184,14 @@ async function bundleHarnessExtension(entry: string): Promise<string> {
     format: "esm",
     target: "node22",
     external: EXTERNAL,
+    // harness-core 源码本来就该随扩展分发；只有列出的常量模块被内联裁剪。
+    plugins: [inlineT4Constants({ allowUnlistedT4Modules: true })],
     write: false,
     logLevel: "silent",
   });
   const file = result.outputFiles?.[0];
   if (file === undefined) throw new Error(`esbuild produced no output for ${entry}`);
+  assertHarnessBundleIsSelfContained(file.text, entry);
   return file.text;
 }
 
@@ -180,32 +208,34 @@ export const PI_HARNESS_EXTENSION_BUNDLES: ReadonlyArray<PiHarnessExtensionBundl
 `;
 }
 
-const bundle = await bundlePiExtension();
-const generated = generatedModule(bundle);
-const harnessGenerated = await harnessGeneratedModule();
+if (import.meta.main) {
+  const bundle = await bundlePiExtension();
+  const generated = generatedModule(bundle);
+  const harnessGenerated = await harnessGeneratedModule();
 
-if (process.argv.includes("--check")) {
-  let stale = false;
-  for (const [path, content] of [
-    [OUTPUT, generated],
-    [HARNESS_OUTPUT, harnessGenerated],
-  ] as const) {
-    const current = await NodeFSP.readFile(path, "utf8").catch(() => "");
-    if (current !== content) {
-      console.error(
-        `${NodePath.relative(ROOT, path)} is stale; run node scripts/build-pi-extension.ts`,
-      );
-      stale = true;
-    } else {
-      console.log(`${NodePath.relative(ROOT, path)} is up to date`);
+  if (process.argv.includes("--check")) {
+    let stale = false;
+    for (const [path, content] of [
+      [OUTPUT, generated],
+      [HARNESS_OUTPUT, harnessGenerated],
+    ] as const) {
+      const current = await NodeFSP.readFile(path, "utf8").catch(() => "");
+      if (current !== content) {
+        console.error(
+          `${NodePath.relative(ROOT, path)} is stale; run node scripts/build-pi-extension.ts`,
+        );
+        stale = true;
+      } else {
+        console.log(`${NodePath.relative(ROOT, path)} is up to date`);
+      }
     }
+    if (stale) process.exitCode = 1;
+  } else {
+    await NodeFSP.writeFile(OUTPUT, generated);
+    await NodeFSP.writeFile(HARNESS_OUTPUT, harnessGenerated);
+    console.log(`wrote ${NodePath.relative(ROOT, OUTPUT)} (${bundle.length} chars)`);
+    console.log(
+      `wrote ${NodePath.relative(ROOT, HARNESS_OUTPUT)} (${harnessGenerated.length} chars)`,
+    );
   }
-  if (stale) process.exitCode = 1;
-} else {
-  await NodeFSP.writeFile(OUTPUT, generated);
-  await NodeFSP.writeFile(HARNESS_OUTPUT, harnessGenerated);
-  console.log(`wrote ${NodePath.relative(ROOT, OUTPUT)} (${bundle.length} chars)`);
-  console.log(
-    `wrote ${NodePath.relative(ROOT, HARNESS_OUTPUT)} (${harnessGenerated.length} chars)`,
-  );
 }

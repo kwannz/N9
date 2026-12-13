@@ -1,7 +1,7 @@
 // 职责：找出草稿里独立出现且不在 Markdown 代码中的 `ultracode:` 关键词，并支持移除。
 // 边界：纯字符串与文本段处理，不读设置、不依赖编辑器；网页、两个移动端与服务端共用同一判定。
-// 不变量：反引号内联代码与围栏代码块里的关键词永不返回；只有完整 token `ultracode:` 才算，
-//           紧邻字母、数字或下划线的同词不算；返回的偏移始终指向原始文本。
+// 不变量：反引号内联代码（可跨行）、围栏代码块与缩进代码块里的关键词永不返回；只有完整 token
+//           `ultracode:` 才算，紧邻字母、数字或下划线的同词不算；返回的偏移始终指向原始文本。
 
 export interface UltracodeKeywordRange {
   readonly start: number;
@@ -26,55 +26,128 @@ export function isUltracodeKeywordBoundary(text: string, start: number): boolean
   return start === 0 || !isWordCharacter(text[start - 1]);
 }
 
-/** 用空格替换内联代码，保持长度，让偏移与原文一一对应。 */
-function maskInlineCode(line: string): string {
-  if (!line.includes("`")) return line;
-  const characters = line.split("");
+/**
+ * 遮住内联代码段。代码段可以包含换行（CommonMark），所以按整段正文匹配：
+ * 开反引号串只由等长的反引号串闭合，不同长度的反引号串整体跳过。
+ */
+function maskInlineCode(text: string): string {
+  if (!text.includes("`")) return text;
+  const characters = text.split("");
   let index = 0;
-  while (index < line.length) {
-    if (line[index] !== "`") {
+  while (index < text.length) {
+    if (text[index] !== "`") {
       index += 1;
       continue;
     }
-    let run = 1;
-    while (line[index + run] === "`") run += 1;
-    const close = line.indexOf("`".repeat(run), index + run);
+    let openingRun = 1;
+    while (text[index + openingRun] === "`") openingRun += 1;
+    let cursor = index + openingRun;
+    let close = -1;
+    while (cursor < text.length) {
+      if (text[cursor] !== "`") {
+        cursor += 1;
+        continue;
+      }
+      let closingRun = 1;
+      while (text[cursor + closingRun] === "`") closingRun += 1;
+      if (closingRun === openingRun) {
+        close = cursor;
+        break;
+      }
+      cursor += closingRun;
+    }
     if (close === -1) {
-      index += run;
+      index += openingRun;
       continue;
     }
-    for (let cursor = index; cursor < close + run; cursor += 1) characters[cursor] = " ";
-    index = close + run;
+    for (let position = index; position < close + openingRun; position += 1) {
+      if (characters[position] !== "\n") characters[position] = " ";
+    }
+    index = close + openingRun;
   }
   return characters.join("");
 }
 
-/** 与 permission.ts 相同的围栏规则：未闭合的围栏一直延伸到文本结尾。 */
+interface MarkdownFence {
+  readonly character: string;
+  readonly length: number;
+}
+
+/** CommonMark 围栏最多缩进 3 个空格；4 个空格起是缩进代码块。 */
+const INDENTED_CODE = /^(?: {4}|\t)/u;
+
+function openingFence(line: string): MarkdownFence | undefined {
+  const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+  if (match === null) return undefined;
+  const run = match[1];
+  if (run === undefined) return undefined;
+  // 反引号围栏的 info string 不允许再出现反引号。
+  if (run[0] === "`" && line.slice(match[0].length).includes("`")) return undefined;
+  return { character: run[0] ?? "`", length: run.length };
+}
+
+function closesFence(line: string, fence: MarkdownFence): boolean {
+  const run = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/u.exec(line)?.[1];
+  return run !== undefined && run[0] === fence.character && run.length >= fence.length;
+}
+
+/**
+ * 按 CommonMark 的代码块子集遮罩：0–3 空格缩进的围栏（闭合围栏同样最多 3 空格，未闭合延伸到文末）、
+ * 4 空格或制表符缩进且不能打断段落的缩进代码块；余下正文按段落遮住可跨行的内联代码。
+ */
 function maskMarkdownCode(text: string): string {
   const lines = text.split("\n");
-  const masked: string[] = [];
-  let fence: string | undefined;
-  for (const line of lines) {
-    const match = /^\s*(`{3,}|~{3,})/u.exec(line);
-    if (fence === undefined) {
-      if (match !== null) {
-        fence = (match[1]?.[0] === "~" ? "~" : "`").repeat(match[1]?.length ?? 3);
-        masked.push(" ".repeat(line.length));
-        continue;
+  /** 整行属于围栏或缩进代码块；其余连续正文行再按段落匹配内联代码。 */
+  const blockCode = lines.map(() => false);
+  let fence: MarkdownFence | undefined;
+  let indented = false;
+  let blockBoundary = true;
+  for (const [index, line] of lines.entries()) {
+    if (fence !== undefined) {
+      blockCode[index] = true;
+      if (closesFence(line, fence)) {
+        fence = undefined;
+        blockBoundary = true;
       }
-      masked.push(maskInlineCode(line));
       continue;
     }
-    const rest = match === null ? line : line.slice(match[0].length);
-    if (
-      match !== null &&
-      match[1]?.[0] === fence[0] &&
-      (match[1]?.length ?? 0) >= fence.length &&
-      rest.trim() === ""
-    ) {
-      fence = undefined;
+    if (indented) {
+      if (line.trim() === "" || INDENTED_CODE.test(line)) {
+        blockCode[index] = true;
+        continue;
+      }
+      indented = false;
     }
-    masked.push(" ".repeat(line.length));
+    if (blockBoundary && INDENTED_CODE.test(line)) {
+      indented = true;
+      blockCode[index] = true;
+      continue;
+    }
+    const opening = openingFence(line);
+    if (opening !== undefined) {
+      fence = opening;
+      blockCode[index] = true;
+      continue;
+    }
+    blockBoundary = line.trim() === "";
+  }
+
+  const masked = [...lines];
+  for (let start = 0; start < lines.length; start += 1) {
+    if (blockCode[start] === true || lines[start]?.trim() === "") continue;
+    let end = start;
+    while (end + 1 < lines.length && blockCode[end + 1] !== true && lines[end + 1]?.trim() !== "") {
+      end += 1;
+    }
+    const paragraph = lines.slice(start, end + 1).join("\n");
+    const maskedParagraph = maskInlineCode(paragraph).split("\n");
+    for (let line = start; line <= end; line += 1) {
+      masked[line] = maskedParagraph[line - start] ?? lines[line] ?? "";
+    }
+    start = end;
+  }
+  for (const [index, line] of lines.entries()) {
+    if (blockCode[index] === true) masked[index] = " ".repeat(line.length);
   }
   return masked.join("\n");
 }

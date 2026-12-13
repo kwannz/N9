@@ -42,6 +42,16 @@ describe("ultracode keyword ranges", () => {
     ]);
   });
 
+  it("skips code spans across lines and CommonMark indented code blocks", () => {
+    // CommonMark renders these as one <code> span and a <pre><code> block respectively.
+    expect(ultracodeKeywordRanges("see `ultracode:\naudit` now")).toEqual([]);
+    expect(ultracodeKeywordRanges("text\n\n    ultracode: audit")).toEqual([]);
+    // A 4-space-indented fence neither opens nor closes a fence in CommonMark.
+    expect(ultracodeKeywordRanges("```\nultracode: x\n    ```\nultracode: real")).toEqual([]);
+    // Four spaces directly under a paragraph line are paragraph continuation, not code.
+    expect(ultracodeKeywordRanges("text\n    ultracode: audit")).toEqual([{ start: 9, end: 19 }]);
+  });
+
   it("uses the same rule for pre-classified rich text runs", () => {
     expect(
       ultracodeKeywordRangesInRuns([
@@ -101,6 +111,11 @@ describe("ultracode keyword ranges", () => {
       (token: string) => `\`\`${token}\`\``,
       (token: string) => `\`\`\`js\n${token}\n\`\`\``,
       (token: string) => `~~~\n${token}\n~~~`,
+      // A code span may span a newline, and an under-indented close does not end a fence.
+      (token: string) => `see \`${token}\naudit\` now`,
+      (token: string) => `text\n\n    ${token}\n`,
+      (token: string) => `\`\`\`\n${token}\n    \`\`\``,
+      (token: string) => `\`\`\`js\r\n${token}\r\n\`\`\`\r\n`,
     ];
     fc.assert(
       fc.property(

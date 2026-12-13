@@ -144,6 +144,51 @@ const readDirectory = (fs: FileSystem.FileSystem, directory: string) =>
 
 const sortNames = (names: ReadonlyArray<string>): Array<string> => [...names].sort();
 
+const isOutside = (path: Path.Path, base: string, candidate: string): boolean => {
+  const relative = path.relative(base, candidate);
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+};
+
+/**
+ * 写入前校验目标：父目录必须由包内普通目录组成，写入目标本身不能是符号链接。
+ * 否则 writeFileString 会沿链接改写包外文件，而报告只显示包内相对路径。
+ */
+const assertWriteTargetSafe = Effect.fn("assertWriteTargetSafe")(function* (input: {
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly packageDir: string;
+  readonly target: string;
+  readonly rejectSymlinkTarget: boolean;
+}) {
+  const { fs, path, packageDir, target, rejectSymlinkTarget } = input;
+  const refuse = (refusedPath: string, reason: string) =>
+    new PstackSyncError({
+      operation: "write",
+      path: refusedPath,
+      cause: new Error(reason),
+    });
+  const parent = path.dirname(target);
+  if (isOutside(path, packageDir, parent)) {
+    return yield* refuse(target, "refusing to write outside the package directory");
+  }
+  let current = packageDir;
+  for (const part of path.relative(packageDir, parent).split(path.sep)) {
+    if (part === "") continue;
+    current = path.join(current, part);
+    const info = yield* fs.lstat(current).pipe(Effect.option);
+    if (Option.isNone(info)) break;
+    if (info.value.type !== "Directory") {
+      return yield* refuse(current, "refusing to write through a non-directory path");
+    }
+  }
+  if (!rejectSymlinkTarget) return;
+  const info = yield* fs.lstat(target).pipe(Effect.option);
+  if (Option.isSome(info) && info.value.type === "SymbolicLink") {
+    return yield* refuse(target, "refusing to write through a symbolic link");
+  }
+  yield* fs.makeDirectory(parent, { recursive: true });
+});
+
 const readSourceTree = Effect.fn("readSourceTree")(function* (sourceDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -256,12 +301,18 @@ export const syncPstack = Effect.fn("syncPstack")(function* (options: PstackSync
   if (written) {
     for (const change of changes) {
       const target = path.join(options.packageDir, change.path);
+      yield* assertWriteTargetSafe({
+        fs,
+        path,
+        packageDir: options.packageDir,
+        target,
+        rejectSymlinkTarget: change.kind !== "remove",
+      });
       yield* Effect.gen(function* () {
         if (change.kind === "remove") {
           yield* fs.remove(target, { recursive: true, force: true });
           return;
         }
-        yield* fs.makeDirectory(path.dirname(target), { recursive: true });
         yield* fs.writeFileString(target, expected.get(change.path) ?? "");
       }).pipe(
         Effect.mapError(
