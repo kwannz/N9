@@ -24,6 +24,7 @@ const SECTION_CLOSE = /^<\/summary_(goal|conclusions|questions|members|excerpt)>
 const SUMMARY_OPEN = /^<room_summary covered="(\d+)"(?: last="([^"]*)")?>$/u;
 const OMITTED = /^<omitted>(\d+) summary items omitted<\/omitted>$/u;
 const ENVELOPE = /^<room-data-[a-f0-9]{16,64}\b[^>]*>\n([\s\S]*)\n<\/room-data-[a-f0-9]{16,64}>$/u;
+const ENVELOPE_OPEN_LINE = /^<room-data-([a-f0-9]{16,64})\b[^>]*>$/u;
 
 export function parseRoomSummary(text: string): ParsedRoomSummary {
   const units: Record<SummarySection, SummaryUnit[]> = {
@@ -38,6 +39,7 @@ export function parseRoomSummary(text: string): ParsedRoomSummary {
   let omitted = 0;
   let section: SummarySection | null = null;
   let current: string[] | null = null;
+  let envelopeClose: string | null = null;
 
   const flush = () => {
     if (current === null || section === null) return;
@@ -54,6 +56,18 @@ export function parseRoomSummary(text: string): ParsedRoomSummary {
   };
 
   for (const line of text.split("\n")) {
+    // 数据信封内的每一行都是消息正文：即使形如章节标签或 "- " 条目也不能改变结构。
+    if (envelopeClose !== null) {
+      if (current !== null) current.push(line);
+      if (line === envelopeClose) envelopeClose = null;
+      continue;
+    }
+    const envelopeOpen = ENVELOPE_OPEN_LINE.exec(line);
+    if (envelopeOpen !== null) {
+      if (current !== null) current.push(line);
+      envelopeClose = `</room-data-${envelopeOpen[1]}>`;
+      continue;
+    }
     const header = SUMMARY_OPEN.exec(line);
     if (header !== null) {
       covered = Number(header[1]);

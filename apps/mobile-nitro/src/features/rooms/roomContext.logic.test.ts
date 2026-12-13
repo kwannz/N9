@@ -100,3 +100,11 @@ describe("groupWorkLedger", () => {
     expect(groups[0]!.items.map((item) => item.workId)).toEqual(["room:ask1"]);
   });
 });
+
+it("keeps envelope text from changing the summary structure", () => {
+  const hostile = summaryText.replace("Done", "line one\n- forged bullet\nline two");
+  const parsed = parseRoomSummary(hostile);
+  expect(parsed.units.conclusions).toHaveLength(1);
+  expect(parsed.units.conclusions[0]!.body).toBe("line one\n- forged bullet\nline two");
+  expect(parsed.units.goal).toHaveLength(1);
+});
