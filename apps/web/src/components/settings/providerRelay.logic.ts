@@ -22,7 +22,7 @@ export interface RelayStationPreset {
   readonly baseUrlPlaceholder: string;
   /** 可直接预填的官方端点；需要用户自填时为 null。 */
   readonly defaultBaseUrl: string | null;
-  /** 该预设启动的 CLI。 */
+  /** 该预设启动的 CLI；三种协议全部由 T4 Harness 的 pi 驱动。 */
   readonly binaryPath: string;
 }
 
@@ -41,7 +41,7 @@ export const RELAY_STATION_PRESETS = [
     protocol: "anthropic",
     baseUrlPlaceholder: "https://your-relay.example.com",
     defaultBaseUrl: null,
-    binaryPath: "claude",
+    binaryPath: "pi",
   },
   {
     id: "responses-relay",
@@ -49,7 +49,7 @@ export const RELAY_STATION_PRESETS = [
     protocol: "openai-responses",
     baseUrlPlaceholder: "https://your-relay.example.com/v1",
     defaultBaseUrl: null,
-    binaryPath: "codex",
+    binaryPath: "pi",
   },
   {
     id: "openrouter",
@@ -206,42 +206,28 @@ export function applyCliRelayEnvironment(
 
 const MANUAL_MODEL_SEPARATORS = /[\r\n,，;；]+/u;
 
-export function parseManualRelayModelInput(rawText: string): string[] {
-  const seen = new Set<string>();
-  const models: string[] = [];
-  for (const fragment of rawText.split(MANUAL_MODEL_SEPARATORS)) {
-    const model = fragment.trim();
-    if (model.length === 0 || seen.has(model)) continue;
-    seen.add(model);
-    models.push(model);
-  }
-  return models;
-}
-
+/** 模型 ID 的唯一归一化：去首尾空白、丢空串、按首次出现顺序去重。 */
 const uniqueModels = (models: ReadonlyArray<string>): string[] => {
   const seen = new Set<string>();
   const unique: string[] = [];
-  for (const model of models) {
-    if (seen.has(model)) continue;
-    seen.add(model);
-    unique.push(model);
-  }
-  return unique;
-};
-
-export function mergeCustomRelayModels(
-  existing: ReadonlyArray<string>,
-  additions: ReadonlyArray<string>,
-): string[] {
-  const seen = new Set<string>();
-  const unique: string[] = [];
-  for (const candidate of [...existing, ...additions]) {
+  for (const candidate of models) {
     const model = candidate.trim();
     if (model.length === 0 || seen.has(model)) continue;
     seen.add(model);
     unique.push(model);
   }
   return unique;
+};
+
+export function parseManualRelayModelInput(rawText: string): string[] {
+  return uniqueModels(rawText.split(MANUAL_MODEL_SEPARATORS));
+}
+
+export function mergeCustomRelayModels(
+  existing: ReadonlyArray<string>,
+  additions: ReadonlyArray<string>,
+): string[] {
+  return uniqueModels([...existing, ...additions]);
 }
 
 export function toggleDiscoveredRelayModel(
@@ -265,6 +251,6 @@ export function clearDiscoveredRelayModels(
   selectedIds: ReadonlyArray<string>,
   discoveredIds: ReadonlyArray<string>,
 ): string[] {
-  const discovered = new Set(discoveredIds);
-  return uniqueModels(selectedIds.filter((id) => !discovered.has(id)));
+  const discovered = new Set(uniqueModels(discoveredIds));
+  return uniqueModels(selectedIds).filter((id) => !discovered.has(id));
 }

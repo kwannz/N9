@@ -87,6 +87,10 @@ const uniqueByName = (
 
 const uniqueOrdered = (entries: ReadonlyArray<string>): string[] => [...new Set(entries)];
 
+/** 规格侧归一化：去首尾空白、丢空串、按首次出现顺序去重。 */
+const normalizeModels = (entries: ReadonlyArray<string>): string[] =>
+  uniqueOrdered(entries.map((entry) => entry.trim()).filter((entry) => entry.length > 0));
+
 const arbitraryVariableName = fc.oneof(
   fc.constantFrom(
     "HTTP_PROXY",
@@ -124,6 +128,14 @@ const arbitraryDraft: fc.Arbitrary<CliRelaySettingsDraft> = fc.record({
 });
 
 const cleanModelId = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,15}$/);
+const paddedModelId = fc
+  .tuple(fc.constantFrom("", " ", "\t"), cleanModelId, fc.constantFrom("", " ", "\t"))
+  .map(([lead, model, trail]) => `${lead}${model}${trail}`);
+const arbitraryRawModelId = fc.oneof(paddedModelId, fc.constantFrom("", "  ", "\t"));
+const arbitraryModelIds = fc.array(
+  fc.oneof(cleanModelId, paddedModelId, fc.constant(""), fc.constant("   ")),
+  { maxLength: 6 },
+);
 
 describe("RELAY_STATION_PRESETS", () => {
   it("lists exactly the six supported relay stations in order", () => {
@@ -142,8 +154,8 @@ describe("RELAY_STATION_PRESETS", () => {
 
   it.each([
     ["newapi-openai", "openai-chat", null, "https://your-relay.example.com/v1", "pi"],
-    ["anthropic-relay", "anthropic", null, "https://your-relay.example.com", "claude"],
-    ["responses-relay", "openai-responses", null, "https://your-relay.example.com/v1", "codex"],
+    ["anthropic-relay", "anthropic", null, "https://your-relay.example.com", "pi"],
+    ["responses-relay", "openai-responses", null, "https://your-relay.example.com/v1", "pi"],
     [
       "openrouter",
       "openai-chat",
@@ -177,12 +189,18 @@ describe("RELAY_STATION_PRESETS", () => {
         (preset) => preset.id,
       ),
     ).toEqual(["openrouter", "deepseek", "siliconflow"]);
+    expect(RELAY_STATION_PRESETS.map((preset) => preset.binaryPath)).toEqual([
+      "pi",
+      "pi",
+      "pi",
+      "pi",
+      "pi",
+      "pi",
+    ]);
     expect(
       RELAY_STATION_PRESETS.every(
         (preset) =>
-          preset.displayName.trim().length > 0 &&
-          preset.binaryPath.trim().length > 0 &&
-          preset.baseUrlPlaceholder.startsWith("https://"),
+          preset.displayName.trim().length > 0 && preset.baseUrlPlaceholder.startsWith("https://"),
       ),
     ).toBe(true);
   });
@@ -446,7 +464,7 @@ describe("parseManualRelayModelInput", () => {
           .join("");
         const parsed = parseManualRelayModelInput(rawText);
 
-        expect(parsed).toStrictEqual(uniqueOrdered(segments.map(([[, model]]) => model)));
+        expect(parsed).toStrictEqual(normalizeModels(segments.map(([[, model]]) => model)));
         expect(parsed.every((model) => model.length > 0 && model === model.trim())).toBe(true);
       }),
     );
@@ -461,17 +479,12 @@ describe("relay model set algebra", () => {
       "c",
     ]);
 
-    const models = fc.array(fc.oneof(cleanModelId, fc.constant(""), fc.constant("  ")), {
-      maxLength: 6,
-    });
     fc.assert(
-      fc.property(models, models, (existing, additions) => {
+      fc.property(arbitraryModelIds, arbitraryModelIds, (existing, additions) => {
         const merged = mergeCustomRelayModels(existing, additions);
-        const expected = uniqueOrdered(
-          [...existing, ...additions].map((model) => model.trim()).filter((model) => model !== ""),
-        );
 
-        expect(merged).toStrictEqual(expected);
+        expect(merged).toStrictEqual(normalizeModels([...existing, ...additions]));
+        expect(merged.every((id) => id.length > 0 && id === id.trim())).toBe(true);
         expect(new Set(merged).size).toBe(merged.length);
       }),
     );
@@ -481,6 +494,9 @@ describe("relay model set algebra", () => {
     expect(toggleDiscoveredRelayModel(["a", "b"], "a")).toStrictEqual(["b"]);
     expect(toggleDiscoveredRelayModel(["a", "b"], "c")).toStrictEqual(["a", "b", "c"]);
     expect(toggleDiscoveredRelayModel(["a", "b", "a"], "a")).toStrictEqual(["b"]);
+    expect(toggleDiscoveredRelayModel([" a ", "b", "", " a "], " a ")).toStrictEqual(["b"]);
+    expect(toggleDiscoveredRelayModel([], " gpt-4o ")).toStrictEqual(["gpt-4o"]);
+    expect(toggleDiscoveredRelayModel(["gpt-4o"], "   ")).toStrictEqual(["gpt-4o"]);
 
     fc.assert(
       fc.property(
@@ -499,42 +515,65 @@ describe("relay model set algebra", () => {
     );
   });
 
-  it("selects every discovered model in order and never duplicates a selection", () => {
+  it("normalizes padded and blank ids while toggling", () => {
     fc.assert(
-      fc.property(
-        fc.array(cleanModelId, { maxLength: 6 }),
-        fc.array(cleanModelId, { maxLength: 6 }),
-        (selected, discovered) => {
-          const selectedAll = selectAllDiscoveredRelayModels(selected, discovered);
+      fc.property(arbitraryModelIds, arbitraryRawModelId, (selected, rawModelId) => {
+        const modelId = rawModelId.trim();
+        const normalized = normalizeModels(selected);
+        const wasSelected = normalized.includes(modelId);
+        const remaining = normalized.filter((id) => id !== modelId);
 
-          expect(selectedAll).toStrictEqual(uniqueOrdered([...selected, ...discovered]));
-          expect(selectAllDiscoveredRelayModels(selectedAll, discovered)).toStrictEqual(
-            selectedAll,
-          );
-        },
-      ),
+        const toggled = toggleDiscoveredRelayModel(selected, rawModelId);
+        let expected = normalized;
+        if (modelId.length > 0) expected = wasSelected ? remaining : [...normalized, modelId];
+
+        expect(toggled).toStrictEqual(expected);
+        expect(toggled.every((id) => id.length > 0 && id === id.trim())).toBe(true);
+        expect(toggleDiscoveredRelayModel(toggled, rawModelId)).toStrictEqual(
+          wasSelected && modelId.length > 0 ? [...remaining, modelId] : normalized,
+        );
+      }),
+    );
+  });
+
+  it("selects every discovered model in order and never duplicates a selection", () => {
+    expect(selectAllDiscoveredRelayModels([" a "], ["a", " b ", "", "c"])).toStrictEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+
+    fc.assert(
+      fc.property(arbitraryModelIds, arbitraryModelIds, (selected, discovered) => {
+        const selectedAll = selectAllDiscoveredRelayModels(selected, discovered);
+
+        expect(selectedAll).toStrictEqual(normalizeModels([...selected, ...discovered]));
+        expect(selectedAll.every((id) => id.length > 0 && id === id.trim())).toBe(true);
+        expect(selectAllDiscoveredRelayModels(selectedAll, discovered)).toStrictEqual(selectedAll);
+      }),
     );
   });
 
   it("clears only discovered models and keeps manually selected ones", () => {
     expect(clearDiscoveredRelayModels(["a", "b", "c"], ["b"])).toStrictEqual(["a", "c"]);
+    expect(clearDiscoveredRelayModels(["gpt-4o"], [" gpt-4o ", ""])).toStrictEqual([]);
+    expect(clearDiscoveredRelayModels([" a ", "b", " b ", "", "c"], [" a "])).toStrictEqual([
+      "b",
+      "c",
+    ]);
 
     fc.assert(
-      fc.property(
-        fc.array(cleanModelId, { maxLength: 6 }),
-        fc.array(cleanModelId, { maxLength: 6 }),
-        (selected, discovered) => {
-          const selectedAll = selectAllDiscoveredRelayModels(selected, discovered);
-          const cleared = clearDiscoveredRelayModels(selectedAll, discovered);
-          const discoveredSet = new Set(discovered);
+      fc.property(arbitraryModelIds, arbitraryModelIds, (selected, discovered) => {
+        const discoveredSet = new Set(normalizeModels(discovered));
+        const selectedAll = selectAllDiscoveredRelayModels(selected, discovered);
+        const cleared = clearDiscoveredRelayModels(selectedAll, discovered);
 
-          expect(cleared).toStrictEqual(
-            uniqueOrdered(selected).filter((id) => !discoveredSet.has(id)),
-          );
-          expect(cleared.every((id) => !discoveredSet.has(id))).toBe(true);
-          expect(clearDiscoveredRelayModels(cleared, discovered)).toStrictEqual(cleared);
-        },
-      ),
+        expect(cleared).toStrictEqual(
+          normalizeModels(selected).filter((id) => !discoveredSet.has(id)),
+        );
+        expect(cleared.every((id) => !discoveredSet.has(id))).toBe(true);
+        expect(clearDiscoveredRelayModels(cleared, discovered)).toStrictEqual(cleared);
+      }),
     );
   });
 });
