@@ -177,14 +177,8 @@ const isBlockedMetadataIpv4 = (octets: Ipv4Octets): boolean =>
   (octets[0] === 169 && octets[1] === 254) ||
   (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
 
-const isPrivateIpv4 = (octets: Ipv4Octets): boolean =>
-  octets[0] === 0 ||
-  octets[0] === 10 ||
-  (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
-  (octets[0] === 192 && octets[1] === 168);
-
 const isBlockedIpv4 = (octets: Ipv4Octets): boolean =>
-  isBlockedMetadataIpv4(octets) || isPrivateIpv4(octets);
+  octets[0] === 0 || isBlockedMetadataIpv4(octets);
 
 const ipv4FromHextets = (high: number, low: number): string =>
   `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
@@ -271,18 +265,25 @@ const unbracketHostname = (rawHostname: string): string => {
   return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
 };
 
-/** 与 relayModelDiscovery 对齐：元数据主机名、元数据/私有 IPv4 与内嵌 IPv4 的 IPv6 全拒绝。 */
+const AWS_IPV6_METADATA_HEXTETS: ReadonlyArray<number> = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+
+const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
+  hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
+  AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
+
+/** 与 relayModelDiscovery 对齐：元数据、未指定地址与 IPv6 link-local/内嵌形式拒绝；RFC1918/CGNAT/普通 ULA 放行。 */
 const isBlockedEndpointHost = (rawHostname: string): boolean => {
   const host = unbracketHostname(rawHostname).replace(/\.+$/u, "");
-  if (host === "metadata.google.internal" || host === "fd00:ec2::254") return true;
+  if (host === "metadata.google.internal") return true;
   const embedded = ipv4FromEmbeddedIpv6(host);
   const octets = embedded !== undefined ? parseIpv4(embedded) : parseIpv4(host);
   if (octets !== undefined && isBlockedIpv4(octets)) return true;
   const hextets = parseIpv6Hextets(host);
   if (hextets !== undefined) {
-    const h0 = hextets[0] ?? 0;
     if (hextets.every((part) => part === 0)) return true;
-    if ((h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80) return true;
+    if (isAwsIpv6Metadata(hextets)) return true;
+    const h0 = hextets[0] ?? 0;
+    if ((h0 & 0xffc0) === 0xfe80) return true;
   }
   return false;
 };

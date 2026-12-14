@@ -117,11 +117,8 @@ const isBlockedMetadataIpv4 = (octets: readonly [number, number, number, number]
   (octets[0] === 169 && octets[1] === 254) ||
   (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
 
-const isPrivateIpv4 = (octets: readonly [number, number, number, number]): boolean =>
-  octets[0] === 0 ||
-  octets[0] === 10 ||
-  (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
-  (octets[0] === 192 && octets[1] === 168);
+const isBlockedIpv4 = (octets: readonly [number, number, number, number]): boolean =>
+  octets[0] === 0 || isBlockedMetadataIpv4(octets);
 
 const ipv4FromHextets = (high: number, low: number): string =>
   `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
@@ -208,21 +205,26 @@ const unbracketHostname = (rawHostname: string): string => {
   return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
 };
 
+const AWS_IPV6_METADATA_HEXTETS: ReadonlyArray<number> = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+
+const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
+  hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
+  AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
+
 const isBlockedMetadataHost = (rawHostname: string): boolean => {
   const withoutTrailingDots = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   if (withoutTrailingDots === "metadata.google.internal") return true;
-  if (withoutTrailingDots === "fd00:ec2::254") return true;
   const ipv4 = ipv4FromEmbeddedIpv6(withoutTrailingDots) ?? withoutTrailingDots;
   const octets = parseIpv4(ipv4);
-  if (octets !== undefined && (isBlockedMetadataIpv4(octets) || isPrivateIpv4(octets))) {
-    return true;
-  }
+  if (octets !== undefined && isBlockedIpv4(octets)) return true;
   const hextets = parseIpv6Hextets(withoutTrailingDots);
   if (hextets !== undefined) {
-    const first = hextets[0] ?? 0;
     if (hextets.every((part) => part === 0)) return true;
-    // ULA 与 link-local IPv6 与私网 IPv4 同等处理；回环 ::1 保留给本地模型服务。
-    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true;
+    // AWS IPv6 元数据按 hextets 判等，非规范缩写/补齐写法都不能绕过。
+    if (isAwsIpv6Metadata(hextets)) return true;
+    const first = hextets[0] ?? 0;
+    // 只封 IPv6 link-local 与未指定地址；普通 ULA、回环 ::1 允许自托管端点使用。
+    if ((first & 0xffc0) === 0xfe80) return true;
   }
   return false;
 };

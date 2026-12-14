@@ -453,32 +453,205 @@ describe("T4 Harness endpoint transport safety boundaries", () => {
       }),
   );
 
-  it.effect("∀ blocked metadata/private literals and embedded IPv6 forms: no request leaves", () =>
+  it.effect(
+    "blocks metadata, unspecified, and IPv6 link-local literals including non-canonical IPv6 without sending",
+    () =>
+      Effect.gen(function* () {
+        const blocked = [
+          "http://169.254.169.254/latest/meta-data",
+          "http://169.254.170.2/v2/credentials",
+          "http://169.254.1.2/v1",
+          "http://0.0.0.0/v1",
+          "http://0.12.34.56/v1",
+          "https://100.100.100.200/latest/meta-data",
+          "http://metadata.google.internal/computeMetadata/v1",
+          "http://metadata.google.internal./computeMetadata/v1",
+          "http://[fd00:ec2::254]/v1",
+          "http://[fd00:0ec2::0254]/v1",
+          "http://[fd00:ec2:0:0:0:0:0:254]/v1",
+          "http://[fd00:0ec2:0000:0000:0000:0000:0000:0254]/v1",
+          "http://[::]/v1",
+          "http://[0:0:0:0:0:0:0:0]/v1",
+          "http://[fe80::1]/v1",
+          "http://[febf::ffff]/v1",
+          "http://[::ffff:169.254.169.254]/v1",
+          "http://[::ffff:0:169.254.169.254]/v1",
+          "http://[64:ff9b::169.254.169.254]/v1",
+          "http://[64:ff9b:1::a9fe:a9fe]/v1",
+          "http://[2002:a9fe:a9fe::1]/v1",
+          "http://[::a9fe:a9fe]/v1",
+          "http://[::ffff:0.0.0.0]/v1",
+          "http://[::ffff:0.1.2.3]/v1",
+          "http://[64:ff9b::0.0.0.0]/v1",
+          "http://[2002:0000:0000::1]/v1",
+          "http://[::0.0.0.2]/v1",
+        ];
+        for (const baseUrl of blocked) {
+          const upstream = vi.fn<typeof fetch>(async () => Response.json({}));
+          const outcome = yield* runObserve({ ...target, baseUrl }, { probe: "C1" }, upstream);
+          assert.isFalse(outcome.ok, baseUrl);
+          assert.equal(upstream.mock.calls.length, 0, baseUrl);
+        }
+      }),
+  );
+
+  it.effect("allows RFC1918, Tailscale CGNAT, non-EC2 ULA, and loopback endpoints", () =>
+    Effect.gen(function* () {
+      const allowed = [
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:11434/v1",
+        "http://[::1]:11434/v1",
+        "http://10.0.0.12:11434/v1",
+        "http://172.17.0.1:11434/v1",
+        "http://192.168.1.50:11434/v1",
+        "http://100.64.0.1:11434/v1",
+        "http://100.100.100.201:11434/v1",
+        "http://[fd12:3456::1]:11434/v1",
+        "http://[fc00::1]:11434/v1",
+        "http://[fd00:0ec2::253]:11434/v1",
+        "http://[::ffff:10.0.0.12]:11434/v1",
+      ];
+      for (const baseUrl of allowed) {
+        const upstream = vi.fn<typeof fetch>(async () =>
+          Response.json({ content: [{ type: "text", text: "ok" }] }),
+        );
+        const outcome = yield* runObserve({ ...target, baseUrl }, { probe: "C1" }, upstream);
+        assert.isTrue(outcome.ok, baseUrl);
+        assert.equal(upstream.mock.calls.length, 1, baseUrl);
+      }
+    }),
+  );
+
+  it.effect(
+    "∀ blocked metadata/unspecified/link-local literals and embedded forms: no request leaves",
+    () =>
+      Effect.gen(function* () {
+        const blockedIpv4 = fc.oneof(
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => [169, 254, c, d] as const),
+          fc.constant([100, 100, 100, 200] as const),
+          fc
+            .tuple(
+              fc.integer({ min: 0, max: 255 }),
+              fc.integer({ min: 0, max: 255 }),
+              fc.integer({ min: 0, max: 255 }),
+            )
+            .map(([c, d, e]) => [0, 1 + (c % 255), d, e] as const),
+          fc.constant([0, 0, 0, 0] as const),
+        );
+        const embeddedUrl = fc
+          .tuple(
+            blockedIpv4,
+            fc.constantFrom(
+              "mapped",
+              "mapped-dotted",
+              "siit",
+              "nat64",
+              "nat64-dotted",
+              "nat64-1",
+              "6to4",
+              "compatible",
+              "compatible-dotted",
+            ),
+          )
+          .map(([octets, form]) => {
+            const [a, b, c, d] = octets;
+            const high = ((a << 8) | b).toString(16);
+            const low = ((c << 8) | d).toString(16);
+            switch (form) {
+              case "mapped":
+                return `http://[::ffff:${high}:${low}]/v1`;
+              case "mapped-dotted":
+                return `http://[::ffff:${a}.${b}.${c}.${d}]/v1`;
+              case "siit":
+                return `http://[::ffff:0:${high}:${low}]/v1`;
+              case "nat64":
+                return `http://[64:ff9b::${high}:${low}]/v1`;
+              case "nat64-dotted":
+                return `http://[64:ff9b::${a}.${b}.${c}.${d}]/v1`;
+              case "nat64-1":
+                return `http://[64:ff9b:1::${high}:${low}]/v1`;
+              case "6to4":
+                return `http://[2002:${high}:${low}::1]/v1`;
+              case "compatible":
+                return `http://[::${high}:${low}]/v1`;
+              case "compatible-dotted":
+                return `http://[::${a}.${b}.${c}.${d}]/v1`;
+            }
+          });
+        const addresses = fc.sample(
+          fc.oneof(
+            fc
+              .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+              .map(([c, d]) => `http://169.254.${c}.${d}/v1`),
+            fc
+              .tuple(
+                fc.integer({ min: 0, max: 255 }),
+                fc.integer({ min: 0, max: 255 }),
+                fc.integer({ min: 0, max: 255 }),
+              )
+              .map(([c, d, e]) => `http://0.${c}.${d}.${e}/v1`),
+            embeddedUrl,
+            fc.constant("http://metadata.google.internal/computeMetadata/v1"),
+            fc.constant("http://metadata.google.internal./computeMetadata/v1"),
+            fc.constant("https://100.100.100.200/latest/meta-data"),
+            fc
+              .integer({ min: 0xfe80, max: 0xfebf })
+              .map((h0) => `http://[${h0.toString(16)}::1]/v1`),
+            fc.constant("http://[fd00:ec2::254]/v1"),
+            fc.constant("http://[fd00:0ec2::0254]/v1"),
+            fc.constant("http://[fd00:ec2:0:0:0:0:0:254]/v1"),
+            fc.constant("http://[::]/v1"),
+          ),
+          { numRuns: 250, seed: 0x13f6_8b40 },
+        );
+        for (const baseUrl of addresses) {
+          const upstream = vi.fn<typeof fetch>(async () => Response.json({}));
+          const outcome = yield* runObserve({ ...target, baseUrl }, { probe: "C1" }, upstream);
+          assert.isFalse(outcome.ok, baseUrl);
+          assert.equal(upstream.mock.calls.length, 0, baseUrl);
+        }
+      }),
+  );
+
+  it.effect("∀ RFC1918, CGNAT, non-EC2 ULA, and loopback literals: request is sent", () =>
     Effect.gen(function* () {
       const addresses = fc.sample(
         fc.oneof(
           fc
             .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
-            .map(([c, d]) => `http://169.254.${c}.${d}/v1`),
+            .map(([c, d]) => `http://10.${c}.${d}.12/v1`),
           fc
             .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
-            .map(([c, d]) => `http://10.${c}.${d}.1/v1`),
+            .map(([c, d]) => `http://172.${16 + (c % 16)}.${d}.1/v1`),
           fc
             .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
             .map(([c, d]) => `http://192.168.${c}.${d}/v1`),
           fc
             .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
-            .map(([c, d]) => `http://[::ffff:169.254.${c}.${d}]/v1`),
-          fc.constant("http://metadata.google.internal/computeMetadata/v1"),
-          fc.constant("https://100.100.100.200/latest/meta-data"),
+            .map(([c, d]) => `http://100.${64 + (c % 36)}.${d}.1/v1`),
+          fc.constant("http://100.64.0.1/v1"),
+          fc.constant("http://100.100.100.201/v1"),
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => `http://[::ffff:10.${c}.${d}.12]/v1`),
+          fc.constant("http://[fd12:3456::1]/v1"),
+          fc.constant("http://[fc00::1]/v1"),
+          fc.constant("http://[fd00:0ec2::253]/v1"),
+          fc.constant("http://127.0.0.1:11434/v1"),
+          fc.constant("http://localhost:11434/v1"),
+          fc.constant("http://[::1]:11434/v1"),
         ),
-        { numRuns: 250, seed: 0x13f6_8b40 },
+        { numRuns: 250, seed: 0x2b41_9d77 },
       );
       for (const baseUrl of addresses) {
-        const upstream = vi.fn<typeof fetch>(async () => Response.json({}));
+        const upstream = vi.fn<typeof fetch>(async () =>
+          Response.json({ content: [{ type: "text", text: "ok" }] }),
+        );
         const outcome = yield* runObserve({ ...target, baseUrl }, { probe: "C1" }, upstream);
-        assert.isFalse(outcome.ok, baseUrl);
-        assert.equal(upstream.mock.calls.length, 0, baseUrl);
+        assert.isTrue(outcome.ok, baseUrl);
+        assert.equal(upstream.mock.calls.length, 1, baseUrl);
       }
     }),
   );
