@@ -6,15 +6,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId } from "@t4tools/contracts";
 import { checkC11Result } from "@t4tools/harness-core/conformance/dynamicWorkflow";
 import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
+import { validateJsonSchema } from "@t4tools/dynamic-workflow/schemaCheck";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as fc from "fast-check";
 import { vi } from "vite-plus/test";
 
 import {
+  C11_RUN_DEADLINE_MS,
   extractT4HarnessC11Script,
   gradeT4HarnessC11Script,
   productionT4HarnessProbeRunner,
+  standInT4HarnessValue,
 } from "./t4HarnessConformanceProbes.ts";
 
 const VALID_SCRIPT = `export const meta = { name: "audit", description: "audit handlers" }
@@ -282,5 +285,94 @@ describe("T4 Harness C11 deep validation", () => {
     expect(skipRate).toBeLessThan(0.2);
     expect(validSamples).toBeGreaterThanOrEqual(VALID_RUNS);
     expect(validSamples).toBe(details.numRuns);
+  });
+});
+
+describe("T4 Harness C11 safety and schema stand-ins", () => {
+  const target = {
+    instanceId: ProviderInstanceId.make("instance-harness"),
+    baseUrl: "https://api.example.com",
+    protocol: "anthropic",
+    model: "probe-model",
+    apiKey: "secret-key",
+  } as const;
+
+  it("bounds the default model-authored script deadline and keeps explicit deadline overrides", async () => {
+    expect(C11_RUN_DEADLINE_MS).toBe(2_000);
+    const graded = await gradeT4HarnessC11Script(
+      'export const meta = { name: "loop", description: "loop" }\nawait agent("one")\nwhile (true) {}',
+      120,
+    );
+    expect(graded.verdict).toBe("fail");
+    expect(graded.observation.completed).toBe(false);
+  });
+
+  it("redacts raw, URL-encoded and JSON-escaped API keys from C11 grades", async () => {
+    const apiKey = 'sk-"a\\b/c+d=';
+    const script = `export const meta = { name: "leak", description: "leak" }
+await agent("Audit")
+throw new Error(${JSON.stringify(`failed ${apiKey} ${encodeURIComponent(apiKey)} ${JSON.stringify(apiKey)}`)})`;
+    const graded = await gradeT4HarnessC11Script(script, 1_000, apiKey);
+    expect(graded.verdict).toBe("fail");
+    expect(graded.reason).not.toContain(apiKey);
+    expect(graded.reason).not.toContain(encodeURIComponent(apiKey));
+    expect(graded.reason).not.toContain(JSON.stringify(apiKey).slice(1, -1));
+  });
+
+  it("∀ secrets: runC11 endpoint failures never splice the API key into the reason", async () => {
+    const keys = fc.sample(
+      fc
+        .tuple(
+          fc.stringMatching(/^[a-z0-9]{2,5}$/u),
+          fc.array(fc.constantFrom('"', "\\", "/", "+", "="), { minLength: 1, maxLength: 3 }),
+          fc.stringMatching(/^[a-z0-9]{2,5}$/u),
+        )
+        .map(([head, symbols, tail]) => `${head}${symbols.join("")}${tail}`),
+      { numRuns: 250, seed: 0x2e7b_6a13 },
+    );
+    for (const apiKey of keys) {
+      const upstream = vi.fn<typeof fetch>(async () => {
+        throw new Error(
+          `upstream said ${apiKey} / ${encodeURIComponent(apiKey)} / ${JSON.stringify(apiKey)}`,
+        );
+      });
+      const output = await productionT4HarnessProbeRunner({
+        target: { ...target, apiKey },
+        probes: ["C11"],
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.runPromise);
+      const reason = output.c11?.reason ?? "";
+      expect(reason).not.toContain(apiKey);
+      expect(reason).not.toContain(encodeURIComponent(apiKey));
+      expect(reason).not.toContain(JSON.stringify(apiKey).slice(1, -1));
+    }
+  });
+
+  it("∀ Schema shapes: stand-ins satisfy required keys, union types and non-string enum/const", () => {
+    const keyArb = fc.stringMatching(/^[a-z][a-z0-9_]{0,8}$/u);
+    const schemaArb = fc.oneof(
+      fc.uniqueArray(keyArb, { minLength: 1, maxLength: 4 }).map((required) => ({
+        type: "object",
+        required,
+      })),
+      fc.constantFrom("string", "null", "boolean", "number", "integer").map((type) => ({
+        type: ["null", type],
+      })),
+      fc.constantFrom(0, 1, -5, 42, null, true, false, [1, 2], { nested: "x" }).map((value) => ({
+        enum: [value],
+      })),
+      fc.constantFrom(0, 1, -5, 42, null, true, false, [1, 2], { nested: "x" }).map((value) => ({
+        const: value,
+      })),
+    );
+    let checked = 0;
+    fc.assert(
+      fc.property(schemaArb, (schema) => {
+        const value = standInT4HarnessValue(schema, "prompt text");
+        expect(validateJsonSchema(schema, value)).toEqual({ valid: true });
+        checked += 1;
+      }),
+      { numRuns: 250 },
+    );
+    expect(checked).toBe(250);
   });
 });

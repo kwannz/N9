@@ -18,7 +18,7 @@ export const scriptDigest = (source: string): string =>
 
 /** 三元的稳定主键，用于许可表的唯一约束。 */
 export const consentKeyOf = (consent: WorkflowConsent): string =>
-  `${consent.projectPath}:${consent.workflowName}:${consent.scriptDigest}`;
+  JSON.stringify([consent.projectPath, consent.workflowName, consent.scriptDigest]);
 
 /** 只有三项逐一相等才算同一个许可；任何一项变化都必须重新询问。 */
 export const consentMatches = (stored: WorkflowConsent, candidate: WorkflowConsent): boolean =>

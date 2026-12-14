@@ -26,6 +26,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -103,6 +104,7 @@ const shellOf = (input: {
   readonly projectId: string;
   readonly runtimeMode: RuntimeMode;
   readonly workspaceRoot: string;
+  readonly worktreePath?: string | null;
   readonly ultracode?: boolean;
 }): OrchestrationV2ThreadShell =>
   ({
@@ -118,7 +120,7 @@ const shellOf = (input: {
     runtimeMode: input.runtimeMode,
     interactionMode: "default",
     branch: "main",
-    worktreePath: input.workspaceRoot,
+    worktreePath: input.worktreePath === undefined ? input.workspaceRoot : input.worktreePath,
     activeProviderThreadId: null,
     deletedAt: null,
   }) as never;
@@ -149,6 +151,8 @@ interface HarnessOptions {
   readonly codexLaunchArgs?: string;
   /** Keep the post-interrupt result pending until `afterInterrupt`, to model a slow old turn. */
   readonly holdAfterInterrupt?: boolean;
+  /** Give the thread a worktree path that no longer exists on disk. */
+  readonly staleWorktree?: boolean;
 }
 
 interface Harness {
@@ -251,6 +255,9 @@ const withHarness = <A, E>(
       projectId: "project-1",
       runtimeMode: options.runtimeMode ?? "full-access",
       workspaceRoot,
+      ...(options.staleWorktree === true
+        ? { worktreePath: NodePath.join(workspaceRoot, "removed-worktree") }
+        : {}),
       ...(options.ultracode === undefined ? {} : { ultracode: options.ultracode }),
     });
     const agents = WorkflowAgents.of({
@@ -2663,4 +2670,247 @@ it.live(
         assert.strictEqual(h.state.starts.length, 0);
       }),
     ),
+);
+
+it.live("ignores a missing thread worktree root and still starts a project-root script", () =>
+  withHarness({ staleWorktree: true }, (h) =>
+    Effect.gen(function* () {
+      const scriptPath = yield* h.writeScript("audit.js", script(["one"]));
+      const started = yield* h.service.start({
+        parentThreadId: ThreadId.make("parent-1"),
+        scriptPath,
+      });
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.strictEqual(detail.run.agents.length, 1);
+    }),
+  ),
+);
+
+it.live("does not pick up a +N message added while an approval is pending or during resume", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one", "two", "three"]));
+      assert.strictEqual(started.status, "awaiting_approval");
+      assert.isUndefined(started.approval?.budgetTotal);
+      h.state.userMessages.push({
+        role: "user",
+        text: "Keep the run within +10 tokens.",
+        createdBy: "user",
+      });
+      const approved = yield* h.service.approve({ runId: started.runId });
+      assert.strictEqual(approved.status, "running");
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "completed");
+      assert.isUndefined(detail.run.approval?.budgetTotal);
+      assert.strictEqual(h.state.starts.length, 3);
+
+      // A new +N on the thread after approval must not be pulled into the resumed run either.
+      h.state.userMessages.length = 0;
+      h.state.userMessages.push({
+        role: "user",
+        text: "Continue but stay within +10 tokens.",
+        createdBy: "user",
+      });
+      const resumed = yield* h.service.resume({
+        runId: started.runId,
+        script: script(["one", "two", "three", "four"]),
+      });
+      assert.isUndefined(resumed.approval?.budgetTotal);
+      yield* h.service.approve({ runId: resumed.runId });
+      yield* awaitTerminal(h, resumed.runId);
+      const resumedDetail = yield* h.service.get({ runId: resumed.runId });
+      assert.strictEqual(resumedDetail.run.status, "completed");
+      assert.isUndefined(resumedDetail.run.approval?.budgetTotal);
+      assert.strictEqual(h.state.starts.length, 4);
+    }),
+  ),
+);
+
+it.live("reuses the approval's persisted +N budget without re-reading the thread", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      h.state.userMessages.push({
+        role: "user",
+        text: "Run this with +10 tokens.",
+        createdBy: "user",
+      });
+      const started = yield* startInline(h.service, script(["one", "two", "three"]));
+      assert.strictEqual(started.status, "awaiting_approval");
+      assert.strictEqual(started.approval?.budgetTotal, 10);
+      // Later messages cannot change what was approved.
+      h.state.userMessages.push({
+        role: "user",
+        text: "+1m tokens please",
+        createdBy: "user",
+      });
+      yield* h.service.approve({ runId: started.runId });
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.status, "failed");
+      assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
+      assert.strictEqual(detail.run.approval?.budgetTotal, 10);
+      assert.strictEqual(h.state.starts.length, 2);
+    }),
+  ),
+);
+
+it.live("serializes deny and stop so a denied run is never overwritten as stopped", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      for (let iteration = 0; iteration < 10; iteration += 1) {
+        const started = yield* startInline(
+          h.service,
+          `export const meta = { name: "audit", description: "check" }; return 1;`,
+        );
+        const [denyResult, stopResult] = yield* Effect.all(
+          [
+            Effect.result(h.service.deny({ runId: started.runId })),
+            Effect.result(h.service.stop({ runId: started.runId })),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const detail = yield* h.service.get({ runId: started.runId });
+        assert.isTrue(Result.isSuccess(stopResult));
+        if (Result.isSuccess(denyResult)) {
+          assert.strictEqual(detail.run.status, "denied");
+        } else {
+          assert.strictEqual(detail.run.status, "stopped");
+        }
+      }
+    }),
+  ),
+);
+
+it.live("serializes approve with deny and stop without returning running for a lost race", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      for (let iteration = 0; iteration < 10; iteration += 1) {
+        const deniedRun = yield* startInline(
+          h.service,
+          `export const meta = { name: "audit", description: "check" }; return 1;`,
+        );
+        const [approveResult, denyResult] = yield* Effect.all(
+          [
+            Effect.result(h.service.approve({ runId: deniedRun.runId })),
+            Effect.result(h.service.deny({ runId: deniedRun.runId })),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(
+          Number(Result.isSuccess(approveResult)) + Number(Result.isSuccess(denyResult)),
+          1,
+        );
+        if (Result.isSuccess(approveResult)) {
+          assert.strictEqual(approveResult.success.status, "running");
+          const stopped = yield* h.service.stop({ runId: deniedRun.runId });
+          assert.notStrictEqual(stopped.status, "denied");
+        } else {
+          assert.isTrue(Result.isSuccess(denyResult));
+          if (!Result.isSuccess(denyResult)) return;
+          assert.strictEqual(denyResult.success.status, "denied");
+          assert.strictEqual(
+            (yield* h.service.get({ runId: deniedRun.runId })).run.status,
+            "denied",
+          );
+        }
+
+        const stoppedRun = yield* startInline(
+          h.service,
+          `export const meta = { name: "audit", description: "check" }; return 1;`,
+        );
+        const [approveStop, stopResult] = yield* Effect.all(
+          [
+            Effect.result(h.service.approve({ runId: stoppedRun.runId })),
+            Effect.result(h.service.stop({ runId: stoppedRun.runId })),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(Result.isSuccess(stopResult));
+        const detail = yield* h.service.get({ runId: stoppedRun.runId });
+        assert.isTrue(detail.run.status === "stopped" || detail.run.status === "completed");
+        if (Result.isFailure(approveStop)) {
+          assert.strictEqual(detail.run.status, "stopped");
+        }
+      }
+    }),
+  ),
+);
+
+it.live("keeps an archived terminal run's result and agents when projecting after restart", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const row = previousProcessRun({
+        runId: "run-archived",
+        parentThreadId: "parent-1",
+        status: "completed",
+      });
+      const now = DateTime.formatIso(DateTime.nowUnsafe());
+      yield* h.insertRun({
+        ...row,
+        result: { answer: 42 },
+        startedAt: now,
+        endedAt: now,
+      });
+      yield* h.insertJournal("run-archived", {
+        seq: 1,
+        group: 1,
+        kind: "agent",
+        signature: "sig-1",
+        status: "completed",
+        prompt: "look around",
+        options: { label: "Find", phase: "Find" },
+        outcome: "ok",
+        result: "done",
+        usage: { totalTokens: 7 },
+      });
+      assert.isTrue(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: subagentIdForRun("run-archived"),
+        }),
+      );
+      const card = yield* awaitProjection(
+        h,
+        (projection) =>
+          projection.workflow?.runHandles?.runId === "run-archived" &&
+          projection.status === "completed",
+      );
+      assert.include(card.result ?? "", "42");
+      assert.strictEqual(card.workflow?.agents.length, 1);
+      assert.strictEqual(card.workflow?.agents[0]?.label, "Find");
+      assert.strictEqual(card.workflow?.agents[0]?.phaseTitle, "Find");
+      assert.strictEqual(card.workflow?.agents[0]?.state, "completed");
+      assert.strictEqual(card.workflow?.agents[0]?.result, "done");
+      assert.strictEqual(card.workflow?.totalTokens, 7);
+    }),
+  ),
+);
+
+it.live("cleans up and lets stop finish when terminal persistence hits a SQL defect", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Queue.take(h.state.startQueue);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          CREATE TRIGGER fail_terminal BEFORE UPDATE OF status ON dynamic_workflow_runs
+          WHEN NEW.status = 'completed'
+          BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;
+        `;
+      }).pipe(
+        Effect.provide(
+          NodeSqliteClient.layer({ filename: NodePath.join(h.stateDir, "state.sqlite") }),
+        ),
+      );
+      yield* Deferred.succeed(h.state.held, undefined);
+      const stopped = yield* h.service.stop({ runId: started.runId });
+      assert.strictEqual(stopped.status, "stopped");
+      assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.status, "stopped");
+    }),
+  ),
 );

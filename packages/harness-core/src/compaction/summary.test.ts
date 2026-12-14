@@ -436,3 +436,76 @@ function hasLoneSurrogate(text: string): boolean {
   }
   return false;
 }
+
+describe("summary request budget accounting", () => {
+  it("deducts previousSummary, customInstructions and requiredIdentifiers before serializing", () => {
+    const messages = [user("x".repeat(20_000))];
+    const bare = buildSummaryRequest({
+      messages,
+      requiredIdentifiers: ["src/a.ts"],
+      maxTokens: 100,
+      maxInputTokens: 1_000,
+    });
+    const withHeaders = buildSummaryRequest({
+      messages,
+      requiredIdentifiers: ["src/a.ts", "Retry-After", "requestWithRetry"],
+      previousSummary: "## Goal\nKeep the parser green. ".repeat(10),
+      customInstructions: "Focus on src/parser.ts and tokenizer edge cases. ".repeat(6),
+      maxTokens: 100,
+      maxInputTokens: 1_000,
+    });
+    const serializedOf = (prompt: string): string =>
+      prompt.split("<conversation>\n")[1]?.split("\n</conversation>")[0] ?? "";
+    expect(serializedOf(withHeaders.userPrompt).length).toBeLessThan(
+      serializedOf(bare.userPrompt).length,
+    );
+    expect(withHeaders.userPrompt).toContain("src/a.ts");
+    expect(withHeaders.userPrompt).toContain("Focus on src/parser.ts");
+    expect(withHeaders.userPrompt).toContain("Keep the parser green.");
+    expect(
+      estimateTokens(withHeaders.systemPrompt) + estimateTokens(withHeaders.userPrompt),
+    ).toBeLessThanOrEqual(1_000);
+    expect(estimateTokens(bare.systemPrompt) + estimateTokens(bare.userPrompt)).toBeLessThanOrEqual(
+      1_000,
+    );
+  });
+
+  it("∀ CJK-heavy conversations and header sizes: summary requests stay within maxInputTokens", () => {
+    const cases = fc.sample(
+      fc.record({
+        maxInputTokens: fc.integer({ min: 500, max: 2_000 }),
+        repeats: fc.integer({ min: 10, max: 500 }),
+        previousRepeats: fc.integer({ min: 0, max: 20 }),
+        customRepeats: fc.integer({ min: 0, max: 10 }),
+      }),
+      { numRuns: 250, seed: 0x7e2c_9b41 },
+    );
+    for (const scenario of cases) {
+      const messages: ReadonlyArray<AgentMessageLike> = [
+        user(`修复解析器问题并保留 ${"中文测试".repeat(scenario.repeats)}`),
+        assistant(`继续检查 ${"边界条件".repeat(scenario.repeats)}`),
+        user(`请确保 ${"不超窗口".repeat(scenario.repeats)}`),
+      ];
+      const request = buildSummaryRequest({
+        messages,
+        requiredIdentifiers: ["src/parser.ts", "必须保留的标识符", "Retry-After"],
+        previousSummary:
+          scenario.previousRepeats === 0
+            ? undefined
+            : `## Goal\n保持旧摘要 ${"中文".repeat(scenario.previousRepeats)}`,
+        customInstructions:
+          scenario.customRepeats === 0
+            ? undefined
+            : `聚焦 ${"解析逻辑".repeat(scenario.customRepeats)}`,
+        maxTokens: 200,
+        maxInputTokens: scenario.maxInputTokens,
+      });
+      const totalTokens = estimateTokens(request.systemPrompt) + estimateTokens(request.userPrompt);
+      expect(totalTokens, JSON.stringify(scenario)).toBeLessThanOrEqual(scenario.maxInputTokens);
+      expect(estimateTokens(request.userPrompt)).toBeLessThanOrEqual(scenario.maxInputTokens);
+      expect(request.userPrompt).toContain("src/parser.ts");
+      expect(request.userPrompt).toContain("必须保留的标识符");
+      expect(request.userPrompt).toContain("Conversation data follows.");
+    }
+  });
+});

@@ -119,6 +119,25 @@ export interface ProjectedAgentControl {
   readonly turnId: string | undefined;
 }
 
+const nonNegativeFiniteToken = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+const addFiniteTokens = (current: number, added: number): number => {
+  const next = current + added;
+  return Number.isFinite(next) ? next : Number.MAX_SAFE_INTEGER;
+};
+
+const usageTokens = (usage: AgentOutcome["usage"]): number | undefined => {
+  if (usage === undefined) return undefined;
+  const total = nonNegativeFiniteToken(usage.totalTokens);
+  if (total !== undefined) return total;
+  const input = nonNegativeFiniteToken(usage.inputTokens);
+  const output = nonNegativeFiniteToken(usage.outputTokens);
+  if (input === undefined && output === undefined) return undefined;
+  const summed = (input ?? 0) + (output ?? 0);
+  return Number.isFinite(summed) ? summed : Number.MAX_SAFE_INTEGER;
+};
+
 export class WorkflowProjector {
   private readonly transport: ProjectionTransport;
   private readonly info: ProjectionRunInfo;
@@ -178,7 +197,7 @@ export class WorkflowProjector {
     this.status = status;
     if (status === "running" && this.startedAt === undefined) this.startedAt = this.now();
     if (this.isTerminal(status)) {
-      this.endedAt = this.now();
+      if (this.endedAt === undefined) this.endedAt = this.now();
       this.paused = false;
       // 终态把阶段一次性结算完：没有阶段会在运行结束后永远停在 running。
       for (const phase of this.phases) {
@@ -212,6 +231,49 @@ export class WorkflowProjector {
     this.resultText = text;
     this.error = error;
     this.flush(true);
+  }
+
+  /** 从持久化的终态行与日志重建卡片内容；不主动推送，由随后的 setStatus 一次性收口。 */
+  restorePersisted(input: {
+    readonly resultText?: string | undefined;
+    readonly error?: string | undefined;
+    readonly startedAt?: number | undefined;
+    readonly endedAt?: number | undefined;
+    readonly agents?: ReadonlyArray<DynamicWorkflowRunAgent> | undefined;
+    readonly totalTokens?: number | undefined;
+  }): void {
+    this.resultText = input.resultText;
+    this.error = input.error;
+    if (input.startedAt !== undefined) this.startedAt = input.startedAt;
+    if (input.endedAt !== undefined) this.endedAt = input.endedAt;
+    for (const agent of input.agents ?? []) {
+      const tokens = nonNegativeFiniteToken(agent.tokens);
+      this.agents.push({
+        id: agent.id,
+        ...(agent.label === undefined ? {} : { label: agent.label }),
+        ...(agent.phase === undefined ? {} : { phase: agent.phase }),
+        status: agent.status,
+        ...(agent.prompt === undefined ? {} : { prompt: agent.prompt }),
+        line: this.agents.length + 1,
+        attempt: 1,
+        ...(agent.result === undefined ? {} : { result: agent.result }),
+        ...(agent.error === undefined ? {} : { error: agent.error }),
+        ...(agent.threadId === undefined ? {} : { threadId: agent.threadId }),
+        ...(agent.turnId === undefined ? {} : { turnId: agent.turnId }),
+        ...(tokens === undefined ? {} : { tokens }),
+        ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
+        ...(agent.completedAt === undefined ? {} : { completedAt: agent.completedAt }),
+      });
+    }
+    const explicitTotal = nonNegativeFiniteToken(input.totalTokens);
+    if (explicitTotal !== undefined) {
+      this.totalTokens = explicitTotal;
+    } else {
+      this.totalTokens = this.agents.reduce((sum, agent) => {
+        const tokens = nonNegativeFiniteToken(agent.tokens);
+        return tokens === undefined ? sum : addFiniteTokens(sum, tokens);
+      }, 0);
+    }
   }
 
   phase(title: string): void {
@@ -372,14 +434,10 @@ export class WorkflowProjector {
     } else {
       row.error = outcome.message;
     }
-    const usage = outcome.usage;
-    const tokens =
-      usage === undefined
-        ? undefined
-        : (usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0));
+    const tokens = usageTokens(outcome.usage);
     if (tokens !== undefined) {
       row.tokens = tokens;
-      this.totalTokens += tokens;
+      this.totalTokens = addFiniteTokens(this.totalTokens, tokens);
     }
     row.completedAt = this.now();
     this.markPhaseProgress(row.phase);

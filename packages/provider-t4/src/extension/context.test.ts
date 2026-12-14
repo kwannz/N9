@@ -103,6 +103,25 @@ describe("T4 context binding", () => {
     expect(delivered?.messages[1]?.content).toContain("<path_gated_rules>");
   });
 
+  it("∀ repeated reads: a matched but unreadable rule source is removed from pendingSources", async () => {
+    const cases = fc.sample(
+      fc.tuple(
+        fc.integer({ min: 1, max: 8 }),
+        fc.constantFrom("/ws/src/app.ts", "/ws/src/deep/file.ts", "/ws/src/a.ts"),
+      ),
+      { numRuns: 250, seed: 0x1f7a_3b9c },
+    );
+    for (const [reads, path] of cases) {
+      const reader = new MapReader();
+      const binding = makeBinding(reader);
+      for (let index = 0; index < reads; index += 1) {
+        await binding.noteRead(path);
+      }
+      expect(reader.reads).toEqual(["/ws/rules/src.md"]);
+      expect(binding.instructionDiagnostics).toHaveLength(1);
+    }
+  });
+
   it("records cache usage per turn against the frozen prefix", async () => {
     const reader = new MapReader();
     const binding = makeBinding(reader);

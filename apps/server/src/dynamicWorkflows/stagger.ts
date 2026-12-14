@@ -55,9 +55,16 @@ export class StaggerGate {
   schedule(prompt: string, nowMs: number): number {
     if (!this.enabled) return 0;
     const key = staggerKey(prompt);
+    const stepMs = Math.max(0, this.stepMs);
+    const maxDelayMs = Math.max(0, this.maxDelayMs);
+    // 清理已经不可能再叠加延迟的旧排班，避免 burst 结束后迟到调用被旧余波拖慢。
+    for (const [candidate, scheduledAt] of this.scheduled) {
+      if (scheduledAt + stepMs <= nowMs) this.scheduled.delete(candidate);
+    }
     const previous = this.scheduled.get(key);
-    const scheduledAt = previous === undefined ? nowMs : Math.max(nowMs, previous + this.stepMs);
+    const proposed = previous === undefined ? nowMs : Math.max(nowMs, previous + stepMs);
+    const scheduledAt = Math.min(proposed, nowMs + maxDelayMs);
     this.scheduled.set(key, scheduledAt);
-    return Math.min(Math.max(0, scheduledAt - nowMs), this.maxDelayMs);
+    return Math.min(Math.max(0, scheduledAt - nowMs), maxDelayMs);
   }
 }

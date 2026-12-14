@@ -159,3 +159,30 @@ it("digests are stable and never collide for the generated corpus", () => {
     { numRuns: 60 },
   );
 });
+
+it("∀ colon-bearing tuples: consentKeyOf separates fields with no concatenation collisions", () => {
+  fc.assert(
+    fc.property(
+      fc.string({ maxLength: 20 }),
+      fc.string({ maxLength: 20 }),
+      fc.string({ maxLength: 20 }),
+      fc.string({ maxLength: 20 }),
+      (left, middle, right, digest) => {
+        const first: WorkflowConsent = {
+          projectPath: `${left}:${middle}`,
+          workflowName: right,
+          scriptDigest: digest,
+        };
+        const second: WorkflowConsent = {
+          projectPath: left,
+          workflowName: `${middle}:${right}`,
+          scriptDigest: digest,
+        };
+        expect(first.projectPath).not.toBe(second.projectPath);
+        expect(consentMatches(first, second)).toBe(false);
+        expect(consentKeyOf(first)).not.toBe(consentKeyOf(second));
+      },
+    ),
+    { numRuns: 250 },
+  );
+});

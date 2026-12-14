@@ -20,8 +20,7 @@ export const DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES = {
     "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows, and a T4 Harness model that passed the C11 admission test.",
   resumeFromAnotherThread:
     "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
-  resultFromAnotherThread:
-    "A result can only be read from the thread that started the run; pass `thread` for that thread.",
+  resultFromAnotherThread: "A result can only be read from the thread that started the run.",
   missingArguments:
     "Give `script`, `scriptPath`, a saved `name`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
 } as const;
@@ -79,11 +78,13 @@ const handlers = {
         if (input.guide === true) return { guide: DYNAMIC_WORKFLOW_GUIDE };
         const service = yield* DynamicWorkflowService.DynamicWorkflowService;
         const calling = scope.thread.threadId;
-        const target = targetThread(input, calling);
+        if (input.thread !== undefined && input.thread !== calling) {
+          return yield* invalid(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.resultFromAnotherThread);
+        }
         const detail = yield* service
           .get({ runId: input.getRunId as string })
           .pipe(Effect.mapError(toFailure));
-        if (detail.run.parentThreadId !== target) {
+        if (detail.run.parentThreadId !== calling) {
           return yield* invalid(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.resultFromAnotherThread);
         }
         return {

@@ -1719,3 +1719,109 @@ return results`);
   expect(replay.status).toBe("completed");
   expect(replay.value).toEqual(first.value);
 });
+
+it("∀ non-finite or negative budgetTotal: closes the cap at zero instead of disabling it", async () => {
+  const badBudget = fc.oneof(
+    fc.constant(Number.NaN),
+    fc.constant(Number.POSITIVE_INFINITY),
+    fc.constant(Number.NEGATIVE_INFINITY),
+    fc.integer({ min: -1_000_000, max: -1 }),
+    fc.double({ min: -1_000, max: -0.0001, noNaN: true, noDefaultInfinity: true }),
+  );
+  await fc.assert(
+    fc.asyncProperty(badBudget, async (budgetTotal) => {
+      const result = await runWorkflow({
+        script: script(`let blocked = false
+try { await agent("one") } catch (error) { blocked = /budget exhausted/.test(error.message) }
+return { blocked, total: budget.total, spent: budget.spent(), remaining: budget.remaining() }`),
+        budgetTotal,
+        agentPort: textPort().port,
+      });
+      expect(result.status).toBe("completed");
+      expect(result.value).toEqual({ blocked: true, total: 0, spent: 0, remaining: 0 });
+    }),
+    { numRuns: 250 },
+  );
+});
+
+const tokenField = fc.oneof(
+  fc.constant(undefined),
+  fc.constant(Number.NaN),
+  fc.constant(Number.POSITIVE_INFINITY),
+  fc.constant(Number.NEGATIVE_INFINITY),
+  fc.integer({ min: -500, max: 500 }),
+  fc.double({ min: 0, max: 500, noNaN: true, noDefaultInfinity: true }),
+);
+
+const validTokens = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+it("∀ corrupt usage fields: spent stays finite and non-negative while valid fields still count", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      tokenField,
+      tokenField,
+      tokenField,
+      async (totalTokens, inputTokens, outputTokens) => {
+        const reportedTotal = validTokens(totalTokens);
+        const expected =
+          reportedTotal ?? (validTokens(inputTokens) ?? 0) + (validTokens(outputTokens) ?? 0);
+        const result = await runWorkflow({
+          script: script(`await agent("one")
+return { spent: budget.spent(), remaining: budget.remaining(), total: budget.total }`),
+          budgetTotal: 1_000,
+          agentPort: {
+            async agent() {
+              return {
+                status: "ok",
+                value: "x",
+                usage: {
+                  ...(totalTokens === undefined ? {} : { totalTokens }),
+                  ...(inputTokens === undefined ? {} : { inputTokens }),
+                  ...(outputTokens === undefined ? {} : { outputTokens }),
+                },
+              };
+            },
+          },
+        });
+        expect(result.status).toBe("completed");
+        const value = result.value as { spent: number; remaining: number; total: number };
+        expect(Number.isFinite(value.spent)).toBe(true);
+        expect(value.spent).toBeGreaterThanOrEqual(0);
+        expect(value.spent).toBe(Math.min(expected, Number.MAX_SAFE_INTEGER));
+        expect(value.remaining).toBe(Math.max(0, 1_000 - value.spent));
+        expect(value.total).toBe(1_000);
+      },
+    ),
+    { numRuns: 250 },
+  );
+});
+
+it("ignores non-finite and negative host-recorded usage instead of corrupting the ledger", async () => {
+  let run: ReturnType<typeof startWorkflow> | undefined;
+  const recorded = [
+    { totalTokens: Number.NaN },
+    { totalTokens: Number.POSITIVE_INFINITY },
+    { totalTokens: -50 },
+    { inputTokens: -10, outputTokens: -20 },
+    { totalTokens: Number.NEGATIVE_INFINITY, inputTokens: 3, outputTokens: 4 },
+  ];
+  run = startWorkflow({
+    script: script(`await agent("one")
+return { spent: budget.spent(), remaining: budget.remaining(), total: budget.total }`),
+    budgetTotal: 100,
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: "x", usage: { totalTokens: 5 } };
+      },
+    },
+    hooks: {
+      onAgentEnd: () => {
+        for (const usage of recorded) run?.recordUsage(usage);
+      },
+    },
+  });
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toEqual({ spent: 12, remaining: 88, total: 100 });
+});

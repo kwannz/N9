@@ -135,13 +135,15 @@ export interface ResultBudgetOutcome {
 function truncateToolResult(message: AgentMessageLike, budgetTokens: number): AgentMessageLike {
   const text = messageText(message);
   const marker = `\n\n[... ${text.length} chars elided by T4 result budget ...]\n\n`;
-  const availableWeight = (budgetTokens - MESSAGE_OVERHEAD_TOKENS) * 4;
+  // NaN/Infinity 会污染所有重量比较；有限预算下也把 0..4 token 的边界收敛到保留 marker。
+  const finiteBudget = Number.isFinite(budgetTokens) ? budgetTokens : 0;
+  const availableWeight = (finiteBudget - MESSAGE_OVERHEAD_TOKENS) * 4;
   const markerWeight = tokenWeight(marker);
+  const fallback = "[T4 result budget: content elided]";
   let truncated: string;
-  if (availableWeight <= 0) {
-    truncated = "";
+  if (!Number.isFinite(availableWeight) || availableWeight <= 0) {
+    truncated = fallback;
   } else if (markerWeight >= availableWeight) {
-    const fallback = "[T4 result budget: content elided]";
     truncated =
       tokenWeight(fallback) <= availableWeight
         ? fallback

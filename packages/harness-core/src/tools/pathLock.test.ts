@@ -36,6 +36,11 @@ class MemoryLockIo implements PathLockIo {
   readonly directories = new Set<string>();
   readonly targets = new Map<string, TargetFingerprint>();
   readonly alive = new Set<number>();
+  readonly readErrors = new Map<string, Error>();
+  readonly removeErrors = new Map<string, Error>();
+  readonly removedPaths: Array<string> = [];
+  readonly renamedPaths: Array<{ readonly from: string; readonly to: string }> = [];
+  beforeRename: ((from: string, to: string) => Promise<void> | void) | undefined;
   fingerprintError: Error | undefined;
   private readonly now: () => number;
 
@@ -54,6 +59,8 @@ class MemoryLockIo implements PathLockIo {
   }
 
   async readFile(path: string): Promise<string> {
+    const injected = this.readErrors.get(path);
+    if (injected !== undefined) throw injected;
     const file = this.files.get(path);
     if (file === undefined) throw missing(path);
     return file.contents;
@@ -64,7 +71,28 @@ class MemoryLockIo implements PathLockIo {
   }
 
   async remove(path: string): Promise<void> {
+    const injected = this.removeErrors.get(path);
+    if (injected !== undefined) throw injected;
+    this.removedPaths.push(path);
     this.files.delete(path);
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    if (this.beforeRename !== undefined) await this.beforeRename(from, to);
+    const file = this.files.get(from);
+    if (file === undefined) throw missing(from);
+    this.files.delete(from);
+    this.files.set(to, { ...file });
+    this.renamedPaths.push({ from, to });
+  }
+
+  async link(existingPath: string, newPath: string): Promise<void> {
+    const file = this.files.get(existingPath);
+    if (file === undefined) throw missing(existingPath);
+    if (this.files.has(newPath)) {
+      throw Object.assign(new Error(`EEXIST: ${newPath}`), { code: "EEXIST" });
+    }
+    this.files.set(newPath, { ...file });
   }
 
   async fingerprint(path: string): Promise<TargetFingerprint> {
@@ -73,7 +101,7 @@ class MemoryLockIo implements PathLockIo {
   }
 
   isProcessAlive(pid: number): boolean {
-    return this.alive.has(pid);
+    return pid === process.pid || this.alive.has(pid);
   }
 
   /** 伪造目标文件：哈希就用内容本身，测试只需要可比性。 */
@@ -561,5 +589,172 @@ describe("path lock properties", () => {
       }),
       { numRuns: 25 },
     );
+  });
+});
+
+describe("stale lock takeover safety", () => {
+  const errorWithCode = (message: string, code: string): Error =>
+    Object.assign(new Error(message), { code });
+
+  it("quarantines the stale lock before deleting instead of unlinking the canonical path", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.expireLock(lockPath, 424_242, now() - 10_000);
+    const handle = await acquirePathLock({
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      staleMs: 100,
+      timeoutMs: 0,
+    });
+    expect(handle).toBeDefined();
+    expect(io.files.has(lockPath)).toBe(true);
+    expect(io.renamedPaths).toHaveLength(1);
+    expect(io.renamedPaths[0]?.from).toBe(lockPath);
+    expect(io.renamedPaths[0]?.to).toContain(".quarantine-");
+    expect(io.removedPaths).toEqual([io.renamedPaths[0]!.to]);
+    expect(io.removedPaths).not.toContain(lockPath);
+    await handle!.release();
+  });
+
+  it("restores a newly created lock when stale takeover atomically captures it by mistake", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.expireLock(lockPath, 424_242, now() - 10_000);
+    io.beforeRename = () => {
+      // 另一个进程在我方 rename 之前刚接管的活锁。
+      io.expireLock(lockPath, 555_555, now());
+      io.alive.add(555_555);
+    };
+    const handle = await acquirePathLock({
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      staleMs: 100,
+      timeoutMs: 0,
+    });
+    expect(handle).toBeUndefined();
+    expect(io.files.get(lockPath)?.contents).toContain("holder-555555");
+    expect(io.files.size).toBe(1);
+    expect([...io.files.keys()]).toEqual([lockPath]);
+  });
+
+  it("∀ stale locks: concurrent takeover never unlinks a freshly established lock", async () => {
+    const ids = fc.sample(fc.integer({ min: 1, max: 100_000 }), {
+      numRuns: 250,
+      seed: 0x71a2_0f9c,
+    });
+    for (const holderPid of ids) {
+      const { clock, now } = autoClock();
+      const io = new MemoryLockIo(now);
+      const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+      io.expireLock(lockPath, holderPid, now() - 10_000);
+      let replaced = false;
+      io.beforeRename = () => {
+        if (replaced) return;
+        replaced = true;
+        io.expireLock(lockPath, holderPid + 1_000_000, now());
+        io.alive.add(holderPid + 1_000_000);
+      };
+      const handle = await acquirePathLock({
+        lockRoot: LOCK_ROOT,
+        targetPath: TARGET,
+        io,
+        clock,
+        staleMs: 100,
+        timeoutMs: 0,
+      });
+      expect(handle).toBeUndefined();
+      expect(io.files.has(lockPath)).toBe(true);
+      expect(io.files.get(lockPath)?.contents).toContain(`holder-${holderPid + 1_000_000}`);
+      expect(io.files.size).toBe(1);
+    }
+  });
+
+  it("fails closed when the stale lock cannot be read or parsed", async () => {
+    for (const corrupt of [
+      () => {
+        const io = new MemoryLockIo(() => 0);
+        const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+        io.expireLock(lockPath, 424_242, -10_000);
+        io.readErrors.set(lockPath, errorWithCode("EACCES: denied", "EACCES"));
+        return io;
+      },
+      () => {
+        const io = new MemoryLockIo(() => 0);
+        const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+        io.files.set(lockPath, { contents: "{not json", mtimeMs: -10_000 });
+        return io;
+      },
+      () => {
+        const io = new MemoryLockIo(() => 0);
+        const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+        io.files.set(lockPath, { contents: JSON.stringify({ token: "x" }), mtimeMs: -10_000 });
+        return io;
+      },
+    ]) {
+      const io = corrupt();
+      const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+      const before = io.files.get(lockPath);
+      const handle = await acquirePathLock({
+        lockRoot: LOCK_ROOT,
+        targetPath: TARGET,
+        io,
+        clock: { now: () => 0, sleep: async () => undefined },
+        staleMs: 100,
+        timeoutMs: 0,
+      });
+      expect(handle).toBeUndefined();
+      expect(io.files.get(lockPath)).toEqual(before);
+    }
+  });
+
+  it("lets exactly one of two concurrent takers acquire a stale lock", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.expireLock(lockPath, 424_242, now() - 10_000);
+    const options = {
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      staleMs: 100,
+      timeoutMs: 200,
+      retryMs: 20,
+    };
+    const [first, second] = await Promise.all([acquirePathLock(options), acquirePathLock(options)]);
+    const winners = [first, second].filter((handle) => handle !== undefined);
+    expect(winners).toHaveLength(1);
+    expect(io.files.has(lockPath)).toBe(true);
+    expect([...io.files.keys()]).toEqual([lockPath]);
+    await winners[0]!.release();
+    expect(io.files.has(lockPath)).toBe(false);
+  });
+
+  it("reports release failures instead of silently swallowing them", async () => {
+    const { clock, now } = autoClock();
+    const io = new MemoryLockIo(now);
+    const handle = await acquirePathLock({
+      lockRoot: LOCK_ROOT,
+      targetPath: TARGET,
+      io,
+      clock,
+      timeoutMs: 0,
+    });
+    expect(handle).toBeDefined();
+    const lockPath = pathLockFile(LOCK_ROOT, TARGET);
+    io.readErrors.set(lockPath, errorWithCode("EACCES: read denied", "EACCES"));
+    await expect(handle!.release()).rejects.toThrow("EACCES");
+    io.readErrors.delete(lockPath);
+    io.removeErrors.set(lockPath, errorWithCode("EPERM: unlink denied", "EPERM"));
+    await expect(handle!.release()).rejects.toThrow("EPERM");
+    io.removeErrors.delete(lockPath);
+    await handle!.release();
+    expect(io.files.has(lockPath)).toBe(false);
   });
 });

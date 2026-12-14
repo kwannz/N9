@@ -138,14 +138,23 @@ export class T4ContextBinding {
     ]);
     if (generation !== this.ruleGeneration) return;
     this.diagnostics.push(...loaded.diagnostics);
+    const failedSourceFiles = new Set(
+      loaded.diagnostics
+        .filter((diagnostic) => diagnostic.code === "missing" || diagnostic.code === "outside-root")
+        .map((diagnostic) => diagnostic.path),
+    );
+    const matchedIds = new Set(loaded.active.map((rule) => rule.id));
+    for (const source of this.pendingSources) {
+      if (failedSourceFiles.has(source.file)) matchedIds.add(source.id);
+    }
+    // 命中但读取失败的来源与成功激活的一样移出队列，避免重复 IO 与诊断膨胀。
+    this.pendingSources = this.pendingSources.filter((source) => !matchedIds.has(source.id));
     if (loaded.active.length === 0) return;
 
     const queuedIds = new Set(this.undeliveredRules.map((rule) => rule.id));
     const activated = loaded.active.filter(
       (rule) => !this.deliveredRuleIds.has(rule.id) && !queuedIds.has(rule.id),
     );
-    const matchedIds = new Set(loaded.active.map((rule) => rule.id));
-    this.pendingSources = this.pendingSources.filter((source) => !matchedIds.has(source.id));
     if (activated.length > 0) {
       this.undeliveredRules = [...this.undeliveredRules, ...activated];
     }

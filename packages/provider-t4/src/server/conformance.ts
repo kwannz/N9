@@ -20,8 +20,9 @@ import { normalizeT4HarnessBaseUrl } from "../settings.ts";
 
 /** 状态缓存目录下的子目录名；每个实例一个文件，模型是文件里的键。 */
 const CONFORMANCE_CACHE_DIRECTORY = "t4-harness-conformance";
-/** C11 准入缓存的文件名前缀；与 P12 报告缓存同目录、不同文件。 */
+/** C11 准入缓存与 P12 报告缓存各用独立前缀，实例 id 经过 URL 编码防止碰撞与路径穿越。 */
 const ADMISSION_CACHE_PREFIX = "dynamic-workflow-";
+const REPORT_CACHE_PREFIX = "report-";
 
 const PROBE_RESULT_SCHEMA = Schema.Struct({
   probe: Schema.Literals(PROBE_IDS),
@@ -96,7 +97,7 @@ export function t4HarnessEndpointIdentity(input: {
   return `${input.protocol.trim()} ${address} ${input.model.trim()}`;
 }
 
-/** 实例级的缓存文件路径；文件名只由实例 id 决定。 */
+/** 实例级的 P12 报告缓存文件路径；独立前缀避免与 C11 缓存撞名。 */
 export const t4HarnessConformanceCachePath = Effect.fn("t4HarnessConformanceCachePath")(
   function* (input: {
     readonly providerStatusCacheDir: string;
@@ -106,7 +107,7 @@ export const t4HarnessConformanceCachePath = Effect.fn("t4HarnessConformanceCach
     return path.join(
       input.providerStatusCacheDir,
       CONFORMANCE_CACHE_DIRECTORY,
-      `${input.instanceId}.json`,
+      `${REPORT_CACHE_PREFIX}${encodeURIComponent(input.instanceId)}.json`,
     );
   },
 );
@@ -216,7 +217,7 @@ const encodeAdmissionCache = Schema.encodeEffect(
   Schema.fromJsonString(T4_HARNESS_ADMISSION_CACHE_SCHEMA),
 );
 
-/** C11 缓存路径：P12 报告是 `<instance>.json`，这里是 `dynamic-workflow-<instance>.json`。 */
+/** C11 缓存路径：`dynamic-workflow-<encoded instance>.json`，驱动快照与门禁共用。 */
 export const t4HarnessAdmissionCachePath = Effect.fn("t4HarnessAdmissionCachePath")(
   function* (input: {
     readonly providerStatusCacheDir: string;
@@ -226,7 +227,7 @@ export const t4HarnessAdmissionCachePath = Effect.fn("t4HarnessAdmissionCachePat
     return path.join(
       input.providerStatusCacheDir,
       CONFORMANCE_CACHE_DIRECTORY,
-      `${ADMISSION_CACHE_PREFIX}${input.instanceId}.json`,
+      `${ADMISSION_CACHE_PREFIX}${encodeURIComponent(input.instanceId)}.json`,
     );
   },
 );

@@ -440,8 +440,14 @@ function escapeAttribute(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 }
 
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+// 防止正文用大小写或空白的闭合标签变体提前跳出指令/规则信封。
 const neutralizeClosingTags = (value: string, tags: readonly string[]): string =>
-  tags.reduce((text, tag) => text.replaceAll(`</${tag}>`, `&lt;/${tag}&gt;`), value);
+  tags.reduce((text, tag) => {
+    const pattern = new RegExp(`</\\s*${escapeRegExp(tag)}\\s*>`, "giu");
+    return text.replace(pattern, (match) => `&lt;${match.slice(1, -1)}&gt;`);
+  }, value);
 
 /** 分层指令块的确定性渲染；顺序即加载顺序。 */
 export function renderInstructionSections(sections: readonly InstructionSection[]): string {

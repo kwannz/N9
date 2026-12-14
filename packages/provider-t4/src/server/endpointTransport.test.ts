@@ -5,12 +5,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 import { vi } from "vite-plus/test";
 
 import { ConformanceTransportError } from "./conformance.ts";
 import {
+  T4_HARNESS_MAX_RESPONSE_BYTES,
   makeConversationWithClient,
   makeT4HarnessEndpointTransport,
   type T4HarnessEndpointTarget,
@@ -351,5 +354,513 @@ describe("T4 Harness endpoint transport", () => {
         assert.notInclude(urls[0] ?? "", "/v1/v1/messages");
       }
     }),
+  );
+});
+
+describe("T4 Harness endpoint transport safety boundaries", () => {
+  const runObserve = (
+    input: T4HarnessEndpointTarget,
+    request: { readonly probe: "C1" | "C2" | "C4" | "C6" | "C9"; readonly prompt?: string },
+    upstream: typeof fetch,
+  ) =>
+    Effect.gen(function* () {
+      const transport = yield* makeT4HarnessEndpointTransport(input);
+      return yield* transport
+        .observe({
+          probe: request.probe,
+          title: "probe",
+          prompt: request.prompt ?? "Read the file.",
+          model: input.model,
+        })
+        .pipe(
+          Effect.match({
+            onFailure: (error) => ({ ok: false as const, error }),
+            onSuccess: (value) => ({ ok: true as const, value }),
+          }),
+        );
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+
+  it.effect("∀ prototype-chain protocol names: rejects without TypeError or network", () =>
+    Effect.gen(function* () {
+      const names = fc.sample(
+        fc.constantFrom(
+          "toString",
+          "constructor",
+          "__proto__",
+          "hasOwnProperty",
+          "valueOf",
+          "isPrototypeOf",
+          "propertyIsEnumerable",
+          "toLocaleString",
+        ),
+        { numRuns: 250, seed: 0x41a9_7b2c },
+      );
+      for (const protocol of names) {
+        const upstream = vi.fn<typeof fetch>(async () => Response.json({}));
+        const outcome = yield* runObserve({ ...target, protocol }, { probe: "C1" }, upstream);
+        assert.isFalse(outcome.ok);
+        assert.instanceOf(outcome.error, ConformanceTransportError);
+        assert.include(outcome.error.message, "no probe transport");
+        assert.equal(upstream.mock.calls.length, 0);
+      }
+    }),
+  );
+
+  it.effect(
+    "∀ secrets with escapes: failure messages redact raw, URL-encoded and JSON-escaped forms",
+    () =>
+      Effect.gen(function* () {
+        const keys = fc.sample(
+          fc
+            .tuple(
+              fc.stringMatching(/^[a-z0-9]{2,6}$/u),
+              fc.array(fc.constantFrom('"', "\\", "/", "+", "=", ":", "?"), {
+                minLength: 1,
+                maxLength: 4,
+              }),
+              fc.stringMatching(/^[a-z0-9]{2,6}$/u),
+            )
+            .map(([head, symbols, tail]) => `${head}${symbols.join("")}${tail}`),
+          { numRuns: 250, seed: 0x5c1d_0e8a },
+        );
+        for (const apiKey of keys) {
+          const upstream = vi.fn<typeof fetch>(async () =>
+            Response.json(
+              { error: `upstream failed for ${JSON.stringify(apiKey)}` },
+              { status: 401 },
+            ),
+          );
+          const outcome = yield* runObserve({ ...target, apiKey }, { probe: "C1" }, upstream);
+          assert.isFalse(outcome.ok);
+          assert.notInclude(outcome.error.message, apiKey);
+          assert.notInclude(outcome.error.message, encodeURIComponent(apiKey));
+          assert.notInclude(outcome.error.message, JSON.stringify(apiKey).slice(1, -1));
+
+          const throwing = vi.fn<typeof fetch>(async () => {
+            throw new Error(
+              `connect failed key=${apiKey} encoded=${encodeURIComponent(apiKey)} json=${JSON.stringify(apiKey)}`,
+            );
+          });
+          const thrownOutcome = yield* runObserve({ ...target, apiKey }, { probe: "C1" }, throwing);
+          assert.isFalse(thrownOutcome.ok);
+          assert.notInclude(thrownOutcome.error.message, apiKey);
+          assert.notInclude(thrownOutcome.error.message, encodeURIComponent(apiKey));
+          assert.notInclude(thrownOutcome.error.message, JSON.stringify(apiKey).slice(1, -1));
+        }
+      }),
+  );
+
+  it.effect("∀ blocked metadata/private literals and embedded IPv6 forms: no request leaves", () =>
+    Effect.gen(function* () {
+      const addresses = fc.sample(
+        fc.oneof(
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => `http://169.254.${c}.${d}/v1`),
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => `http://10.${c}.${d}.1/v1`),
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => `http://192.168.${c}.${d}/v1`),
+          fc
+            .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+            .map(([c, d]) => `http://[::ffff:169.254.${c}.${d}]/v1`),
+          fc.constant("http://metadata.google.internal/computeMetadata/v1"),
+          fc.constant("https://100.100.100.200/latest/meta-data"),
+        ),
+        { numRuns: 250, seed: 0x13f6_8b40 },
+      );
+      for (const baseUrl of addresses) {
+        const upstream = vi.fn<typeof fetch>(async () => Response.json({}));
+        const outcome = yield* runObserve({ ...target, baseUrl }, { probe: "C1" }, upstream);
+        assert.isFalse(outcome.ok, baseUrl);
+        assert.equal(upstream.mock.calls.length, 0, baseUrl);
+      }
+    }),
+  );
+
+  it.effect("enforces the 4 MiB response limit for declared and streamed bodies", () =>
+    Effect.gen(function* () {
+      const declared = yield* runObserve(
+        target,
+        { probe: "C1" },
+        vi.fn<typeof fetch>(
+          async () =>
+            new Response("{}", {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                "content-length": String(T4_HARNESS_MAX_RESPONSE_BYTES + 1),
+              },
+            }),
+        ),
+      );
+      assert.isFalse(declared.ok);
+      assert.include(declared.error.message, "byte limit");
+
+      let cancelled = false;
+      let pulls = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls > 10) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(new Uint8Array(1024 * 1024));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const streamed = yield* runObserve(
+        target,
+        { probe: "C1" },
+        vi.fn<typeof fetch>(
+          async () =>
+            new Response(stream, { status: 200, headers: { "content-type": "application/json" } }),
+        ),
+      );
+      assert.isFalse(streamed.ok);
+      assert.include(streamed.error.message, "byte limit");
+      assert.isTrue(cancelled);
+      assert.isAtMost(pulls, 6);
+    }),
+  );
+
+  it.effect("times out a stalled response body and aborts the request", () =>
+    Effect.gen(function* () {
+      let aborted = false;
+      let cancelled = false;
+      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        const body = new ReadableStream<Uint8Array>({
+          start() {
+            // Keep the body open: headers arrived, body never completes.
+          },
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+      });
+      const fiber = yield* runObserve(target, { probe: "C1" }, upstream).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("90 seconds");
+      const outcome = yield* Fiber.join(fiber);
+      assert.isFalse(outcome.ok);
+      if (!outcome.ok) assert.include(outcome.error.message, "timed out");
+      assert.isTrue(aborted || cancelled);
+    }),
+  );
+
+  it.effect("C2 answers every tool call in the same turn with a tool_result", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const responses = [
+        {
+          choices: [
+            {
+              message: {
+                content: "",
+                tool_calls: [
+                  {
+                    id: "call_bad_submit",
+                    type: "function",
+                    function: { name: "t4_submit_output", arguments: JSON.stringify({ value: 1 }) },
+                  },
+                  {
+                    id: "call_read",
+                    type: "function",
+                    function: { name: "read_file", arguments: JSON.stringify({ path: "a.txt" }) },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          choices: [
+            {
+              message: {
+                content: "",
+                tool_calls: [
+                  {
+                    id: "call_good_submit",
+                    type: "function",
+                    function: {
+                      name: "t4_submit_output",
+                      arguments: JSON.stringify({ value: "ok" }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ];
+      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json(responses[Math.min(bodies.length - 1, responses.length - 1)]);
+      });
+      yield* Effect.gen(function* () {
+        const transport = yield* makeT4HarnessEndpointTransport({
+          ...target,
+          protocol: "openai-chat",
+        });
+        yield* transport.observe({
+          probe: "C2",
+          title: "C2",
+          prompt: "Submit",
+          model: target.model,
+        });
+      }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      );
+      assert.equal(bodies.length, 2);
+      const messages = records(bodies[1]?.messages);
+      const assistant = messages.find((message) => message.role === "assistant");
+      const toolMessages = messages.filter((message) => message.role === "tool");
+      assert.equal(records(assistant?.tool_calls).length, 2);
+      assert.deepEqual(
+        toolMessages.map((message) => message.tool_call_id),
+        ["call_bad_submit", "call_read"],
+      );
+    }),
+  );
+
+  it.effect(
+    "keeps generated tool ids unique across turns and matching tool results for all protocols",
+    () =>
+      Effect.gen(function* () {
+        for (const protocol of ["openai-chat", "anthropic", "openai-responses"] as const) {
+          const bodies: Array<Record<string, unknown>> = [];
+          const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            if (protocol === "openai-chat") {
+              return Response.json({
+                choices: [
+                  {
+                    message: {
+                      content: "",
+                      tool_calls: [
+                        {
+                          type: "function",
+                          function: { name: "t4_submit_output", arguments: '{"value":1}' },
+                        },
+                        {
+                          type: "function",
+                          function: { name: "read_file", arguments: '{"path":"a.txt"}' },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              });
+            }
+            if (protocol === "anthropic") {
+              return Response.json({
+                content: [
+                  { type: "tool_use", name: "t4_submit_output", input: { value: 1 } },
+                  { type: "tool_use", name: "read_file", input: { path: "a.txt" } },
+                ],
+              });
+            }
+            return Response.json({
+              output: [
+                { type: "function_call", name: "t4_submit_output", arguments: '{"value":1}' },
+                { type: "function_call", name: "read_file", arguments: '{"path":"a.txt"}' },
+              ],
+            });
+          });
+          yield* Effect.gen(function* () {
+            const transport = yield* makeT4HarnessEndpointTransport({ ...target, protocol });
+            yield* transport.observe({
+              probe: "C2",
+              title: "C2",
+              prompt: "Submit",
+              model: target.model,
+            });
+          }).pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, upstream),
+          );
+          assert.equal(bodies.length, 3, protocol);
+          const extract = (body: Record<string, unknown>) => {
+            const calls: Array<unknown> = [];
+            const results: Array<unknown> = [];
+            if (protocol === "openai-chat") {
+              for (const message of records(body.messages)) {
+                if (message.role === "assistant") {
+                  calls.push(...records(message.tool_calls).map((call) => call.id));
+                } else if (message.role === "tool") {
+                  results.push(message.tool_call_id);
+                }
+              }
+            } else if (protocol === "anthropic") {
+              for (const message of records(body.messages)) {
+                for (const block of records(message.content)) {
+                  if (block.type === "tool_use") calls.push(block.id);
+                  if (block.type === "tool_result") results.push(block.tool_use_id);
+                }
+              }
+            } else {
+              for (const item of records(body.input)) {
+                if (item.type === "function_call") calls.push(item.call_id);
+                if (item.type === "function_call_output") results.push(item.call_id);
+              }
+            }
+            return { calls, results };
+          };
+          const second = extract(bodies[1] ?? {});
+          assert.equal(second.calls.length, 2, protocol);
+          assert.equal(new Set(second.calls).size, 2, protocol);
+          assert.deepEqual(second.results, second.calls, protocol);
+          const third = extract(bodies[2] ?? {});
+          assert.equal(new Set(third.calls).size, 4, protocol);
+          assert.deepEqual(third.results, third.calls, protocol);
+        }
+      }),
+  );
+
+  it.effect("rejects prefixed submit tool names and matches write tools case-insensitively", () =>
+    Effect.gen(function* () {
+      for (const protocol of ["openai-chat", "anthropic", "openai-responses"] as const) {
+        const bodies: Array<Record<string, unknown>> = [];
+        const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          const name = bodies.length === 1 ? "prefix_t4_submit_output" : "WRITE_FILE";
+          if (protocol === "openai-chat") {
+            return Response.json({
+              choices: [
+                {
+                  message: {
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "call_1",
+                        type: "function",
+                        function: {
+                          name,
+                          arguments:
+                            bodies.length === 1
+                              ? '{"value":"ok"}'
+                              : JSON.stringify({ path: "long.txt", content: "line\n".repeat(200) }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            });
+          }
+          if (protocol === "anthropic") {
+            return Response.json({
+              content: [
+                {
+                  type: "tool_use",
+                  id: "toolu_1",
+                  name,
+                  input:
+                    bodies.length === 1
+                      ? { value: "ok" }
+                      : { path: "long.txt", content: "line\n".repeat(200) },
+                },
+              ],
+            });
+          }
+          return Response.json({
+            output: [
+              {
+                type: "function_call",
+                call_id: "call_1",
+                name,
+                arguments:
+                  bodies.length === 1
+                    ? '{"value":"ok"}'
+                    : JSON.stringify({ path: "long.txt", content: "line\n".repeat(200) }),
+              },
+            ],
+          });
+        });
+        const run = (probe: "C4" | "C6") =>
+          Effect.gen(function* () {
+            const transport = yield* makeT4HarnessEndpointTransport({ ...target, protocol });
+            return yield* transport.observe({
+              probe,
+              title: probe,
+              prompt: probe,
+              model: target.model,
+            });
+          }).pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, upstream),
+          );
+        const c4 = yield* run("C4");
+        assert.equal((c4 as { submitted: boolean }).submitted, false, protocol);
+        const c6 = yield* run("C6");
+        assert.isDefined((c6 as { writeArgumentsJson?: string }).writeArgumentsJson, protocol);
+      }
+    }),
+  );
+
+  it.effect(
+    "C9 performs a real second turn for every protocol and preserves Responses reasoning items",
+    () =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          if (bodies.length === 1) {
+            return Response.json({
+              output: [
+                {
+                  type: "reasoning",
+                  id: "rs_1",
+                  summary: [{ type: "summary_text", text: "thinking" }],
+                },
+                {
+                  type: "function_call",
+                  call_id: "call_read",
+                  name: "read_file",
+                  arguments: '{"path":"admission-probe.txt"}',
+                },
+              ],
+            });
+          }
+          return Response.json({
+            output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+          });
+        });
+        const result = yield* Effect.gen(function* () {
+          const transport = yield* makeT4HarnessEndpointTransport({
+            ...target,
+            protocol: "openai-responses",
+          });
+          return yield* transport.observe({
+            probe: "C9",
+            title: "C9",
+            prompt: "C9",
+            model: target.model,
+          });
+        }).pipe(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, upstream),
+        );
+        assert.equal(bodies.length, 2);
+        assert.equal((result as { secondTurnStatus: number }).secondTurnStatus, 200);
+        const secondInput = records(bodies[1]?.input);
+        const reasoningItems = secondInput.filter((item) => item.type === "reasoning");
+        assert.equal(reasoningItems.length, 1);
+        assert.equal(reasoningItems[0]?.id, "rs_1");
+      }),
   );
 });

@@ -180,3 +180,73 @@ describe("L1 vendor overflow property", () => {
     );
   });
 });
+
+describe("413 context hardening", () => {
+  it("keeps top-level numeric 413 but ignores bare numbers inside nested arrays", () => {
+    expect(classifyOverflowError(413)).toBe("http-413");
+    expect(classifyOverflowError({ status: 413 })).toBe("http-413");
+    expect(classifyOverflowError({ statusCode: "413" })).toBe("http-413");
+    expect(classifyOverflowError({ details: [413] })).toBeUndefined();
+    expect(classifyOverflowError([413])).toBeUndefined();
+    expect(classifyOverflowError({ response: { data: [413], items: [[413]] } })).toBeUndefined();
+    expect(classifyOverflowError({ message: "processed 413 items" })).toBeUndefined();
+  });
+
+  it("requires an HTTP/status context for 413 in message bodies", () => {
+    for (const message of [
+      "Anthropic API error (413): request too large",
+      "HTTP 413",
+      "HTTP/1.1 413 Payload Too Large",
+      "status 413",
+      "statusCode: 413",
+      "status=413",
+      "Request failed with status code 413",
+      "413 Request Entity Too Large",
+      "Payload Too Large (413)",
+      "413: request too large",
+      "413",
+    ]) {
+      expect(classifyOverflowError(new Error(message)), message).toBe("http-413");
+    }
+    for (const message of [
+      "line 413 has a bug",
+      "processed 413 records",
+      "port 413 is already open",
+      "request id 413 was accepted",
+      "413 records processed",
+      "token budget is 413 total",
+      "see http://example.com/413/not-a-status",
+    ]) {
+      expect(classifyOverflowError(new Error(message)), message).toBeUndefined();
+    }
+  });
+
+  it("∀ ordinary messages carrying the number 413: never misclassified as overflow", () => {
+    const messages = fc.sample(
+      fc.tuple(
+        fc.constantFrom("line", "record", "item", "file", "port", "revision", "count", "offset"),
+        fc.constantFrom(" ", ": ", " #", " = ", " -> "),
+        fc.constantFrom("has a bug", "was processed", "is open", "in the report", "total"),
+      ),
+      { numRuns: 250, seed: 0x4d21_9a7e },
+    );
+    for (const [subject, separator, tail] of messages) {
+      const message = `${subject}${separator}413 ${tail}`;
+      expect(classifyOverflowError(new Error(message)), message).toBeUndefined();
+    }
+    const contextual = fc.sample(
+      fc.constantFrom(
+        "HTTP 413",
+        "status 413",
+        "statusCode: 413",
+        "Anthropic API error (413): request too large",
+        "Request failed with status code 413",
+        "413 Payload Too Large",
+      ),
+      { numRuns: 250, seed: 0x1b6c_5e20 },
+    );
+    for (const message of contextual) {
+      expect(classifyOverflowError(new Error(message)), message).toBe("http-413");
+    }
+  });
+});

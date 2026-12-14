@@ -1,6 +1,9 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback HTTP fixture verifies default undici dispatcher pinning.
 // 职责：守住中转站模型发现的安全与解析边界：URL 归一化、origin 锁死、密钥脱敏、异构响应。
 // 边界：不触网络；注入 fetch 与设置层，所有断言都在本地完成。
 // 不变量：origin 不一致时零 fetch；错误 message 永不出现密钥原文；归一化幂等；结果有序去重。
+
+import * as NodeHttp from "node:http";
 
 import {
   PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH,
@@ -1776,4 +1779,181 @@ describe("relay model discovery redaction", () => {
       expect(error.message).not.toContain("sk-body-key");
     }),
   );
+});
+
+describe("relay model discovery DNS rebinding hardening", () => {
+  it.effect("default fetch pins validated DNS addresses through undici and never re-resolves", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const requests: Array<{ readonly host: string | undefined }> = [];
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve, reject) => {
+                const created = NodeHttp.createServer((request, response) => {
+                  requests.push({ host: request.headers.host });
+                  response.writeHead(200, { "content-type": "application/json" });
+                  response.end(JSON.stringify({ data: [{ id: "pinned-model" }] }));
+                });
+                created.once("error", reject);
+                created.listen(0, "127.0.0.1", () => resolve(created));
+              }),
+          ),
+          (created) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  created.close(() => resolve());
+                }),
+            ),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          throw new Error("Loopback test server did not bind a TCP port.");
+        }
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        // 第二次解析若被调用会返回元数据地址：钉住已校验地址后根本不应发生第二次解析。
+        const lookup = ((hostname: string, options: unknown) => {
+          lookupCalls.push({ hostname, options });
+          return Promise.resolve(
+            lookupCalls.length === 1
+              ? [{ address: "127.0.0.1", family: 4 }]
+              : [{ address: "169.254.169.254", family: 4 }],
+          );
+        }) as unknown as DiscoverProviderModelsOptions["lookup"];
+
+        const result = yield* run(
+          {
+            protocol: "openai-chat",
+            baseUrl: `http://rebind.example.test:${address.port}/v1`,
+            apiKey: "sk-rebind-check",
+          },
+          { lookup, timeoutMs: 5_000 },
+          testLayer(),
+        );
+        expect(result.models.map((model) => model.id)).toEqual(["pinned-model"]);
+        expect(lookupCalls).toEqual([
+          { hostname: "rebind.example.test", options: { all: true, verbatim: true } },
+        ]);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.host).toBe(`rebind.example.test:${address.port}`);
+      }),
+    ),
+  );
+
+  it.effect("rejects metadata DNS answers on the default fetch path before any request", () =>
+    Effect.gen(function* () {
+      const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      const lookup = fakeLookup([{ address: "169.254.169.254", family: 4 }], lookupCalls);
+      const error = yield* runFlip(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://rebind-metadata.example.test/v1",
+          apiKey: "sk-default-meta",
+        },
+        { lookup, timeoutMs: 500 },
+        testLayer(),
+      );
+      expect(error.reason).toBe("invalid_url");
+      expect(lookupCalls).toHaveLength(1);
+    }),
+  );
+
+  it.effect("cancels the reader when streaming the response body fails", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const response = {
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              throw new Error("stream broke");
+            },
+            cancel: async () => {
+              cancelled = true;
+            },
+          }),
+        },
+      } as unknown as Response;
+      const fetch = makeFetch(() => response);
+      const error = yield* runFlip(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-stream" },
+        { fetch },
+      );
+      expect(error.reason).toBe("network_error");
+      assert.isTrue(cancelled);
+    }),
+  );
+
+  it("∀ private or metadata resolved addresses: rejected without fetching", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const blockedAddress = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `10.${c}.${d}.1`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `172.${16 + (c % 16)}.${d}.1`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `192.168.${c}.${d}`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `::ffff:10.${c}.${d}.1`),
+      fc.constant("fd00::1"),
+      fc.constant("fe80::1"),
+      fc.constant("169.254.169.254"),
+      fc.constant("100.100.100.200"),
+    );
+    await fc.assert(
+      fc.asyncProperty(hostname, blockedAddress, async (resolvedHostname, address) => {
+        const recorded: Array<RecordedRequest> = [];
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+        const lookup = fakeLookup(
+          [
+            { address: "93.184.216.34", family: 4 },
+            { address, family: address.includes(":") ? 6 : 4 },
+          ],
+          lookupCalls,
+        );
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        const error = await Effect.runPromise(
+          runFlip(
+            {
+              protocol: "openai-chat",
+              baseUrl: `https://${resolvedHostname}/v1`,
+              apiKey: "sk-dns-blocked",
+            },
+            { fetch, lookup },
+          ),
+        );
+        assert.equal(error.reason, "invalid_url");
+        assert.equal(recorded.length, 0);
+        assert.equal(lookupCalls.length, 1);
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("blocks private network literals while keeping loopback model servers", () => {
+    for (const url of [
+      "http://10.0.0.1/v1",
+      "http://172.16.0.1/v1",
+      "http://192.168.1.1/v1",
+      "http://[fd00::1]/v1",
+      "http://[fe80::1]/v1",
+      "http://[::ffff:10.0.0.1]/v1",
+    ]) {
+      expect(resolveRelayModelsEndpoint(url, "openai-chat"), url).toBeUndefined();
+    }
+    for (const url of [
+      "http://127.0.0.1:11434/v1",
+      "http://localhost:11434/v1",
+      "http://[::1]:11434/v1",
+    ]) {
+      assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
+    }
+  });
 });

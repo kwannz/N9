@@ -621,3 +621,92 @@ it("∀ (status, pause) sequences: every card mirrors isPaused() and the paused 
     { numRuns: 60 },
   );
 });
+
+it("restores archived result and agents when re-projecting a terminal run", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 2000);
+  p.restorePersisted({
+    resultText: '{"answer":42}',
+    startedAt: 1000,
+    endedAt: 1500,
+    agents: [
+      {
+        id: "journal-1-0",
+        status: "completed",
+        label: "Find",
+        phase: "Find",
+        prompt: "look around",
+        result: "done",
+        tokens: 7,
+      },
+    ],
+  });
+  p.setStatus("completed");
+  const card = writes.at(-1);
+  assert.strictEqual(card?.status, "completed");
+  assert.strictEqual(card?.result, '{"answer":42}');
+  assert.strictEqual(card?.workflow?.agents.length, 1);
+  assert.strictEqual(card?.workflow?.agents[0]?.label, "Find");
+  assert.strictEqual(card?.workflow?.agents[0]?.phaseTitle, "Find");
+  assert.strictEqual(card?.workflow?.agents[0]?.state, "completed");
+  assert.strictEqual(card?.workflow?.agents[0]?.result, "done");
+  assert.strictEqual(card?.workflow?.agents[0]?.totalTokens, 7);
+  assert.strictEqual(card?.workflow?.totalTokens, 7);
+});
+
+const projectionTokenField = fc.oneof(
+  fc.constant(undefined),
+  fc.constant(Number.NaN),
+  fc.constant(Number.POSITIVE_INFINITY),
+  fc.constant(Number.NEGATIVE_INFINITY),
+  fc.integer({ min: -500, max: 500 }),
+  fc.double({ min: 0, max: 500, noNaN: true, noDefaultInfinity: true }),
+);
+
+const validProjectionTokens = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+it("∀ corrupt usage fields: projected tokens stay finite and non-negative", () => {
+  fc.assert(
+    fc.property(
+      projectionTokenField,
+      projectionTokenField,
+      projectionTokenField,
+      (totalTokens, inputTokens, outputTokens) => {
+        const writes: Array<OrchestrationV2Subagent> = [];
+        const p = projector(writes, () => 1000);
+        p.setStatus("running");
+        const options = { label: "a", phase: "Find" };
+        p.agentStart({ prompt: "p", options, line: 1 });
+        p.agentEnd({
+          prompt: "p",
+          options,
+          line: 1,
+          outcome: {
+            status: "ok",
+            value: "done",
+            usage: {
+              ...(totalTokens === undefined ? {} : { totalTokens }),
+              ...(inputTokens === undefined ? {} : { inputTokens }),
+              ...(outputTokens === undefined ? {} : { outputTokens }),
+            },
+          },
+        });
+        p.setStatus("completed");
+        const card = writes.at(-1);
+        const expected =
+          validProjectionTokens(totalTokens) ??
+          (validProjectionTokens(inputTokens) ?? 0) + (validProjectionTokens(outputTokens) ?? 0);
+        const agentTokens = card?.workflow?.agents[0]?.totalTokens ?? 0;
+        const totalProjected = card?.workflow?.totalTokens ?? 0;
+        assert.isTrue(Number.isFinite(agentTokens));
+        assert.isAtLeast(agentTokens, 0);
+        assert.isTrue(Number.isFinite(totalProjected));
+        assert.isAtLeast(totalProjected, 0);
+        assert.strictEqual(agentTokens, expected);
+        assert.strictEqual(totalProjected, expected);
+      },
+    ),
+    { numRuns: 250 },
+  );
+});

@@ -5,6 +5,8 @@
  *           同名命令不被静默覆盖；坏文件不进列表，按名加载时跳过它继续找下一个位置。
  */
 // oxlint-disable t4code/no-global-process-runtime -- 跨平台大小写折叠按宿主平台决定
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 临时文件名需要唯一随机串
+import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要 realpath/lstat 与路径操作
 import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 同上
@@ -266,37 +268,84 @@ export async function preparePersonalWorkflowDirectory(directory: string): Promi
   return directory;
 }
 
-async function writeNoFollow(target: string, source: string): Promise<void> {
+const symlinkError = (target: string) =>
+  new SavedWorkflowError(
+    "symlink",
+    `Refusing to write through the symbolic link ${target}.`,
+    target,
+  );
+
+/**
+ * 先写同目录唯一临时文件，再用 link 原子且不覆盖地提交到目标。
+ * 目标已存在（含并发创建）时返回 "existing"，由调用方复核内容、大小写变体或符号链接。
+ */
+async function writeNoFollow(target: string, source: string): Promise<"written" | "existing"> {
   // O_NOFOLLOW is absent on Windows, so the lstat check is what protects that platform.
-  if (await isSymbolicLink(target)) {
-    throw new SavedWorkflowError(
-      "symlink",
-      `Refusing to write through the symbolic link ${target}.`,
-      target,
-    );
-  }
+  if (await isSymbolicLink(target)) throw symlinkError(target);
+  const directory = NodePath.dirname(target);
+  const temp = NodePath.join(
+    directory,
+    `.${NodePath.basename(target)}.${process.pid}-${NodeCrypto.randomUUID()}.tmp`,
+  );
   let handle: NodeFSP.FileHandle | undefined;
   try {
-    // Windows 不提供 O_NOFOLLOW；显式回退为 0，由上面的 lstat 检查保护该平台。
-    const noFollow = NodeFS.constants.O_NOFOLLOW ?? 0;
     handle = await NodeFSP.open(
-      target,
-      NodeFS.constants.O_WRONLY | NodeFS.constants.O_CREAT | NodeFS.constants.O_TRUNC | noFollow,
+      temp,
+      NodeFS.constants.O_WRONLY | NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL,
       0o644,
     );
     await handle.writeFile(source, "utf8");
+    await handle.close();
+    handle = undefined;
+    try {
+      await NodeFSP.link(temp, target);
+      return "written";
+    } catch (error) {
+      const code = (error as { readonly code?: string }).code;
+      if (code === "EEXIST") return "existing";
+      throw error;
+    }
   } catch (error) {
     const code = (error as { readonly code?: string }).code;
-    if (code === "ELOOP") {
-      throw new SavedWorkflowError(
-        "symlink",
-        `Refusing to write through the symbolic link ${target}.`,
-        target,
-      );
-    }
+    if (code === "ELOOP") throw symlinkError(target);
     throw new SavedWorkflowError("write", `Cannot write ${target}: ${explain(error)}`, target);
   } finally {
     await handle?.close().catch(() => undefined);
+    await NodeFSP.unlink(temp).catch(() => undefined);
+  }
+}
+
+const savedWorkflowLocks = new Map<string, Promise<void>>();
+
+const foldLockPart = (value: string): string => {
+  const normalized = value.normalize("NFC");
+  return process.platform === "win32" || process.platform === "darwin"
+    ? normalized.toLowerCase()
+    : normalized;
+};
+
+const savedWorkflowLockKey = async (directory: string, fileName: string): Promise<string> => {
+  const resolved = (await realpathOrNull(directory)) ?? NodePath.resolve(directory);
+  const normalizedDirectory = WINDOWS_STYLE_PATH.test(resolved)
+    ? NodePath.win32.normalize(foldLockPart(resolved))
+    : NodePath.normalize(foldLockPart(resolved));
+  return `${normalizedDirectory}\u0000${foldLockPart(fileName)}`;
+};
+
+async function withSavedWorkflowLock<T>(key: string, action: () => Promise<T>): Promise<T> {
+  const previous = savedWorkflowLocks.get(key);
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous === undefined ? current : previous.then(() => current);
+  savedWorkflowLocks.set(key, tail);
+  if (previous !== undefined) await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+    if (savedWorkflowLocks.get(key) === tail) savedWorkflowLocks.delete(key);
   }
 }
 
@@ -326,31 +375,52 @@ export async function saveWorkflowScript(input: {
   }
   const fileName = `${input.name}${SAVED_WORKFLOW_EXTENSION}`;
   const target = NodePath.join(input.directory, fileName);
-  const exact = (await exactEntryNames(input.directory)).has(fileName);
-  // 符号链接交给 writeNoFollow 报 symlink；只有精确同名的普通文件才可能是可恢复的命令。
-  if (exact && !(await isSymbolicLink(target))) {
-    const existing = await NodeFSP.readFile(target, "utf8").catch(() => undefined);
-    if (existing !== input.source) {
+  const lockKey = await savedWorkflowLockKey(input.directory, fileName);
+  return await withSavedWorkflowLock(lockKey, async () => {
+    const exact = (await exactEntryNames(input.directory)).has(fileName);
+    // 符号链接交给 writeNoFollow 报 symlink；只有精确同名的普通文件才可能是可恢复的命令。
+    if (exact && !(await isSymbolicLink(target))) {
+      const existing = await NodeFSP.readFile(target, "utf8").catch(() => undefined);
+      if (existing !== input.source) {
+        throw new SavedWorkflowError(
+          "invalid-name",
+          `"${input.name}" already names a saved workflow at ${target}. Choose another name (or delete the old command first).`,
+          target,
+        );
+      }
+      clearSavedWorkflowCache();
+      return { name: input.name, scope: input.scope, path: target };
+    }
+    // 大小写不敏感的文件系统上，lstat 命中但目录里没有精确同名条目：那是另一个命令。
+    if (!exact && (await fileExists(target))) {
       throw new SavedWorkflowError(
         "invalid-name",
-        `"${input.name}" already names a saved workflow at ${target}. Choose another name (or delete the old command first).`,
+        `"${input.name}" differs only by case from an existing saved workflow at ${target}. Choose another name.`,
         target,
       );
     }
+    const outcome = await writeNoFollow(target, input.source);
+    if (outcome === "existing") {
+      if (await isSymbolicLink(target)) throw symlinkError(target);
+      if (!(await exactEntryNames(input.directory)).has(fileName)) {
+        throw new SavedWorkflowError(
+          "invalid-name",
+          `"${input.name}" differs only by case from an existing saved workflow at ${target}. Choose another name.`,
+          target,
+        );
+      }
+      const existing = await NodeFSP.readFile(target, "utf8").catch(() => undefined);
+      if (existing !== input.source) {
+        throw new SavedWorkflowError(
+          "invalid-name",
+          `"${input.name}" already names a saved workflow at ${target}. Choose another name (or delete the old command first).`,
+          target,
+        );
+      }
+    }
     clearSavedWorkflowCache();
     return { name: input.name, scope: input.scope, path: target };
-  }
-  // 大小写不敏感的文件系统上，lstat 命中但目录里没有精确同名条目：那是另一个命令。
-  if (!exact && (await fileExists(target))) {
-    throw new SavedWorkflowError(
-      "invalid-name",
-      `"${input.name}" differs only by case from an existing saved workflow at ${target}. Choose another name.`,
-      target,
-    );
-  }
-  await writeNoFollow(target, input.source);
-  clearSavedWorkflowCache();
-  return { name: input.name, scope: input.scope, path: target };
+  });
 }
 
 interface DirectoryCacheEntry {

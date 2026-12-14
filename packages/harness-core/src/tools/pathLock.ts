@@ -51,6 +51,10 @@ export interface PathLockIo {
   /** 缺失返回 undefined；其它错误照常抛出。 */
   statMtimeMs(path: string): Promise<number | undefined>;
   remove(path: string): Promise<void>;
+  /** 原子移动锁文件；接管过期锁时用来先隔离再复核，缺省时退回旧实现。 */
+  rename?(from: string, to: string): Promise<void>;
+  /** 原子恢复被隔离的活锁且不覆盖新锁；缺省时退回 stat + rename。 */
+  link?(existingPath: string, newPath: string): Promise<void>;
   /** 目标文件当前指纹；不存在时返回 `{ exists: false }`，其它错误照常抛出。 */
   fingerprint(path: string): Promise<TargetFingerprint>;
   /** 锁记录里的 pid 是否仍在运行；无法证明已死就算活着，绝不因误判而接管。 */
@@ -114,10 +118,32 @@ const nodePathLockIo: PathLockIo = {
       if (isErrno(error, "EEXIST")) return false;
       throw error;
     }
+    let failure: unknown;
     try {
       await handle.writeFile(contents, "utf8");
-    } finally {
+    } catch (error) {
+      failure = error;
+    }
+    try {
       await handle.close();
+    } catch (error) {
+      failure ??= error;
+    }
+    if (failure !== undefined) {
+      // 写入失败留下的空锁文件会阻塞后续 5 分钟；立刻清掉，避免把半成品当成活锁。
+      try {
+        await NodeFSP.unlink(path);
+      } catch (cleanupError) {
+        if (!isErrno(cleanupError, "ENOENT")) {
+          throw new Error(
+            `Failed to clean up a partially written path lock file after ${
+              failure instanceof Error ? failure.message : String(failure)
+            }: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+            { cause: cleanupError },
+          );
+        }
+      }
+      throw failure;
     }
     return true;
   },
@@ -144,6 +170,8 @@ const nodePathLockIo: PathLockIo = {
       }
     }
   },
+  rename: async (from, to) => NodeFSP.rename(from, to),
+  link: async (existingPath, newPath) => NodeFSP.link(existingPath, newPath),
   fingerprint: async (path) => {
     try {
       const stat = await NodeFSP.stat(path);
@@ -203,15 +231,50 @@ interface LockRecord {
   readonly token?: string | undefined;
 }
 
+interface StrictLockRecord {
+  readonly pid: number;
+  readonly token?: string | undefined;
+}
+
 function parseRecord(contents: string): LockRecord {
   try {
     const value = JSON.parse(contents) as { readonly pid?: unknown; readonly token?: unknown };
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
     return {
       pid: typeof value.pid === "number" ? value.pid : undefined,
       token: typeof value.token === "string" && value.token.length > 0 ? value.token : undefined,
     };
   } catch {
     return {};
+  }
+}
+
+function parseRecordStrict(contents: string): StrictLockRecord | undefined {
+  try {
+    const value: unknown = JSON.parse(contents);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+    const record = value as { readonly pid?: unknown; readonly token?: unknown };
+    if (typeof record.pid !== "number" || !Number.isInteger(record.pid) || record.pid <= 0) {
+      return undefined;
+    }
+    const token =
+      typeof record.token === "string" && record.token.length > 0 ? record.token : undefined;
+    return { pid: record.pid, token };
+  } catch {
+    return undefined;
+  }
+}
+
+type LockSnapshot =
+  | { readonly kind: "ok"; readonly contents: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreadable" };
+
+async function readLockSnapshot(io: PathLockIo, lockPath: string): Promise<LockSnapshot> {
+  try {
+    return { kind: "ok", contents: await io.readFile(lockPath) };
+  } catch (error) {
+    return isErrno(error, "ENOENT") ? { kind: "missing" } : { kind: "unreadable" };
   }
 }
 
@@ -249,7 +312,16 @@ export async function acquirePathLock(
         // 持锁后再取指纹：从这一刻到 revalidate 之间，任何磁盘变化都不是自己造成的。
         target = await io.fingerprint(options.targetPath);
       } catch (error) {
-        await releaseOwnedLock(io, lockPath, token);
+        try {
+          await releaseOwnedLock(io, lockPath, token);
+        } catch (releaseError) {
+          throw new Error(
+            `Failed to release the path lock after ${
+              error instanceof Error ? error.message : String(error)
+            }: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`,
+            { cause: releaseError },
+          );
+        }
         throw error;
       }
       return {
@@ -272,6 +344,31 @@ export async function acquirePathLock(
   }
 }
 
+async function restoreQuarantinedLock(
+  io: PathLockIo,
+  quarantinePath: string,
+  lockPath: string,
+): Promise<void> {
+  if (io.link !== undefined) {
+    try {
+      await io.link(quarantinePath, lockPath);
+      await io.remove(quarantinePath);
+      return;
+    } catch (error) {
+      // 新持有者已经重新建立了锁：保留隔离文件，绝不覆盖新锁。
+      if (isErrno(error, "EEXIST")) return;
+    }
+  }
+  if (io.rename === undefined) return;
+  try {
+    const existing = await io.statMtimeMs(lockPath);
+    if (existing !== undefined) return;
+    await io.rename(quarantinePath, lockPath);
+  } catch {
+    // 尽力恢复；恢复失败时调用方保持未接管状态，绝不删除隔离出的活锁。
+  }
+}
+
 async function takeOverStaleLock(
   io: PathLockIo,
   clock: PathLockClock,
@@ -281,34 +378,63 @@ async function takeOverStaleLock(
   const observed = await io.statMtimeMs(lockPath);
   if (observed === undefined) return true;
   if (clock.now() - observed < staleMs) return false;
+  const initial = await readLockSnapshot(io, lockPath);
+  if (initial.kind === "missing") return true;
+  // 读/解析失败都无法证明持有者已死：fail-closed，宁可不接管也不误拆活锁。
+  if (initial.kind !== "ok") return false;
+  const record = parseRecordStrict(initial.contents);
+  if (record === undefined) return false;
   // 过期只说明持有者很久没动，不说明它已退出：人工审批可能停了十几分钟。
-  if (await liveHolder(io, lockPath)) return false;
-  // 删除前复核 mtime：若别人刚接管并写入新锁，不能把它一起删掉。
-  const confirmed = await io.statMtimeMs(lockPath);
-  if (confirmed !== observed) return false;
-  await io.remove(lockPath);
+  if (io.isProcessAlive(record.pid)) return false;
+
+  if (io.rename === undefined) {
+    // 旧自定义 IO 没有 rename：保留内容 + mtime 双重复核后再删除。
+    const confirmed = await readLockSnapshot(io, lockPath);
+    if (confirmed.kind !== "ok" || confirmed.contents !== initial.contents) return false;
+    const confirmedMtime = await io.statMtimeMs(lockPath);
+    if (confirmedMtime !== observed) return false;
+    await io.remove(lockPath);
+    return true;
+  }
+
+  const quarantinePath = `${lockPath}.quarantine-${process.pid}-${NodeCrypto.randomUUID()}`;
+  try {
+    await io.rename(lockPath, quarantinePath);
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return true;
+    return false;
+  }
+  const quarantined = await readLockSnapshot(io, quarantinePath);
+  const quarantinedMtime = await io.statMtimeMs(quarantinePath);
+  const quarantinedRecord =
+    quarantined.kind === "ok" ? parseRecordStrict(quarantined.contents) : undefined;
+  const matches =
+    quarantined.kind === "ok" &&
+    quarantined.contents === initial.contents &&
+    quarantinedRecord !== undefined &&
+    quarantinedRecord.token === record.token &&
+    quarantinedMtime === observed;
+  if (!matches) {
+    // 原子 rename 抢走了刚建立的新锁：恢复它并放弃本次接管，绝不误删。
+    await restoreQuarantinedLock(io, quarantinePath, lockPath);
+    return false;
+  }
+  await io.remove(quarantinePath);
   return true;
 }
 
-async function liveHolder(io: PathLockIo, lockPath: string): Promise<boolean> {
+async function releaseOwnedLock(io: PathLockIo, lockPath: string, token: string): Promise<void> {
   let contents: string;
   try {
     contents = await io.readFile(lockPath);
-  } catch {
-    return false;
+  } catch (error) {
+    // 锁文件已消失说明无需释放；其它读取错误必须上报，不能静默当成已释放。
+    if (isErrno(error, "ENOENT")) return;
+    throw error;
   }
-  const pid = parseRecord(contents).pid;
-  return pid !== undefined && io.isProcessAlive(pid);
-}
-
-async function releaseOwnedLock(io: PathLockIo, lockPath: string, token: string): Promise<void> {
-  try {
-    // 锁可能已被判定过期并由别的进程接管：只释放自己 token 的文件。
-    if (parseRecord(await io.readFile(lockPath)).token !== token) return;
-    await io.remove(lockPath);
-  } catch {
-    // 文件已消失或不可读时没有可释放的锁。
-  }
+  // 锁可能已被判定过期并由别的进程接管：只释放自己 token 的文件。
+  if (parseRecord(contents).token !== token) return;
+  await io.remove(lockPath);
 }
 
 async function revalidateOwnedLock(input: {

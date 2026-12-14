@@ -498,3 +498,104 @@ describe("conformance cache", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
+
+describe("conformance cache path safety", () => {
+  it.effect(
+    "∀ instance ids: report and admission caches stay separate, encoded and inside the cache root",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-paths-" });
+        const ids = fc.sample(
+          fc.oneof(
+            fc.string({ maxLength: 24 }),
+            fc.constantFrom(
+              "instance-a",
+              "../escape",
+              "a/b",
+              "a%2Fb",
+              "..",
+              "/",
+              "\\",
+              "dynamic-workflow-x",
+              "report-x",
+            ),
+          ),
+          { numRuns: 250, seed: 0x3b8d_1c5e },
+        );
+        for (const instanceId of ids) {
+          const reportPath = yield* t4HarnessConformanceCachePath({
+            providerStatusCacheDir: directory,
+            instanceId,
+          });
+          const admissionPath = yield* t4HarnessAdmissionCachePath({
+            providerStatusCacheDir: directory,
+            instanceId,
+          });
+          const encoded = encodeURIComponent(instanceId);
+          assert.equal(path.basename(reportPath), `report-${encoded}.json`);
+          assert.equal(path.basename(admissionPath), `dynamic-workflow-${encoded}.json`);
+          assert.equal(path.dirname(reportPath), path.dirname(admissionPath));
+          assert.isTrue(
+            path.resolve(reportPath).startsWith(`${path.resolve(directory)}${path.sep}`),
+          );
+          assert.isTrue(
+            path.resolve(admissionPath).startsWith(`${path.resolve(directory)}${path.sep}`),
+          );
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("round-trips both caches for an instance id containing traversal characters", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-paths-" });
+      const instanceId = "../collision/a";
+      const reportPath = yield* t4HarnessConformanceCachePath({
+        providerStatusCacheDir: directory,
+        instanceId,
+      });
+      const admissionPath = yield* t4HarnessAdmissionCachePath({
+        providerStatusCacheDir: directory,
+        instanceId,
+      });
+      const endpoint = t4HarnessEndpointIdentity({
+        baseUrl: "https://api.openai.com/v1",
+        protocol: "openai-chat",
+        model: "gpt-6",
+      });
+      yield* writeT4HarnessAdmissionEntry({
+        filePath: admissionPath,
+        instanceId,
+        model: "gpt-6",
+        entry: { endpoint, verdict: "pass" },
+      });
+      const report = yield* reportFor("gpt-6", recordedTransport());
+      yield* writeT4HarnessConformanceReport({
+        filePath: reportPath,
+        instanceId,
+        endpoint,
+        report,
+      });
+      assert.deepEqual(
+        yield* readT4HarnessAdmissionEntry({
+          filePath: admissionPath,
+          instanceId,
+          endpoint,
+          model: "gpt-6",
+        }),
+        { endpoint, verdict: "pass" },
+      );
+      assert.deepEqual(
+        yield* readT4HarnessConformanceReport({
+          filePath: reportPath,
+          instanceId,
+          endpoint,
+          model: "gpt-6",
+        }),
+        report,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

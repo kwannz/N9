@@ -26,6 +26,7 @@ import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
+  t4HarnessAgentDirName,
 } from "@t4tools/provider-t4/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -50,6 +51,7 @@ import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
 import { t4HarnessEndpointIdentity } from "./conformance.ts";
 import {
   T4HarnessDriver,
+  buildSnapshot,
   mapSettings,
   t4HarnessPiModelSelection,
   t4HarnessPiModelSlug,
@@ -57,6 +59,7 @@ import {
   withT4HarnessLabsGate,
   withT4HarnessPiModelSelection,
 } from "./driver.ts";
+import { modelsConfigApiKey } from "./modelsConfig.ts";
 
 const MODEL = "deepseek-flash";
 
@@ -998,5 +1001,117 @@ describe("T4 Harness Labs gate on an open session", () => {
         "discardPreparedCompaction",
       ]);
     }),
+  );
+});
+
+it.layer(layerTest)("T4 Harness status and models.json credential boundaries", (it) => {
+  it.effect("∀ keys and Labs/enabled states: invalid keys are warnings and Labs message wins", () =>
+    Effect.sync(() => {
+      const keyArb = fc.constantFrom(
+        "secret-key",
+        "sk-valid_123",
+        "bad key",
+        "key\twith-space",
+        "key$variable",
+        "!shell-command",
+        "non-ascii-ª",
+      );
+      fc.assert(
+        fc.property(keyArb, fc.boolean(), fc.boolean(), (apiKey, enabled, labsEnabled) => {
+          const settings = decodeSettings({ ...config, apiKey });
+          const snapshot = buildSnapshot(
+            settings,
+            enabled && labsEnabled,
+            "2026-12-13T00:00:00.000Z",
+            labsEnabled,
+            new Set(),
+          );
+          const invalidKey =
+            modelsConfigApiKey(settings) === undefined &&
+            typeof settings.apiKey === "string" &&
+            settings.apiKey.trim().length > 0;
+          const active = enabled && labsEnabled;
+          const expected = !active
+            ? "disabled"
+            : invalidKey || settings.baseUrl.trim().length === 0
+              ? "warning"
+              : "ready";
+          assert.equal(snapshot.status, expected);
+          if (!labsEnabled) {
+            assert.equal(snapshot.message, "T4 Harness is disabled in Labs settings.");
+          } else if (invalidKey) {
+            assert.include(snapshot.message ?? "", "API key contains whitespace");
+          }
+          if (invalidKey) assert.notEqual(snapshot.status, "ready");
+        }),
+        { numRuns: 250 },
+      );
+    }),
+  );
+
+  it.effect("omits plaintext apiKey from models.json while Labs or the instance is disabled", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const settings = yield* TestSettings;
+        const modelsPath = (instanceId: ProviderInstanceId) =>
+          path.join(host.paths.stateDir, t4HarnessAgentDirName(String(instanceId)), "models.json");
+
+        yield* settings.set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: false });
+        const labsOffId = ProviderInstanceId.make("t4-models-labs-off");
+        yield* T4HarnessDriver.create({
+          instanceId: labsOffId,
+          displayName: "Harness",
+          accentColor: undefined,
+          environment: [],
+          enabled: true,
+          config,
+        });
+        const labsOffRaw = yield* fs.readFileString(modelsPath(labsOffId));
+        assert.notInclude(labsOffRaw, "secret-key");
+
+        yield* settings.set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: true });
+        const disabledId = ProviderInstanceId.make("t4-models-disabled");
+        yield* T4HarnessDriver.create({
+          instanceId: disabledId,
+          displayName: "Harness",
+          accentColor: undefined,
+          environment: [],
+          enabled: false,
+          config,
+        });
+        const disabledRaw = yield* fs.readFileString(modelsPath(disabledId));
+        assert.notInclude(disabledRaw, "secret-key");
+
+        const enabledId = ProviderInstanceId.make("t4-models-enabled");
+        const enabledInstance = yield* T4HarnessDriver.create({
+          instanceId: enabledId,
+          displayName: "Harness",
+          accentColor: undefined,
+          environment: [],
+          enabled: true,
+          config,
+        });
+        assert.include(yield* fs.readFileString(modelsPath(enabledId)), "secret-key");
+
+        const disabledSnapshots = yield* Deferred.make<ServerProvider>();
+        yield* Effect.forkScoped(
+          enabledInstance.snapshot.streamChanges.pipe(
+            Stream.runForEach((snapshot) =>
+              snapshot.enabled
+                ? Effect.void
+                : Deferred.succeed(disabledSnapshots, snapshot).pipe(Effect.asVoid),
+            ),
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* settings.set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: false });
+        const disabledSnapshot = yield* Deferred.await(disabledSnapshots);
+        assert.isFalse(disabledSnapshot.enabled);
+        assert.notInclude(yield* fs.readFileString(modelsPath(enabledId)), "secret-key");
+      }),
+    ),
   );
 });

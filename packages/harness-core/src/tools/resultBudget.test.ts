@@ -6,6 +6,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -172,6 +173,67 @@ describe("budget token conversion and tiny limits", () => {
       });
       expect(Buffer.byteLength(output.text, "utf8")).toBeLessThanOrEqual(maxBytes);
       expect(output.text.includes("\uFFFD")).toBe(false);
+    }
+  });
+});
+
+describe("invalid budgets and spill integrity", () => {
+  it("∀ NaN/non-positive maxBytes: keeps a truncation hint and never writes spill files", async () => {
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-invalid-"));
+    try {
+      const budgets = fc.sample(
+        fc.oneof(
+          fc.constant(Number.NaN),
+          fc.constant(Number.NEGATIVE_INFINITY),
+          fc.integer({ min: -10_000, max: 0 }),
+        ),
+        { numRuns: 250, seed: 0x51ab_7e3d },
+      );
+      for (const [index, maxBytes] of budgets.entries()) {
+        const output = await applyToolResultBudget({
+          text: "line\n".repeat(1_000),
+          maxBytes,
+          stateDir,
+          fileStem: `invalid-${index}`,
+        });
+        expect(output.truncated, `maxBytes=${String(maxBytes)}`).toBe(true);
+        expect(output.text.length, `maxBytes=${String(maxBytes)}`).toBeGreaterThan(0);
+        expect(output.text.toLowerCase(), `maxBytes=${String(maxBytes)}`).toContain("truncat");
+        expect(output.spillPath, `maxBytes=${String(maxBytes)}`).toBeUndefined();
+      }
+      expect(await NodeFSP.readdir(stateDir)).toEqual([]);
+    } finally {
+      await NodeFSP.rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies an existing spill file on EEXIST instead of delivering a corrupted path", async () => {
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-eexist-"));
+    try {
+      const text = "line\n".repeat(800);
+      const input = {
+        text,
+        maxBytes: 512,
+        stateDir,
+        fileStem: "corrupt-check",
+      };
+      const first = await applyToolResultBudget(input);
+      expect(first.spillPath).toBeDefined();
+      const spillPath = first.spillPath!;
+      expect(await NodeFSP.readFile(spillPath, "utf8")).toBe(text);
+
+      await NodeFSP.writeFile(spillPath, "truncated leftover", "utf8");
+      const corrupted = await applyToolResultBudget(input);
+      expect(corrupted.truncated).toBe(true);
+      expect(corrupted.spillPath).toBeUndefined();
+      expect(corrupted.text).toContain("full output not saved");
+
+      await NodeFSP.writeFile(spillPath, text, "utf8");
+      const repaired = await applyToolResultBudget(input);
+      expect(repaired.spillPath).toBe(spillPath);
+      expect(await NodeFSP.readFile(spillPath, "utf8")).toBe(text);
+    } finally {
+      await NodeFSP.rm(stateDir, { recursive: true, force: true });
     }
   });
 });
