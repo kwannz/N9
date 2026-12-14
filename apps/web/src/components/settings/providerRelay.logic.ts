@@ -1,4 +1,4 @@
-// 职责：中转站预设表、CLI 中转环境变量（Base URL 与凭据）的无损读写、手动与已发现模型的集合代数。
+// 职责：中转站预设表、CLI 中转环境变量（Base URL 与凭据）的无损读写、已发现模型过滤与模型集合代数。
 // 边界：设置面板的纯逻辑层，只依赖 @t4tools/contracts 的类型；禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
 // read(apply(...)) 必须还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
@@ -242,6 +242,20 @@ const uniqueModels = (models: ReadonlyArray<string>): string[] => {
   }
   return unique;
 };
+
+export function filterDiscoveredRelayModels(
+  models: ReadonlyArray<DiscoveredRelayModel>,
+  filter: string,
+): ReadonlyArray<DiscoveredRelayModel> {
+  const normalizedFilter = filter.trim().toLowerCase();
+  if (normalizedFilter.length === 0) return models;
+  return models.filter((model) => {
+    const haystacks = [model.id, model.label, model.ownedBy];
+    return haystacks.some(
+      (value) => value !== undefined && value.toLowerCase().includes(normalizedFilter),
+    );
+  });
+}
 
 export function parseManualRelayModelInput(rawText: string): string[] {
   return uniqueModels(rawText.split(MANUAL_MODEL_SEPARATORS));

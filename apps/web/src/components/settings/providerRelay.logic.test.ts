@@ -1,4 +1,4 @@
-// 职责：验证中转站预设、CLI 中转环境变量的无损合并与回显、手动与已发现模型集合代数的纯逻辑不变量。
+// 职责：验证中转站预设、CLI 中转环境变量的无损合并与回显、已发现模型过滤与模型集合代数的纯逻辑不变量。
 // 边界：只测纯函数，不触网、不依赖 React、Provider 进程或 Provider 实例配置。
 // 不变量：合并不丢非中转变量且幂等，read 与 apply 回环一致，模型操作去重保序。
 import {
@@ -15,6 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyCliRelayEnvironment,
   clearDiscoveredRelayModels,
+  filterDiscoveredRelayModels,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
@@ -401,6 +402,89 @@ describe("parseManualRelayModelInput", () => {
         expect(parsed).toStrictEqual(normalizeModels(segments.map(([[, model]]) => model)));
         expect(parsed.every((model) => model.length > 0 && model === model.trim())).toBe(true);
       }),
+    );
+  });
+});
+
+describe("filterDiscoveredRelayModels", () => {
+  const arbitraryDiscoveredModels = fc
+    .uniqueArray(
+      fc.record({
+        id: cleanModelId,
+        label: fc.option(fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,12}$/), {
+          nil: undefined,
+        }),
+        ownedBy: fc.option(fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,12}$/), {
+          nil: undefined,
+        }),
+      }),
+      { maxLength: 8, selector: (model) => model.id },
+    )
+    .map((models): DiscoveredRelayModel[] =>
+      models.map((model) => ({
+        id: model.id,
+        ...(model.label === undefined ? {} : { label: model.label }),
+        ...(model.ownedBy === undefined ? {} : { ownedBy: model.ownedBy }),
+      })),
+    );
+  const arbitraryFilterQuery = fc.oneof(
+    fc.constantFrom("", "  ", "\t\n"),
+    fc.string({ maxLength: 6 }),
+    fc.constantFrom("gpt", "MODEL", "relay", "a", "."),
+  );
+  const arbitrarySelectedModels = fc.array(
+    fc.oneof(cleanModelId, paddedModelId, fc.constantFrom("@manual-a", "@manual-b")),
+    { maxLength: 8 },
+  );
+
+  it("scopes filtered select-all and clear to visible models while preserving the rest", () => {
+    fc.assert(
+      fc.property(
+        arbitraryDiscoveredModels,
+        arbitraryFilterQuery,
+        arbitrarySelectedModels,
+        (models, filter, selected) => {
+          const visibleModels = filterDiscoveredRelayModels(models, filter);
+          const visibleIds = visibleModels.map((model) => model.id);
+          const normalizedFilter = filter.trim().toLowerCase();
+          const expectedVisible =
+            normalizedFilter.length === 0
+              ? models
+              : models.filter((model) => {
+                  const haystacks = [model.id, model.label, model.ownedBy];
+                  return haystacks.some(
+                    (value) =>
+                      value !== undefined && value.toLowerCase().includes(normalizedFilter),
+                  );
+                });
+
+          expect(visibleModels).toStrictEqual(expectedVisible);
+          if (normalizedFilter.length === 0) {
+            expect(visibleIds).toStrictEqual(models.map((model) => model.id));
+          }
+
+          const visibleSet = new Set(visibleIds);
+          const normalizedSelected = normalizeModels(selected);
+          const selectedAll = selectAllDiscoveredRelayModels(selected, visibleIds);
+
+          expect(selectedAll).toStrictEqual(normalizeModels([...selected, ...visibleIds]));
+          for (const id of visibleIds) expect(selectedAll).toContain(id);
+          const hiddenDiscoveredIds = normalizeModels(models.map((model) => model.id)).filter(
+            (id) => !visibleSet.has(id),
+          );
+          for (const id of hiddenDiscoveredIds) {
+            expect(selectedAll.includes(id)).toBe(normalizedSelected.includes(id));
+          }
+
+          const cleared = clearDiscoveredRelayModels(selectedAll, visibleIds);
+          expect(cleared).toStrictEqual(normalizedSelected.filter((id) => !visibleSet.has(id)));
+          for (const id of visibleIds) expect(cleared).not.toContain(id);
+          for (const id of normalizedSelected) {
+            if (!visibleSet.has(id)) expect(cleared).toContain(id);
+          }
+        },
+      ),
+      { numRuns: 300 },
     );
   });
 });
