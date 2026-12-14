@@ -41,7 +41,12 @@ import {
   layer as dynamicWorkflowLayer,
 } from "./DynamicWorkflowService.ts";
 import { DynamicWorkflowProjection } from "./projection.ts";
-import { type DynamicWorkflowRunRow, makeStore } from "./runStore.ts";
+import {
+  type DynamicWorkflowRunRow,
+  makeStore,
+  stopPersistedRunBySubagent,
+  subagentIdForRun,
+} from "./runStore.ts";
 
 type AgentStartInput = Parameters<WorkflowAgents["Service"]["start"]>[0];
 type AgentTurn = Parameters<WorkflowAgents["Service"]["result"]>[0];
@@ -989,6 +994,170 @@ it.live("projects the terminal card for deny and stop on runs left by a previous
     }),
   ),
 );
+
+it.live("stops a run left by a previous process through its app_owned subagent", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-waiting",
+          parentThreadId: "parent-1",
+          status: "awaiting_approval",
+        }),
+      );
+      // 重启后内存里没有 activeRun：卡片可能停在 running，也可能停在 waiting。
+      yield* h.insertRun(
+        previousProcessRun({ runId: "run-running", parentThreadId: "parent-1", status: "running" }),
+      );
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-done",
+          parentThreadId: "parent-1",
+          status: "completed",
+        }),
+      );
+
+      assert.isTrue(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: subagentIdForRun("run-waiting"),
+        }),
+      );
+      assert.strictEqual((yield* h.service.get({ runId: "run-waiting" })).run.status, "stopped");
+      const waiting = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-waiting",
+      );
+      assert.strictEqual(waiting.status, "interrupted");
+
+      // 显式 runId 优先于 subagentId 的嵌段；子代理节点不必符合命名约定。
+      assert.isTrue(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: "not-a-workflow-node",
+          runId: "run-running",
+        }),
+      );
+      assert.strictEqual((yield* h.service.get({ runId: "run-running" })).run.status, "stopped");
+      const running = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-running",
+      );
+      assert.strictEqual(running.status, "interrupted");
+
+      // 归属不匹配的行一律不动，卡片也不动。
+      assert.isFalse(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-2",
+          subagentId: subagentIdForRun("run-done"),
+        }),
+      );
+      assert.strictEqual((yield* h.service.get({ runId: "run-done" })).run.status, "completed");
+      assert.strictEqual(h.state.projections.length, 2);
+
+      // 已终态行也补上投影，把滞后的卡片收口到真实终态。
+      assert.isTrue(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: subagentIdForRun("run-done"),
+        }),
+      );
+      const done = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-done",
+      );
+      assert.strictEqual(done.status, "completed");
+
+      // 解析不出运行 id 或缺行都直接失败关闭。
+      assert.isFalse(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: subagentIdForRun(""),
+        }),
+      );
+      assert.isFalse(
+        yield* stopPersistedRunBySubagent({
+          parentThreadId: "parent-1",
+          subagentId: subagentIdForRun("missing"),
+        }),
+      );
+    }),
+  ),
+);
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<DynamicWorkflowRunStatus> = new Set([
+  "completed",
+  "failed",
+  "stopped",
+  "denied",
+]);
+
+const CARD_STATUS_OF: Record<DynamicWorkflowRunStatus, OrchestrationV2Subagent["status"]> = {
+  awaiting_approval: "waiting",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  stopped: "interrupted",
+  denied: "cancelled",
+};
+
+it("∀ previous-process runs: only the owning thread settles, and terminal rows keep their status", async () => {
+  const rows = fc.record({
+    status: fc.constantFrom<DynamicWorkflowRunStatus>(
+      "awaiting_approval",
+      "running",
+      "completed",
+      "failed",
+      "stopped",
+      "denied",
+    ),
+    own: fc.boolean(),
+  });
+  await fc.assert(
+    fc.asyncProperty(fc.array(rows, { minLength: 1, maxLength: 4 }), async (generated) => {
+      // fast-check 拥有用例循环；每轮都要一套独立的 sqlite 与临时工作区。
+      // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      await Effect.runPromise(
+        withHarness({ runtimeMode: "approval-required" }, (h) =>
+          Effect.gen(function* () {
+            for (const [index, row] of generated.entries()) {
+              yield* h.insertRun(
+                previousProcessRun({
+                  runId: `run-${index}`,
+                  parentThreadId: `thread-${index}`,
+                  status: row.status,
+                }),
+              );
+            }
+            for (const [index, row] of generated.entries()) {
+              const runId = `run-${index}`;
+              assert.strictEqual(
+                yield* stopPersistedRunBySubagent({
+                  parentThreadId: row.own ? `thread-${index}` : "thread-other",
+                  subagentId: subagentIdForRun(runId),
+                }),
+                row.own,
+              );
+              const expected = TERMINAL_RUN_STATUSES.has(row.status)
+                ? row.status
+                : row.own
+                  ? "stopped"
+                  : row.status;
+              assert.strictEqual((yield* h.service.get({ runId })).run.status, expected);
+              if (!row.own) continue;
+              const card = yield* awaitProjection(
+                h,
+                (projection) => projection.workflow?.runHandles?.runId === runId,
+              );
+              assert.strictEqual(card.status, CARD_STATUS_OF[expected]);
+            }
+          }),
+        ),
+      );
+    }),
+    { numRuns: 8 },
+  );
+});
 
 it.live(
   "auto asks once, remembers the approved digest, and asks again when the script changes",

@@ -365,3 +365,33 @@ export const activeRunBySubagent = (
   }
   return undefined;
 };
+
+/**
+ * 停止一个只存在于数据库里的运行（进程重启后内存里没有 ActiveRun 的情形）。
+ * 处理器由 DynamicWorkflowService 在 Layer 构造时注册，避免本模块反向依赖服务层。
+ */
+export type PersistedSubagentStopper = (input: {
+  readonly parentThreadId: string;
+  readonly subagentId: string;
+  readonly runId?: string;
+}) => Effect.Effect<boolean>;
+
+let persistedSubagentStopper: PersistedSubagentStopper | undefined;
+
+/** 注册进程内处理器；返回的注销函数只在仍是自己注册的处理器时才清空。 */
+export const registerPersistedSubagentStopper = (
+  handler: PersistedSubagentStopper,
+): (() => void) => {
+  persistedSubagentStopper = handler;
+  return () => {
+    if (persistedSubagentStopper === handler) persistedSubagentStopper = undefined;
+  };
+};
+
+/** 未注册处理器时返回 false，调用方据此报 not-running。 */
+export const stopPersistedRunBySubagent = (input: {
+  readonly parentThreadId: string;
+  readonly subagentId: string;
+  readonly runId?: string;
+}): Effect.Effect<boolean> =>
+  persistedSubagentStopper === undefined ? Effect.succeed(false) : persistedSubagentStopper(input);

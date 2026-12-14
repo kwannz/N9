@@ -167,13 +167,14 @@ export class WorkflowProjector {
   }
 
   setStatus(status: DynamicWorkflowRunStatus): void {
+    // 终态即锁定：重启后重建的投影器只能把滞后卡片收口到真实终态，任何反向覆盖都必须忽略。
+    if (this.isTerminal(this.status)) return;
     // 恢复运行（active.resume()）先发 running 再 setPaused(false)：这里清掉的暂停同样是必须落盘的可见状态，
     // 否则同状态提前返回会让卡片卡死在 Paused。
     const clearedPause = status === "running" && this.paused;
     if (clearedPause) this.paused = false;
     // 初始 status 就是 awaiting_approval：首次同状态调用仍须落一次卡片，否则待审批的运行在发起线程上不可见。
     if (this.status === status && !clearedPause && this.lastFlush !== -Infinity) return;
-    const wasTerminal = this.isTerminal(this.status);
     this.status = status;
     if (status === "running" && this.startedAt === undefined) this.startedAt = this.now();
     if (this.isTerminal(status)) {
@@ -193,7 +194,7 @@ export class WorkflowProjector {
       }
     }
     // A rendered status change is not batching noise: it is what a person is waiting for.
-    if (!wasTerminal) this.flush(true);
+    this.flush(true);
   }
 
   /** 原位暂停/继续；只改人的可见状态，不动脚本或子线程。 */

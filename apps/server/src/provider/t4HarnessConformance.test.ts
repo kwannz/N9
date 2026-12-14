@@ -18,7 +18,6 @@ import {
 } from "@t4tools/provider-t4/server";
 import {
   dynamicWorkflowAdmissionCachePath,
-  dynamicWorkflowEndpointIdentity,
   dynamicWorkflowEndpointIdentityFromConfig,
   dynamicWorkflowGate,
   dynamicWorkflowModelKey,
@@ -120,6 +119,16 @@ const run = (input: {
     ...(input.probes === undefined ? {} : { probes: input.probes }),
     ...(input.onCachesWritten === undefined ? {} : { onCachesWritten: input.onCachesWritten }),
   });
+
+/** 属性测试每次跑都得有一个能删干净的真实目录：用非 scoped 版本自己收尾。 */
+const withCacheDir = <A, E>(body: (cacheDir: string) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cacheDir = yield* fs.makeTempDirectory({ prefix: "t4-conformance-" });
+    return yield* body(cacheDir).pipe(
+      Effect.ensuring(fs.remove(cacheDir, { recursive: true }).pipe(Effect.ignore)),
+    );
+  }).pipe(Effect.provide(NodeServices.layer));
 
 describe("T4 Harness conformance writer", () => {
   it.effect("rejects a non-Harness driver before running any probe", () =>
@@ -327,7 +336,7 @@ describe("T4 Harness conformance writer", () => {
         providerStatusCacheDir: cacheDir,
         instanceId: INSTANCE_ID,
       });
-      const endpoint = dynamicWorkflowEndpointIdentity({
+      const endpoint = t4HarnessEndpointIdentity({
         baseUrl: harnessConfig.baseUrl,
         protocol: harnessConfig.protocol,
         model: MODEL,
@@ -404,7 +413,7 @@ describe("T4 Harness conformance writer", () => {
         providerStatusCacheDir: cacheDir,
         instanceId: INSTANCE_ID,
       });
-      const endpoint = dynamicWorkflowEndpointIdentity({
+      const endpoint = t4HarnessEndpointIdentity({
         baseUrl: harnessConfig.baseUrl,
         protocol: harnessConfig.protocol,
         model: MODEL,
@@ -487,33 +496,38 @@ describe("T4 Harness conformance writer", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("never turns unobserved probes into failures or awards tier A", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const cases = fc.sample(outcomeArbitrary, { numRuns: 40, seed: 0x4c17_9d05 });
-      for (const outcomes of cases) {
-        const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+  it("∀ wire outcomes: unobserved probes never become failures, never award tier A", async () => {
+    await fc.assert(
+      fc.asyncProperty(outcomeArbitrary, async (outcomes) => {
         const unobservedProbes = PROBE_IDS.filter((probe) => outcomes[probe] === "unobserved");
         const results = PROBE_IDS.flatMap((probe) =>
           outcomes[probe] === "unobserved"
             ? []
             : [result(probe, outcomes[probe] === "fail" ? "fail" : "pass")],
         );
-        const outcome = yield* run({
-          settings: settingsFor({}),
-          cacheDir,
-          runner: runnerReturning({
-            results,
-            ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
-          }),
-        });
+        // fast-check 拥有用例循环，每个用例自带临时目录与完整的 NodeServices。
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 属性测试的每个样本都需要独立缓存目录，没有可复用的测试 layer。
+        const outcome = await Effect.runPromise(
+          withCacheDir((cacheDir) =>
+            run({
+              settings: settingsFor({}),
+              cacheDir,
+              runner: runnerReturning({
+                results,
+                ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
+              }),
+            }),
+          ),
+        );
         if (results.length === 0) {
+          // 全都没观测到：没有可定档的证据。
           assert.isNull(outcome.tier);
-          continue;
+          return;
         }
-        // C3/C8 等未观测探针不让档位升高；C1/C2/C3 真实失败才降到 C。
+        // 全观测全 pass 才是 Tier A；C1/C2/C3 任一失败降到 C；其余未满十项最高 B。
         const blocking = outcomes.C1 === "fail" || outcomes.C2 === "fail" || outcomes.C3 === "fail";
-        assert.equal(outcome.tier, blocking ? "C" : "B");
+        const allPass = PROBE_IDS.every((probe) => outcomes[probe] === "pass");
+        assert.equal(outcome.tier, blocking ? "C" : allPass ? "A" : "B");
         assert.equal(outcome.results.length, results.length);
         for (const probe of unobservedProbes) {
           assert.isFalse(outcome.results.some((entry) => entry.probe === probe));
@@ -525,9 +539,52 @@ describe("T4 Harness conformance writer", () => {
             entry.probe,
           );
         }
-      }
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+      }),
+      { numRuns: 40, seed: 0x4c17_9d05 },
+    );
+  });
+
+  // 缺陷回归：线路层根本看不到 C3/C8，旧缓存里的 C3/C8 fail 曾把档位永久锁在 C。
+  it("∀ stale results: a rerun that cannot observe C3/C8 clears their cached failures", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.subarray([...PROBE_IDS], { minLength: 1 }), async (previouslyFailed) => {
+        const failed = new Set(previouslyFailed);
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 同一原因：每个样本必须从干净缓存目录重新写入两轮报告。
+        const rerun = await Effect.runPromise(
+          withCacheDir((cacheDir) =>
+            Effect.gen(function* () {
+              yield* run({
+                settings: settingsFor({}),
+                cacheDir,
+                runner: runnerReturning({
+                  results: PROBE_IDS.map((probe) =>
+                    result(probe, failed.has(probe) ? "fail" : "pass"),
+                  ),
+                }),
+              });
+              return yield* run({
+                settings: settingsFor({}),
+                cacheDir,
+                runner: runnerReturning({
+                  results: PROBE_IDS.filter((probe) => probe !== "C3" && probe !== "C8").map(
+                    (probe) => result(probe, "pass"),
+                  ),
+                  unobservedProbes: ["C3", "C8"],
+                }),
+              });
+            }),
+          ),
+        );
+        // 历史失败被本次观测结果与清理覆盖：即使失败项包含 C3/C8，也收敛到 Tier B。
+        assert.equal(rerun.tier, "B");
+        assert.deepEqual(
+          rerun.results.map((entry) => entry.probe),
+          PROBE_IDS.filter((probe) => probe !== "C3" && probe !== "C8"),
+        );
+      }),
+      { numRuns: 24, seed: 0x5d21_c4b8 },
+    );
+  });
 
   it.effect("fills a missing requested probe result as a failure", () =>
     Effect.gen(function* () {

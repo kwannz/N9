@@ -20,6 +20,8 @@ import { normalizeT4HarnessBaseUrl } from "../settings.ts";
 
 /** 状态缓存目录下的子目录名；每个实例一个文件，模型是文件里的键。 */
 const CONFORMANCE_CACHE_DIRECTORY = "t4-harness-conformance";
+/** C11 准入缓存的文件名前缀；与 P12 报告缓存同目录、不同文件。 */
+const ADMISSION_CACHE_PREFIX = "dynamic-workflow-";
 
 const PROBE_RESULT_SCHEMA = Schema.Struct({
   probe: Schema.Literals(PROBE_IDS),
@@ -177,6 +179,137 @@ export const writeT4HarnessConformanceReport = Effect.fn("writeT4HarnessConforma
   },
 );
 
+/** C11（动态 workflow）准入结论；生产写入方、工具门禁与驱动快照共用这一份缓存。 */
+export type T4HarnessAdmissionVerdict = "pass" | "fail";
+
+const T4_HARNESS_ADMISSION_ENTRY_SCHEMA = Schema.Struct({
+  endpoint: Schema.String,
+  verdict: Schema.Literals(["pass", "fail"]),
+  // 历史/最小条目只带端点与结论：缺理由与时间不能让整份缓存变成不可读。
+  reason: Schema.optional(Schema.String),
+  checkedAt: Schema.optional(Schema.String),
+});
+
+const T4_HARNESS_ADMISSION_CACHE_SCHEMA = Schema.Struct({
+  version: Schema.Literal(1),
+  instanceId: Schema.String,
+  models: Schema.Record(Schema.String, T4_HARNESS_ADMISSION_ENTRY_SCHEMA),
+});
+
+export interface T4HarnessAdmissionEntry {
+  readonly endpoint: string;
+  readonly verdict: T4HarnessAdmissionVerdict;
+  readonly reason?: string | undefined;
+  readonly checkedAt?: string | undefined;
+}
+
+export interface T4HarnessAdmissionCache {
+  readonly version: 1;
+  readonly instanceId: string;
+  readonly models: Readonly<Record<string, T4HarnessAdmissionEntry>>;
+}
+
+const decodeAdmissionCache = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(T4_HARNESS_ADMISSION_CACHE_SCHEMA),
+);
+const encodeAdmissionCache = Schema.encodeEffect(
+  Schema.fromJsonString(T4_HARNESS_ADMISSION_CACHE_SCHEMA),
+);
+
+/** C11 缓存路径：P12 报告是 `<instance>.json`，这里是 `dynamic-workflow-<instance>.json`。 */
+export const t4HarnessAdmissionCachePath = Effect.fn("t4HarnessAdmissionCachePath")(
+  function* (input: {
+    readonly providerStatusCacheDir: string;
+    readonly instanceId: string;
+  }): Effect.fn.Return<string, never, Path.Path> {
+    const path = yield* Path.Path;
+    return path.join(
+      input.providerStatusCacheDir,
+      CONFORMANCE_CACHE_DIRECTORY,
+      `${ADMISSION_CACHE_PREFIX}${input.instanceId}.json`,
+    );
+  },
+);
+
+/** 读取缓存；缺失或损坏都当作没有结论，绝不让坏文件挡住准入。 */
+export const readT4HarnessAdmissionCache = Effect.fn("readT4HarnessAdmissionCache")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
+  if (!exists) return undefined;
+  const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+  if (raw.trim().length === 0) return undefined;
+  return yield* decodeAdmissionCache(raw).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+/** 读取一个（实例，模型）的 C11 结论；实例、端点或模型不匹配都视为没有记录。 */
+export const readT4HarnessAdmissionEntry = Effect.fn("readT4HarnessAdmissionEntry")(
+  function* (input: {
+    readonly filePath: string;
+    readonly instanceId: string;
+    readonly endpoint: string;
+    readonly model: string;
+  }) {
+    const cache = yield* readT4HarnessAdmissionCache(input.filePath);
+    if (cache === undefined || cache.instanceId !== input.instanceId) return undefined;
+    const entry = cache.models[input.model];
+    if (entry === undefined || entry.endpoint !== input.endpoint) return undefined;
+    return entry;
+  },
+);
+
+/** 合并写入一份结论；同一实例的其它模型记录保留。写失败不阻断准入测试本身。 */
+export const writeT4HarnessAdmissionEntry = Effect.fn("writeT4HarnessAdmissionEntry")(
+  function* (input: {
+    readonly filePath: string;
+    readonly instanceId: string;
+    readonly model: string;
+    readonly entry: T4HarnessAdmissionEntry;
+  }) {
+    const existing = yield* readT4HarnessAdmissionCache(input.filePath);
+    const source =
+      existing !== undefined && existing.instanceId === input.instanceId ? existing.models : {};
+    const cache: T4HarnessAdmissionCache = {
+      version: 1,
+      instanceId: input.instanceId,
+      models: { ...source, [input.model]: input.entry },
+    };
+    const contents = yield* encodeAdmissionCache(cache);
+    yield* writeFileStringAtomically({ filePath: input.filePath, contents }).pipe(
+      Effect.catch((error) => Effect.logWarning("failed to write C11 admission cache", error)),
+    );
+  },
+);
+
+/**
+ * 已准入的模型集合：实例、端点身份与 `pass` 三者都要对得上。
+ * 驱动快照用它决定是否暴露 Ultracode，与 MCP 门禁读的是同一份缓存。
+ */
+export const readT4HarnessAdmittedModels = Effect.fn("readT4HarnessAdmittedModels")(
+  function* (input: {
+    readonly providerStatusCacheDir: string;
+    readonly instanceId: string;
+    readonly baseUrl: string;
+    readonly protocol: string;
+  }): Effect.fn.Return<ReadonlySet<string>, never, FileSystem.FileSystem | Path.Path> {
+    const filePath = yield* t4HarnessAdmissionCachePath({
+      providerStatusCacheDir: input.providerStatusCacheDir,
+      instanceId: input.instanceId,
+    });
+    const cache = yield* readT4HarnessAdmissionCache(filePath);
+    const admitted = new Set<string>();
+    if (cache === undefined || cache.instanceId !== input.instanceId) return admitted;
+    const baseUrl = input.baseUrl.trim();
+    for (const [model, entry] of Object.entries(cache.models)) {
+      if (entry.verdict !== "pass") continue;
+      const identity = t4HarnessEndpointIdentity({ baseUrl, protocol: input.protocol, model });
+      if (entry.endpoint === identity) admitted.add(model);
+    }
+    return admitted;
+  },
+);
+
 export class ConformanceTransportError extends Schema.TaggedError<ConformanceTransportError>()(
   "ConformanceTransportError",
   {
@@ -213,7 +346,7 @@ const transportFailure = (probe: ProbeId, error: ConformanceTransportError): Pro
 });
 
 /** 一次运行的结果：未观测的探针不进 results，也不冒充失败。 */
-type T4HarnessConformanceReport = ConformanceReport & {
+export type T4HarnessConformanceReport = ConformanceReport & {
   readonly unobservedProbes?: ReadonlyArray<ProbeId>;
 };
 

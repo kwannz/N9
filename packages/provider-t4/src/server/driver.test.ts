@@ -149,6 +149,8 @@ const writeAdmission = (input: {
   readonly providerStatusCacheDir: string;
   readonly instanceId: ProviderInstanceId;
   readonly verdict: "pass" | "fail";
+  /** 写方给地址带尾随 `/` 时，读方仍须算出同一个端点身份。 */
+  readonly baseUrlSuffix?: string;
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -163,7 +165,7 @@ const writeAdmission = (input: {
         models: {
           [MODEL]: {
             endpoint: t4HarnessEndpointIdentity({
-              baseUrl: config.baseUrl,
+              baseUrl: `${config.baseUrl}${input.baseUrlSuffix ?? ""}`,
               protocol: config.protocol,
               model: MODEL,
             }),
@@ -244,6 +246,7 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
         const host = yield* ProviderHost.ProviderHost;
         const passed = ProviderInstanceId.make("t4-pass");
         const failed = ProviderInstanceId.make("t4-fail");
+        const slashed = ProviderInstanceId.make("t4-pass-slashed");
         yield* writeAdmission({
           providerStatusCacheDir: host.paths.providerStatusCacheDir,
           instanceId: passed,
@@ -254,6 +257,13 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
           instanceId: failed,
           verdict: "fail",
         });
+        // 写方带尾随 `/`：端点身份必须与读方算出的裸地址一致，否则准入会被误判。
+        yield* writeAdmission({
+          providerStatusCacheDir: host.paths.providerStatusCacheDir,
+          instanceId: slashed,
+          verdict: "pass",
+          baseUrlSuffix: "/",
+        });
 
         const passedInstance = yield* create(passed);
         const passedSnapshot = yield* passedInstance.snapshot.getSnapshot;
@@ -261,6 +271,10 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
           ...T4_HARNESS_SUPPORTED_RUNTIME_MODES,
         ]);
         assert.deepEqual(ultracodeIds(passedSnapshot), ["ultracode"]);
+
+        const slashedInstance = yield* create(slashed);
+        const slashedSnapshot = yield* slashedInstance.snapshot.getSnapshot;
+        assert.deepEqual(ultracodeIds(slashedSnapshot), ["ultracode"]);
 
         const failedInstance = yield* create(failed);
         const failedSnapshot = yield* failedInstance.snapshot.getSnapshot;

@@ -116,10 +116,12 @@ import {
   activeRunOf,
   makeStore,
   registerActiveRun,
+  registerPersistedSubagentStopper,
   subagentIdForRun,
   unregisterActiveRun,
   type AgentControlOutcome,
   type DynamicWorkflowRunRow,
+  type PersistedSubagentStopper,
 } from "./runStore.ts";
 
 export class DynamicWorkflowFailure extends Schema.TaggedError<DynamicWorkflowFailure>()(
@@ -2213,6 +2215,36 @@ const make = Effect.gen(function* () {
       catch: savedWorkflowFailure,
     });
   });
+
+  /**
+   * stopWorkflow 的数据库兜底：进程重启后内存里没有 ActiveRun，但归档行还在。
+   * 只停归属本线程的行；已终态的行也补一次投影，把滞后的卡片收口到真实终态。
+   */
+  const stopPersistedForSubagent: PersistedSubagentStopper = Effect.fn(
+    "DynamicWorkflowService.stopPersistedRunBySubagent",
+  )(function* (input) {
+    const prefix = subagentIdForRun("");
+    const runId =
+      input.runId ??
+      (input.subagentId.startsWith(prefix) ? input.subagentId.slice(prefix.length) : "");
+    if (runId.length === 0) return false;
+    const row = yield* db(store.readRun(runId));
+    if (Option.isNone(row) || row.value.parentThreadId !== input.parentThreadId) return false;
+    if (isTerminalRunStatus(row.value.status)) {
+      const projector = yield* ensureProjectorForRow(row.value);
+      projector.setStatus(row.value.status);
+      liveProjectors.delete(runId);
+      return true;
+    }
+    yield* db(store.updateRun({ runId, status: "stopped", endedAt: isoNow() }));
+    const projector = yield* ensureProjectorForRow(row.value);
+    projector.setStatus("stopped");
+    liveProjectors.delete(runId);
+    return true;
+  });
+  // 随 Layer scope 注销；后注册的处理器不会被旧 finalizer 误清。
+  const unregisterPersistedStopper = registerPersistedSubagentStopper(stopPersistedForSubagent);
+  yield* Effect.addFinalizer(() => Effect.sync(unregisterPersistedStopper));
 
   return DynamicWorkflowService.of({
     start,

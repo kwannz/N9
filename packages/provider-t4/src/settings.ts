@@ -172,25 +172,39 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
 );
 export type T4HarnessSettings = typeof T4HarnessSettings.Type;
 
-const ANTHROPIC_VERSION_SUFFIX = /\/v1\/?$/u;
+const ANTHROPIC_VERSION_SUFFIX = /\/v1$/u;
+const TRAILING_PATH_SLASHES = /\/+$/u;
+
+/** 去掉路径尾部多余的 `/`；空路径回到根路径 `/`，由序列化阶段统一处理。 */
+const stripTrailingPathSlashes = (pathname: string): string => {
+  const stripped = pathname.replace(TRAILING_PATH_SLASHES, "");
+  return stripped.length === 0 ? "/" : stripped;
+};
 
 /**
  * Anthropic 客户端自己会补 `/v1/messages`，所以端点里再带 `/v1` 就会变成 `/v1/v1/messages`。
- * 其它协议（以及未配置的地址）原样返回；无法解析的地址退回字符串剥离。
+ * 所有协议都剥掉尾部多余的 `/`（否则同一端点会算出两个缓存身份）；查询串与 hash 原样保留。
+ * 无法解析的地址退回字符串剥离。
  */
 export function normalizeT4HarnessBaseUrl(baseUrl: string, protocol: string): string {
   const trimmed = baseUrl.trim();
-  if (trimmed.length === 0 || protocol.trim() !== "anthropic") return trimmed;
+  if (trimmed.length === 0) return "";
+  const anthropic = protocol.trim() === "anthropic";
   try {
     const url = new URL(trimmed);
-    const pathname = url.pathname.replace(ANTHROPIC_VERSION_SUFFIX, "");
-    url.pathname = pathname.length === 0 ? "/" : pathname;
+    const pathname = stripTrailingPathSlashes(url.pathname);
+    url.pathname = anthropic
+      ? stripTrailingPathSlashes(pathname.replace(ANTHROPIC_VERSION_SUFFIX, ""))
+      : pathname;
     const normalized = url.toString();
     return url.pathname === "/" && url.search === "" && url.hash === ""
       ? normalized.replace(/\/$/u, "")
       : normalized;
   } catch {
-    return trimmed.replace(ANTHROPIC_VERSION_SUFFIX, "");
+    const withoutSlashes = trimmed.replace(TRAILING_PATH_SLASHES, "");
+    return anthropic
+      ? withoutSlashes.replace(ANTHROPIC_VERSION_SUFFIX, "").replace(TRAILING_PATH_SLASHES, "")
+      : withoutSlashes;
   }
 }
 

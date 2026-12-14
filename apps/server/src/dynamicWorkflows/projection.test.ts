@@ -197,7 +197,7 @@ it("inlines a small result and points at the fetch RPC for a large one", () => {
   assert.notInclude(large.text, "xxxxxxxxxxxxxxxxxxxxxxxx");
 });
 
-it("settles every phase when the run reaches a terminal status", () => {
+it("settles every phase on a terminal status and then refuses to move again", () => {
   const writes: Array<OrchestrationV2Subagent> = [];
   const p = projector(writes, () => 1000);
   p.setStatus("running");
@@ -209,11 +209,11 @@ it("settles every phase when the run reaches a terminal status", () => {
     p.snapshot().phases.map((phase) => phase.status),
     ["pending", "pending"],
   );
+  const settled = writes.at(-1);
+  // 终态是单向门：迟到的 completed 不得把卡片与阶段反推回去。
   p.setStatus("completed");
-  assert.deepStrictEqual(
-    p.snapshot().phases.map((phase) => phase.status),
-    ["completed", "completed"],
-  );
+  assert.strictEqual(writes.at(-1), settled);
+  assert.strictEqual(writes.at(-1)?.status, "failed");
 });
 
 it("settles an agent that ends after the script moved to the next phase", () => {
@@ -383,6 +383,49 @@ it("∀ action sequences: a terminal status leaves no phase running and totals e
       );
     }),
     { numRuns: 60 },
+  );
+});
+
+it("∀ (terminal, later): a terminal card never moves and never writes again", () => {
+  const TERMINAL: ReadonlyArray<DynamicWorkflowRunStatus> = [
+    "completed",
+    "failed",
+    "stopped",
+    "denied",
+  ];
+  const ANY: ReadonlyArray<DynamicWorkflowRunStatus> = [
+    "awaiting_approval",
+    "running",
+    ...TERMINAL,
+  ];
+  const cardStatus: Record<DynamicWorkflowRunStatus, OrchestrationV2Subagent["status"]> = {
+    awaiting_approval: "waiting",
+    running: "running",
+    completed: "completed",
+    failed: "failed",
+    stopped: "interrupted",
+    denied: "cancelled",
+  };
+  fc.assert(
+    fc.property(
+      fc.constantFrom(...TERMINAL),
+      fc.array(fc.constantFrom(...ANY), { maxLength: 12 }),
+      (terminal, later) => {
+        const writes: Array<OrchestrationV2Subagent> = [];
+        const p = projector(writes, () => 1000);
+        p.setStatus("running");
+        p.setStatus(terminal);
+        const locked = writes.at(-1);
+        assert.isDefined(locked);
+        assert.strictEqual(locked?.status, cardStatus[terminal]);
+        const before = writes.length;
+        for (const status of later) p.setStatus(status);
+        // 终态后不再写盘：重启后滞后的事件不能把卡片抖回 running/waiting。
+        assert.strictEqual(writes.length, before);
+        assert.strictEqual(writes.at(-1), locked);
+      },
+    ),
+    { numRuns: 80 },
   );
 });
 

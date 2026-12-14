@@ -20,17 +20,16 @@ import {
   type ProbeResult,
   PROBE_IDS,
 } from "@t4tools/harness-core/conformance/probes";
-import {
-  type ConformanceReport,
-  failedProbes,
-  tierFromResults,
-} from "@t4tools/harness-core/conformance/tiering";
+import { failedProbes, tierFromResults } from "@t4tools/harness-core/conformance/tiering";
 import {
   modelsConfigApiKey,
   readT4HarnessConformanceReport,
+  t4HarnessAdmissionCachePath,
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
+  writeT4HarnessAdmissionEntry,
   writeT4HarnessConformanceReport,
+  type T4HarnessConformanceReport,
 } from "@t4tools/provider-t4/server";
 import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
 import { readCustomModelEntries } from "@t4tools/shared/model";
@@ -39,12 +38,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-import {
-  dynamicWorkflowAdmissionCachePath,
-  dynamicWorkflowEndpointIdentity,
-  writeDynamicWorkflowAdmission,
-} from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 
 const decodeHarnessSettings = Schema.decodeUnknownOption(T4HarnessSettings);
 
@@ -182,7 +175,7 @@ export function resolveT4HarnessProbeTarget(input: {
       apiKey,
     },
     // Defaults from T4HarnessSettings (not the raw config) keep this equal to the gate's identity.
-    endpoint: dynamicWorkflowEndpointIdentity({
+    endpoint: t4HarnessEndpointIdentity({
       baseUrl,
       protocol: settings.protocol,
       model: input.model,
@@ -206,14 +199,19 @@ const failedResult = (probe: ProbeId, reason: string): ProbeResult => ({
   tokens: 0,
 });
 
-/** 合并已存报告与本次结果；子集运行不能把未观测的探针变成通过。 */
+/**
+ * 合并已存报告与本次结果；子集运行不能把未观测的探针变成通过。
+ * 本次未观测的探针（C3/C8）必须清掉历史结论：旧缓存里的 fail 会把档位永久锁在 C。
+ */
 function mergeConformanceResults(input: {
   readonly previous: ReadonlyArray<ProbeResult>;
   readonly current: ReadonlyArray<ProbeResult>;
+  readonly unobservedProbes?: ReadonlyArray<ProbeId> | undefined;
 }): ReadonlyArray<ProbeResult> {
   const byProbe = new Map<ProbeId, ProbeResult>();
   for (const result of input.previous) byProbe.set(result.probe, result);
   for (const result of input.current) byProbe.set(result.probe, result);
+  for (const probe of input.unobservedProbes ?? []) byProbe.delete(probe);
   return PROBE_IDS.flatMap((probe) => {
     const result = byProbe.get(probe);
     return result === undefined ? [] : [result];
@@ -291,13 +289,8 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
 
     const run = Effect.gen(function* () {
       const checkedAt = input.checkedAt ?? DateTime.formatIso(yield* DateTime.now);
-      // P12's report cache and the C11 admission cache have separate identity builders; each
-      // reader pairs with its own writer.
-      const endpoint = t4HarnessEndpointIdentity({
-        baseUrl: target.baseUrl,
-        protocol: target.protocol,
-        model: target.model,
-      });
+      // 报告与 C11 缓存用同一个端点身份；写方与读方不会各算一个键。
+      const endpoint = resolved.endpoint;
       const filePath = yield* t4HarnessConformanceCachePath({
         providerStatusCacheDir: input.providerStatusCacheDir,
         instanceId: input.instanceId,
@@ -320,14 +313,20 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
         ),
         output.unobservedProbes,
       );
-      const merged = mergeConformanceResults({ previous, current });
-      const report: ConformanceReport | undefined =
+      const unobservedProbes = output.unobservedProbes ?? [];
+      const merged = mergeConformanceResults({
+        previous,
+        current,
+        ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
+      });
+      const report: T4HarnessConformanceReport | undefined =
         merged.length === 0
           ? undefined
           : {
               model: input.model,
               tier: tierFromResults(merged),
               results: merged,
+              ...(unobservedProbes.length === 0 ? {} : { unobservedProbes: [...unobservedProbes] }),
               durationMs: merged.reduce((total, result) => total + result.durationMs, 0),
               tokens: merged.reduce((total, result) => total + result.tokens, 0),
               checkedAt,
@@ -350,16 +349,16 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
           tokens: 0,
         };
         c11 = { ...result, checkedAt };
-        const admissionPath = yield* dynamicWorkflowAdmissionCachePath({
+        const admissionPath = yield* t4HarnessAdmissionCachePath({
           providerStatusCacheDir: input.providerStatusCacheDir,
           instanceId: input.instanceId,
         });
-        yield* writeDynamicWorkflowAdmission({
+        yield* writeT4HarnessAdmissionEntry({
           filePath: admissionPath,
           instanceId: input.instanceId,
           model: input.model,
           entry: {
-            endpoint: resolved.endpoint,
+            endpoint,
             verdict: result.verdict,
             reason: result.reason,
             checkedAt,
