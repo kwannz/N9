@@ -3,13 +3,18 @@
 // 不变量：语法错误与结构不符都判失败；平凡返回（{}、[]、缺字段、重复路径）一律 fail。
 
 import { describe, expect, it } from "vite-plus/test";
+import { ProviderInstanceId } from "@t4tools/contracts";
 import { checkC11Result } from "@t4tools/harness-core/conformance/dynamicWorkflow";
 import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
+import * as Effect from "effect/Effect";
+import { FetchHttpClient } from "effect/http";
 import * as fc from "fast-check";
+import { vi } from "vite-plus/test";
 
 import {
   extractT4HarnessC11Script,
   gradeT4HarnessC11Script,
+  productionT4HarnessProbeRunner,
 } from "./t4HarnessConformanceProbes.ts";
 
 const VALID_SCRIPT = `export const meta = { name: "audit", description: "audit handlers" }
@@ -28,6 +33,46 @@ const scriptReturning = (value: unknown): string =>
   `export const meta = { name: "audit", description: "audit handlers" }
 await agent("Audit src/routes/getUser.ts")
 return ${JSON.stringify(value)}`;
+
+describe("production T4 Harness probe runner", () => {
+  const target = {
+    instanceId: ProviderInstanceId.make("instance-harness"),
+    baseUrl: "https://api.example.com",
+    protocol: "anthropic",
+    model: "probe-model",
+    apiKey: "secret-key",
+  } as const;
+
+  it("reports C3/C8 as unobserved without any network request", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => {
+      throw new Error("C3/C8 must not reach the endpoint");
+    });
+    const output = await productionT4HarnessProbeRunner({ target, probes: ["C3", "C8"] }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.runPromise,
+    );
+    expect(output.results).toEqual([]);
+    expect(output.unobservedProbes).toEqual(["C3", "C8"]);
+    expect(output.c11).toBeUndefined();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("gives the C11 reply the 8192-token output budget", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({
+        content: [{ type: "text", text: "```js\nreturn { findings: [] }\n```" }],
+      });
+    });
+    const output = await productionT4HarnessProbeRunner({
+      target,
+      probes: ["C11"],
+    }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.runPromise);
+    expect(bodies[0]?.max_tokens).toBe(8192);
+    expect(output.c11).toBeDefined();
+  });
+});
 
 describe("T4 Harness C11 script extraction", () => {
   it("takes the first fenced JavaScript block", () => {

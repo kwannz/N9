@@ -83,7 +83,7 @@ const callMessagesProbe = Effect.fn("harnessConformance.callMessagesProbe")(func
     model,
     body: {
       model,
-      max_tokens: 512,
+      max_tokens: 2048,
       messages: [{ role: "user", content: prompt }],
       tools: TOOL_DEFINITIONS,
     },

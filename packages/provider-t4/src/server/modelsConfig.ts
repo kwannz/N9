@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  normalizeT4HarnessBaseUrl,
   piApiForProtocol,
   T4_HARNESS_PI_PROVIDER_ID,
   type T4HarnessSettings,
@@ -125,7 +126,7 @@ export function buildT4HarnessModelsConfig(settings: T4HarnessSettings): T4Harne
     providers: {
       [T4_HARNESS_PI_PROVIDER_ID]: {
         name: "T4 Harness",
-        baseUrl: settings.baseUrl.trim(),
+        baseUrl: normalizeT4HarnessBaseUrl(settings.baseUrl, protocol),
         api: piApiForProtocol(protocol),
         ...(apiKey === undefined ? {} : { apiKey }),
         models,
