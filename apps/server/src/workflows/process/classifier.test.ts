@@ -7,6 +7,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -420,5 +421,46 @@ describe("resolveProcessClassifierTarget", () => {
     expect(
       resolveProcessClassifierTarget(targetSettings({ providerInstances: {} })),
     ).toBeUndefined();
+  });
+
+  it("∀ requirement selections: an absent default codex/claudeAgent is enabled and any disabled config is refused", () => {
+    const sampleArb = fc.record({
+      instanceId: fc.constantFrom("codex", "claudeAgent", "missing", "claude"),
+      model: fc.constantFrom("judge-a", "gpt-5", ""),
+      present: fc.boolean(),
+      topEnabled: fc.option(fc.boolean(), { nil: undefined }),
+      nestedEnabled: fc.option(fc.boolean(), { nil: undefined }),
+    });
+    fc.assert(
+      fc.property(sampleArb, (sample) => {
+        const providerInstances = sample.present
+          ? {
+              [sample.instanceId]: {
+                driver: sample.instanceId === "claude" ? "claudeAgent" : sample.instanceId,
+                ...(sample.topEnabled === undefined ? {} : { enabled: sample.topEnabled }),
+                ...(sample.nestedEnabled === undefined
+                  ? {}
+                  : { config: { enabled: sample.nestedEnabled } }),
+              },
+            }
+          : {};
+        const expectedEnabled = sample.present
+          ? sample.topEnabled !== false && sample.nestedEnabled !== false
+          : sample.instanceId === "codex" || sample.instanceId === "claudeAgent";
+        const expected =
+          sample.model.trim() !== "" && expectedEnabled
+            ? { instanceId: sample.instanceId, model: sample.model, source: "requirements" }
+            : undefined;
+        expect(
+          resolveProcessClassifierTarget(
+            targetSettings({
+              providerInstances,
+              requirementsModelSelection: { instanceId: sample.instanceId, model: sample.model },
+            }),
+          ),
+        ).toEqual(expected);
+      }),
+      { numRuns: 120, seed: 0x51a7_0504 },
+    );
   });
 });

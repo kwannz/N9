@@ -773,3 +773,76 @@ it("∀ stalled attempts: the outcome bills exactly what each attempt reported",
     { numRuns: 12 },
   );
 });
+
+it("∀ missing or partial usage reports: absent counts stay absent and reported fields sum once", async () => {
+  const reportCase = fc.oneof(
+    fc.record({ turns: fc.constant(1), inputTokens: fc.nat({ max: 1_000 }) }),
+    fc.record({ turns: fc.constant(1), outputTokens: fc.nat({ max: 1_000 }) }),
+    fc.record({
+      turns: fc.constant(1),
+      inputTokens: fc.nat({ max: 1_000 }),
+      outputTokens: fc.nat({ max: 1_000 }),
+    }),
+    fc.record({ turns: fc.constant(1) }),
+  );
+  const attemptsArb = fc.array(fc.option(reportCase, { nil: undefined }), {
+    minLength: 1,
+    maxLength: 3,
+  });
+  await fc.assert(
+    fc.asyncProperty(attemptsArb, async (attempts) => {
+      const agents = makeFakeAgents(() => Effect.never, {
+        report: (target) => {
+          const index = Number(target.threadId.slice("child-".length)) - 1;
+          const usage = attempts[index];
+          return Effect.succeed(usage === undefined ? {} : { usage });
+        },
+      });
+      const port = makeAgentPort(
+        optionsOf(agents, {
+          stall: {
+            windowMs: 2,
+            intervalMs: 1,
+            maxRestarts: attempts.length - 1,
+            probe: () => Effect.succeed({ activity: false, waitingOnTool: false }),
+          },
+        }),
+      );
+      const outcome = await port.agent(request(new AbortController().signal));
+      let inputTotal = 0;
+      let outputTotal = 0;
+      let hasInput = false;
+      let hasOutput = false;
+      let totalTokens = 0;
+      let hasTokenReport = false;
+      for (const attempt of attempts) {
+        if (attempt === undefined) continue;
+        const inputTokens = "inputTokens" in attempt ? attempt.inputTokens : undefined;
+        const outputTokens = "outputTokens" in attempt ? attempt.outputTokens : undefined;
+        if (inputTokens === undefined && outputTokens === undefined) continue;
+        hasTokenReport = true;
+        if (inputTokens !== undefined) {
+          hasInput = true;
+          inputTotal += inputTokens;
+        }
+        if (outputTokens !== undefined) {
+          hasOutput = true;
+          outputTotal += outputTokens;
+        }
+        totalTokens += (inputTokens ?? 0) + (outputTokens ?? 0);
+      }
+      const expectedUsage = hasTokenReport
+        ? {
+            ...(hasInput ? { inputTokens: inputTotal } : {}),
+            ...(hasOutput ? { outputTokens: outputTotal } : {}),
+            totalTokens,
+          }
+        : undefined;
+      assert.strictEqual(outcome.status, "error");
+      assert.deepStrictEqual(outcome.usage, expectedUsage);
+      assert.strictEqual(agents.starts.length, attempts.length);
+      assert.strictEqual(agents.interrupts.length, attempts.length);
+    }),
+    { numRuns: 24, seed: 0x51a7_0502 },
+  );
+});

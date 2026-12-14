@@ -3,6 +3,7 @@
 // 边界：纯逻辑测试，不执行命令、不读文件。
 // 核心不变量：任何不确定状态返回 INCONCLUSIVE 而不是通过。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -121,6 +122,68 @@ describe("script and rerun gates", () => {
   it("reports a missing command rather than guessing", () => {
     const gate: Gate = { kind: "rerun", field: "probe", expect: "passes" };
     expect(evaluateGate(gate, submission(), { reruns: [] }).verdict).toBe("NOT VERIFIED");
+  });
+
+  it("∀ bound reruns: sameAs verifies only the exact recorded command and fails closed on a missing binding", () => {
+    const scenario = fc.constantFrom(
+      "unbound",
+      "wrongCommand",
+      "missingReruns",
+      "wrongRerun",
+      "verified",
+      "failedRerun",
+    );
+    const sampleArb = fc.record({
+      bound: fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/u),
+      scenario,
+    });
+    fc.assert(
+      fc.property(sampleArb, (sample) => {
+        const candidate =
+          sample.scenario === "wrongCommand" ? `${sample.bound}-other` : sample.bound;
+        const checks =
+          sample.scenario === "unbound"
+            ? {}
+            : sample.scenario === "missingReruns"
+              ? { sameCommands: { reproduce: sample.bound } }
+              : sample.scenario === "wrongRerun"
+                ? {
+                    sameCommands: { reproduce: sample.bound },
+                    reruns: [{ command: `${sample.bound}-other`, exitCode: 0 }],
+                  }
+                : {
+                    sameCommands: { reproduce: sample.bound },
+                    reruns: [
+                      {
+                        command: sample.bound,
+                        exitCode: sample.scenario === "failedRerun" ? 1 : 0,
+                      },
+                    ],
+                  };
+        const expected =
+          sample.scenario === "unbound" ||
+          sample.scenario === "missingReruns" ||
+          sample.scenario === "wrongRerun"
+            ? "INCONCLUSIVE"
+            : sample.scenario === "verified"
+              ? "VERIFIED"
+              : "NOT VERIFIED";
+        const gate: Gate = {
+          kind: "rerun",
+          field: "fix",
+          expect: "passes",
+          sameAs: "reproduce",
+        };
+        expect(
+          evaluateGate(
+            gate,
+            submission({ commands: [{ name: "fix", command: candidate, exitCode: 0 }] }),
+            checks,
+          ).verdict,
+        ).toBe(expected);
+      }),
+      { numRuns: 120, seed: 0x51a7_0508 },
+    );
   });
 });
 

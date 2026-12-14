@@ -1089,6 +1089,113 @@ describe("room rolling summary", () => {
     }),
   );
 
+  it.effect("property: open-ask, tell and pin list changes invalidate the stored summary", () =>
+    Effect.sync(() => {
+      const messages = messagesFor({
+        messageCount: 8,
+        handoffEvery: 8,
+        questionEvery: 8,
+        text: "state key",
+      });
+      const ask = {
+        askId: "ask-1",
+        askerMemberId: RoomMemberId.make("bot:red"),
+        targetMemberId: RoomMemberId.make("bot:blue"),
+        epoch: 1,
+        sourceMessageId: MessageId.make("msg-0"),
+        question: "is it ready?",
+        createdAt: iso(1),
+      };
+      const tell = {
+        tellId: "msg-3",
+        senderMemberId: RoomMemberId.make("bot:red"),
+        targetMemberId: RoomMemberId.make("bot:blue"),
+        epoch: 1,
+        sourceMessageId: MessageId.make("source-3"),
+        summary: "handed off",
+        createdAt: iso(3),
+      };
+      const pin = {
+        pinId: "pin:1",
+        roomId: RoomId.make("room:daily"),
+        text: "keep pins honest",
+        author: { kind: "human" as const, name: "You" },
+        createdAt: iso(1),
+      };
+      const baseInput = summaryInput(messages, {
+        openAsks: [ask],
+        openTells: [tell],
+        pins: [pin],
+      });
+      const built = buildRoomSummary(baseInput);
+      const stored = { ...built, generatedAt: iso(9) };
+      const matches = (input: RoomSummaryInput) =>
+        summaryMatchesInputs(stored, {
+          ...input,
+          timelineFingerprint: built.timelineFingerprint,
+        });
+      assert.isTrue(matches(baseInput));
+      const mutations = fc.constantFrom(
+        "askAdd",
+        "askRemove",
+        "tellAdd",
+        "tellRemove",
+        "pinAdd",
+        "pinRemove",
+        "askQuestion",
+        "tellSummary",
+      );
+      const seen = new Set<string>();
+      fc.assert(
+        fc.property(mutations, (mutation) => {
+          seen.add(mutation);
+          let next: RoomSummaryInput = baseInput;
+          if (mutation === "askAdd") {
+            next = { ...baseInput, openAsks: [...baseInput.openAsks, { ...ask, askId: "ask-2" }] };
+          } else if (mutation === "askRemove") {
+            next = { ...baseInput, openAsks: [] };
+          } else if (mutation === "tellAdd") {
+            next = {
+              ...baseInput,
+              openTells: [...baseInput.openTells, { ...tell, tellId: "tell-2" }],
+            };
+          } else if (mutation === "tellRemove") {
+            next = { ...baseInput, openTells: [] };
+          } else if (mutation === "pinAdd") {
+            next = {
+              ...baseInput,
+              pins: [
+                ...baseInput.pins,
+                {
+                  pinId: "pin:2",
+                  roomId: RoomId.make("room:daily"),
+                  text: "second pin",
+                  author: { kind: "human" as const, name: "You" },
+                  createdAt: iso(2),
+                },
+              ],
+            };
+          } else if (mutation === "pinRemove") {
+            next = { ...baseInput, pins: [] };
+          } else if (mutation === "askQuestion") {
+            next = {
+              ...baseInput,
+              openAsks: [{ ...ask, question: "changed?" }],
+            };
+          } else {
+            next = {
+              ...baseInput,
+              openTells: [{ ...tell, summary: "changed summary" }],
+            };
+          }
+          assert.isFalse(matches(next), mutation);
+        }),
+        { numRuns: 80, seed: 0x6d31_0002 },
+      );
+      assert.lengthOf(seen, 8);
+    }),
+  );
+
   it.effect("rebuilds when paused, epoch, room name, member name or pin text changes", () =>
     withDatabase(
       Effect.gen(function* () {

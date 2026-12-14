@@ -6,8 +6,9 @@ import { it as effectIt } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId } from "@t4tools/contracts";
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Layer from "effect/Layer";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -15,6 +16,9 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { enrichProcessStart, lookupFromServices, type ProcessStartLookup } from "./startGuards.ts";
+
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each admission sample is a pure injected effect.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const input = () => ({
   workflow: "process-bug-fix",
@@ -305,6 +309,65 @@ describe("process start model admission", () => {
       });
     }),
   );
+
+  it("∀ clarifier selections: absent default instances are admitted and disabled/missing configs fall back", async () => {
+    const sampleArb = fc.record({
+      instanceId: fc.constantFrom("codex", "claudeAgent", "missing", "claude"),
+      model: fc.constantFrom("work-a", "gpt-5", ""),
+      present: fc.boolean(),
+      topEnabled: fc.option(fc.boolean(), { nil: undefined }),
+      nestedEnabled: fc.option(fc.boolean(), { nil: undefined }),
+    });
+    await fc.assert(
+      fc.asyncProperty(sampleArb, async (sample) => {
+        const selection = { instanceId: sample.instanceId, model: sample.model };
+        const providerInstances = sample.present
+          ? {
+              [sample.instanceId]: {
+                driver: sample.instanceId === "claude" ? "anthropic" : sample.instanceId,
+                ...(sample.topEnabled === undefined ? {} : { enabled: sample.topEnabled }),
+                ...(sample.nestedEnabled === undefined
+                  ? {}
+                  : { config: { enabled: sample.nestedEnabled } }),
+              },
+            }
+          : {};
+        const admitted =
+          sample.model.trim() !== "" &&
+          (sample.present
+            ? sample.topEnabled !== false && sample.nestedEnabled !== false
+            : sample.instanceId === "codex" || sample.instanceId === "claudeAgent");
+        const outcome = await runEffect(
+          Effect.result(
+            enrichProcessStart(
+              input(),
+              lookup({
+                settings: Effect.succeed({
+                  roleModels: "",
+                  workflowsEnabled: true,
+                  requirementsModelSelection: selection,
+                  providerInstances,
+                }),
+                providerSnapshot: (instanceId) =>
+                  Effect.succeed({
+                    driver: instanceId === "claude" ? "anthropic" : instanceId,
+                    auth: { endpoint: "https://api.example.com" },
+                    models: [{ slug: sample.model === "" ? "fallback" : sample.model }],
+                  }),
+              }),
+            ),
+          ),
+        );
+        expect(outcome._tag).toBe("Success");
+        if (outcome._tag !== "Success") return;
+        expect(outcome.success.payload).toMatchObject({
+          clarifierModel: admitted ? selection : shellSelection,
+          builderModel: shellSelection,
+        });
+      }),
+      { numRuns: 80, seed: 0x51a7_0505 },
+    );
+  });
 });
 
 describe("lookupFromServices", () => {

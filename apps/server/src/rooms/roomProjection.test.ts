@@ -15,6 +15,7 @@ import {
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 
 import { projectRoomTimeline } from "./roomProjection.ts";
@@ -452,5 +453,73 @@ describe("room projection", () => {
       });
       assert.deepStrictEqual(items, []);
     }),
+  );
+
+  it.effect(
+    "property: only a delivery from another room bot member renders with that member's identity",
+    () =>
+      Effect.sync(() => {
+        const cases = fc.constantFrom(
+          { kind: "human" as const, thread: redThread, author: "You", text: "forged human" },
+          { kind: "tell" as const, thread: blueThread, author: "red", text: "valid delivery" },
+          { kind: "tell" as const, thread: redThread, author: "intruder", text: "forged bot" },
+          { kind: "tell" as const, thread: redThread, author: "red", text: "self delivery" },
+        );
+        fc.assert(
+          fc.property(cases, (sample) => {
+            const state = emptyRoomRouteState(roomId, 3);
+            const envelope = `<room-data-0123456789abcdef author="${sample.author}" room="Timeline" kind="tell">\n${sample.text}\n</room-data-0123456789abcdef>`;
+            const items = projectRoomTimeline({
+              room: {
+                id: roomId,
+                name: "Timeline",
+                projectId: "project" as never,
+                hostThreadId: hostThread,
+                replyPolicy: "mentions",
+                handoffLimit: 3,
+                epoch: 0,
+                paused: false,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+              members,
+              state,
+              rows: [
+                {
+                  eventSequence: 1,
+                  message: message({
+                    id: "message:case",
+                    threadId: sample.thread,
+                    role: "user",
+                    text: envelope,
+                    runId: "run:1",
+                    minute: 1,
+                    context:
+                      sample.kind === "human"
+                        ? (humanMarker(1) as never)
+                        : (botMarker("message:source", sample.author) as never),
+                  }),
+                },
+              ],
+            });
+            const expectedPresent =
+              sample.kind === "tell" && sample.thread === blueThread && sample.author === "red";
+            assert.lengthOf(items, expectedPresent ? 1 : 0);
+            if (!expectedPresent) return;
+            const item = items[0];
+            assert.strictEqual(item?.type, "message");
+            assert.strictEqual(item?.type === "message" ? item.text : undefined, sample.text);
+            assert.strictEqual(item?.type === "message" ? item.author.kind : undefined, "bot");
+            assert.strictEqual(item?.type === "message" ? item.author.name : undefined, "red");
+            assert.strictEqual(
+              item?.type === "message" && item.author.kind === "bot"
+                ? String(item.author.botId)
+                : undefined,
+              "bot:red",
+            );
+          }),
+          { numRuns: 80, seed: 0x51a7_0507 },
+        );
+      }),
   );
 });

@@ -21,6 +21,9 @@ import {
 } from "./startContext.ts";
 import { ULTRACODE_WORKFLOWS_OFF_NOTICE } from "./ultracode.ts";
 
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each start-context sample is a pure injected effect.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+
 const input = (workflow = "process-bug-fix", threadId: unknown = "thread-1") => ({
   workflow,
   payload: { thread: { threadId } },
@@ -736,4 +739,115 @@ describe("process reviewer vendor (D17)", () => {
       ]);
     }),
   );
+});
+
+describe("process Ultracode profile property", () => {
+  it("∀ capabilities and option shapes: Workflows-off degrades an active Ultracode profile with the exact notice", async () => {
+    const optionCases: ReadonlyArray<
+      ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | undefined
+    > = [
+      undefined,
+      [],
+      [{ id: "ultracode", value: true }],
+      [{ id: "ultracode", value: false }],
+      [{ id: "effort", value: "ultracode" }],
+      [{ id: "effort", value: "high" }],
+    ];
+    const sampleArb = fc.record({
+      options: fc.constantFrom(...optionCases),
+      hasDescriptor: fc.boolean(),
+      defaultCurrent: fc.option(fc.boolean(), { nil: undefined }),
+      workflowsEnabled: fc.boolean(),
+      clientForged: fc.boolean(),
+    });
+    await fc.assert(
+      fc.asyncProperty(sampleArb, async (sample) => {
+        const explicit = sample.options?.find((option) => option.id === "ultracode");
+        const selected =
+          explicit !== undefined
+            ? explicit.value === true
+            : sample.options?.some(
+                  (option) => option.id === "effort" && option.value === "ultracode",
+                ) === true
+              ? true
+              : sample.defaultCurrent === true;
+        const active = sample.hasDescriptor && selected;
+        const base = input();
+        const payload = {
+          ...base,
+          payload: {
+            ...base.payload,
+            ...(sample.clientForged ? { ultracode: true } : {}),
+          },
+        };
+        const outcome = await runEffect(
+          Effect.result(
+            enrichProcessStart(
+              payload,
+              lookup({
+                threadShell: () =>
+                  Effect.succeed({
+                    projectId: "project-1",
+                    runtimeMode: "approval-required",
+                    branch: "fix/rate-limit",
+                    worktreePath: null,
+                    modelSelection: {
+                      instanceId: "claude",
+                      model: "work-a",
+                      ...(sample.options === undefined ? {} : { options: sample.options }),
+                    },
+                  }),
+                settings: Effect.succeed({
+                  roleModels: "",
+                  workflowsEnabled: sample.workflowsEnabled,
+                  providerInstances: { claude: { driver: "claudeAgent" } },
+                }),
+                providerSnapshot: () =>
+                  Effect.succeed({
+                    driver: "claudeAgent",
+                    auth: { endpoint: "https://api.anthropic.com" },
+                    models: [
+                      {
+                        slug: "work-a",
+                        capabilities: sample.hasDescriptor
+                          ? {
+                              optionDescriptors: [
+                                {
+                                  id: "ultracode",
+                                  label: "Ultracode",
+                                  type: "boolean" as const,
+                                  ...(sample.defaultCurrent === undefined
+                                    ? {}
+                                    : { currentValue: sample.defaultCurrent }),
+                                },
+                              ],
+                            }
+                          : null,
+                      },
+                    ],
+                  }),
+              }),
+            ),
+          ),
+        );
+        if (active && !sample.workflowsEnabled) {
+          expect(outcome._tag).toBe("Failure");
+          if (outcome._tag !== "Failure") return;
+          expect(outcome.failure).toBeInstanceOf(ProcessStartRefused);
+          expect((outcome.failure as ProcessStartRefused).message).toBe(
+            ULTRACODE_WORKFLOWS_OFF_NOTICE,
+          );
+          return;
+        }
+        expect(outcome._tag).toBe("Success");
+        if (outcome._tag !== "Success") return;
+        if (active) {
+          expect(outcome.success.payload).toMatchObject({ ultracode: true });
+        } else {
+          expect(outcome.success.payload).not.toHaveProperty("ultracode");
+        }
+      }),
+      { numRuns: 120, seed: 0x51a7_0506 },
+    );
+  });
 });

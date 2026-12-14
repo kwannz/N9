@@ -6,7 +6,8 @@
 import { it as effectIt } from "@effect/vitest";
 import { CommandId, MessageId, type OrchestrationV2Command, ThreadId } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   type AutoRouteDeps,
@@ -23,6 +24,9 @@ const settings = (overrides: Partial<AutoRouteSettings> = {}): AutoRouteSettings
   workflowsEnabled: true,
   ...overrides,
 });
+
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each auto-route sample is a pure injected effect.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const message = (
   overrides: Partial<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>> = {},
@@ -294,4 +298,93 @@ describe("automatic process routing", () => {
       expect(yield* autoRouteMessage(message(), deps)).toEqual({ kind: "dispatch" });
     }),
   );
+
+  it("∀ tasks and two classifier answers: invalid or direct answers never start a workflow", async () => {
+    const answer = fc.constantFrom(
+      "bug-fix",
+      "feature",
+      "investigation",
+      "direct",
+      "not-a-route",
+      "",
+    );
+    const sampleArb = fc.record({
+      task: fc.constantFrom("fix the bug", "  patch it  ", "thanks", "/feature ship it"),
+      avoidDirect: fc.boolean(),
+      providerFailsFirst: fc.constantFrom(true, false, false),
+      startRefused: fc.boolean(),
+      answers: fc.tuple(answer, answer),
+    });
+    const validRoutes = new Set(["bug-fix", "feature", "investigation"]);
+    await fc.assert(
+      fc.asyncProperty(sampleArb, async (sample) => {
+        const answers = sample.providerFailsFirst
+          ? [new Error("endpoint down"), ...sample.answers]
+          : [...sample.answers];
+        const { deps, calls } = harness({
+          avoidDirect: sample.avoidDirect,
+          startRefused: sample.startRefused,
+          answers,
+        });
+        const outcome = await runEffect(autoRouteMessage(message({ text: sample.task }), deps));
+        const trimmed = sample.task.trim();
+        const candidate = trimmed !== "" && !trimmed.startsWith("/");
+        let expectedKind: "dispatch" | "started" | "asked";
+        let expectedClassify = 0;
+        let expectedRoute: string | undefined;
+        if (!candidate) {
+          expectedKind = "dispatch";
+        } else if (sample.providerFailsFirst) {
+          expectedKind = "dispatch";
+          expectedClassify = 1;
+        } else {
+          const first = sample.answers[0];
+          const second = sample.answers[1];
+          const route = validRoutes.has(first)
+            ? first
+            : validRoutes.has(second)
+              ? second
+              : undefined;
+          expectedClassify = validRoutes.has(first) ? 1 : 2;
+          if (route === undefined) {
+            expectedKind = "asked";
+          } else {
+            expectedRoute = route;
+            expectedKind = sample.startRefused ? "dispatch" : "started";
+          }
+        }
+        expect(calls.classify).toBe(expectedClassify);
+        expect(calls.classifyOptions).toEqual(
+          Array.from({ length: expectedClassify }, () => ({ disallowDirect: true })),
+        );
+        expect(outcome.kind).toBe(expectedKind);
+        expect(calls.starts).toHaveLength(expectedRoute === undefined ? 0 : 1);
+        expect(calls.notices).toHaveLength(expectedKind === "asked" ? 1 : 0);
+        if (expectedRoute !== undefined) {
+          expect(calls.starts[0]).toEqual({
+            workflow: `process-${expectedRoute}`,
+            task: trimmed,
+            threadId: "thread-1",
+            idempotencyKey: "process:command-1",
+          });
+        }
+        if (expectedKind === "started") {
+          expect(outcome).toMatchObject({
+            kind: "started",
+            route: expectedRoute,
+            workflow: `process-${expectedRoute}`,
+          });
+        } else if (expectedKind === "asked") {
+          expect(calls.notices[0]).toMatchObject({
+            commandId: "process-notice:command-1",
+            threadId: "thread-1",
+          });
+          expect(outcome).toMatchObject({ kind: "asked", sequence: 9 });
+        } else {
+          expect(outcome).toEqual({ kind: "dispatch" });
+        }
+      }),
+      { numRuns: 60, seed: 0x51a7_0503 },
+    );
+  });
 });

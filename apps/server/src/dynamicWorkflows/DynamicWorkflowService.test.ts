@@ -1189,6 +1189,72 @@ it("∀ previous-process runs: only the owning thread settles, and terminal rows
   );
 });
 
+it("∀ retired runs: resume stops the previous running row and projects its interrupted card once", async () => {
+  const shape = fc.record({
+    prompts: fc.uniqueArray(fc.constantFrom("alpha", "beta", "gamma"), {
+      minLength: 1,
+      maxLength: 2,
+    }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shape, async ({ prompts }) => {
+      // fast-check 拥有用例循环；每轮都要一套独立的 sqlite 与临时工作区。
+      // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      await Effect.runPromise(
+        withHarness({ runtimeMode: "approval-required" }, (h) =>
+          Effect.gen(function* () {
+            const oldRunId = "run-retired";
+            yield* h.insertRun(
+              previousProcessRun({
+                runId: oldRunId,
+                parentThreadId: "parent-1",
+                status: "running",
+              }),
+            );
+            for (const [index, prompt] of prompts.entries()) {
+              yield* h.insertJournal(oldRunId, {
+                seq: index + 1,
+                group: index + 1,
+                kind: "agent",
+                signature: `sig-${index + 1}`,
+                status: "completed",
+                prompt,
+                outcome: "ok",
+                result: `done-${index + 1}`,
+              });
+            }
+            const resumed = yield* h.service.resume({
+              runId: oldRunId,
+              script: script(prompts),
+            });
+            assert.notStrictEqual(resumed.runId, oldRunId);
+            assert.strictEqual((yield* h.service.get({ runId: oldRunId })).run.status, "stopped");
+            if (resumed.status === "awaiting_approval") {
+              yield* h.service.approve({ runId: resumed.runId });
+            }
+            yield* awaitTerminal(h, resumed.runId);
+            assert.strictEqual(
+              (yield* h.service.get({ runId: resumed.runId })).run.status,
+              "completed",
+            );
+            const oldCards = h.state.projections.filter(
+              (projection) => projection.workflow?.runHandles?.runId === oldRunId,
+            );
+            assert.strictEqual(oldCards.length, 1);
+            assert.strictEqual(oldCards[0]?.status, "interrupted");
+            const newCards = h.state.projections.filter(
+              (projection) => projection.workflow?.runHandles?.runId === resumed.runId,
+            );
+            assert.isAtLeast(newCards.length, 1);
+            assert.strictEqual(newCards.at(-1)?.status, "completed");
+          }),
+        ),
+      );
+    }),
+    { numRuns: 6, seed: 0x51a7_0501 },
+  );
+});
+
 it.live(
   "auto asks once, remembers the approved digest, and asks again when the script changes",
   () =>

@@ -80,6 +80,40 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("property: any renamed or removed non-terminal ledger row fails closed", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const baselineRows = yield* forkHistory;
+      const samples = fc.sample(
+        fc.array(
+          fc.record({
+            index: fc.integer({ min: 0, max: baselineRows.length - 2 }),
+            mutation: fc.constantFrom("rename" as const, "delete" as const),
+          }),
+          { minLength: 1, maxLength: 3 },
+        ),
+        { numRuns: 24, seed: 0x51a7_0509 },
+      );
+      for (const sample of samples) {
+        const renamed = new Map<number, string>();
+        const removed = new Set<number>();
+        for (const operation of sample) {
+          const [id, name] = baselineRows[operation.index]!;
+          if (operation.mutation === "rename") renamed.set(id, `${name}_moved`);
+          else removed.add(id);
+        }
+        yield* sql`DELETE FROM fork_sql_migrations`;
+        for (const [id, name] of baselineRows) {
+          if (removed.has(id)) continue;
+          yield* sql`INSERT INTO fork_sql_migrations (migration_id, name) VALUES (${id}, ${renamed.get(id) ?? name})`;
+        }
+        const outcome = yield* hasPendingForkMigrations().pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(outcome), JSON.stringify(sample));
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("creates the branch's local issue tables through the fork ledger", () =>
     Effect.gen(function* () {
       yield* runMigrations();
