@@ -21,6 +21,8 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   // Running admission probes spends the instance's endpoint key on the owner's wallet.
   [WS_METHODS.t4HarnessConformanceRun]: AuthOrchestrationOperateScope,
+  // Discovery sends the instance's stored key to the endpoint it is saved for.
+  [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,

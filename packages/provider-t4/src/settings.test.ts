@@ -1,6 +1,7 @@
-// 职责：守住 Endpoint URL 的校验：只接受可安全广播的 http(s) 地址，不接受携带凭据的 URL。
+// 职责：守住 Endpoint URL 的校验与配置表单的呈现：只接受可安全广播的 http(s) 地址，首屏先问协议与端点。
 // 边界：纯 schema 测试，不读写设置文件、不启动 Pi。
-// 不变量：baseUrl 非空时必须是 http(s) 且不含 userinfo/query/hash；空值保持“未配置”。
+// 不变量：baseUrl 非空时必须是 http(s) 且不含 userinfo/query/hash；空值保持“未配置”；
+// 表单顺序是协议 → 端点 → 密钥 → 二进制路径，密钥始终是密码控件。
 
 import * as fc from "fast-check";
 import * as Option from "effect/Option";
@@ -16,6 +17,31 @@ const decodedBaseUrl = (value: string): string | undefined => {
   const decoded = decode({ baseUrl: value });
   return Option.isSome(decoded) ? decoded.value.baseUrl : undefined;
 };
+
+describe("T4 Harness settings form", () => {
+  const fieldAnnotations = (key: string) => {
+    const field = T4HarnessSettings.fields[key as keyof typeof T4HarnessSettings.fields];
+    return (
+      Schema.resolveAnnotationsKey(field as never) ?? Schema.resolveAnnotations(field as never)
+    );
+  };
+
+  it("asks for the protocol and endpoint before the binary path", () => {
+    expect(Schema.resolveAnnotations(T4HarnessSettings)?.providerSettingsFormSchema?.order).toEqual(
+      ["protocol", "baseUrl", "apiKey", "binaryPath"],
+    );
+  });
+
+  it("labels every visible field for a relay instance and keeps the key masked", () => {
+    for (const key of ["protocol", "baseUrl", "apiKey", "binaryPath"]) {
+      const annotations = fieldAnnotations(key);
+      expect(annotations?.title, key).toBeTruthy();
+      expect(annotations?.description, key).toBeTruthy();
+    }
+    expect(fieldAnnotations("apiKey")?.providerSettingsForm?.control).toBe("password");
+    expect(fieldAnnotations("apiKey")?.settingsSecret).toBe(true);
+  });
+});
 
 describe("T4 Harness endpoint URL", () => {
   it("accepts empty and plain http(s) addresses", () => {

@@ -11,6 +11,7 @@ import {
   ProviderSessionId,
   RunId,
   type ModelSelection,
+  type ProviderInstanceEnvironment,
   type ServerProvider,
   type ServerSettings,
   ThreadId,
@@ -20,6 +21,7 @@ import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
 import { noCompatibilityPolicy } from "@t4tools/provider-core/server/compatibility";
+import * as HostProcess from "@t4tools/shared/HostProcess";
 import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
@@ -47,6 +49,7 @@ import {
   T4HarnessDriver,
   t4HarnessPiModelSelection,
   t4HarnessPiModelSlug,
+  t4HarnessProcessEnvironment,
   withT4HarnessLabsGate,
   withT4HarnessPiModelSelection,
 } from "./driver.ts";
@@ -347,6 +350,59 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
         ),
       ),
     ),
+  );
+});
+
+describe("T4 Harness process environment", () => {
+  const build = (input: {
+    readonly environment?: ProviderInstanceEnvironment;
+    readonly path?: string;
+  }) =>
+    t4HarnessProcessEnvironment({
+      environment: input.environment ?? [],
+      hostEnvironment: { PATH: input.path ?? "/usr/bin" },
+      appContextDir: "/state/app-context",
+      tempDir: "/state/app-context/tmp",
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+    );
+
+  it.effect("finds the default pi binary through ~/.local/bin outside a login shell", () =>
+    Effect.gen(function* () {
+      // 服务器常由非登录 shell 启动：PATH 里没有安装脚本写入的 `~/.local/bin`。
+      const environment = yield* build({});
+      assert.equal(environment.PATH, "/usr/bin:/home/ada/.local/bin");
+    }),
+  );
+
+  it.effect("appends the install folder after the instance's own PATH and HOME", () =>
+    Effect.gen(function* () {
+      const environment = yield* build({
+        path: "/opt/tools",
+        environment: [
+          { name: "PATH", value: "/opt/tools", sensitive: false },
+          { name: "HOME", value: "/srv/work", sensitive: false },
+        ],
+      });
+      assert.equal(environment.PATH, "/opt/tools:/srv/work/.local/bin");
+      assert.equal(environment.HOME, "/srv/work");
+    }),
+  );
+
+  it.effect("keeps T4's appContext and temp paths over the instance environment", () =>
+    Effect.gen(function* () {
+      const environment = yield* build({
+        environment: [
+          { name: "T4_HARNESS_APP_CONTEXT_DIR", value: "/tmp/hijacked", sensitive: false },
+          { name: "TMPDIR", value: "/tmp/hijacked", sensitive: false },
+        ],
+      });
+      assert.equal(environment.T4_HARNESS_APP_CONTEXT_DIR, "/state/app-context");
+      assert.equal(environment.TMPDIR, "/state/app-context/tmp");
+      assert.equal(environment.TMP, "/state/app-context/tmp");
+      assert.equal(environment.TEMP, "/state/app-context/tmp");
+    }),
   );
 });
 

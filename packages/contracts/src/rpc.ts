@@ -244,6 +244,11 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
+  DiscoverProviderModelsError,
+  DiscoverProviderModelsInput,
+  DiscoverProviderModelsResult,
+} from "./providerRelayDiscovery.ts";
+import {
   T4HarnessConformanceError,
   T4HarnessConformanceRunInput,
   T4HarnessConformanceRunResult,
@@ -625,6 +630,7 @@ export const WS_METHODS = {
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
   t4HarnessConformanceRun: "provider.t4Harness.conformanceRun",
+  providerDiscoverModels: "provider.discoverModels",
 
   vcsPull: "vcs.pull",
   vcsRefreshStatus: "vcs.refreshStatus",
@@ -967,6 +973,12 @@ const WsT4HarnessConformanceRunRpc = Rpc.make(WS_METHODS.t4HarnessConformanceRun
   payload: T4HarnessConformanceRunInput,
   success: T4HarnessConformanceRunResult,
   error: Schema.Union([T4HarnessConformanceError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderDiscoverModelsRpc = Rpc.make(WS_METHODS.providerDiscoverModels, {
+  payload: DiscoverProviderModelsInput,
+  success: DiscoverProviderModelsResult,
+  error: Schema.Union([DiscoverProviderModelsError, EnvironmentAuthorizationError]),
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
@@ -3195,6 +3207,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
   WsT4HarnessConformanceRunRpc,
+  WsProviderDiscoverModelsRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
