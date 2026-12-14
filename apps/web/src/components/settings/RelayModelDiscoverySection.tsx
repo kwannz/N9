@@ -1,0 +1,415 @@
+// 职责：中转站模型发现区块：探测 `/v1/models`、过滤勾选/全选/清空、手动批量录入与已选 tag 管理。
+// 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算复用 providerRelay.logic。
+// 不变量：探测按钮在无地址或禁用时不可用；任何错误文案与界面绝不回显 API Key 原文；
+// 已选模型保持非本次发现条目的顺序与存在，归一化地址有差异时提示并在提供回调时同步。
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t4tools/client-runtime/state/runtime";
+import type {
+  DiscoveredRelayModel,
+  DiscoverProviderModelsResult,
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderRelayDiscoveryProtocol,
+} from "@t4tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { XIcon } from "lucide-react";
+import { useId, useState } from "react";
+
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
+import { Textarea } from "../ui/textarea";
+import { formatContextWindow } from "./customModelEditor.logic";
+import {
+  clearDiscoveredRelayModels,
+  mergeCustomRelayModels,
+  parseManualRelayModelInput,
+  selectAllDiscoveredRelayModels,
+  toggleDiscoveredRelayModel,
+} from "./providerRelay.logic";
+
+export interface RelayModelDiscoverySectionProps {
+  readonly environmentId: EnvironmentId;
+  readonly protocol: ProviderRelayDiscoveryProtocol;
+  readonly baseUrl: string;
+  readonly apiKey?: string | undefined;
+  readonly instanceId?: ProviderInstanceId | undefined;
+  readonly selectedModels: ReadonlyArray<string>;
+  readonly onChangeSelectedModels: (models: ReadonlyArray<string>) => void;
+  readonly onNormalizedBaseUrl?: ((url: string) => void) | undefined;
+  readonly disabled?: boolean | undefined;
+}
+
+type DiscoveryFailureView =
+  | { readonly kind: "reason"; readonly reason: string }
+  | { readonly kind: "message"; readonly message: string }
+  | { readonly kind: "generic" };
+
+const redactDraftSecret = (message: string, secret: string): string => {
+  if (secret.length === 0) return message;
+  let redacted = message.split(secret).join("[REDACTED]");
+  const encoded = encodeURIComponent(secret);
+  if (encoded !== secret) redacted = redacted.split(encoded).join("[REDACTED]");
+  return redacted;
+};
+
+const isDiscoverProviderModelsErrorShape = (
+  value: unknown,
+): value is { readonly _tag: "DiscoverProviderModelsError"; readonly reason: string } => {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as { readonly _tag?: unknown; readonly reason?: unknown };
+  return record._tag === "DiscoverProviderModelsError" && typeof record.reason === "string";
+};
+
+const discoveryFailureView = (failure: unknown, secret: string): DiscoveryFailureView => {
+  if (isDiscoverProviderModelsErrorShape(failure)) {
+    return { kind: "reason", reason: failure.reason };
+  }
+  if (failure instanceof Error && failure.message.trim().length > 0) {
+    return { kind: "message", message: redactDraftSecret(failure.message, secret) };
+  }
+  return { kind: "generic" };
+};
+
+function DiscoveryFailureMessage({ failure }: { readonly failure: DiscoveryFailureView }) {
+  if (failure.kind === "message") return <>{failure.message}</>;
+  if (failure.kind === "generic") {
+    return (
+      <T>Could not fetch models from this endpoint. Check the URL and API key, then try again.</T>
+    );
+  }
+  switch (failure.reason) {
+    case "invalid_url":
+      return (
+        <T>
+          The endpoint URL is invalid. Use an absolute http(s) URL without embedded credentials or a
+          query string.
+        </T>
+      );
+    case "origin_mismatch":
+      return (
+        <T>
+          This endpoint URL does not match the origin bound to the instance's saved API key, so the
+          saved key was not sent. Enter the API key for the new address and fetch models again.
+        </T>
+      );
+    case "missing_credentials":
+      return (
+        <T>No API key is available for this endpoint. Enter an API key and fetch models again.</T>
+      );
+    case "unauthorized":
+      return <T>The endpoint rejected the API key (HTTP 401). Check the key and try again.</T>;
+    case "forbidden":
+      return <T>The endpoint refused this API key (HTTP 403). Check its permissions.</T>;
+    case "not_found":
+      return <T>The endpoint has no /models route (HTTP 404). Check the Base URL.</T>;
+    case "rate_limited":
+      return <T>The endpoint is rate limiting model discovery (HTTP 429). Try again later.</T>;
+    case "network_error":
+      return <T>Could not reach the endpoint. Check the URL and network connection.</T>;
+    case "invalid_response":
+      return <T>The endpoint answered without a valid model list.</T>;
+    case "upstream_error":
+      return <T>The endpoint failed model discovery. Try again later.</T>;
+    default:
+      return <T>Could not fetch models from this endpoint. Try again.</T>;
+  }
+}
+
+function DiscoveredModelRow({
+  model,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  readonly model: DiscoveredRelayModel;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
+      <Checkbox checked={checked} disabled={disabled} onCheckedChange={onToggle} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-xs font-medium text-foreground">{model.id}</span>
+        {model.label !== undefined && model.label !== model.id ? (
+          <span className="block truncate text-2xs text-muted-foreground">{model.label}</span>
+        ) : null}
+      </span>
+      {model.ownedBy === undefined ? null : (
+        <span className="shrink-0 text-2xs text-muted-foreground">{model.ownedBy}</span>
+      )}
+      {model.contextWindow === undefined ? null : (
+        <span className="shrink-0 text-2xs text-muted-foreground">
+          {gt`${{ window: formatContextWindow(model.contextWindow) }} context window`}
+        </span>
+      )}
+    </label>
+  );
+}
+
+export function RelayModelDiscoverySection({
+  environmentId,
+  protocol,
+  baseUrl,
+  apiKey,
+  instanceId,
+  selectedModels,
+  onChangeSelectedModels,
+  onNormalizedBaseUrl,
+  disabled = false,
+}: RelayModelDiscoverySectionProps) {
+  const gt = useGT();
+  const manualModelsId = useId();
+  const discover = useAtomCommand(serverEnvironment.discoverProviderModels, {
+    reportFailure: false,
+  });
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<DiscoverProviderModelsResult | null>(null);
+  const [failure, setFailure] = useState<DiscoveryFailureView | null>(null);
+  const [normalizedUrl, setNormalizedUrl] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [manualInput, setManualInput] = useState("");
+
+  const trimmedBaseUrl = baseUrl.trim();
+  const trimmedApiKey = (apiKey ?? "").trim();
+  const selectedSet = new Set(selectedModels);
+  const normalizedFilter = filter.trim().toLowerCase();
+  const visibleModels =
+    result === null
+      ? []
+      : normalizedFilter.length === 0
+        ? result.models
+        : result.models.filter((model) => {
+            const haystacks = [model.id, model.label, model.ownedBy];
+            return haystacks.some(
+              (value) => value !== undefined && value.toLowerCase().includes(normalizedFilter),
+            );
+          });
+  const discoveredIds = result?.models.map((model) => model.id) ?? [];
+  const canFetch = !disabled && !loading && trimmedBaseUrl.length > 0;
+
+  const handleFetch = async () => {
+    if (!canFetch) return;
+    setLoading(true);
+    setFailure(null);
+    const outcome = await discover({
+      environmentId,
+      input: {
+        protocol,
+        baseUrl: trimmedBaseUrl,
+        ...(trimmedApiKey.length > 0 ? { apiKey: trimmedApiKey } : {}),
+        ...(instanceId !== undefined ? { instanceId } : {}),
+      },
+    });
+    setLoading(false);
+    if (outcome._tag === "Success") {
+      setResult(outcome.value);
+      const normalized = outcome.value.normalizedBaseUrl;
+      if (normalized.length > 0 && normalized !== trimmedBaseUrl) {
+        setNormalizedUrl(normalized);
+        onNormalizedBaseUrl?.(normalized);
+      } else {
+        setNormalizedUrl(null);
+      }
+      return;
+    }
+    if (isAtomCommandInterrupted(outcome)) return;
+    setResult(null);
+    setNormalizedUrl(null);
+    setFailure(discoveryFailureView(squashAtomCommandFailure(outcome), trimmedApiKey));
+  };
+
+  const handleToggleModel = (modelId: string) => {
+    onChangeSelectedModels(toggleDiscoveredRelayModel(selectedModels, modelId));
+  };
+
+  const handleSelectAll = () => {
+    onChangeSelectedModels(selectAllDiscoveredRelayModels(selectedModels, discoveredIds));
+  };
+
+  const handleClear = () => {
+    onChangeSelectedModels(clearDiscoveredRelayModels(selectedModels, discoveredIds));
+  };
+
+  const handleAddManualModels = () => {
+    if (disabled) return;
+    const additions = parseManualRelayModelInput(manualInput);
+    if (additions.length === 0) return;
+    onChangeSelectedModels(mergeCustomRelayModels(selectedModels, additions));
+    setManualInput("");
+  };
+
+  const handleRemoveSelectedModel = (slug: string) => {
+    if (disabled) return;
+    onChangeSelectedModels(selectedModels.filter((selected) => selected !== slug));
+  };
+
+  const hasDiscoveredSelected = discoveredIds.some((id) => selectedSet.has(id));
+
+  return (
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!canFetch}
+          onClick={handleFetch}
+        >
+          {loading ? <Spinner /> : null}
+          {loading ? <T>Fetching models…</T> : <T>Fetch models (/v1/models)</T>}
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          <T>
+            Selected: <Var>{selectedModels.length}</Var>
+          </T>
+        </span>
+      </div>
+
+      {failure === null ? null : (
+        <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
+          <DiscoveryFailureMessage failure={failure} />
+        </p>
+      )}
+
+      {result === null ? null : (
+        <div className="grid gap-2 rounded-lg border border-border/70 p-2.5">
+          <p className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+            <T>
+              Endpoint:{" "}
+              <code>
+                <Var>{result.endpointUrl}</Var>
+              </code>
+            </T>
+          </p>
+          {normalizedUrl === null ? null : (
+            <p className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+              <T>
+                Normalized endpoint URL to <Var>{normalizedUrl}</Var>.
+              </T>
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              size="sm"
+              className="min-w-40 flex-1"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder={gt`Filter models`}
+              aria-label={gt`Filter discovered models`}
+              spellCheck={false}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled || discoveredIds.length === 0}
+              onClick={handleSelectAll}
+            >
+              <T>Select all</T>
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled || !hasDiscoveredSelected}
+              onClick={handleClear}
+            >
+              <T>Clear</T>
+            </Button>
+          </div>
+          {visibleModels.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {result.models.length === 0 ? (
+                <T>No models were returned by this endpoint.</T>
+              ) : (
+                <T>No models match this filter.</T>
+              )}
+            </p>
+          ) : (
+            <div className="grid max-h-64 gap-0.5 overflow-y-auto">
+              {visibleModels.map((model) => (
+                <DiscoveredModelRow
+                  key={model.id}
+                  model={model}
+                  checked={selectedSet.has(model.id)}
+                  disabled={disabled}
+                  onToggle={() => handleToggleModel(model.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid gap-2">
+        <label className="text-xs font-medium text-foreground" htmlFor={manualModelsId}>
+          <T>Add models manually</T>
+        </label>
+        <Textarea
+          id={manualModelsId}
+          size="sm"
+          rows={2}
+          value={manualInput}
+          disabled={disabled}
+          onChange={(event) => setManualInput(event.target.value)}
+          placeholder={gt`model-id-1, model-id-2`}
+          spellCheck={false}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-2xs text-muted-foreground">
+            <T>Separate model IDs with commas, semicolons, or new lines.</T>
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={disabled || manualInput.trim().length === 0}
+            onClick={handleAddManualModels}
+          >
+            <T>Add models</T>
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-1.5">
+        <p className="text-xs font-medium text-foreground">
+          <T>Selected models</T>
+        </p>
+        {selectedModels.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            <T>No models selected yet.</T>
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {selectedModels.map((slug) => (
+              <span
+                key={slug}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-1.5"
+              >
+                <code className="min-w-0 truncate font-mono text-2xs text-foreground">{slug}</code>
+                <Button
+                  type="button"
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  disabled={disabled}
+                  aria-label={gt`Remove ${{ model: slug }}`}
+                  onClick={() => handleRemoveSelectedModel(slug)}
+                >
+                  <XIcon className="size-3" />
+                </Button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
