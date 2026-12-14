@@ -627,6 +627,11 @@ it.live("pauses queued agents in place and resumes them on the same run", () =>
       yield* Queue.take(h.state.startQueue);
       const paused = yield* h.service.pause({ runId: started.runId });
       assert.strictEqual(paused.runId, started.runId);
+      const pausedCard = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.paused === true,
+      );
+      assert.strictEqual(pausedCard.status, "waiting");
       assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.paused, true);
 
       yield* Deferred.succeed(h.state.held, undefined);
@@ -634,7 +639,14 @@ it.live("pauses queued agents in place and resumes them on the same run", () =>
       yield* awaitPhase(h, "second");
       assert.strictEqual(h.state.starts.length, 1);
 
+      const beforeResume = h.state.projections.length;
       yield* h.service.resumePaused({ runId: started.runId });
+      // 恢复是同步投影：不等任何后续 phase/agent 完成事件，去暂停的卡片已经投出。
+      assert.strictEqual(h.state.projections.length, beforeResume + 1);
+      const resumedCard = h.state.projections[beforeResume];
+      assert.isDefined(resumedCard);
+      assert.strictEqual(resumedCard?.status, "running");
+      assert.isUndefined(resumedCard?.workflow?.paused);
       assert.strictEqual((yield* h.service.get({ runId: started.runId })).run.paused, undefined);
       const second = yield* Queue.take(h.state.startQueue);
       assert.strictEqual(second.prompt, "two");

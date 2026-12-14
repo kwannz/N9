@@ -385,3 +385,121 @@ it("∀ action sequences: a terminal status leaves no phase running and totals e
     { numRuns: 60 },
   );
 });
+
+it("flushes the de-pause card on setStatus(running) and keeps a following setPaused(false) silent", () => {
+  const writes: Array<OrchestrationV2Subagent> = [];
+  const p = projector(writes, () => 1000);
+  p.setStatus("running");
+  p.setPaused(true);
+  assert.strictEqual(writes.at(-1)?.status, "waiting");
+  assert.isTrue(writes.at(-1)?.workflow?.paused);
+  const beforeResume = writes.length;
+  // active.resume() 先把生命周期报成 running：状态没变，但暂停被清掉，卡片必须当场跟上。
+  p.setStatus("running");
+  assert.strictEqual(writes.length, beforeResume + 1);
+  assert.strictEqual(writes.at(-1)?.status, "running");
+  assert.isUndefined(writes.at(-1)?.workflow?.paused);
+  assert.isFalse(p.isPaused());
+  // 紧随其后的 projector.setPaused(false) 幂等：暂停已经清掉，不再重发一次。
+  p.setPaused(false);
+  assert.strictEqual(writes.length, beforeResume + 1);
+});
+
+it("∀ (status, pause) sequences: every card mirrors isPaused() and the paused status mapping", () => {
+  const cardStatusOf = (
+    status: DynamicWorkflowRunStatus,
+    paused: boolean,
+  ): OrchestrationV2Subagent["status"] =>
+    status === "awaiting_approval"
+      ? "waiting"
+      : status === "running"
+        ? paused
+          ? "waiting"
+          : "running"
+        : status === "completed"
+          ? "completed"
+          : status === "failed"
+            ? "failed"
+            : status === "stopped"
+              ? "interrupted"
+              : "cancelled";
+  const isTerminal = (status: DynamicWorkflowRunStatus): boolean =>
+    status === "completed" || status === "failed" || status === "stopped" || status === "denied";
+  const action = fc.oneof(
+    fc.record({
+      kind: fc.constant("status" as const),
+      status: fc.constantFrom<DynamicWorkflowRunStatus>(
+        "awaiting_approval",
+        "running",
+        "completed",
+        "failed",
+        "stopped",
+        "denied",
+      ),
+    }),
+    fc.record({ kind: fc.constant("pause" as const), paused: fc.boolean() }),
+    fc.record({ kind: fc.constant("phase" as const), title: fc.constantFrom("Find", "Verify") }),
+    fc.record({
+      kind: fc.constant("start" as const),
+      prompt: fc.constantFrom("a", "b"),
+      phase: fc.option(fc.constantFrom("Find", "Verify"), { nil: undefined }),
+    }),
+    fc.record({ kind: fc.constant("end" as const), prompt: fc.constantFrom("a", "b") }),
+  );
+  fc.assert(
+    fc.property(fc.array(action, { minLength: 1, maxLength: 24 }), (actions) => {
+      const writes: Array<OrchestrationV2Subagent> = [];
+      const p = projector(writes, () => 1000);
+      let status: DynamicWorkflowRunStatus = "awaiting_approval";
+      let paused = false;
+      let settled = false;
+      const check = (): void => {
+        const card = writes.at(-1);
+        assert.isDefined(card);
+        // 卡片上的 workflow.paused 与 isPaused() 互为充要，且状态要符合 (运行状态, paused) 映射。
+        assert.strictEqual(card?.workflow?.paused === true, p.isPaused());
+        assert.strictEqual(card?.status, cardStatusOf(status, paused));
+      };
+      p.setStatus("running");
+      status = "running";
+      check();
+      for (const entry of actions) {
+        if (entry.kind === "status") {
+          // 终态是吸收态：运行不会从 completed/failed/stopped/denied 回到 running。
+          if (settled) continue;
+          p.setStatus(entry.status);
+          status = entry.status;
+          if (entry.status === "running") paused = false;
+          if (isTerminal(entry.status)) {
+            paused = false;
+            settled = true;
+          }
+          check();
+        } else if (entry.kind === "pause") {
+          p.setPaused(entry.paused);
+          if (status === "running") paused = entry.paused;
+          check();
+        } else if (entry.kind === "phase") {
+          p.phase(entry.title);
+        } else if (entry.kind === "start") {
+          p.agentStart({
+            prompt: entry.prompt,
+            options: {
+              label: entry.prompt,
+              ...(entry.phase === undefined ? {} : { phase: entry.phase }),
+            },
+            line: 1,
+          });
+        } else {
+          p.agentEnd({
+            prompt: entry.prompt,
+            options: { label: entry.prompt },
+            line: 1,
+            outcome: { status: "ok", value: "done" },
+          });
+        }
+      }
+    }),
+    { numRuns: 60 },
+  );
+});

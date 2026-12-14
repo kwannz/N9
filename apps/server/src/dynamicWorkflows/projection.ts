@@ -167,9 +167,12 @@ export class WorkflowProjector {
   }
 
   setStatus(status: DynamicWorkflowRunStatus): void {
-    if (status === "running") this.paused = false;
+    // 恢复运行（active.resume()）先发 running 再 setPaused(false)：这里清掉的暂停同样是必须落盘的可见状态，
+    // 否则同状态提前返回会让卡片卡死在 Paused。
+    const clearedPause = status === "running" && this.paused;
+    if (clearedPause) this.paused = false;
     // 初始 status 就是 awaiting_approval：首次同状态调用仍须落一次卡片，否则待审批的运行在发起线程上不可见。
-    if (this.status === status && this.lastFlush !== -Infinity) return;
+    if (this.status === status && !clearedPause && this.lastFlush !== -Infinity) return;
     const wasTerminal = this.isTerminal(this.status);
     this.status = status;
     if (status === "running" && this.startedAt === undefined) this.startedAt = this.now();
