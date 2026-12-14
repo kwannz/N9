@@ -554,10 +554,10 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
-    id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
-    to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    id: "group-by-project",
+    title: msg("Group by project"),
+    to: "/settings/general",
+    searchTerms: [msg("boring sidebar folders project tree")],
   },
   {
     id: "thread-groups",
@@ -569,10 +569,17 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
-    to: "/settings/labs",
-    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
-    targetId: "boring-sidebar",
+    to: "/settings/general",
+    // Shown inside the group by project row only while it is on, so search lands on the parent.
+    targetId: "group-by-project",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+  },
+  {
+    id: "show-empty-projects",
+    title: msg("Show empty projects"),
+    to: "/settings/general",
+    targetId: "group-by-project",
+    searchTerms: [msg("sidebar project folders empty hidden")],
   },
   {
     id: "thread-popout-windows",

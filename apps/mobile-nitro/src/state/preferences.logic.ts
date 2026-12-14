@@ -334,7 +334,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
-  boringSidebarEnabled: false,
+  boringSidebarEnabled: true,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   navigationTabOrder: [],

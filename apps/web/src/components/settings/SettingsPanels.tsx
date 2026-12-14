@@ -566,6 +566,15 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarGroupByProject !== DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject
+      ? [gt`Group by project`]
+      : []),
+    ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
+      ? [gt`Two-line folder rows`]
+      : []),
+    ...(settings.sidebarShowEmptyProjects !== DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects
+      ? [gt`Show empty projects`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -767,6 +776,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarGroupByProject: DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject,
+      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
+      sidebarShowEmptyProjects: DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -993,11 +1005,111 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
+          {...setting("group-by-project")}
+          devicePreference
+          description={
+            <T>
+              Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed
+              and Settled stay below the folders.
+            </T>
+          }
+          resetAction={
+            settings.sidebarGroupByProject !== DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset group by project to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarGroupByProject: DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarGroupByProject}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarGroupByProject: Boolean(checked) })
+              }
+              aria-label={gt`Group by project`}
+            />
+          }
+        >
+          {settings.sidebarGroupByProject ? (
+            <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+              <SettingsRow
+                {...setting("boring-sidebar-multiline")}
+                devicePreference
+                className="px-0 py-2 sm:px-0"
+                description={
+                  <T>
+                    Show folder threads on two lines: the title, then the items you place on the
+                    sidebar thread card in Appearance.
+                  </T>
+                }
+                resetAction={
+                  settings.boringSidebarMultilineRows !==
+                  DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows ? (
+                    <SettingResetButton
+                      ariaLabel={gt`Reset two-line folder rows to default`}
+                      onClick={() =>
+                        updateSettings({
+                          boringSidebarMultilineRows:
+                            DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
+                        })
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <Switch
+                    checked={settings.boringSidebarMultilineRows}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
+                    }
+                    aria-label={gt`Two-line folder rows`}
+                  />
+                }
+              />
+              <SettingsRow
+                {...setting("show-empty-projects")}
+                devicePreference
+                className="px-0 py-2 sm:px-0"
+                description={<T>Show projects with no threads in the sidebar.</T>}
+                resetAction={
+                  settings.sidebarShowEmptyProjects !==
+                  DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects ? (
+                    <SettingResetButton
+                      ariaLabel={gt`Reset show empty projects to default`}
+                      onClick={() =>
+                        updateSettings({
+                          sidebarShowEmptyProjects:
+                            DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects,
+                        })
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <Switch
+                    checked={settings.sidebarShowEmptyProjects}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ sidebarShowEmptyProjects: Boolean(checked) })
+                    }
+                    aria-label={gt`Show empty projects`}
+                  />
+                }
+              />
+            </div>
+          ) : null}
+        </SettingsRow>
+        <SettingsRow
           {...setting("working-shelf")}
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              the inbox when they need you. When Group by project is on, the sidebar has no Working
+              section.
             </T>
           }
           resetAction={
