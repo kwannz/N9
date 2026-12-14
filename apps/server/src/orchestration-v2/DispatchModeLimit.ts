@@ -1,3 +1,6 @@
+// 职责：定义调用方模式上限与管理员的 runtimeMode ceiling 判定，供调度与活跃 steer 共校验。
+// 边界：纯判定与 Effect Context 引用，不读写投影、事件或持久化；规则来自 contracts。
+// 不变量：缺失 runtimeMode 一律按 full-access 失败关闭；ceiling 对用户与受限调用方同时生效。
 import {
   isRuntimeModeAbove,
   type OrchestrationV2DomainEvent,
@@ -84,10 +87,28 @@ export const runtimeModeCeilingRefusal = (
         return { threadId: event.threadId, runtimeMode, refused: "mode" };
       }
     } else if (event.type === "run.created" || event.type === "run-attempt.created") {
-      const runtimeMode = planned.get(event.threadId);
-      if (runtimeMode !== undefined && isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
+      const runtimeMode = planned.get(event.threadId) ?? "full-access";
+      if (isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
         return { threadId: event.threadId, runtimeMode, refused: "turn" };
       }
+    }
+  }
+  return undefined;
+};
+
+/** Active steering joins a live turn; both its thread mode and started modes must fit the ceiling. */
+export const runtimeModeCeilingRefusalForSteer = (
+  maxRuntimeMode: RuntimeMode,
+  threadId: ThreadId,
+  threadRuntimeMode: RuntimeMode | undefined,
+  turnRuntimeMode: RuntimeMode | undefined,
+): RuntimeModeCeilingRefusal | undefined => {
+  for (const runtimeMode of [
+    threadRuntimeMode ?? "full-access",
+    turnRuntimeMode ?? "full-access",
+  ]) {
+    if (isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
+      return { threadId, runtimeMode, refused: "turn" };
     }
   }
   return undefined;

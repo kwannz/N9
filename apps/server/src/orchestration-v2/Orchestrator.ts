@@ -199,6 +199,7 @@ import {
   narrowToCeiling,
   type RuntimeModeCeiling,
   runtimeModeCeilingRefusal,
+  runtimeModeCeilingRefusalForSteer,
   threadsStartingWork,
 } from "./DispatchModeLimit.ts";
 import {
@@ -7490,6 +7491,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.command.threadId,
         turnStartedModes(input.projection.attempts, targetRun),
       );
+      if (runtimeModeCeiling !== undefined) {
+        const ceilingRefusal = runtimeModeCeilingRefusalForSteer(
+          runtimeModeCeiling.maxRuntimeMode,
+          input.command.threadId,
+          input.projection.thread.runtimeMode,
+          turnStartedModes(input.projection.attempts, targetRun).runtimeMode,
+        );
+        if (ceilingRefusal !== undefined) {
+          return yield* new OrchestratorRuntimeModeAboveCeilingError({
+            commandId: input.command.commandId,
+            ...ceilingRefusal,
+            ...runtimeModeCeiling,
+          });
+        }
+      }
       // An agent's steer never reaches a live question the turn waits on; queued promotions still steer.
       if (input.command.type === "message.dispatch" && input.creationSource === "mcp") {
         const requestIds = liveQuestionRequestIds({

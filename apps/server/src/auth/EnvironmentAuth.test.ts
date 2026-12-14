@@ -1,3 +1,6 @@
+// 职责：EnvironmentAuth 行为与属性测试：cookie/Bearer/DPoP、配对码、桌面与可复用开发凭证、撤销竞态。
+// 边界：使用内存 SQLite 与测试时钟，不访问真实用户数据或外部 provider。
+// 不变量：DPoP 交换不因重入锁自锁；被“撤销所有其他会话”追上的无状态凭证不得再签发会话。
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -8,7 +11,9 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -48,6 +53,32 @@ const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Ser
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
   );
+
+const makeGatedEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
+  Effect.gen(function* () {
+    const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
+    const revokeInside = yield* Deferred.make<void>();
+    const finishRevoke = yield* Deferred.make<void>();
+    const gatedPairing = {
+      ...pairingLinks,
+      revokeConnectDevicesExcept: (keepProofKeyThumbprint: string | null) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(revokeInside, undefined);
+          yield* Deferred.await(finishRevoke);
+          return yield* pairingLinks.revokeConnectDevicesExcept(keepProofKeyThumbprint);
+        }),
+    };
+    const serverAuth = yield* EnvironmentAuth.make.pipe(
+      Effect.provideService(PairingGrantStore.PairingGrantStore, gatedPairing),
+      Effect.provide(
+        Layer.merge(
+          ManagedPolicy.layerTest(),
+          ServerSecretStore.layer.pipe(Layer.provideMerge(layerServerConfig(overrides))),
+        ),
+      ),
+    );
+    return { serverAuth, revokeInside, finishRevoke };
+  });
 
 const makeCookieRequest = (
   cookieName: string,
@@ -864,6 +895,136 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
+
+    it.effect(
+      "completes concurrent DPoP exchanges racing with revocation without self-deadlock",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const owner = yield* serverAuth.issueSession();
+          const key = makeDpopKey();
+          const exchange = () =>
+            serverAuth.exchangeBootstrapCredentialForAccessToken(
+              "desktop-bootstrap-token",
+              ["orchestration:read"],
+              requestMetadata,
+              { proofKeyThumbprint: key.thumbprint },
+            );
+          const concurrent = yield* Effect.all([exchange(), exchange()], {
+            concurrency: "unbounded",
+          });
+          expect(concurrent).toHaveLength(2);
+          const raced = yield* Effect.all(
+            [
+              exchange().pipe(Effect.result),
+              exchange().pipe(Effect.result),
+              serverAuth.revokeOtherClientSessions(owner.sessionId).pipe(Effect.result),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(raced[2]._tag).toBe("Success");
+          for (const result of raced.slice(0, 2)) {
+            if (result._tag === "Failure") {
+              expect(result.failure._tag).toBe("ServerAuthInvalidCredentialError");
+              if (result.failure._tag === "ServerAuthInvalidCredentialError") {
+                expect(result.failure.credentialFailureReason).toBe("session_revoked");
+              }
+            }
+          }
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
+    );
+
+    it.effect("refuses an overtaken DPoP exchange of a stateless desktop grant", () =>
+      Effect.gen(function* () {
+        const { serverAuth, revokeInside, finishRevoke } = yield* makeGatedEnvironmentAuth({
+          desktopBootstrapToken: "desktop-bootstrap-token",
+        });
+        const owner = yield* serverAuth.issueSession();
+        const revokeFiber = yield* Effect.forkChild(
+          serverAuth.revokeOtherClientSessions(owner.sessionId).pipe(Effect.orDie),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(revokeInside);
+        const exchangeFiber = yield* Effect.forkChild(
+          serverAuth
+            .exchangeBootstrapCredentialForAccessToken(
+              "desktop-bootstrap-token",
+              ["orchestration:read"],
+              requestMetadata,
+              { proofKeyThumbprint: makeDpopKey().thumbprint },
+            )
+            .pipe(Effect.result),
+          { startImmediately: true },
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(finishRevoke, undefined);
+        yield* Fiber.join(revokeFiber);
+        const result = yield* Fiber.join(exchangeFiber);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure._tag).toBe("ServerAuthInvalidCredentialError");
+          if (result.failure._tag === "ServerAuthInvalidCredentialError") {
+            expect(result.failure.credentialFailureReason).toBe("session_revoked");
+          }
+        }
+        expect((yield* serverAuth.listSessions()).map((session) => session.sessionId)).toEqual([
+          owner.sessionId,
+        ]);
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
+    it.effect("refuses an overtaken DPoP exchange of a reusable dev token", () => {
+      const credential = "reusable-dev-auth-token-that-is-long-enough";
+      const overrides = {
+        mode: "web" as const,
+        devUrl: new URL("http://127.0.0.1:5173"),
+        devAuthToken: Redacted.make(credential),
+      };
+      return Effect.gen(function* () {
+        const { serverAuth, revokeInside, finishRevoke } =
+          yield* makeGatedEnvironmentAuth(overrides);
+        const sessions = yield* SessionStore.SessionStore;
+        const devSession = yield* sessions.verify(credential);
+        const revokeFiber = yield* Effect.forkChild(
+          serverAuth.revokeOtherClientSessions(devSession.sessionId).pipe(Effect.orDie),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(revokeInside);
+        const exchangeFiber = yield* Effect.forkChild(
+          serverAuth
+            .exchangeBootstrapCredentialForAccessToken(
+              credential,
+              ["orchestration:read"],
+              requestMetadata,
+              { proofKeyThumbprint: makeDpopKey().thumbprint },
+            )
+            .pipe(Effect.result),
+          { startImmediately: true },
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(finishRevoke, undefined);
+        yield* Fiber.join(revokeFiber);
+        const result = yield* Fiber.join(exchangeFiber);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure._tag).toBe("ServerAuthInvalidCredentialError");
+          if (result.failure._tag === "ServerAuthInvalidCredentialError") {
+            expect(result.failure.credentialFailureReason).toBe("session_revoked");
+          }
+        }
+        expect((yield* serverAuth.listSessions()).map((session) => session.sessionId)).toEqual([
+          devSession.sessionId,
+        ]);
+      }).pipe(Effect.provide(layerEnvironmentAuth(overrides)));
+    });
 
     it.effect("accepts cookie sessions on socket upgrades only from the app's own origins", () =>
       Effect.gen(function* () {

@@ -1,3 +1,6 @@
+// 职责：集中映射设置中的秘密槽位：脱敏下发、SecretStore 持久化、移除引用清理与目标地址变更保护。
+// 边界：纯设置变换，不直接访问磁盘或 SecretStore；持久化与校验由 serverSettings 调用方负责。
+// 不变量：保留的密钥只发往其保存地址；改地址清空旧密钥（含 provider 环境变量），新输入密钥保留。
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -80,6 +83,7 @@ type SecretFieldsMapper = (
   name: SecretSlotName,
 ) => Record<string, unknown>;
 type ProviderEnvironment = NonNullable<ProviderInstanceConfig["environment"]>;
+type ProviderEnvironmentVariable = ProviderEnvironment[number];
 
 export function mapSettingsSecrets(
   settings: ServerSettings,
@@ -310,6 +314,53 @@ const destination = (url: unknown) => {
   return parsed.href;
 };
 
+const URL_ENVIRONMENT_VARIABLE = /(^|_)(BASE_URL|API_BASE|ENDPOINT|URL)$/i;
+
+const lastEnvironmentVariables = (environment: ProviderEnvironment | undefined) => {
+  const variables = new Map<string, ProviderEnvironmentVariable>();
+  for (const variable of environment ?? []) variables.set(variable.name, variable);
+  return variables;
+};
+
+const environmentDestination = (value: unknown) =>
+  isSecretReference(value)
+    ? `secret:${value.provider}\u0000${value.reference}`
+    : destination(value);
+
+const urlEnvironmentDestinationsChanged = (
+  current: ProviderEnvironment | undefined,
+  next: ProviderEnvironment | undefined,
+) => {
+  const saved = lastEnvironmentVariables(current);
+  const updated = lastEnvironmentVariables(next);
+  const names = new Set<string>();
+  for (const name of saved.keys()) {
+    if (URL_ENVIRONMENT_VARIABLE.test(name)) names.add(name);
+  }
+  for (const name of updated.keys()) {
+    if (URL_ENVIRONMENT_VARIABLE.test(name)) names.add(name);
+  }
+  for (const name of names) {
+    const before = saved.get(name);
+    const after = updated.get(name);
+    if (
+      before === undefined ||
+      after === undefined ||
+      environmentDestination(before.value) !== environmentDestination(after.value)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const hasSavedEnvironmentSecret = (saved: ProviderEnvironmentVariable | undefined) =>
+  saved !== undefined &&
+  (saved.sensitive ||
+    saved.valueRedacted === true ||
+    isSecretReference(saved.value) ||
+    saved.value === SECRET_REDACTED);
+
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
@@ -351,23 +402,66 @@ export function withoutRedirectedSecrets(
       ? { ...entry, [secret]: "" }
       : entry;
   };
+  const clearRedirectedEnvironment = (
+    previousEnvironment: ProviderEnvironment | undefined,
+    nextEnvironment: ProviderEnvironment | undefined,
+  ): ProviderEnvironment | undefined => {
+    if (
+      nextEnvironment === undefined ||
+      !urlEnvironmentDestinationsChanged(previousEnvironment, nextEnvironment)
+    ) {
+      return nextEnvironment;
+    }
+    const saved = lastEnvironmentVariables(previousEnvironment);
+    let changed = false;
+    const cleared = nextEnvironment.map((variable) => {
+      const savedVariable = saved.get(variable.name);
+      const retained = isSecretReference(variable.value)
+        ? savedVariable !== undefined &&
+          isSecretReference(savedVariable.value) &&
+          kept(variable.value, savedVariable.value)
+        : variable.valueRedacted === true ||
+          (variable.value === SECRET_REDACTED && hasSavedEnvironmentSecret(savedVariable));
+      if (!retained) return variable;
+      changed = true;
+      return { ...variable, value: "", valueRedacted: false };
+    });
+    return changed ? cleared : nextEnvironment;
+  };
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
     ...next,
     providerInstances: Object.fromEntries(
-      Object.entries(next.providerInstances).map(([instanceId, instance]) => {
-        const fields = providerSecretDestinations.get(instance.driver);
-        const previous = current.providerInstances[instanceId as ProviderInstanceId];
-        return [
-          instanceId,
-          fields !== undefined &&
-          previous?.driver === instance.driver &&
-          Predicate.isObject(instance.config) &&
-          Predicate.isObject(previous.config)
-            ? { ...instance, config: rebound(instance.config, previous.config, ...fields) }
-            : instance,
-        ];
-      }),
+      Object.entries(next.providerInstances).map(
+        ([instanceId, instance]): [string, ProviderInstanceConfig] => {
+          const fields = providerSecretDestinations.get(instance.driver);
+          const previous = current.providerInstances[instanceId as ProviderInstanceId];
+          const nextConfig =
+            fields !== undefined &&
+            previous?.driver === instance.driver &&
+            Predicate.isObject(instance.config) &&
+            Predicate.isObject(previous.config)
+              ? rebound(instance.config, previous.config, ...fields)
+              : instance.config;
+          const nextEnvironment = clearRedirectedEnvironment(
+            previous?.environment,
+            instance.environment,
+          );
+          if (nextConfig === instance.config && nextEnvironment === instance.environment) {
+            return [instanceId, instance];
+          }
+          return [
+            instanceId,
+            {
+              ...instance,
+              ...(nextConfig === instance.config ? {} : { config: nextConfig }),
+              ...(nextEnvironment === undefined || nextEnvironment === instance.environment
+                ? {}
+                : { environment: nextEnvironment }),
+            },
+          ];
+        },
+      ),
     ) as ServerSettings["providerInstances"],
     usageLimitSources: Object.fromEntries(
       Object.entries(next.usageLimitSources).map(([id, source]) => [

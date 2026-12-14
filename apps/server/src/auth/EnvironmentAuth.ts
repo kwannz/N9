@@ -1,3 +1,6 @@
+// 职责：环境认证服务：会话/配对码/DPoP/Connect 设备信任与撤销的签发和校验。
+// 边界：只处理 HTTP/WebSocket 认证与凭证生命周期，不直接承载路由或 UI 权限模型。
+// 不变量：connectTrustLock 内禁止再取 issueUnlessOthersRevokedSince；撤销计数在锁内校验。
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
@@ -1156,17 +1159,15 @@ export const make = Effect.gen(function* () {
   // Counts "revoke all others" runs. An exchange or sign-in approval that began before a run
   // issues its session here, under the lock the run holds, so it cannot leave a session behind.
   const otherSessionRevocations = yield* Ref.make(0);
+  const othersRevokedError = () =>
+    new ServerAuthInvalidCredentialError({
+      diagnostic: "All other sessions were revoked before this one was issued.",
+      credentialFailureReason: "session_revoked",
+    });
   const issueUnlessOthersRevokedSince = <A, E>(since: number, issue: Effect.Effect<A, E>) =>
     Ref.get(otherSessionRevocations).pipe(
       Effect.flatMap((count): Effect.Effect<A, E | ServerAuthInvalidCredentialError> =>
-        count === since
-          ? issue
-          : Effect.fail(
-              new ServerAuthInvalidCredentialError({
-                diagnostic: "All other sessions were revoked before this one was issued.",
-                credentialFailureReason: "session_revoked",
-              }),
-            ),
+        count === since ? issue : Effect.fail(othersRevokedError()),
       ),
       connectTrustLock.withPermits(1),
     );
@@ -1390,9 +1391,16 @@ export const make = Effect.gen(function* () {
                   ),
                 );
               // A proof-key exchange holds the lock from before it spends its credential.
-              return yield* input?.proofKeyThumbprint
-                ? issue
-                : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
+              if (input?.proofKeyThumbprint) {
+                // Stateless grants have no unspent pairing link to revoke under the lock.
+                if (grant.method === "desktop-bootstrap" || grant.method === "reusable-dev-token") {
+                  if ((yield* Ref.get(otherSessionRevocations)) > revocationsAtStart) {
+                    return yield* othersRevokedError();
+                  }
+                }
+                return yield* issue;
+              }
+              return yield* issueUnlessOthersRevokedSince(revocationsAtStart, issue);
             }),
           ),
           Effect.flatMap(toAccessTokenResult),

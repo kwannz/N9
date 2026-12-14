@@ -1,9 +1,15 @@
-// 职责：证明 T4 Harness 密钥在服务端的两条边界：下发快照不含字面量（I1），改地址后旧密钥不再可用（I2）。
+// 职责：证明密钥在服务端的边界：下发快照不含字面量（I1），改地址后旧密钥不再可用（I2），含环境变量。
 // 边界：直接测试 settingsSecrets 的纯函数与内置驱动登记表，不启动服务、不读真实设置。
-// 不变量：每个内置驱动的密码字段都登记；t4 的 apiKey 绑定 baseUrl；不同源地址会清空已存密钥。
-import { ProviderDriverKind, ServerSettings, secretSettingsFields } from "@t4tools/contracts";
+// 不变量：每个内置驱动的密码字段都登记；配置与环境变量地址变更清空保留密钥，新密钥与等价地址保留。
+import {
+  ProviderDriverKind,
+  SecretProviderId,
+  ServerSettings,
+  secretSettingsFields,
+} from "@t4tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 
 import { BUILT_IN_DRIVERS } from "./provider/builtInDrivers.ts";
@@ -12,11 +18,65 @@ import { redactServerSettingsForClient } from "./serverSettings.ts";
 import {
   providerSecretDestinationFor,
   providerSecretFieldsForDriver,
+  SECRET_REDACTED,
   withoutRedirectedSecrets,
 } from "./settingsSecrets.ts";
 
 const T4_DRIVER = ProviderDriverKind.make("t4");
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+
+const providerSecretReference = (reference: string) => ({
+  provider: SecretProviderId.make("personal"),
+  reference,
+});
+
+type EnvironmentVariableInput = {
+  readonly name: string;
+  readonly value: string | ReturnType<typeof providerSecretReference>;
+  readonly sensitive: boolean;
+  readonly valueRedacted?: boolean;
+};
+
+function settingsWithEnvironment(
+  environment: ReadonlyArray<EnvironmentVariableInput>,
+  baseUrl = "https://api.deepseek.com",
+): ServerSettings {
+  return decodeSettings({
+    providerInstances: {
+      "t4-probe": {
+        driver: "t4",
+        config: {
+          enabled: true,
+          binaryPath: "pi",
+          baseUrl,
+          protocol: "openai-chat",
+          apiKey: "saved-key",
+          customModels: ["deepseek-flash"],
+        },
+        environment: environment.map((variable) =>
+          typeof variable.value === "string"
+            ? variable
+            : {
+                name: variable.name,
+                value: "",
+                sensitive: variable.sensitive,
+                ...(variable.valueRedacted === undefined
+                  ? {}
+                  : { valueRedacted: variable.valueRedacted }),
+                secret: variable.value,
+              },
+        ),
+      },
+    },
+  });
+}
+
+function environmentOf(settings: ServerSettings) {
+  return (
+    settings.providerInstances["t4-probe" as keyof typeof settings.providerInstances]
+      ?.environment ?? []
+  );
+}
 
 function settingsWithT4(apiKey: string, baseUrl: string): ServerSettings {
   return decodeSettings({
@@ -138,5 +198,289 @@ describe("T4 Harness secret registration", () => {
       const next = settingsWithT4("newly-typed-key", origins[1]!);
       assert.equal(t4Config(withoutRedirectedSecrets(current, next)).apiKey, "newly-typed-key");
     }),
+  );
+});
+
+describe("provider environment secret redirect protection", () => {
+  it.effect(
+    "clears retained env secrets when a URL destination changes while keeping equivalent addresses and new secrets",
+    () =>
+      Effect.sync(() => {
+        const reference = providerSecretReference("op://Private/Token");
+        const saved = settingsWithEnvironment([
+          { name: "OPENAI_BASE_URL", value: "https://api.example/v1", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          { name: "AUTH_TOKEN", value: reference, sensitive: true },
+          { name: "LITERAL", value: "kept", sensitive: false },
+        ]);
+        const equivalent = settingsWithEnvironment([
+          { name: "OPENAI_BASE_URL", value: "https://API.example:443/v1/", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          { name: "AUTH_TOKEN", value: reference, sensitive: true },
+          { name: "LITERAL", value: "kept", sensitive: false },
+        ]);
+        const kept = environmentOf(withoutRedirectedSecrets(saved, equivalent));
+        assert.equal(kept.find((variable) => variable.name === "API_TOKEN")?.valueRedacted, true);
+        assert.deepEqual(kept.find((variable) => variable.name === "AUTH_TOKEN")?.value, reference);
+
+        const moved = settingsWithEnvironment([
+          { name: "OPENAI_BASE_URL", value: "https://api.example/v2", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          { name: "AUTH_TOKEN", value: reference, sensitive: true },
+          { name: "LITERAL", value: "kept", sensitive: false },
+        ]);
+        const cleared = environmentOf(withoutRedirectedSecrets(saved, moved));
+        assert.equal(cleared.find((variable) => variable.name === "API_TOKEN")?.value, "");
+        assert.equal(
+          cleared.find((variable) => variable.name === "API_TOKEN")?.valueRedacted,
+          false,
+        );
+        assert.equal(cleared.find((variable) => variable.name === "AUTH_TOKEN")?.value, "");
+        assert.equal(
+          cleared.find((variable) => variable.name === "AUTH_TOKEN")?.valueRedacted,
+          false,
+        );
+        assert.equal(cleared.find((variable) => variable.name === "LITERAL")?.value, "kept");
+
+        const fresh = settingsWithEnvironment([
+          { name: "OPENAI_BASE_URL", value: "https://api.example/v2", sensitive: false },
+          { name: "API_TOKEN", value: "new-key", sensitive: true },
+          {
+            name: "AUTH_TOKEN",
+            value: providerSecretReference("op://Private/New"),
+            sensitive: true,
+          },
+        ]);
+        const freshEnv = environmentOf(withoutRedirectedSecrets(saved, fresh));
+        assert.equal(freshEnv.find((variable) => variable.name === "API_TOKEN")?.value, "new-key");
+        assert.deepEqual(
+          freshEnv.find((variable) => variable.name === "AUTH_TOKEN")?.value,
+          providerSecretReference("op://Private/New"),
+        );
+
+        const marker = settingsWithEnvironment([
+          { name: "OPENAI_BASE_URL", value: "https://api.example/v2", sensitive: false },
+          { name: "API_TOKEN", value: SECRET_REDACTED, sensitive: true },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(saved, marker)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.value,
+          "",
+        );
+
+        // Expo hosts have no URL field, so their saved token is not a redirect candidate.
+        const eas = (accessToken: string) =>
+          decodeSettings({
+            easDeviceHosts: [
+              {
+                kind: "eas",
+                id: "eas",
+                label: "Expo Simulators",
+                accessToken,
+                maxSessionMinutes: 30,
+                idleMinutes: 10,
+                maxConcurrentSessions: 2,
+              },
+            ],
+          });
+        assert.equal(
+          withoutRedirectedSecrets(eas("saved"), eas(SECRET_REDACTED)).easDeviceHosts[0]
+            ?.accessToken,
+          SECRET_REDACTED,
+        );
+      }),
+  );
+
+  it.effect(
+    "matches URL env names case-insensitively, treats added or removed URLs as redirected, and uses last-wins duplicates",
+    () =>
+      Effect.sync(() => {
+        const names = [
+          "BASE_URL",
+          "API_BASE",
+          "ENDPOINT",
+          "URL",
+          "CUSTOM_BASE_URL",
+          "x_api_base",
+          "SERVICE_ENDPOINT",
+          "base_url",
+        ];
+        for (const name of names) {
+          const current = settingsWithEnvironment([
+            { name, value: "https://one.example", sensitive: false },
+            { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          ]);
+          const same = settingsWithEnvironment([
+            { name, value: "https://one.example/", sensitive: false },
+            { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          ]);
+          assert.equal(
+            environmentOf(withoutRedirectedSecrets(current, same)).find(
+              (variable) => variable.name === "API_TOKEN",
+            )?.valueRedacted,
+            true,
+            name,
+          );
+          const changed = settingsWithEnvironment([
+            { name, value: "https://two.example", sensitive: false },
+            { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          ]);
+          const cleared = environmentOf(withoutRedirectedSecrets(current, changed)).find(
+            (variable) => variable.name === "API_TOKEN",
+          );
+          assert.equal(cleared?.value, "", name);
+          assert.equal(cleared?.valueRedacted, false, name);
+        }
+
+        const noUrl = settingsWithEnvironment([
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        const added = settingsWithEnvironment([
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          { name: "SERVICE_URL", value: "https://two.example", sensitive: false },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(noUrl, added)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.valueRedacted,
+          false,
+        );
+        const withUrl = settingsWithEnvironment([
+          { name: "SERVICE_URL", value: "https://one.example", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(withUrl, noUrl)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.valueRedacted,
+          false,
+        );
+
+        const duplicateSame = settingsWithEnvironment([
+          { name: "SERVICE_URL", value: "https://one.example", sensitive: false },
+          { name: "SERVICE_URL", value: "https://two.example", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        const duplicateSameNext = settingsWithEnvironment([
+          { name: "SERVICE_URL", value: "https://three.example", sensitive: false },
+          { name: "SERVICE_URL", value: "https://two.example/", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(duplicateSame, duplicateSameNext)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.valueRedacted,
+          true,
+        );
+        const duplicateChanged = settingsWithEnvironment([
+          { name: "SERVICE_URL", value: "https://one.example", sensitive: false },
+          { name: "SERVICE_URL", value: "https://three.example", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(duplicateSame, duplicateChanged)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.valueRedacted,
+          false,
+        );
+
+        const nonUrlCurrent = settingsWithEnvironment([
+          { name: "BASE_URLS", value: "https://one.example", sensitive: false },
+          { name: "MYURL", value: "https://one.example", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        const nonUrlNext = settingsWithEnvironment([
+          { name: "BASE_URLS", value: "https://two.example", sensitive: false },
+          { name: "MYURL", value: "https://two.example", sensitive: false },
+          { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        assert.equal(
+          environmentOf(withoutRedirectedSecrets(nonUrlCurrent, nonUrlNext)).find(
+            (variable) => variable.name === "API_TOKEN",
+          )?.valueRedacted,
+          true,
+        );
+      }),
+  );
+
+  it.effect(
+    "property: environment URL redirects clear retained secrets and preserve new ones",
+    () =>
+      Effect.sync(() => {
+        const urlNames = [
+          "BASE_URL",
+          "API_BASE",
+          "ENDPOINT",
+          "URL",
+          "OPENAI_BASE_URL",
+          "x_api_base",
+          "SERVICE_ENDPOINT",
+          "base_url",
+        ];
+        const origins = [
+          "https://api.example",
+          "https://api.example/v1",
+          "http://127.0.0.1:8080/api",
+        ];
+        const reference = providerSecretReference("op://Private/Token");
+        fc.assert(
+          fc.property(
+            fc.constantFrom(...urlNames),
+            fc.constantFrom(...origins),
+            fc.boolean(),
+            fc.constantFrom("redacted", "reference" as const),
+            fc.constantFrom("redacted", "reference", "literal", "new-reference" as const),
+            (urlName, savedUrl, same, savedKind, nextKind) => {
+              const nextUrl = same
+                ? `${savedUrl}${savedUrl.endsWith("/") ? "" : "/"}`
+                : `${savedUrl}/moved`;
+              const savedVariable: EnvironmentVariableInput =
+                savedKind === "redacted"
+                  ? { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true }
+                  : { name: "API_TOKEN", value: reference, sensitive: true };
+              const nextVariable: EnvironmentVariableInput =
+                nextKind === "redacted"
+                  ? { name: "API_TOKEN", value: "", sensitive: true, valueRedacted: true }
+                  : nextKind === "reference"
+                    ? { name: "API_TOKEN", value: reference, sensitive: true }
+                    : nextKind === "literal"
+                      ? { name: "API_TOKEN", value: "new-key", sensitive: true }
+                      : {
+                          name: "API_TOKEN",
+                          value: providerSecretReference("op://Private/Other"),
+                          sensitive: true,
+                        };
+              const current = settingsWithEnvironment([
+                { name: urlName, value: savedUrl, sensitive: false },
+                savedVariable,
+              ]);
+              const next = settingsWithEnvironment([
+                { name: urlName, value: nextUrl, sensitive: false },
+                nextVariable,
+              ]);
+              const result = environmentOf(withoutRedirectedSecrets(current, next)).find(
+                (variable) => variable.name === "API_TOKEN",
+              )!;
+              const retained =
+                nextKind === "redacted" || (nextKind === "reference" && savedKind === "reference");
+              if (!same && retained) {
+                assert.equal(result.value, "");
+                assert.equal(result.valueRedacted, false);
+              } else if (nextKind === "redacted") {
+                assert.equal(result.value, "");
+                assert.equal(result.valueRedacted, true);
+              } else if (nextKind === "reference") {
+                assert.deepEqual(result.value, reference);
+              } else if (nextKind === "literal") {
+                assert.equal(result.value, "new-key");
+              } else {
+                assert.deepEqual(result.value, providerSecretReference("op://Private/Other"));
+              }
+            },
+          ),
+          { numRuns: 200 },
+        );
+      }),
   );
 });
