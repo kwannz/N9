@@ -115,7 +115,108 @@ const summaryText = [
   "</room_summary>",
 ].join("\n");
 
+// Same server format with the real `(thread ...)` suffix every pointer can carry.
+const threadedSummaryText = [
+  '<room_summary covered="9" last="room:9">',
+  "<summary_goal>",
+  "- room: Build room (room:test); replies: mentions; paused: no; epoch: 0",
+  "- latest human instruction room:7 by You (thread thread:host):",
+  '<room-data-1111111111111111 author="You" kind="goal">',
+  "ship it",
+  "</room-data-1111111111111111>",
+  "</summary_goal>",
+  "<summary_conclusions>",
+  "- conclusion room:c1 by red (thread thread:red):",
+  '<room-data-2222222222222222 author="red" kind="conclusion">',
+  "Did the thing",
+  "Next step: test",
+  "</room-data-2222222222222222>",
+  "</summary_conclusions>",
+  "<summary_questions>",
+  "- open question room:c2 by blue (thread thread:blue):",
+  '<room-data-3333333333333333 author="blue" kind="question">',
+  "What next?",
+  "</room-data-3333333333333333>",
+  "- unanswered question to red by You (thread thread:host) at room:3:",
+  '<room-data-4444444444444444 author="You" kind="question">',
+  "Why?",
+  "</room-data-4444444444444444>",
+  "</summary_questions>",
+  "<summary_members>",
+  "- red owes an answer to blue (thread thread:red) at room:5:",
+  '<room-data-5555555555555555 author="blue" kind="work">',
+  "Why?",
+  "</room-data-5555555555555555>",
+  "- red waits for blue's answer (thread thread:red) at room:6:",
+  '<room-data-6666666666666666 author="red" kind="work">',
+  "how?",
+  "</room-data-6666666666666666>",
+  "- blue received a handoff from red (thread thread:red) at room:t1:",
+  '<room-data-7777777777777777 author="red" kind="work">',
+  "review",
+  "</room-data-7777777777777777>",
+  "</summary_members>",
+  "<summary_excerpt>",
+  "- excerpt room:5 (red, 2026-01-01T00:00:00.000Z) (thread thread:red):",
+  '<room-data-8888888888888888 author="red" kind="excerpt">',
+  "excerpt body",
+  "</room-data-8888888888888888>",
+  "- omitted message pointers: room:a (thread thread:red), room:b (thread thread:blue), room:a (thread thread:red); fetch with t4_thread_read.",
+  "</summary_excerpt>",
+  "<omitted>2 summary items omitted</omitted>",
+  "</room_summary>",
+].join("\n");
+
 describe("room summary parsing", () => {
+  it("strips server thread suffixes from labels and keeps threads, authors and pointers", () => {
+    const parsed = parseRoomSummary(threadedSummaryText);
+    expect(parsed.covered).toBe(9);
+    expect(parsed.lastMessageId).toBe("room:9");
+    for (const units of Object.values(parsed.units)) {
+      for (const unit of units) expect(unit.label).not.toContain("(thread ");
+    }
+    expect(parsed.units.goal[1]).toMatchObject({
+      label: "latest human instruction room:7 by You",
+      author: "You",
+      pointer: "room:7",
+      threadId: "thread:host",
+    });
+    expect(parsed.units.conclusions[0]).toMatchObject({
+      label: "conclusion room:c1 by red",
+      author: "red",
+      pointer: "room:c1",
+      threadId: "thread:red",
+    });
+    expect(parsed.units.questions).toMatchObject([
+      {
+        label: "open question room:c2 by blue",
+        author: "blue",
+        pointer: "room:c2",
+        threadId: "thread:blue",
+      },
+      {
+        label: "unanswered question to red by You at room:3",
+        author: "You",
+        pointer: "room:3",
+        threadId: "thread:host",
+      },
+    ]);
+    expect(
+      parsed.units.members.map((unit) => [unit.label, unit.author, unit.pointer, unit.threadId]),
+    ).toEqual([
+      ["red owes an answer to blue at room:5", "blue", "room:5", "thread:red"],
+      ["red waits for blue's answer at room:6", "red", "room:6", "thread:red"],
+      ["blue received a handoff from red at room:t1", "red", "room:t1", "thread:red"],
+    ]);
+    expect(parsed.units.excerpt[0]).toMatchObject({
+      label: "excerpt room:5 (red, 2026-01-01T00:00:00.000Z)",
+      author: "red",
+      pointer: "room:5",
+      threadId: "thread:red",
+    });
+    expect(parseOmittedSummaryPointers(threadedSummaryText)).toEqual(["room:a", "room:b"]);
+  });
+
   it("splits sections, unwraps envelopes and parses omitted pointers", () => {
     const parsed = parseRoomSummary(summaryText);
     expect(parsed.covered).toBe(7);
@@ -197,6 +298,30 @@ describe("room summary parsing", () => {
       { numRuns: 100 },
     );
   });
+
+  it("∀ omitted pointers with thread suffixes: dedupe after stripping suffixes", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: fc.stringMatching(/^room:[a-z0-9]{1,6}$/u),
+            thread: fc.stringMatching(/^thread:[a-z0-9]{1,8}$/u),
+          }),
+          { maxLength: 8 },
+        ),
+        (entries) => {
+          const rendered = entries
+            .map((entry) => `${entry.id} (thread ${entry.thread})`)
+            .join(", ");
+          const text = `- omitted message pointers: ${rendered}; fetch with t4_thread_read.`;
+          const pointers = parseOmittedSummaryPointers(text);
+          expect(pointers).toEqual([...new Set(entries.map((entry) => entry.id))]);
+          expect(pointers.every((pointer) => !pointer.includes("(thread "))).toBe(true);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
 });
 
 describe("room summary targets and ledger", () => {
@@ -269,6 +394,171 @@ describe("room summary targets and ledger", () => {
         items: [],
       }),
     ).toEqual({ kind: "thread", messageId: "room:c1", threadId: "thread:red" });
+  });
+
+  it("keeps threaded work and question units with clean labels", () => {
+    const parsed = parseRoomSummary(threadedSummaryText);
+    const ledgerItem = (workId: string): RoomWorkLedger["items"][number] => ({
+      kind: "owe_answer",
+      memberId: RoomMemberId.make("bot:red"),
+      counterpartMemberId: RoomMemberId.make("bot:blue"),
+      workId,
+      summary: "body",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    const ledger: RoomWorkLedger = {
+      items: ["room:c2", "room:3", "room:5", "room:6", "room:t1"].map(ledgerItem),
+    };
+    const filtered = filterSummaryUnits({ parsed, members: [host, red, blue], ledger });
+    expect(filtered.units.questions.map((unit) => unit.label)).toEqual([
+      "open question room:c2 by blue",
+      "unanswered question to red by You at room:3",
+    ]);
+    expect(filtered.units.members.map((unit) => unit.label)).toEqual([
+      "red owes an answer to blue at room:5",
+      "red waits for blue's answer at room:6",
+      "blue received a handoff from red at room:t1",
+    ]);
+  });
+
+  it("∀ threaded pointer work: renamed members stay while the ledger names two current members", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.constantFrom("owe_answer", "await_answer", "received_handoff"),
+        fc.constantFrom("both", "dropOwner", "dropCounterpart"),
+        fc.boolean(),
+        (suffix, kind, presence, ledgerHasItem) => {
+          const workId = `room:${suffix}`;
+          const sourceThread = `thread:${suffix}`;
+          const ownerId = kind === "received_handoff" ? "bot:blue" : "bot:red";
+          const counterpartId = kind === "received_handoff" ? "bot:red" : "bot:blue";
+          const title =
+            kind === "owe_answer"
+              ? "red owes an answer to blue"
+              : kind === "await_answer"
+                ? "red waits for blue's answer"
+                : "blue received a handoff from red";
+          const envelopeAuthor =
+            kind === "owe_answer" ? "blue" : kind === "await_answer" ? "red" : "red";
+          const parsed = parseRoomSummary(
+            [
+              "<summary_members>",
+              `- ${title} (thread ${sourceThread}) at ${workId}:`,
+              `<room-data-aaaaaaaaaaaaaaaa author="${envelopeAuthor}" kind="work">`,
+              "body",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              "</summary_members>",
+            ].join("\n"),
+          );
+          expect(parsed.units.members[0]).toMatchObject({
+            label: `${title} at ${workId}`,
+            threadId: sourceThread,
+            pointer: workId,
+          });
+          const renamedRed = { ...red, name: "crimson" };
+          const renamedBlue = { ...blue, name: "azure" };
+          const members =
+            presence === "both"
+              ? [host, renamedRed, renamedBlue]
+              : presence === "dropOwner"
+                ? [host, counterpartId === "bot:red" ? renamedRed : renamedBlue]
+                : [host, ownerId === "bot:red" ? renamedRed : renamedBlue];
+          const ledger: RoomWorkLedger = {
+            items: ledgerHasItem
+              ? [
+                  {
+                    kind,
+                    memberId: RoomMemberId.make(ownerId),
+                    counterpartMemberId: RoomMemberId.make(counterpartId),
+                    workId,
+                    summary: "body",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ]
+              : [],
+          };
+          const filtered = filterSummaryUnits({ parsed, members, ledger });
+          expect(filtered.units.members).toHaveLength(ledgerHasItem && presence === "both" ? 1 : 0);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ pointer-less threaded work: source-thread author and counterpart rules hold", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.constantFrom("owe_answer", "await_answer", "received_handoff"),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (suffix, kind, ownerPresent, ownerRenamed, counterpartPresent, counterpartRenamed) => {
+          const ownerId = kind === "received_handoff" ? "bot:blue" : "bot:red";
+          const counterpartId = kind === "received_handoff" ? "bot:red" : "bot:blue";
+          const ownerOldName = ownerId === "bot:red" ? "red" : "blue";
+          const counterpartOldName = counterpartId === "bot:red" ? "red" : "blue";
+          const ownerThread = `thread:owner:${suffix}`;
+          const counterpartThread = `thread:counterpart:${suffix}`;
+          const authorIsOwner = kind === "await_answer";
+          const authorId = authorIsOwner ? ownerId : counterpartId;
+          const authorOldName = authorIsOwner ? ownerOldName : counterpartOldName;
+          const sourceThread = authorIsOwner ? ownerThread : counterpartThread;
+          const title =
+            kind === "owe_answer"
+              ? "red owes an answer to blue"
+              : kind === "await_answer"
+                ? "red waits for blue's answer"
+                : "blue received a handoff from red";
+          const parsed = parseRoomSummary(
+            [
+              "<summary_members>",
+              `- ${title} (thread ${sourceThread}):`,
+              `<room-data-aaaaaaaaaaaaaaaa author="${authorOldName}" kind="work">`,
+              "body",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              "</summary_members>",
+            ].join("\n"),
+          );
+          expect(parsed.units.members[0]).toMatchObject({
+            label: title,
+            threadId: sourceThread,
+            pointer: null,
+            author: authorOldName,
+          });
+          const owner = ownerPresent
+            ? {
+                ...(ownerId === "bot:red" ? red : blue),
+                name: ownerRenamed ? "crimson" : ownerOldName,
+                threadId: ThreadId.make(ownerThread),
+              }
+            : null;
+          const counterpart = counterpartPresent
+            ? {
+                ...(counterpartId === "bot:red" ? red : blue),
+                name: counterpartRenamed ? "azure" : counterpartOldName,
+                threadId: ThreadId.make(counterpartThread),
+              }
+            : null;
+          const members = [
+            host,
+            ...(owner === null ? [] : [owner]),
+            ...(counterpart === null ? [] : [counterpart]),
+          ];
+          const memberNames = new Set(members.map((candidate) => candidate.name));
+          const authorPresent = authorId === ownerId ? owner !== null : counterpart !== null;
+          const authorPass = memberNames.has(authorOldName) || authorPresent;
+          const expected =
+            authorPass &&
+            (memberNames.has(counterpartOldName) || (!authorIsOwner && authorPresent));
+          const filtered = filterSummaryUnits({ parsed, members, ledger: { items: [] } });
+          expect(filtered.units.members).toHaveLength(expected ? 1 : 0);
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 
   it("folds handoff bodies and validates note additions", () => {
