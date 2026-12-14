@@ -132,6 +132,8 @@ export interface OptimisticRoomMessage {
   readonly createdAt: string;
   /** Only messages delivered after this order may confirm the optimistic post. */
   readonly afterOrder?: number | undefined;
+  /** RPC succeeded; keep visible until the server timeline carries or rolls past this post. */
+  readonly settled?: boolean | undefined;
 }
 
 export type RoomCoyoteAction =
@@ -159,6 +161,9 @@ export function roomCoyoteTarget(action: RoomCoyoteAction): RoomCoyoteTarget {
 
 const OPTIMISTIC_MESSAGE_PREFIX = "optimistic:";
 
+/** 服务端单页窗口的条数上限；滑窗滚过旧消息后，已结算的乐观消息不再回魂。 */
+const ROOM_SERVER_MESSAGE_WINDOW = 200;
+
 const optimisticMessageId = (localId: string): MessageId =>
   MessageId.make(`${OPTIMISTIC_MESSAGE_PREFIX}${localId}`);
 
@@ -184,6 +189,13 @@ const partitionRoomOptimisticMessages = (
   const usedMessageIds = new Set<string>();
   const deliveredLocalIds = new Set<string>();
   const pending: OptimisticRoomMessage[] = [];
+  let serverMessageCount = 0;
+  let minMessageOrder = Infinity;
+  for (const item of items) {
+    if (item.type !== "message") continue;
+    serverMessageCount += 1;
+    minMessageOrder = Math.min(minMessageOrder, item.order);
+  }
   for (const message of optimistic) {
     if (message.roomId !== roomId) continue;
     const match = items.find(
@@ -193,6 +205,17 @@ const partitionRoomOptimisticMessages = (
         itemDeliversOptimisticMessage(item, message),
     );
     if (match === undefined || match.type !== "message") {
+      // 仅在满 200 条滑窗且已整体滚过 afterOrder 时代时回收已结算消息；在途请求绝不误吞。
+      if (
+        message.settled === true &&
+        serverMessageCount >= ROOM_SERVER_MESSAGE_WINDOW &&
+        (message.afterOrder === undefined ||
+          !Number.isFinite(message.afterOrder) ||
+          minMessageOrder > message.afterOrder)
+      ) {
+        deliveredLocalIds.add(message.localId);
+        continue;
+      }
       pending.push(message);
       continue;
     }
@@ -218,20 +241,38 @@ export function reclaimDeliveredOptimisticMessages(
 }
 
 /**
- * Reclaims delivered posts against the server timeline, then drops the just-settled `localId`.
- * Other local ids and other rooms stay untouched, and the original array survives when nothing changes.
+ * Marks a successfully posted message as settled, then reclaims anything already delivered.
+ * The settled post stays visible until the server timeline carries it or rolls past it.
  */
-export function settleOptimisticRoomMessages(
+export function settleOptimisticRoomMessage(
+  optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  localId: string,
+  items: ReadonlyArray<RoomTimelineItem>,
+  roomId: RoomId,
+): ReadonlyArray<OptimisticRoomMessage> {
+  let changed = false;
+  const marked = optimistic.map((message) => {
+    if (message.roomId !== roomId || message.localId !== localId || message.settled === true) {
+      return message;
+    }
+    changed = true;
+    return { ...message, settled: true };
+  });
+  return reclaimDeliveredOptimisticMessages(changed ? marked : optimistic, items, roomId);
+}
+
+/** Drops a failed optimistic post immediately, after reclaiming any delivered posts. */
+export function failOptimisticRoomMessage(
   optimistic: ReadonlyArray<OptimisticRoomMessage>,
   localId: string,
   items: ReadonlyArray<RoomTimelineItem>,
   roomId: RoomId,
 ): ReadonlyArray<OptimisticRoomMessage> {
   const reclaimed = reclaimDeliveredOptimisticMessages(optimistic, items, roomId);
-  if (!reclaimed.some((message) => message.roomId === roomId && message.localId === localId)) {
-    return reclaimed;
-  }
-  return reclaimed.filter((message) => message.roomId !== roomId || message.localId !== localId);
+  const remaining = reclaimed.filter(
+    (message) => message.roomId !== roomId || message.localId !== localId,
+  );
+  return remaining.length === reclaimed.length ? reclaimed : remaining;
 }
 
 /**

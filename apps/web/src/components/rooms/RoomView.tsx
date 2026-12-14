@@ -52,12 +52,13 @@ import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
+  failOptimisticRoomMessage,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
   reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
-  settleOptimisticRoomMessages,
   roomTimelineTailKey,
+  settleOptimisticRoomMessage,
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
@@ -224,6 +225,9 @@ export function RoomView(props: {
         state: delta.state,
         fetchedAt: Date.now(),
       });
+      setOptimisticPosts((current) =>
+        reclaimDeliveredOptimisticMessages(current, nextItems, requestRoomId),
+      );
       // `rooms.get` backs the fallback room/member view and the context panel's summary refresh.
       if (delta.items.length > 0) refreshSummary();
       if (!pendingIncrement.current) {
@@ -392,17 +396,20 @@ export function RoomView(props: {
   };
   const failPost = (localId: string) => {
     setOptimisticPosts((current) =>
-      settleOptimisticRoomMessages(current, localId, items, props.roomId),
+      failOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
     );
   };
   const settlePost = async (localId: string) => {
+    setOptimisticPosts((current) =>
+      settleOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
+    );
     const incremented = await refreshFromCursor();
     if (!incremented) {
       refreshTimeline();
       refreshSummary();
     }
     setOptimisticPosts((current) =>
-      settleOptimisticRoomMessages(current, localId, latestItemsRef.current.items, props.roomId),
+      reclaimDeliveredOptimisticMessages(current, latestItemsRef.current.items, props.roomId),
     );
   };
 

@@ -24,12 +24,13 @@ import {
   handoffCapsuleFacts,
   mentionCandidates,
   mentionTokenAt,
+  failOptimisticRoomMessage,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
   reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
-  settleOptimisticRoomMessages,
+  settleOptimisticRoomMessage,
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
@@ -446,6 +447,7 @@ const optimistic = (input: {
   readonly threadId?: string;
   readonly authorName?: string;
   readonly afterOrder?: number | undefined;
+  readonly settled?: boolean | undefined;
 }): OptimisticRoomMessage => ({
   roomId: input.roomId ?? roomId,
   localId: input.localId,
@@ -454,6 +456,7 @@ const optimistic = (input: {
   text: input.text,
   createdAt: "2026-01-01T00:00:01.000Z",
   ...(input.afterOrder === undefined ? {} : { afterOrder: input.afterOrder }),
+  ...(input.settled === undefined ? {} : { settled: input.settled }),
 });
 
 describe("mergeRoomOptimisticMessages", () => {
@@ -862,8 +865,187 @@ describe("mergeRoomTimelineIncrement", () => {
   });
 });
 
-describe("settleOptimisticRoomMessages", () => {
-  it("∀ 按 localId 精确回收目标消息，保留其他房间与其他未结算消息", () => {
+describe("settleOptimisticRoomMessage", () => {
+  it("∀ 空房间/未拉回窗口且不足 200 条：settled 仍 pending 且可见不闪退", () => {
+    const emptySettled = settleOptimisticRoomMessage(
+      [optimistic({ localId: "first", text: "hello", afterOrder: -Infinity })],
+      "first",
+      [],
+      roomId,
+    );
+    expect(emptySettled).toHaveLength(1);
+    expect(emptySettled[0]?.settled).toBe(true);
+    expect(
+      mergeRoomOptimisticMessages([], emptySettled, roomId).some(
+        (item) => item.type === "message" && item.messageId === MessageId.make("optimistic:first"),
+      ),
+    ).toBe(true);
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 199 }),
+        fc.integer({ min: 1, max: 1000 }),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (serverCount, minOrder, text) => {
+          const serverItems = Array.from({ length: serverCount }, (_, index) =>
+            message({
+              id: `room:window-${index}`,
+              order: minOrder + index,
+              eventSequence: index + 1,
+              text: `server ${minOrder} ${index}`,
+            }),
+          );
+          const post = optimistic({ localId: "target", text, afterOrder: minOrder - 1 });
+          const settled = settleOptimisticRoomMessage([post], "target", serverItems, roomId);
+          expect(settled).toHaveLength(1);
+          expect(settled[0]?.settled).toBe(true);
+          expect(settleOptimisticRoomMessage(settled, "target", serverItems, roomId)).toBe(settled);
+          const merged = mergeRoomOptimisticMessages(serverItems, settled, roomId);
+          expect(
+            merged.some(
+              (item) =>
+                item.type === "message" && item.messageId === MessageId.make("optimistic:target"),
+            ),
+          ).toBe(true);
+          expect(merged).toHaveLength(serverCount + 1);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 少于 200 条窗口内并发新消息不误吞 settled 乐观消息", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 199 }),
+        fc.integer({ min: 1, max: 1000 }),
+        fc.boolean(),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (serverCount, minOrder, useNegativeInfinity, text) => {
+          const afterOrder = useNegativeInfinity ? -Infinity : minOrder - 1;
+          const serverItems = Array.from({ length: serverCount }, (_, index) =>
+            message({
+              id: `room:concurrent-${index}`,
+              order: minOrder + index,
+              eventSequence: index + 1,
+              text: `server ${minOrder} ${index}`,
+            }),
+          );
+          const post = optimistic({ localId: "target", text, afterOrder });
+          const settled = settleOptimisticRoomMessage([post], "target", [], roomId);
+          expect(settled[0]?.settled).toBe(true);
+          // minMessageOrder > afterOrder，但本轮窗口不满 200 条，不能走滑窗回收。
+          const reclaimed = reclaimDeliveredOptimisticMessages(settled, serverItems, roomId);
+          expect(reclaimed).toBe(settled);
+          expect(reclaimed).toHaveLength(1);
+          const merged = mergeRoomOptimisticMessages(serverItems, settled, roomId);
+          expect(
+            merged.some(
+              (item) =>
+                item.type === "message" && item.messageId === MessageId.make("optimistic:target"),
+            ),
+          ).toBe(true);
+          expect(merged).toHaveLength(serverCount + 1);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 200 条滑窗滚出后回收 settled 不回魂，但保留在途请求", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 200, max: 260 }),
+        fc.integer({ min: 1, max: 1000 }),
+        fc.integer({ min: 0, max: 2 }),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (serverCount, minOrder, afterOrderMode, text) => {
+          const afterOrder =
+            afterOrderMode === 0 ? -Infinity : afterOrderMode === 1 ? minOrder - 1 : undefined;
+          const serverItems = Array.from({ length: serverCount }, (_, index) =>
+            message({
+              id: `room:rolled-${index}`,
+              order: minOrder + index,
+              eventSequence: index + 1,
+              text: `server ${minOrder} ${index}`,
+            }),
+          );
+          const settled = settleOptimisticRoomMessage(
+            [optimistic({ localId: "settled", text, afterOrder })],
+            "settled",
+            [],
+            roomId,
+          );
+          const settledPost = settled[0]!;
+          expect(settledPost.settled).toBe(true);
+          const inFlightPost = optimistic({
+            localId: "in-flight",
+            text: `in-flight ${minOrder}`,
+            afterOrder,
+          });
+          const reclaimed = reclaimDeliveredOptimisticMessages(
+            [settledPost, inFlightPost],
+            serverItems,
+            roomId,
+          );
+          expect(reclaimed).toEqual([inFlightPost]);
+          expect(reclaimed[0]).toBe(inFlightPost);
+          const mergedDirect = mergeRoomOptimisticMessages(
+            serverItems,
+            [settledPost, inFlightPost],
+            roomId,
+          );
+          const mergedReclaimed = mergeRoomOptimisticMessages(serverItems, reclaimed, roomId);
+          for (const merged of [mergedDirect, mergedReclaimed]) {
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:settled"),
+              ),
+            ).toBe(false);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+          }
+          expect(mergedDirect).toEqual(mergedReclaimed);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("failOptimisticRoomMessage", () => {
+  it("∀ 失败回滚无论窗口是否为空或不足 200 条，立即移除目标且不误伤其他", () => {
+    const emptyFailed = failOptimisticRoomMessage(
+      [
+        optimistic({ localId: "target", text: "hello" }),
+        optimistic({ roomId: otherRoomId, localId: "target", text: "other room" }),
+      ],
+      "target",
+      [],
+      roomId,
+    );
+    expect(emptyFailed).toHaveLength(1);
+    expect(emptyFailed[0]?.roomId).toBe(otherRoomId);
+    const delivered = message({ id: "room:delivered", order: 1, eventSequence: 1, text: "gone" });
+    expect(
+      failOptimisticRoomMessage(
+        [
+          optimistic({ localId: "gone", text: "gone" }),
+          optimistic({ localId: "failed", text: "failed" }),
+        ],
+        "failed",
+        [delivered],
+        roomId,
+      ),
+    ).toEqual([]);
+
     fc.assert(
       fc.property(
         fc.array(
@@ -875,7 +1057,8 @@ describe("settleOptimisticRoomMessages", () => {
           { maxLength: 8 },
         ),
         fc.uuid(),
-        (entries, targetId) => {
+        fc.integer({ min: 0, max: 199 }),
+        (entries, targetId, serverCount) => {
           const targetPost = optimistic({ localId: targetId, text: "target" });
           const otherRoomSameId = optimistic({
             roomId: otherRoomId,
@@ -890,85 +1073,22 @@ describe("settleOptimisticRoomMessages", () => {
             }),
           );
           const optimisticPosts = [targetPost, otherRoomSameId, ...others];
-          const settled = settleOptimisticRoomMessages(optimisticPosts, targetId, [], roomId);
-          expect(settled).toEqual([otherRoomSameId, ...others]);
-          expect(settleOptimisticRoomMessages(optimisticPosts, "missing", [], roomId)).toBe(
+          const serverItems = Array.from({ length: serverCount }, (_, index) =>
+            message({
+              id: `room:other-${index}`,
+              order: index + 1,
+              eventSequence: index + 1,
+              text: `server ${index}`,
+            }),
+          );
+          const failed = failOptimisticRoomMessage(optimisticPosts, targetId, serverItems, roomId);
+          expect(failed).toEqual([otherRoomSameId, ...others]);
+          expect(failOptimisticRoomMessage(optimisticPosts, "missing", serverItems, roomId)).toBe(
             optimisticPosts,
           );
-          expect(settleOptimisticRoomMessages(optimisticPosts, targetId, [], otherRoomId)).toEqual([
-            targetPost,
-            ...others,
-          ]);
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-
-  it("∀ 结算回收后服务端 200 条滑窗滚出已送达消息，乐观消息也绝不回魂", () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 1, max: 500 }),
-        fc.constantFrom("ok", "ship it", "测试"),
-        fc.integer({ min: 0, max: 4 }),
-        (baseOrder, text, otherPendingCount) => {
-          const targetLocalId = "settled-local";
-          const delivered = message({
-            id: "room:delivered",
-            order: baseOrder + 1,
-            eventSequence: baseOrder + 1,
-            text,
-          });
-          const targetPost = optimistic({
-            localId: targetLocalId,
-            text,
-            afterOrder: baseOrder,
-          });
-          const otherPending = Array.from({ length: otherPendingCount }, (_, index) =>
-            optimistic({
-              localId: `pending-${index}`,
-              text: `pending ${baseOrder} ${index}`,
-              afterOrder: baseOrder,
-            }),
-          );
-          const settled = settleOptimisticRoomMessages(
-            [targetPost, ...otherPending],
-            targetLocalId,
-            [delivered],
-            roomId,
-          );
-          expect(settled.some((post) => post.localId === targetLocalId)).toBe(false);
-          expect(settled).toHaveLength(otherPendingCount);
-
-          const evictedItems = Array.from({ length: 200 }, (_, index) =>
-            message({
-              id: `room:after-${index}`,
-              order: delivered.order + index + 1,
-              eventSequence: baseOrder + index + 2,
-              text: `server ${baseOrder} ${index}`,
-            }),
-          );
-          expect(evictedItems.some((item) => item.type === "message" && item.text === text)).toBe(
-            false,
-          );
-          const merged = mergeRoomOptimisticMessages(evictedItems, settled, roomId);
           expect(
-            merged.some(
-              (item) =>
-                item.type === "message" &&
-                (item.messageId === MessageId.make(`optimistic:${targetLocalId}`) ||
-                  item.messageId === MessageId.make("room:delivered")),
-            ),
-          ).toBe(false);
-          expect(merged).toHaveLength(evictedItems.length + otherPendingCount);
-          const optimisticIds = merged.flatMap((item) =>
-            item.type === "message" && item.messageId.startsWith("optimistic:")
-              ? [item.messageId]
-              : [],
-          );
-          expect(optimisticIds).toEqual(
-            otherPending.map((post) => MessageId.make(`optimistic:${post.localId}`)),
-          );
+            failOptimisticRoomMessage(optimisticPosts, targetId, serverItems, otherRoomId),
+          ).toEqual([targetPost, ...others]);
         },
       ),
       { numRuns: 250 },
