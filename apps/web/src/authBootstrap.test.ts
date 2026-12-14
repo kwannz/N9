@@ -571,7 +571,7 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(testApi.calls.session).toBe(1);
   });
 
-  it("retries after a single request times out", async () => {
+  it("retries after a single request times out beyond 10s", async () => {
     const testApi = await installAuthApi({
       session: () => openAccessSession(LOOPBACK_AUTH),
     });
@@ -595,6 +595,39 @@ describe("resolveInitialServerAuthGateState", () => {
     ]);
     expect(calls).toBe(2);
     expect(testApi.calls.session).toBe(1);
+  });
+
+  it("caps session establishment at 2s when 503 persists", async () => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(LOOPBACK_AUTH),
+      browserSession: () => Effect.succeed(browserSession([...AuthAdministrativeClientScopes])),
+    });
+    const unavailable = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.StatusCodeError({
+        request: HttpClientRequest.get("http://localhost/api/auth/session"),
+        response: { status: 503 } as never,
+      }),
+    });
+    let runnerCalls = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      runnerCalls += 1;
+      if (runnerCalls === 1) return testApi.run(effect);
+      return Promise.reject(unavailable);
+    });
+    installTestBrowser("http://localhost/");
+    const { submitServerAuthCredential } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const submitted = submitServerAuthCredential("pairing-token");
+    await Promise.all([
+      expect(submitted).rejects.toMatchObject({
+        _tag: "PrimaryEnvironmentAuthSessionTimeoutError",
+        timeoutMs: 2_000,
+      }),
+      vi.advanceTimersByTimeAsync(2_500),
+    ]);
+    expect(runnerCalls).toBeGreaterThanOrEqual(2);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "pairing-token" }]);
   });
 
   it("retries a transient urlCredential exchange on an already authenticated session", async () => {

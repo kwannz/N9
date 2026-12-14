@@ -440,12 +440,18 @@ describe("threadLifecycle fallback cleanup and history invalidation", () => {
             bootstrap,
           };
           const current = { rewind: currentRewind };
-          expect(
-            shellCommandHistoryInvalidated(
-              dispatched,
-              currentRewind === history?.rewind ? current : current,
-            ),
-          ).toBe(true);
+          const effectiveDispatchedGeneration =
+            dispatchedGeneration ??
+            (hasDispatchedHistory ? history?.rewind?.generation : undefined);
+          const expected =
+            currentRewind.bootstrap ||
+            (effectiveDispatchedGeneration !== undefined &&
+              effectiveDispatchedGeneration < currentRewind.generation) ||
+            (currentRewind.session !== undefined && currentRewind.session !== session);
+          expect(shellCommandHistoryInvalidated(dispatched, current)).toBe(expected);
+          if (history?.rewind !== undefined) {
+            expect(shellCommandHistoryInvalidated(dispatched, history)).toBe(false);
+          }
           expect(shellCommandHistoryInvalidated(dispatched, undefined)).toBe(hasDispatchedHistory);
           expect(shellCommandHistoryInvalidated(undefined, current)).toBe(false);
         },
