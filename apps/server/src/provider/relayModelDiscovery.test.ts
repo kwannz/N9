@@ -8,6 +8,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
+  type ProviderRelayDiscoveryProtocol,
   type SecretReference,
   SecretProviderId,
 } from "@t4tools/contracts";
@@ -102,18 +103,60 @@ const t4Instance = (input: {
 const settingsLayer = (providerInstances: ProviderInstanceConfigMap = {}) =>
   ServerSettingsService.layerTest({ providerInstances });
 
-const resolverLayer = (secrets: Readonly<Record<string, string>> = {}) =>
+const resolverLayer = (
+  secrets: Readonly<Record<string, string>> = {},
+  reads?: Array<ReadonlyArray<SecretReference>>,
+) =>
   Layer.succeed(SecretResolver.SecretResolver, {
     label: (provider) => Effect.succeed(provider),
     read: (references) =>
-      Effect.succeed(references.map((reference) => secrets[reference.reference])),
+      Effect.sync(() => {
+        reads?.push(references);
+        return references.map((reference) => secrets[reference.reference]);
+      }),
     invalidate: () => Effect.void,
   });
 
 const testLayer = (
   providerInstances: ProviderInstanceConfigMap = {},
   secrets: Readonly<Record<string, string>> = {},
-) => Layer.orDie(Layer.mergeAll(settingsLayer(providerInstances), resolverLayer(secrets)));
+  reads?: Array<ReadonlyArray<SecretReference>>,
+) => Layer.orDie(Layer.mergeAll(settingsLayer(providerInstances), resolverLayer(secrets, reads)));
+
+/** 按驱动的真实存储位置写入已存密钥与（可选的）已存 Base URL。 */
+const storedCredentialInstance = (input: {
+  readonly driver: "t4" | "claudeAgent" | "codex";
+  readonly savedBaseUrl: string | undefined;
+  readonly credential: string | SecretReference;
+}): ProviderInstanceConfig => {
+  switch (input.driver) {
+    case "t4":
+      return t4Instance({
+        baseUrl: input.savedBaseUrl ?? "",
+        apiKey: input.credential,
+      });
+    case "claudeAgent":
+      return instance({
+        driver: "claudeAgent",
+        environment: [
+          ...(input.savedBaseUrl === undefined
+            ? []
+            : [literalEnvironment("ANTHROPIC_BASE_URL", input.savedBaseUrl)]),
+          secretReferenceEnvironment("ANTHROPIC_AUTH_TOKEN", input.credential),
+        ],
+      });
+    case "codex":
+      return instance({
+        driver: "codex",
+        environment: [
+          ...(input.savedBaseUrl === undefined
+            ? []
+            : [literalEnvironment("OPENAI_BASE_URL", input.savedBaseUrl)]),
+          secretReferenceEnvironment("OPENAI_API_KEY", input.credential),
+        ],
+      });
+  }
+};
 
 const modelsBody = (ids: ReadonlyArray<string>) => ({
   data: ids.map((id) => ({ id, object: "model" })),
@@ -132,7 +175,12 @@ const runFlip = (
 ) => Effect.flip(run(input, options, layer));
 
 describe("relay models endpoint normalization", () => {
-  it("derives one /models address per endpoint spelling", () => {
+  const NON_ANTHROPIC_PROTOCOLS: ReadonlyArray<ProviderRelayDiscoveryProtocol> = [
+    "openai-chat",
+    "openai-responses",
+  ];
+
+  it("derives one /models address per endpoint spelling for OpenAI protocols", () => {
     const cases: ReadonlyArray<
       readonly [baseUrl: string, normalizedBaseUrl: string, endpointUrl: string]
     > = [
@@ -165,16 +213,79 @@ describe("relay models endpoint normalization", () => {
       ["  https://host/v1/chat/completions  ", "https://host/v1", "https://host/v1/models"],
       // 版本段已经存在时不再追加 /v1。
       ["https://host/v1beta", "https://host/v1beta", "https://host/v1beta/models"],
-      // 查询串保留，hash 不发给服务器。
-      ["https://host/v1/?route=eu", "https://host/v1?route=eu", "https://host/v1/models?route=eu"],
+      // hash 不是端点身份的一部分，丢弃。
       ["https://host/v1#fragment", "https://host/v1", "https://host/v1/models"],
     ];
-    for (const [baseUrl, normalizedBaseUrl, endpointUrl] of cases) {
-      assert.deepEqual(resolveRelayModelsEndpoint(baseUrl), { normalizedBaseUrl, endpointUrl });
+    for (const protocol of NON_ANTHROPIC_PROTOCOLS) {
+      for (const [baseUrl, normalizedBaseUrl, endpointUrl] of cases) {
+        assert.deepEqual(
+          resolveRelayModelsEndpoint(baseUrl, protocol),
+          { normalizedBaseUrl, endpointUrl },
+          `${protocol} ${baseUrl}`,
+        );
+      }
+    }
+    // 两种 OpenAI 协议算出完全相同的端点身份。
+    for (const baseUrl of ["https://host", "https://host/v1/messages", "https://host/api/v1"]) {
+      assert.deepEqual(
+        resolveRelayModelsEndpoint(baseUrl, "openai-chat"),
+        resolveRelayModelsEndpoint(baseUrl, "openai-responses"),
+      );
     }
   });
 
-  it("rejects anything that is not a plain absolute http(s) URL", () => {
+  it("strips the trailing /v1 from the anthropic normalized base URL only", () => {
+    // Anthropic 客户端自己会补 /v1/messages，normalizedBaseUrl 必须能直接回填到设置。
+    const cases: ReadonlyArray<
+      readonly [baseUrl: string, normalizedBaseUrl: string, endpointUrl: string]
+    > = [
+      ["https://host", "https://host", "https://host/v1/models"],
+      ["https://host/", "https://host", "https://host/v1/models"],
+      ["https://host/v1", "https://host", "https://host/v1/models"],
+      ["https://host/v1/", "https://host", "https://host/v1/models"],
+      ["https://host/v1///", "https://host", "https://host/v1/models"],
+      ["https://host/v1/models", "https://host", "https://host/v1/models"],
+      ["https://host/v1/chat/completions", "https://host", "https://host/v1/models"],
+      ["https://host/v1/messages", "https://host", "https://host/v1/models"],
+      ["https://host/messages", "https://host", "https://host/v1/models"],
+      ["https://host/anthropic/v1", "https://host/anthropic", "https://host/anthropic/v1/models"],
+      [
+        "https://host/anthropic/v1/messages",
+        "https://host/anthropic",
+        "https://host/anthropic/v1/models",
+      ],
+      [
+        "https://host/anthropic/v1/messages/",
+        "https://host/anthropic",
+        "https://host/anthropic/v1/models",
+      ],
+      [
+        "https://host/prefix/v1/chat/completions",
+        "https://host/prefix",
+        "https://host/prefix/v1/models",
+      ],
+      ["https://host/api/v1", "https://host/api", "https://host/api/v1/models"],
+      // 其它版本段（v1beta）不被当成 /v1 剥离。
+      ["https://host/v1beta", "https://host/v1beta", "https://host/v1beta/models"],
+      // 重复的 /v1 段一次到不动点，否则再次归一化还会继续剥。
+      ["https://host/v1/v1", "https://host", "https://host/v1/models"],
+      [
+        "https://host/anthropic/v1/v1",
+        "https://host/anthropic",
+        "https://host/anthropic/v1/models",
+      ],
+      ["https://host/v1#fragment", "https://host", "https://host/v1/models"],
+    ];
+    for (const [baseUrl, normalizedBaseUrl, endpointUrl] of cases) {
+      assert.deepEqual(
+        resolveRelayModelsEndpoint(baseUrl, "anthropic"),
+        { normalizedBaseUrl, endpointUrl },
+        baseUrl,
+      );
+    }
+  });
+
+  it("rejects anything that is not a plain absolute http(s) URL without a query", () => {
     for (const baseUrl of [
       "",
       "   ",
@@ -184,12 +295,18 @@ describe("relay models endpoint normalization", () => {
       "ws://host/v1",
       "https://user:pass@host/v1",
       "https://sk-live-key@host/v1",
+      // 查询串会被设置校验拒绝，也不能成为端点身份的一部分。
+      "https://host/v1?route=eu",
+      "https://host/v1/?route=eu",
+      "https://host?key=secret",
+      "https://host/v1/models?api_key=secret",
+      "https://host/v1?route=eu#frag",
     ]) {
       expect(resolveRelayModelsEndpoint(baseUrl), baseUrl).toBeUndefined();
     }
   });
 
-  it("∀ endpoints: normalization is idempotent and never leaves the origin", () => {
+  it("∀ endpoints and protocols: normalization is strictly idempotent and keeps the origin", () => {
     const endpoint = fc.tuple(
       fc.constantFrom("http:", "https:"),
       fc.stringMatching(/^[a-z][a-z0-9-]{1,15}\.example\.com$/u),
@@ -199,29 +316,57 @@ describe("relay models endpoint normalization", () => {
       }),
       fc.integer({ min: 1, max: 3 }),
     );
+    const protocols: ReadonlyArray<ProviderRelayDiscoveryProtocol> = [
+      "openai-chat",
+      "anthropic",
+      "openai-responses",
+    ];
     fc.assert(
-      fc.property(endpoint, ([scheme, host, segments, suffixes, slashes]) => {
-        const base = `${scheme}//${host}${segments
-          .map((segment) => `/${segment}`)
-          .join("")}${suffixes.join("")}${"/".repeat(slashes)}`;
-        const resolved = resolveRelayModelsEndpoint(base);
-        assert.isDefined(resolved);
-        const fromEndpoint = resolveRelayModelsEndpoint(resolved.endpointUrl);
-        const fromBase = resolveRelayModelsEndpoint(resolved.normalizedBaseUrl);
-        assert.isDefined(fromEndpoint);
-        assert.isDefined(fromBase);
-        // 同一个端点的任意写法都必须落到同一个地址。
-        expect(fromEndpoint.endpointUrl).toBe(resolved.endpointUrl);
-        expect(fromEndpoint.normalizedBaseUrl).toBe(resolved.normalizedBaseUrl);
-        expect(fromBase.endpointUrl).toBe(resolved.endpointUrl);
-        expect(new URL(resolved.endpointUrl).origin).toBe(new URL(base).origin);
-        expect(resolved.endpointUrl.split("?")[0]?.endsWith("/models")).toBe(true);
-      }),
-      { numRuns: 120 },
+      fc.property(
+        fc.constantFrom(...protocols),
+        endpoint,
+        (protocol, [scheme, host, segments, suffixes, slashes]) => {
+          const base = `${scheme}//${host}${segments
+            .map((segment) => `/${segment}`)
+            .join("")}${suffixes.join("")}${"/".repeat(slashes)}`;
+          const resolved = resolveRelayModelsEndpoint(base, protocol);
+          assert.isDefined(resolved);
+          const fromBase = resolveRelayModelsEndpoint(resolved.normalizedBaseUrl, protocol);
+          const fromEndpoint = resolveRelayModelsEndpoint(resolved.endpointUrl, protocol);
+          assert.isDefined(fromBase);
+          assert.isDefined(fromEndpoint);
+          // 归一化结果与探测地址再归一化都必须回到同一个结果。
+          expect(fromBase.normalizedBaseUrl, protocol).toBe(resolved.normalizedBaseUrl);
+          expect(fromBase.endpointUrl, protocol).toBe(resolved.endpointUrl);
+          expect(fromEndpoint.normalizedBaseUrl, protocol).toBe(resolved.normalizedBaseUrl);
+          expect(fromEndpoint.endpointUrl, protocol).toBe(resolved.endpointUrl);
+          expect(new URL(resolved.endpointUrl).origin).toBe(new URL(base).origin);
+          expect(resolved.endpointUrl.endsWith("/models")).toBe(true);
+          expect(resolved.normalizedBaseUrl.includes("?")).toBe(false);
+        },
+      ),
+      { numRuns: 150 },
     );
   });
 
-  it("∀ strings: admitting a URL admits only a credential-free http(s) origin", () => {
+  it("∀ query strings: a URL carrying a query is rejected", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("http:", "https:"),
+        fc.stringMatching(/^[a-z][a-z0-9-]{1,15}\.example\.com$/u),
+        fc.array(fc.stringMatching(/^[a-z][a-z0-9_-]{0,8}$/u), { maxLength: 2 }),
+        fc.constantFrom("key", "api_key", "route", "x"),
+        fc.stringMatching(/^[a-z0-9]{1,12}$/u),
+        (scheme, host, segments, parameter, value) => {
+          const base = `${scheme}//${host}${segments.map((segment) => `/${segment}`).join("")}`;
+          expect(resolveRelayModelsEndpoint(`${base}?${parameter}=${value}`)).toBeUndefined();
+        },
+      ),
+      { numRuns: 80 },
+    );
+  });
+
+  it("∀ strings: admitting a URL admits only a credential-free, query-free http(s) origin", () => {
     fc.assert(
       fc.property(fc.oneof(fc.string(), fc.webUrl()), (value) => {
         const resolved = resolveRelayModelsEndpoint(value);
@@ -231,6 +376,7 @@ describe("relay models endpoint normalization", () => {
           expect(parsed.protocol === "http:" || parsed.protocol === "https:").toBe(true);
           expect(parsed.username).toBe("");
           expect(parsed.password).toBe("");
+          expect(parsed.search).toBe("");
           expect(parsed.hash).toBe("");
         }
       }),
@@ -342,6 +488,112 @@ describe("relay model discovery credentials", () => {
     }),
   );
 
+  it.effect("refuses a stored credential with no saved base URL, before reading the secret", () =>
+    Effect.gen(function* () {
+      const recorded: Array<RecordedRequest> = [];
+      const reads: Array<ReadonlyArray<SecretReference>> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      for (const driver of ["t4", "claudeAgent", "codex"] as const) {
+        const instanceId = ProviderInstanceId.make(`no-base-url-${driver}`);
+        const layer = testLayer(
+          {
+            [instanceId]: storedCredentialInstance({
+              driver,
+              savedBaseUrl: undefined,
+              credential: secretReference,
+            }),
+          },
+          { [secretReference.reference]: "sk-stored" },
+          reads,
+        );
+        const error = yield* runFlip(
+          {
+            protocol: "openai-chat",
+            baseUrl: "https://relay.example.com/v1",
+            instanceId,
+          },
+          { fetch },
+          layer,
+        );
+        expect(error.reason, driver).toBe("origin_mismatch");
+      }
+      expect(recorded).toHaveLength(0);
+      expect(reads).toHaveLength(0);
+    }),
+  );
+
+  it("∀ driver/saved-origin/request: a stored credential never crosses origins", async () => {
+    const request = fc
+      .tuple(
+        fc.array(fc.stringMatching(/^[a-z][a-z0-9_-]{0,6}$/u), { maxLength: 3 }),
+        fc.array(fc.constantFrom("/models", "/messages", "/responses", "/chat/completions", ""), {
+          maxLength: 2,
+        }),
+        fc.constantFrom<ProviderRelayDiscoveryProtocol>(
+          "openai-chat",
+          "anthropic",
+          "openai-responses",
+        ),
+      )
+      .map(([segments, suffixes, protocol]) => ({
+        protocol,
+        baseUrl: `https://relay.example.com${segments.map((segment) => `/${segment}`).join("")}${suffixes.join("")}/v1`,
+      }));
+    const savedBaseUrl = fc.constantFrom<string | undefined>(
+      undefined,
+      "not a url",
+      "https://saved.example.com/v1",
+      // 同主机不同 scheme / 不同端口都是不同 origin。
+      "http://relay.example.com/v1",
+      "https://relay.example.com:9443/v1",
+    );
+    const scenario = fc.tuple(
+      fc.constantFrom<"t4" | "claudeAgent" | "codex">("t4", "claudeAgent", "codex"),
+      savedBaseUrl,
+      fc.constantFrom<string>("secret", "literal"),
+      request,
+    );
+    await fc.assert(
+      fc.asyncProperty(scenario, async ([driver, storedBaseUrl, credentialKind, target]) => {
+        const instanceId = ProviderInstanceId.make("relay-origin-probe");
+        const recorded: Array<RecordedRequest> = [];
+        const reads: Array<ReadonlyArray<SecretReference>> = [];
+        const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+        const layer = testLayer(
+          {
+            [instanceId]: storedCredentialInstance({
+              driver,
+              savedBaseUrl: storedBaseUrl,
+              credential: credentialKind === "secret" ? secretReference : "sk-literal-key",
+            }),
+          },
+          { [secretReference.reference]: "sk-stored" },
+          reads,
+        );
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 SecretResolver 计数。
+        const error = await Effect.runPromise(
+          runFlip(
+            {
+              protocol: target.protocol,
+              baseUrl: target.baseUrl,
+              instanceId,
+            },
+            { fetch },
+            layer,
+          ),
+        );
+        assert.equal(
+          error.reason,
+          "origin_mismatch",
+          `${driver} saved=${String(storedBaseUrl)} request=${target.baseUrl}`,
+        );
+        assert.equal(recorded.length, 0);
+        assert.equal(reads.length, 0);
+      }),
+      { numRuns: 60 },
+    );
+  });
+
   it.effect("reports missing credentials without fetching when no key can be found", () =>
     Effect.gen(function* () {
       const recorded: Array<RecordedRequest> = [];
@@ -392,6 +644,60 @@ describe("relay model discovery credentials", () => {
       expect(headers["x-api-key"]).toBe("sk-anthropic-token");
       expect(headers["anthropic-version"]).toBe(ANTHROPIC_VERSION);
       expect(headers.authorization).toBeUndefined();
+    }),
+  );
+
+  it.effect("falls back to ANTHROPIC_API_KEY when ANTHROPIC_AUTH_TOKEN is blank", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claude-blank-token");
+      const recorded: Array<RecordedRequest> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const layer = testLayer(
+        {
+          [instanceId]: instance({
+            driver: "claudeAgent",
+            environment: [
+              literalEnvironment("ANTHROPIC_BASE_URL", "https://relay.example.com"),
+              literalEnvironment("ANTHROPIC_AUTH_TOKEN", "   "),
+              secretReferenceEnvironment("ANTHROPIC_API_KEY", secretReference),
+            ],
+          }),
+        },
+        { [secretReference.reference]: "sk-anthropic-api-key" },
+      );
+      yield* run(
+        { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", instanceId },
+        { fetch },
+        layer,
+      );
+      expect(requestsHeaders(recorded[0]!)["x-api-key"]).toBe("sk-anthropic-api-key");
+    }),
+  );
+
+  it.effect("falls back to ANTHROPIC_API_KEY when ANTHROPIC_AUTH_TOKEN is empty", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claude-empty-token");
+      const recorded: Array<RecordedRequest> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const layer = testLayer(
+        {
+          [instanceId]: instance({
+            driver: "claudeAgent",
+            environment: [
+              literalEnvironment("ANTHROPIC_BASE_URL", "https://relay.example.com"),
+              literalEnvironment("ANTHROPIC_AUTH_TOKEN", ""),
+              literalEnvironment("ANTHROPIC_API_KEY", "sk-claude-fallback"),
+            ],
+          }),
+        },
+        {},
+      );
+      yield* run(
+        { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", instanceId },
+        { fetch },
+        layer,
+      );
+      expect(requestsHeaders(recorded[0]!)["x-api-key"]).toBe("sk-claude-fallback");
     }),
   );
 
@@ -462,6 +768,29 @@ describe("relay model discovery credentials", () => {
         }),
       ),
     ).toEqual({ baseUrl: "https://relay.example.com", apiKey: "sk-claude" });
+    // 空串/空白的令牌等于没配，不能阻断向后一个变量回退。
+    expect(
+      relayInstanceCredentialSource(
+        instance({
+          driver: "claudeAgent",
+          environment: [
+            literalEnvironment("ANTHROPIC_AUTH_TOKEN", "   "),
+            secretReferenceEnvironment("ANTHROPIC_API_KEY", secretReference),
+          ],
+        }),
+      ),
+    ).toEqual({ baseUrl: undefined, apiKey: secretReference });
+    expect(
+      relayInstanceCredentialSource(
+        instance({
+          driver: "claudeAgent",
+          environment: [
+            literalEnvironment("ANTHROPIC_AUTH_TOKEN", ""),
+            literalEnvironment("ANTHROPIC_API_KEY", "sk-claude"),
+          ],
+        }),
+      ),
+    ).toEqual({ baseUrl: undefined, apiKey: "sk-claude" });
     expect(
       relayInstanceCredentialSource(
         instance({
@@ -786,7 +1115,43 @@ describe("relay model discovery redaction", () => {
     expect(redacted).not.toContain("abc.def.ghi");
     expect(redacted).not.toContain("sk-another-token");
     expect(redacted).not.toContain("sk-proj-1234567890");
-    expect(redacted).toContain("[REDACTED]");
+    expect(redacted).toContain("Authorization: Bearer [REDACTED]");
+    expect(redacted).not.toContain("[REDACTED] [REDACTED]");
+  });
+
+  it("redacts the percent-encoded form of a secret carrying +, / and =", () => {
+    const secret = "a+b/c=";
+    const encoded = encodeURIComponent(secret);
+    expect(encoded).not.toBe(secret);
+    const redacted = redactRelayCredentials(`raw ${secret} encoded ${encoded}`, secret);
+    expect(redacted).not.toContain(secret);
+    expect(redacted).not.toContain(encoded);
+  });
+
+  it("redacts credential values in URL query parameters", () => {
+    const redacted = redactRelayCredentials(
+      "GET https://relay.example.com/v1/models?key=rawkey&token=tok123&api_key=k2&route=eu",
+    );
+    expect(redacted).not.toContain("rawkey");
+    expect(redacted).not.toContain("tok123");
+    expect(redacted).not.toContain("k2");
+    expect(redacted).toContain("key=[REDACTED]");
+    expect(redacted).toContain("&token=[REDACTED]");
+    expect(redacted).toContain("&api_key=[REDACTED]");
+    expect(redacted).toContain("&route=eu");
+  });
+
+  it("redacts Authorization: Bearer once without swallowing the scheme", () => {
+    expect(redactRelayCredentials("Authorization: Bearer abc.def.ghi", "other")).toBe(
+      "Authorization: Bearer [REDACTED]",
+    );
+    expect(redactRelayCredentials("Authorization: Basic dXNlcjpwYXNz", "other")).toBe(
+      "Authorization: Basic [REDACTED]",
+    );
+    // 裸令牌仍会被脱敏。
+    expect(redactRelayCredentials("Authorization: raw-token-value", "other")).toBe(
+      "Authorization: [REDACTED]",
+    );
   });
 
   it("∀ secrets: a redacted message never carries the secret and is stable", () => {
@@ -799,6 +1164,58 @@ describe("relay model discovery redaction", () => {
         expect(redactRelayCredentials(redacted, key)).toBe(redacted);
       }),
       { numRuns: 120 },
+    );
+  });
+
+  it("∀ symbol secrets: neither raw nor percent-encoded form survives", () => {
+    const secret = fc
+      .tuple(
+        fc.stringMatching(/^[a-z0-9]{4,8}$/u),
+        fc.stringMatching(/^[+/=]{1,3}$/u),
+        fc.stringMatching(/^[a-z0-9]{4,8}$/u),
+      )
+      .map(([head, symbols, tail]) => `${head}${symbols}${tail}`);
+    fc.assert(
+      fc.property(secret, (key) => {
+        const encoded = encodeURIComponent(key);
+        expect(encoded).not.toBe(key);
+        const redacted = redactRelayCredentials(`Bearer ${key} encoded=${encoded}`, key);
+        expect(redacted).not.toContain(key);
+        expect(redacted).not.toContain(encoded);
+        expect(redacted).toContain("Bearer [REDACTED]");
+        expect(redacted).not.toContain("[REDACTED] [REDACTED]");
+        expect(redactRelayCredentials(redacted, key)).toBe(redacted);
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("∀ bearer tokens: Authorization: Bearer <token> collapses to one [REDACTED]", () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z0-9._-]{6,24}$/u), (token) => {
+        const redacted = redactRelayCredentials(`Authorization: Bearer ${token}`, token);
+        expect(redacted).toBe("Authorization: Bearer [REDACTED]");
+        expect(redacted).not.toContain("[REDACTED] [REDACTED]");
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("∀ query credentials: key/token parameters are redacted and stay redacted", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("key", "api_key", "api-key", "token", "access_token"),
+        fc.stringMatching(/^[a-z0-9]{3,8}-[a-z0-9]{3,8}$/u),
+        (name, value) => {
+          const message = `https://relay.example.com/v1/models?${name}=${value}&route=eu`;
+          const redacted = redactRelayCredentials(message);
+          expect(redacted).not.toContain(value);
+          expect(redacted).toContain(`${name}=[REDACTED]`);
+          expect(redacted).toContain("&route=eu");
+          expect(redactRelayCredentials(redacted)).toBe(redacted);
+        },
+      ),
+      { numRuns: 80 },
     );
   });
 

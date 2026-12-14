@@ -80,11 +80,14 @@ const stripKnownEndpointSuffix = (pathname: string): string | undefined => {
 };
 
 /**
- * 归一化一个端点地址并推导 `/models` 地址：剥掉已知端点后缀与尾随 `/`，
- * 缺少版本段时补 `/v1`，保留子路径与查询串，丢弃 hash（它不会发给服务器）。
- * 非法（非 http(s)、带内嵌凭据或无法解析）时返回 undefined。
+ * 归一化端点并推导 `/models` 地址；只收无 query 的 http(s) 地址。
+ * Anthropic 会自己补 `/v1/messages`，所以其 `normalizedBaseUrl` 剥掉尾部 `/v1`，
+ * 与 `normalizeT4HarnessBaseUrl` 保持同一套端点身份，且三种协议均严格幂等。
  */
-export function resolveRelayModelsEndpoint(baseUrl: string): RelayModelsEndpoint | undefined {
+export function resolveRelayModelsEndpoint(
+  baseUrl: string,
+  protocol: ProviderRelayDiscoveryProtocol = "openai-chat",
+): RelayModelsEndpoint | undefined {
   const trimmed = baseUrl.trim();
   if (trimmed.length === 0) return undefined;
   let url: URL;
@@ -96,23 +99,36 @@ export function resolveRelayModelsEndpoint(baseUrl: string): RelayModelsEndpoint
   if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
   if (url.username.length > 0 || url.password.length > 0) return undefined;
   if (url.hostname.length === 0) return undefined;
+  // 查询串不是端点身份的一部分：允许它会让同一个端点多出无穷种写法。
+  if (url.search.length > 0) return undefined;
 
   let pathname = stripTrailingSlashes(url.pathname);
-  const withoutSuffix = stripKnownEndpointSuffix(pathname);
-  // 只在剩余部分是 API 根（版本段或站点根）时剥离：保证归一化幂等。
-  if (
-    withoutSuffix !== undefined &&
-    (withoutSuffix === "/" || endsWithVersionSegment(withoutSuffix))
-  ) {
-    pathname = withoutSuffix;
+  const stripAnthropicVersion = protocol === "anthropic";
+  // 反复剥到不动点：既兼容粘贴来的完整端点地址，也保证剥完后的地址再次归一化不变。
+  for (;;) {
+    const withoutSuffix = stripKnownEndpointSuffix(pathname);
+    if (
+      withoutSuffix !== undefined &&
+      (withoutSuffix === "/" || endsWithVersionSegment(withoutSuffix))
+    ) {
+      pathname = withoutSuffix;
+      continue;
+    }
+    if (stripAnthropicVersion && /\/v1$/iu.test(pathname)) {
+      const stripped = pathname.slice(0, pathname.length - 3);
+      pathname = stripped.length === 0 ? "/" : stripped;
+      continue;
+    }
+    break;
   }
   const basePath = endsWithVersionSegment(pathname)
     ? pathname
     : `${pathname === "/" ? "" : pathname}/v1`;
   const origin = url.origin;
+  const normalizedPath = stripAnthropicVersion ? pathname : basePath;
   return {
-    normalizedBaseUrl: `${origin}${basePath}${url.search}`,
-    endpointUrl: `${origin}${basePath}/models${url.search}`,
+    normalizedBaseUrl: `${origin}${normalizedPath === "/" ? "" : normalizedPath}`,
+    endpointUrl: `${origin}${basePath}/models`,
   };
 }
 
@@ -125,13 +141,15 @@ const originOf = (value: string): string | undefined => {
 };
 
 /**
- * 密钥脱敏：先替换已知密钥原文，再按常见令牌形态清洗。
+ * 密钥脱敏：先替换已知密钥原文与它的 URL 编码形式，再按常见令牌形态清洗。
  * 认证信息不得出现在错误 message 与日志里，调用方也不需要看到它。
  */
 export function redactRelayCredentials(message: string, secret?: string): string {
   let redacted = message;
   if (secret !== undefined && secret.length > 0) {
     redacted = redacted.split(secret).join(REDACTED);
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) redacted = redacted.split(encoded).join(REDACTED);
   }
   return redacted
     .replace(
@@ -140,7 +158,11 @@ export function redactRelayCredentials(message: string, secret?: string): string
     )
     .replace(/\bsk-[A-Za-z0-9._-]+/gu, REDACTED)
     .replace(
-      /\b(api[_-]?key|x-api-key|authorization|access[_-]?token|token)(\s*[:=]\s*)["']?[^\s"',;}]+/giu,
+      /([?&](?:key|api[_-]?key|access[_-]?token|token)=)[^&#\s"',;})]+/giu,
+      (_match, prefix: string) => `${prefix}${REDACTED}`,
+    )
+    .replace(
+      /\b(api[_-]?key|x-api-key|authorization|access[_-]?token|token)(\s*[:=]\s*)(?!["']?(?:bearer|basic)\b)(?!["']?\[REDACTED\])["']?[^\s"',;}]+/giu,
       (_match, name: string) => `${name}: ${REDACTED}`,
     );
 }
@@ -177,7 +199,11 @@ const envValue = (
   const environment = instance.environment ?? [];
   for (const name of names) {
     const variable = environment.findLast((entry) => entry.name === name);
-    if (variable !== undefined) return variable.value;
+    if (variable === undefined) continue;
+    // 空白值等于没配：不能让它阻断后面的回退候选。
+    const value =
+      typeof variable.value === "string" ? variable.value.trim() || undefined : variable.value;
+    if (value !== undefined) return value;
   }
   return undefined;
 };
@@ -359,11 +385,11 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
   input: DiscoverProviderModelsInput,
   options: DiscoverProviderModelsOptions = {},
 ) {
-  const endpoint = resolveRelayModelsEndpoint(input.baseUrl);
+  const endpoint = resolveRelayModelsEndpoint(input.baseUrl, input.protocol);
   if (endpoint === undefined) {
     return yield* failure(
       "invalid_url",
-      "The endpoint URL must be an absolute http(s) URL without embedded credentials.",
+      "The endpoint URL must be an absolute http(s) URL without embedded credentials or a query string.",
     );
   }
 
@@ -384,12 +410,19 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
     const instance = instanceById(settings, input.instanceId);
     if (instance !== undefined) {
       const source = relayInstanceCredentialSource(instance);
+      const hasStoredCredential =
+        isSecretReference(source.apiKey) ||
+        (typeof source.apiKey === "string" && source.apiKey.trim().length > 0);
       const savedOrigin = source.baseUrl === undefined ? undefined : originOf(source.baseUrl);
-      // fail-closed：已存地址存在但无法解析也算不一致，绝不把密钥发给别的 origin。
-      if (source.baseUrl !== undefined && savedOrigin !== endpointOrigin) {
+      // fail-closed：只要保存了地址或密钥，就要求两边都能解析出同一个 origin；
+      // 缺地址、地址不可解析或跨源都在读取密钥之前拒绝。
+      if (
+        (source.baseUrl !== undefined || hasStoredCredential) &&
+        (savedOrigin === undefined || savedOrigin !== endpointOrigin)
+      ) {
         return yield* failure(
           "origin_mismatch",
-          "The endpoint URL belongs to a different origin than the one saved on this instance, so its key was not sent.",
+          "The endpoint URL does not match the origin saved on this instance, so its key was not sent.",
         );
       }
       apiKey = (yield* resolveCredential(source.apiKey)) ?? "";
