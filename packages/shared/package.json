@@ -767,6 +767,14 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./tokenEstimate": {
+      "types": "./src/tokenEstimate.ts",
+      "import": "./src/tokenEstimate.ts"
+    },
+    "./markdownFenceHelpers": {
+      "types": "./src/markdownFenceHelpers.ts",
+      "import": "./src/markdownFenceHelpers.ts"
     }
   },
   "scripts": {

@@ -1,6 +1,6 @@
-// 职责：压缩输入里的数据信封（房间数据与 appContext）按整块保留或整块丢弃，禁止从中间截断改写。
-// 边界：纯字符串函数，不解析 JSON、不依赖 Pi 类型；调用方决定预算与省略标记。
-// 不变量：输出中每个开启标签都有同名闭合标签；已包含的信封正文与原文逐字节相同，未包含的整块消失。
+// 职责：压缩输入里的数据信封（房间数据、appContext、提醒与外部块）整块保留/丢弃，并转义正文里的伪造信封标签。
+// 边界：纯字符串函数，不解析 JSON、不依赖 Pi 类型；调用方决定预算与省略标记，本模块不读取外部状态。
+// 不变量：输出中每个开启标签都有同名闭合标签；已包含的信封正文与原文逐字节相同；转义后任何信封变体都不能伪造闭合标签。
 
 interface EnvelopePart {
   readonly kind: "text" | "envelope";
@@ -12,6 +12,24 @@ const ENVELOPE_SOURCE = String.raw`<(room-data-[0-9a-f]{16,64}|external_[A-Za-z0
 
 /** Fresh regex per call: a shared global regex would carry `lastIndex` between callers. */
 const envelopePattern = () => new RegExp(ENVELOPE_SOURCE, "gu");
+
+/**
+ * Neutralizes every opener/closer of the model-visible envelope tag families by escaping its
+ * leading `<`. The lookahead tolerates leading whitespace/backslashes, an optional slash, and
+ * attributes, so unclosed, nested, case/whitespace/backslash variants and tags assembled from
+ * multiple fragments are all inert once the surrounding envelope wraps this text.
+ */
+export function escapeEnvelopeBody(text: string): string {
+  return text.replace(
+    /<(?=[\\\s]*\/?[\\\s]*(?:system-reminder|room-(?:data|context)|room_(?:context|identity|roster|state|summary)|external_|conversation))/giu,
+    "&lt;",
+  );
+}
+
+/** Wraps already-untrusted body text in one envelope after escaping every inner envelope tag. */
+export function wrapEnvelope(openTag: string, closeTag: string, body: string): string {
+  return `${openTag}\n${escapeEnvelopeBody(body)}\n${closeTag}`;
+}
 
 /** Splits text into plain runs and whole envelopes, in original order. */
 export function splitDataEnvelopes(text: string): ReadonlyArray<EnvelopePart> {

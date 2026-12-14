@@ -164,7 +164,7 @@ function generatedModule(bundle: string): string {
 
 /** 与基础扩展相同的不变量：产物不得内联第三方包或残留 T4 导入。 */
 function assertHarnessBundleIsSelfContained(bundle: string, entry: string): void {
-  if (/^\/\/ node_modules\//mu.test(bundle)) {
+  if (/^\/\/ node_modules[\\/]/mu.test(bundle)) {
     throw new Error(
       `Harness extension '${entry}' inlined third-party packages; list their constants as inline or mark them external`,
     );

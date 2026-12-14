@@ -1,3 +1,7 @@
+// 职责：查询与指定 pull request 关联的线程列表、维护变更检测器，并聚合 linkedThreads 刷新信号。
+// 边界与依赖：SQL 投影骨架复用 persistence/linkedThreadQueries；仅注入 pull request 列、json 守卫与 key 规则。
+// 核心不变量：查询结果与共享过滤条件等价；变更检测器只在关联答案可能变化或活动重排时发信号。
+
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -15,60 +19,46 @@ import {
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  queryLinkedThreads,
+  type LinkedThreadProjectionRow,
+} from "../persistence/linkedThreadQueries.ts";
 
 const decodeLinkedThreads = Schema.decodeUnknownEffect(PullRequestLinkedThreadsResult);
+
+interface LinkedPullRequestThreadRow extends LinkedThreadProjectionRow {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+}
 
 export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThreads")(
   function* (input: ThreadPullRequestKey) {
     const key = normalizeThreadPullRequestKey(input);
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      id: string;
-      projectId: string;
-      title: string;
-      archivedAt: string | null;
-      settled: number;
-      host: string;
-      repository: string;
-      number: number;
-      url: string;
-    }>`
-      SELECT t.thread_id AS id, t.project_id AS "projectId", t.title,
-        t.archived_at AS "archivedAt",
-        (json_extract(t.payload_json, '$.settledAt') IS NOT NULL
-          OR json_extract(t.payload_json, '$.settledOverride') IS 'settled') AS settled,
+    return yield* queryLinkedThreads({
+      collection: "pullRequests",
+      key,
+      columns: (sql) => sql`
         json_extract(link.value, '$.host') AS host,
         json_extract(link.value, '$.repository') AS repository,
         json_extract(link.value, '$.number') AS number,
-        json_extract(link.value, '$.url') AS url,
-        t.updated_at AS "updatedAt"
-      FROM orchestration_v2_projection_threads AS t
-      JOIN json_each(t.payload_json, '$.pullRequests') AS link
-      WHERE t.deleted_at IS NULL
+        json_extract(link.value, '$.url') AS url
+      `,
+      where: (sql) => sql`
         AND (CASE WHEN json_valid(t.payload_json)
              THEN json_type(t.payload_json, '$.pullRequests[0]')
              END) IS NOT NULL
-        AND CASE
-          WHEN json_extract(link.value, '$.number') = ${key.number}
-            AND json_extract(link.value, '$.source') != 'stack-dismissed'
-          THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-          ELSE 0
-        END
-      ORDER BY "updatedAt" DESC, id ASC
-    `.pipe(NodeSqliteClient.readOnly);
-    const threads = rows
-      .filter((row) => threadPullRequestKeysEqual(row, key))
-      .map(({ id, projectId, title, archivedAt, settled }) => ({
-        id,
-        projectId,
-        title,
-        archivedAt,
-        settled: settled === 1,
-      }));
-    return yield* decodeLinkedThreads({ threads });
+      `,
+      match: (sql) => sql`
+        WHEN json_extract(link.value, '$.number') = ${key.number}
+          AND json_extract(link.value, '$.source') != 'stack-dismissed'
+      `,
+      matches: (row: LinkedPullRequestThreadRow, target) => threadPullRequestKeysEqual(row, target),
+      decode: decodeLinkedThreads,
+    });
   },
   Effect.mapError(
     (cause) =>

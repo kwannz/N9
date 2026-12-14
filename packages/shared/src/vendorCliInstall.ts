@@ -1,3 +1,7 @@
+// 职责：维护厂商 CLI 安装命令与安装目录推导，供服务端 PATH 增强与客户端引导共用。
+// 边界与依赖：纯 env 字符串逻辑，不读文件系统；Windows 变量名按大小写不敏感解析。
+// 核心不变量：目录列表去重且忽略空值；Windows 额外探测 %APPDATA%\npm 与 npm_config_prefix。
+
 /**
  * The vendors' own install scripts for the CLIs T4 can set up on first run. The server runs
  * these and the clients show them, so both read this one table. None needs Node or sudo.
@@ -39,6 +43,44 @@ export function vendorCliBinary(driver: VendorCliInstallDriver): string {
   return VENDOR_CLI_INSTALL_COMMANDS[driver].binary;
 }
 
+interface InstallDirectoryInput {
+  readonly platform: NodeJS.Platform;
+  readonly home: string;
+  readonly env: NodeJS.ProcessEnv;
+}
+
+function readEnv(input: InstallDirectoryInput, name: string): string | undefined {
+  const windows = input.platform === "win32";
+  const value = (
+    windows
+      ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
+      : input.env[name]
+  )?.trim();
+  return value === undefined || value.length === 0 ? undefined : value;
+}
+
+function normalizeWindowsDirectory(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  const slashed = trimmed.replaceAll("/", "\\");
+  const normalized = slashed.startsWith("\\\\")
+    ? `\\\\${slashed.slice(2).replace(/\\+/gu, "\\")}`
+    : slashed.replace(/\\+/gu, "\\");
+  const withoutTrailing = normalized.replace(/\\+$/u, "");
+  if (withoutTrailing.length === 0) return "\\";
+  return /^[A-Za-z]:$/u.test(withoutTrailing) ? `${withoutTrailing}\\` : withoutTrailing;
+}
+
+function joinWindowsPath(base: string, ...segments: ReadonlyArray<string>): string {
+  const withoutTrailing = base.replace(/[\\/]+$/u, "");
+  const root = withoutTrailing.length === 0 ? base.replaceAll("/", "\\") : withoutTrailing;
+  const suffix = segments
+    .map((segment) => segment.replace(/^[\\/]+|[\\/]+$/gu, ""))
+    .filter((segment) => segment.length > 0);
+  return suffix.length === 0 ? root : `${root}\\${suffix.join("\\")}`;
+}
+
 /**
  * Where each script puts its CLI, given the env the script runs with. None of them changes the
  * PATH of a process that is already running, so the server appends these to the PATH it gives
@@ -46,36 +88,48 @@ export function vendorCliBinary(driver: VendorCliInstallDriver): string {
  */
 function vendorCliInstallDirectory(
   driver: VendorCliInstallDriver,
-  input: {
-    readonly platform: NodeJS.Platform;
-    readonly home: string;
-    readonly env: NodeJS.ProcessEnv;
-  },
+  input: InstallDirectoryInput,
 ): string {
   const windows = input.platform === "win32";
-  const read = (name: string) =>
-    (windows
-      ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
-      : input.env[name]
-    )?.trim() || undefined;
-  if (!windows) return `${read("HOME") ?? input.home}/.local/bin`;
-  const profile = read("USERPROFILE") ?? input.home;
-  const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;
+  if (!windows) return `${readEnv(input, "HOME") ?? input.home}/.local/bin`;
+  const profile =
+    normalizeWindowsDirectory(readEnv(input, "USERPROFILE")) ??
+    input.home.trim().replace(/[\\/]+$/u, "");
+  const localAppData =
+    normalizeWindowsDirectory(readEnv(input, "LOCALAPPDATA")) ??
+    joinWindowsPath(profile, "AppData\\Local");
   switch (driver) {
     case "claudeAgent":
-      return `${profile}\\.local\\bin`;
+      return joinWindowsPath(profile, ".local\\bin");
     case "codex":
-      return `${localAppData}\\Programs\\OpenAI\\Codex\\bin`;
+      return joinWindowsPath(localAppData, "Programs\\OpenAI\\Codex\\bin");
     case "antigravity":
-      return `${localAppData}\\agy\\bin`;
+      return joinWindowsPath(localAppData, "agy\\bin");
   }
 }
 
-export function vendorCliInstallDirectories(input: {
-  readonly platform: NodeJS.Platform;
-  readonly home: string;
-  readonly env: NodeJS.ProcessEnv;
-}): ReadonlyArray<string> {
+/** npm's global bin shims live directly in the prefix on Windows, not in a bin subfolder. */
+function windowsNpmInstallDirectories(input: InstallDirectoryInput): ReadonlyArray<string> {
+  const directories: Array<string> = [];
+  const appData = normalizeWindowsDirectory(readEnv(input, "APPDATA"));
+  if (appData !== undefined) directories.push(joinWindowsPath(appData, "npm"));
+  const npmPrefix = normalizeWindowsDirectory(readEnv(input, "NPM_CONFIG_PREFIX"));
+  if (npmPrefix !== undefined) directories.push(npmPrefix);
+  return directories;
+}
+
+export function vendorCliInstallDirectories(input: InstallDirectoryInput): ReadonlyArray<string> {
   const drivers = Object.keys(VENDOR_CLI_INSTALL_COMMANDS).filter(isVendorCliInstallDriver);
-  return [...new Set(drivers.map((driver) => vendorCliInstallDirectory(driver, input)))];
+  const directories = drivers.map((driver) => vendorCliInstallDirectory(driver, input));
+  if (input.platform === "win32") directories.push(...windowsNpmInstallDirectories(input));
+  const seen = new Set<string>();
+  const unique: Array<string> = [];
+  for (const directory of directories) {
+    if (directory.length === 0) continue;
+    const key = input.platform === "win32" ? directory.toLowerCase() : directory;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(directory);
+  }
+  return unique;
 }

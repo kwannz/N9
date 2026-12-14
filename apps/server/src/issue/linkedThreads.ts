@@ -1,61 +1,46 @@
+// 职责：查询与指定 issue 关联的线程列表，并解码为契约结果。
+// 边界与依赖：只组合 issue 专属列/匹配片段与 contracts schema；SQL 投影、side-chat 过滤与错误映射由调用层负责。
+// 核心不变量：返回行顺序、绑定参数、settled 布尔映射与既有 issue 查询逐项等价。
+
 import {
   IssueLinkedThreadsResult,
   IssueOperationError,
   threadIssueKeysEqual,
   type ThreadIssueKey,
 } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  queryLinkedThreads,
+  type LinkedThreadProjectionRow,
+} from "../persistence/linkedThreadQueries.ts";
 
 const decodeLinkedThreads = Schema.decodeUnknownEffect(IssueLinkedThreadsResult);
 
-/** The threads an issue is linked to; the rows and filters `linkedThreads` uses for pull requests. */
+interface LinkedIssueThreadRow extends LinkedThreadProjectionRow {
+  readonly tracker: ThreadIssueKey["tracker"];
+  readonly host: string;
+  readonly scope: string;
+  readonly key: string;
+}
+
+/** The threads an issue is linked to; the shared rows and filters live in linkedThreadQueries. */
 export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
   function* (key: ThreadIssueKey) {
-    const sql = yield* SqlClient.SqlClient;
-    // The CASE stops SQLite hoisting the side-chat check out of the link loop,
-    // where it would re-parse every thread's payload, not just matching ones.
-    const rows = yield* sql<{
-      id: string;
-      projectId: string;
-      title: string;
-      archivedAt: string | null;
-      settled: number;
-      tracker: ThreadIssueKey["tracker"];
-      host: string;
-      scope: string;
-      key: string;
-    }>`
-      SELECT t.thread_id AS id, t.project_id AS "projectId", t.title,
-        t.archived_at AS "archivedAt",
-        (json_extract(t.payload_json, '$.settledAt') IS NOT NULL
-          OR json_extract(t.payload_json, '$.settledOverride') IS 'settled') AS settled,
+    return yield* queryLinkedThreads({
+      collection: "issues",
+      key,
+      columns: (sql) => sql`
         json_extract(link.value, '$.tracker') AS tracker,
         json_extract(link.value, '$.host') AS host,
         json_extract(link.value, '$.scope') AS scope,
-        json_extract(link.value, '$.key') AS key,
-        t.updated_at AS "updatedAt"
-      FROM orchestration_v2_projection_threads AS t
-      JOIN json_each(t.payload_json, '$.issues') AS link
-      WHERE t.deleted_at IS NULL
-        AND CASE WHEN json_extract(link.value, '$.key') = ${key.key.trim()}
-          THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-          ELSE 0
-        END
-      ORDER BY "updatedAt" DESC, id ASC
-    `.pipe(NodeSqliteClient.readOnly);
-    const threads = rows
-      .filter((row) => threadIssueKeysEqual(row, key))
-      .map(({ id, projectId, title, archivedAt, settled }) => ({
-        id,
-        projectId,
-        title,
-        archivedAt,
-        settled: settled === 1,
-      }));
-    return yield* decodeLinkedThreads({ threads });
+        json_extract(link.value, '$.key') AS key
+      `,
+      match: (sql) => sql`WHEN json_extract(link.value, '$.key') = ${key.key.trim()}`,
+      matches: (row: LinkedIssueThreadRow, target) => threadIssueKeysEqual(row, target),
+      decode: decodeLinkedThreads,
+    });
   },
   Effect.mapError(
     (cause) =>
