@@ -26,6 +26,7 @@ export interface ProcessStartProject {
     readonly command: string;
     readonly icon: string;
   }>;
+  readonly workspaceRoot?: string;
 }
 
 export interface ProcessStartInput {
@@ -65,6 +66,10 @@ export interface ProcessStartContext {
   readonly task?: string;
   /** 设置里的 pstack 角色表文本。 */
   readonly roleModels?: string;
+  /** 服务端解析并准入后的需求理解/澄清模型。 */
+  readonly clarifierModel?: ProcessStartModelSelection;
+  /** 服务端解析并准入后的 0->1 构建模型。 */
+  readonly builderModel?: ProcessStartModelSelection;
 }
 
 /**
@@ -114,6 +119,10 @@ export const withProcessStartFields = <I extends ProcessStartInput>(
       : shell.branch === null
         ? undefined
         : { type: "root" as const, branch: shell.branch };
+  const workspaceRoot =
+    typeof project?.workspaceRoot === "string" && project.workspaceRoot.trim() !== ""
+      ? project.workspaceRoot
+      : undefined;
   const {
     project: _clientProject,
     runtimeMode: _clientRuntimeMode,
@@ -124,6 +133,9 @@ export const withProcessStartFields = <I extends ProcessStartInput>(
     workspace: _clientWorkspace,
     ultracode: _clientUltracode,
     reviewers: _clientReviewers,
+    clarifierModel: _clientClarifierModel,
+    builderModel: _clientBuilderModel,
+    workspaceRoot: _clientWorkspaceRoot,
     ...rest
   } = payload;
   return {
@@ -138,6 +150,9 @@ export const withProcessStartFields = <I extends ProcessStartInput>(
       ...(context.task === undefined ? {} : { task: context.task }),
       ...(strongerModel === undefined ? {} : { strongerModel }),
       ...(workspace === undefined ? {} : { workspace }),
+      ...(context.clarifierModel === undefined ? {} : { clarifierModel: context.clarifierModel }),
+      ...(context.builderModel === undefined ? {} : { builderModel: context.builderModel }),
+      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
     },
   } as I;
 };

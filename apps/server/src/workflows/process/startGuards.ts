@@ -3,7 +3,14 @@
 // 核心不变量：process-* 读不到线程壳或设置即 fail-closed；客户端字段一律覆盖或删除；
 // 发起模型与升级模型都只有通过准入才进入流程。
 
-import { type ModelCapabilities, ProjectId, ThreadId } from "@t4tools/contracts";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  type ModelCapabilities,
+  ProjectId,
+  ProviderInstanceId,
+  providerInstanceConfigEnabledFlag,
+  ThreadId,
+} from "@t4tools/contracts";
 import {
   readT4HarnessConformanceReport,
   t4HarnessConformanceCachePath,
@@ -59,6 +66,8 @@ export interface ProcessStartSettings {
   readonly roleModels: string;
   readonly workflowsEnabled: boolean;
   readonly providerInstances: Readonly<Record<string, ProcessStartInstance>>;
+  readonly requirementsModelSelection?: ProcessStartModelSelection | null;
+  readonly builderModelSelection?: ProcessStartModelSelection | null;
 }
 
 export interface ProcessStartProvider {
@@ -218,6 +227,38 @@ const conformanceTierOf = (
 };
 
 /** 角色表盖出的升级目标；形状不对就当没有，不能把伪造值送进线程启动。 */
+const resolveProcessStartModel = Effect.fnUntraced(function* (
+  candidate: ProcessStartModelSelection | null | undefined,
+  fallback: ProcessStartModelSelection | undefined,
+  settings: ProcessStartSettings,
+  lookup: ProcessStartLookup,
+  fallbackInstanceId: string | undefined,
+  fallbackSnapshot: ProcessStartProvider | null,
+): Effect.fn.Return<ProcessStartModelSelection | undefined> {
+  if (candidate === null || candidate === undefined) return fallback;
+  if (candidate.instanceId.trim() === "" || candidate.model.trim() === "") return fallback;
+  const config = Object.hasOwn(settings.providerInstances, candidate.instanceId)
+    ? settings.providerInstances[candidate.instanceId]
+    : undefined;
+  if (config !== undefined) {
+    if (config.enabled === false || providerInstanceConfigEnabledFlag(config.config) === false) {
+      return fallback;
+    }
+  } else if (!isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(candidate.instanceId))) {
+    return fallback;
+  }
+  const snapshot =
+    candidate.instanceId === fallbackInstanceId
+      ? fallbackSnapshot
+      : yield* lookup.providerSnapshot(candidate.instanceId);
+  if (snapshot === null) return fallback;
+  if (config?.driver === T4_HARNESS_DRIVER_KIND) {
+    const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
+    if (!admitProcessModel(tier).admitted) return fallback;
+  }
+  return candidate;
+});
+
 const stampedStrongerModel = (payload: unknown): ProcessStartModelSelection | undefined => {
   const value = (payload as { readonly strongerModel?: unknown } | null)?.strongerModel;
   if (typeof value !== "object" || value === null) return undefined;
@@ -310,13 +351,31 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     options?.task === undefined
       ? yield* lookup.latestUserTask(shell.projectId, threadId)
       : options.task;
-  let enriched = withProcessStartFields(input, shell, project, {
-    ...(task === undefined ? {} : { task }),
-    roleModels: settings.roleModels,
-  });
   const selection = shell.modelSelection;
   const snapshot =
     selection === undefined ? null : yield* lookup.providerSnapshot(selection.instanceId);
+  const clarifierModel = yield* resolveProcessStartModel(
+    settings.requirementsModelSelection,
+    selection,
+    settings,
+    lookup,
+    selection?.instanceId,
+    snapshot,
+  );
+  const builderModel = yield* resolveProcessStartModel(
+    settings.builderModelSelection,
+    selection,
+    settings,
+    lookup,
+    selection?.instanceId,
+    snapshot,
+  );
+  let enriched = withProcessStartFields(input, shell, project, {
+    ...(task === undefined ? {} : { task }),
+    roleModels: settings.roleModels,
+    ...(clarifierModel === undefined ? {} : { clarifierModel }),
+    ...(builderModel === undefined ? {} : { builderModel }),
+  });
   const model = snapshot?.models.find((candidate) => candidate.slug === selection?.model);
   const profile = ultracodeProfile({
     capabilities: model?.capabilities,
@@ -464,9 +523,20 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
       ),
     projectShell: (projectId) =>
       quietly(
-        projectService
-          .getShell(ProjectId.make(projectId) as never)
-          .pipe(Effect.map((project) => (Option.isSome(project) ? project.value : null))),
+        projectService.getShell(ProjectId.make(projectId) as never).pipe(
+          Effect.map((project) =>
+            Option.isSome(project)
+              ? {
+                  scripts: project.value.scripts.map(({ id, command, icon }) => ({
+                    id,
+                    command,
+                    icon,
+                  })),
+                  workspaceRoot: project.value.workspaceRoot,
+                }
+              : null,
+          ),
+        ),
         null,
       ),
     settings: quietly(
@@ -477,6 +547,8 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
           providerInstances: settings.providerInstances as Readonly<
             Record<string, ProcessStartInstance>
           >,
+          requirementsModelSelection: settings.requirementsModelSelection,
+          builderModelSelection: settings.builderModelSelection,
         })),
       ),
       null,

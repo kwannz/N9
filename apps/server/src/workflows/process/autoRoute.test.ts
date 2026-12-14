@@ -1,7 +1,7 @@
-// 职责：自动路由的决策测试：显式命令优先、流程模式与脏来源跳过、合法流程启动、direct 放行、
-// 两次非法问人、Ultracode 拒绝 direct、分类调用失败回退普通回合、既有凭据不重复分类。
+// 职责：自动路由的决策测试：显式命令优先、流程模式与脏来源跳过、合法流程启动、禁止 direct、
+// 两次非法问人、分类调用失败回退普通回合、既有凭据不重复分类。
 // 边界：分类器与启动/通知全部注入假实现，不发网络、不查库。
-// 不变量：非法答案绝不启动流程；同一条命令不会既启动流程又落成普通回合。
+// 不变量：非法答案（含 direct）绝不启动流程也不落成普通回合；同一条命令只消耗一次路由结果。
 
 import { it as effectIt } from "@effect/vitest";
 import { CommandId, MessageId, type OrchestrationV2Command, ThreadId } from "@t4tools/contracts";
@@ -55,6 +55,7 @@ const harness = (
 ) => {
   const calls = {
     classify: 0,
+    classifyOptions: [] as Array<{ readonly disallowDirect?: boolean } | undefined>,
     starts: [] as StartProcessInput[],
     notices: [] as PostNoticeInput[],
   };
@@ -73,8 +74,12 @@ const harness = (
           ? null
           : {
               model: "judge",
-              classify: () => {
+              classify: (
+                _task: string,
+                classifyOptions?: { readonly disallowDirect?: boolean },
+              ) => {
                 const answer = answers[Math.min(calls.classify, answers.length - 1)];
+                calls.classifyOptions.push(classifyOptions);
                 calls.classify += 1;
                 return answer instanceof Error
                   ? Effect.fail(new ProcessClassifierError({ message: answer.message }))
@@ -204,11 +209,20 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("lets a classified direct run as an ordinary turn", () =>
+  effectIt.effect("rejects direct twice and asks the person instead of dispatching", () =>
     Effect.gen(function* () {
-      const { deps, calls } = harness({ answers: ["direct"] });
-      expect(yield* autoRouteMessage(message(), deps)).toEqual({ kind: "dispatch" });
-      expect(calls.starts).toHaveLength(0);
+      for (const avoidDirect of [false, true]) {
+        const { deps, calls } = harness({ avoidDirect, answers: ["direct", "direct"] });
+        const outcome = yield* autoRouteMessage(message(), deps);
+        expect(outcome).toMatchObject({ kind: "asked", sequence: 9 });
+        expect(calls.classify).toBe(2);
+        expect(calls.classifyOptions).toEqual([{ disallowDirect: true }, { disallowDirect: true }]);
+        expect(calls.starts).toHaveLength(0);
+        expect(calls.notices).toHaveLength(1);
+        expect(calls.notices[0]?.text).toContain("/bug-fix");
+        expect(calls.notices[0]?.text).toContain("/feature");
+        expect(calls.notices[0]?.text).toContain("Direct routing is not allowed");
+      }
     }),
   );
 
@@ -225,27 +239,18 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("lets direct through as an ordinary turn when Ultracode keeps seeing it", () =>
+  effectIt.effect("starts the playbook when direct is followed by a valid route", () =>
     Effect.gen(function* () {
-      // A trivial message ("thanks") classifies direct even under Ultracode. The retry is the
-      // Ultracode rule's one chance to pick a process; a second readable direct is still a legal
-      // enum answer and must reach the model rather than be dropped by an ask-human notice.
-      const { deps, calls } = harness({ avoidDirect: true, answers: ["direct", "direct"] });
-      expect(yield* autoRouteMessage(message(), deps)).toEqual({ kind: "dispatch" });
-      expect(calls.classify).toBe(2);
-      expect(calls.starts).toHaveLength(0);
-      expect(calls.notices).toHaveLength(0);
-    }),
-  );
-
-  effectIt.effect("takes a valid playbook on the retry when Ultracode refused direct", () =>
-    Effect.gen(function* () {
-      const { deps, calls } = harness({ avoidDirect: true, answers: ["direct", "feature"] });
-      expect(yield* autoRouteMessage(message(), deps)).toMatchObject({
-        kind: "started",
-        route: "feature",
-      });
-      expect(calls.starts).toHaveLength(1);
+      for (const avoidDirect of [false, true]) {
+        const { deps, calls } = harness({ avoidDirect, answers: ["direct", "feature"] });
+        expect(yield* autoRouteMessage(message(), deps)).toMatchObject({
+          kind: "started",
+          route: "feature",
+          workflow: "process-feature",
+        });
+        expect(calls.starts).toHaveLength(1);
+        expect(calls.notices).toHaveLength(0);
+      }
     }),
   );
 
