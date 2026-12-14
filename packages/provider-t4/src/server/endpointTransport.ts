@@ -6,7 +6,10 @@
 import type { ProbeUsage } from "@t4tools/harness-core/conformance/probes";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { normalizeT4HarnessBaseUrl } from "../settings.ts";
 import {
@@ -44,7 +47,7 @@ export interface ModelTurn {
   readonly toolCalls: ReadonlyArray<ModelToolCall>;
   readonly usage: ProbeUsage & { readonly cacheReadTokens: number };
   readonly status: number;
-  /** Anthropic thinking 块原样回传用；其它协议不填。 */
+  /** Anthropic thinking 块或 Responses reasoning item 原样回传用；其它协议不填。 */
   readonly rawContent?: unknown;
   /** OpenAI-Chat 的 reasoning_content，多轮时必须原样回传。 */
   readonly reasoningContent?: string;
@@ -102,6 +105,43 @@ const parseJsonRecord = (raw: string): Record<string, unknown> | undefined => {
 const joinUrl = (baseUrl: string, path: string): string =>
   `${baseUrl.trim().replace(/\/+$/u, "")}${path}`;
 
+const REDACTED = "[redacted]";
+
+/** 密钥可能以 URL 编码或 JSON 转义形态出现在错误正文里，三种形态都要抹掉。 */
+const secretVariants = (apiKey: string | undefined): Array<string> => {
+  if (apiKey === undefined || apiKey.length === 0) return [];
+  const variants = new Set<string>([apiKey]);
+  const encoded = encodeURIComponent(apiKey);
+  if (encoded.length > 0) {
+    variants.add(encoded);
+    variants.add(encoded.replace(/%[0-9A-F]{2}/gu, (match) => match.toLowerCase()));
+  }
+  const json = JSON.stringify(apiKey);
+  if (json.length >= 2) variants.add(json.slice(1, -1));
+  return [...variants].filter((variant) => variant.length > 0).sort((a, b) => b.length - a.length);
+};
+
+const redactSecret = (message: string, apiKey: string | undefined): string => {
+  let redacted = message;
+  for (const variant of secretVariants(apiKey)) {
+    redacted = redacted.split(variant).join(REDACTED);
+  }
+  return redacted
+    .replace(
+      /\b(bearer|basic)\s+[^\s"',;}]+/giu,
+      (_match, scheme: string) => `${scheme} ${REDACTED}`,
+    )
+    .replace(/\bsk-[A-Za-z0-9._-]+/gu, REDACTED)
+    .replace(
+      /([?&](?:key|api[_-]?key|access[_-]?token|token)=)[^&#\s"',;})]+/giu,
+      (_match, prefix: string) => `${prefix}${REDACTED}`,
+    )
+    .replace(
+      /\b(api[_-]?key|x-api-key|authorization|access[_-]?token|token)(\s*[:=]\s*)(?!["']?(?:bearer|basic)\b)(?!["']?\[redacted\])["']?[^\s"',;}]+/giu,
+      (_match, name: string) => `${name}: ${REDACTED}`,
+    );
+};
+
 /** 错误只留一句可展示的原因；密钥与超长正文都不外泄。 */
 const failure = (
   probe: string,
@@ -111,19 +151,150 @@ const failure = (
 ): ConformanceTransportError =>
   new ConformanceTransportError({
     probe,
-    message: (apiKey === undefined ? message : message.split(apiKey).join("[redacted]")).slice(
-      0,
-      500,
-    ),
+    message: redactSecret(message, apiKey).slice(0, 500),
     ...(unobserved ? { unobserved: true } : {}),
   });
+
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+export const T4_HARNESS_MAX_RESPONSE_BYTES = MAX_RESPONSE_BYTES;
+
+type Ipv4Octets = readonly [number, number, number, number];
+
+const parseIpv4 = (host: string): Ipv4Octets | undefined => {
+  const parts = host.split(".");
+  if (parts.length !== 4) return undefined;
+  const octets: Array<number> = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return undefined;
+    const value = Number(part);
+    if (value > 255) return undefined;
+    octets.push(value);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+};
+
+const isBlockedMetadataIpv4 = (octets: Ipv4Octets): boolean =>
+  (octets[0] === 169 && octets[1] === 254) ||
+  (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
+
+const isBlockedIpv4 = (octets: Ipv4Octets): boolean =>
+  octets[0] === 0 || isBlockedMetadataIpv4(octets);
+
+const ipv4FromHextets = (high: number, low: number): string =>
+  `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+
+const parseIpv6Hextets = (host: string): ReadonlyArray<number> | undefined => {
+  if (!host.includes(":")) return undefined;
+  const zoneIndex = host.indexOf("%");
+  let normalized = zoneIndex === -1 ? host : host.slice(0, zoneIndex);
+  const lastColon = normalized.lastIndexOf(":");
+  const tail = normalized.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const ipv4 = parseIpv4(tail);
+    if (ipv4 === undefined) return undefined;
+    const high = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const low = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+  const parsePart = (part: string): ReadonlyArray<number> | undefined => {
+    if (part.length === 0) return [];
+    const hextets: Array<number> = [];
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/iu.test(group)) return undefined;
+      hextets.push(Number.parseInt(group, 16));
+    }
+    return hextets;
+  };
+  const compressed = normalized.split("::");
+  if (compressed.length > 2) return undefined;
+  if (compressed.length === 2) {
+    const head = parsePart(compressed[0]!);
+    const tailHextets = parsePart(compressed[1]!);
+    if (head === undefined || tailHextets === undefined) return undefined;
+    if (head.length + tailHextets.length >= 8) return undefined;
+    const zeros = new Array<number>(8 - head.length - tailHextets.length).fill(0);
+    return [...head, ...zeros, ...tailHextets];
+  }
+  const hextets = parsePart(normalized);
+  return hextets !== undefined && hextets.length === 8 ? hextets : undefined;
+};
+
+const ipv4FromEmbeddedIpv6 = (host: string): string | undefined => {
+  const hextets = parseIpv6Hextets(host);
+  if (hextets === undefined) return undefined;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets as readonly [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (
+    h0 === 0x0064 &&
+    h1 === 0xff9b &&
+    ((h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) || h2 === 1)
+  ) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (h0 === 0x2002) return ipv4FromHextets(h1, h2);
+  if (
+    h0 === 0 &&
+    h1 === 0 &&
+    h2 === 0 &&
+    h3 === 0 &&
+    h4 === 0 &&
+    h5 === 0 &&
+    !(h6 === 0 && (h7 === 0 || h7 === 1))
+  ) {
+    return ipv4FromHextets(h6, h7);
+  }
+  return undefined;
+};
+
+const unbracketHostname = (rawHostname: string): string => {
+  const lower = rawHostname.trim().toLowerCase();
+  return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
+};
+
+const AWS_IPV6_METADATA_HEXTETS: ReadonlyArray<number> = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+
+const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
+  hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
+  AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
+
+/** 与 relayModelDiscovery 对齐：元数据、未指定地址与 IPv6 link-local/内嵌形式拒绝；RFC1918/CGNAT/普通 ULA 放行。 */
+const isBlockedEndpointHost = (rawHostname: string): boolean => {
+  const host = unbracketHostname(rawHostname).replace(/\.+$/u, "");
+  if (host === "metadata.google.internal") return true;
+  const embedded = ipv4FromEmbeddedIpv6(host);
+  const octets = embedded !== undefined ? parseIpv4(embedded) : parseIpv4(host);
+  if (octets !== undefined && isBlockedIpv4(octets)) return true;
+  const hextets = parseIpv6Hextets(host);
+  if (hextets !== undefined) {
+    if (hextets.every((part) => part === 0)) return true;
+    if (isAwsIpv6Metadata(hextets)) return true;
+    const h0 = hextets[0] ?? 0;
+    if ((h0 & 0xffc0) === 0xfe80) return true;
+  }
+  return false;
+};
 
 const responseBody = (value: unknown): Record<string, unknown> | undefined =>
   isRecord(value) ? value : undefined;
 
-const bodyText = (value: unknown): string => {
+const bodyText = (value: unknown, apiKey?: string): string => {
   try {
-    return JSON.stringify(value);
+    const text = JSON.stringify(value);
+    return apiKey === undefined ? text : redactSecret(text, apiKey);
   } catch {
     return "";
   }
@@ -133,8 +304,11 @@ interface ProtocolAdapter {
   readonly path: string;
   readonly headers: (apiKey: string | undefined) => Record<string, string>;
   readonly body: (input: SendInput, model: string, stream: boolean) => unknown;
-  readonly parse: (body: unknown) => Omit<ModelTurn, "status">;
+  readonly parse: (body: unknown, allocateToolId: () => string) => Omit<ModelTurn, "status">;
 }
+
+const validToolId = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
 
 const anthropicContent = (message: ModelConversationMessage): unknown => {
   if (message.role === "user") return [{ type: "text", text: message.text }];
@@ -149,9 +323,9 @@ const anthropicContent = (message: ModelConversationMessage): unknown => {
   if (Array.isArray(message.rawContent)) return message.rawContent;
   return [
     ...(message.text.length === 0 ? [] : [{ type: "text", text: message.text }]),
-    ...message.toolCalls.map((call, index) => ({
+    ...message.toolCalls.map((call) => ({
       type: "tool_use",
-      id: call.id ?? `toolu_probe_${index}`,
+      id: call.id ?? `toolu_probe_${call.name}`,
       name: call.name,
       input: parseJsonRecord(call.argumentsJson) ?? {},
     })),
@@ -172,8 +346,8 @@ const openAiChatMessage = (message: ModelConversationMessage): Array<Record<stri
         ...(message.toolCalls.length === 0
           ? {}
           : {
-              tool_calls: message.toolCalls.map((call, index) => ({
-                id: call.id ?? `call_probe_${index}`,
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id ?? `call_probe_${call.name}`,
                 type: "function",
                 function: { name: call.name, arguments: call.argumentsJson },
               })),
@@ -192,11 +366,15 @@ const openAiChatMessage = (message: ModelConversationMessage): Array<Record<stri
 const responsesInput = (message: ModelConversationMessage): Array<unknown> => {
   if (message.role === "user") return [{ role: "user", content: message.text }];
   if (message.role === "assistant") {
+    const reasoning = Array.isArray(message.rawContent)
+      ? message.rawContent.filter(isRecord).filter((item) => item.type === "reasoning")
+      : [];
     return [
+      ...reasoning,
       ...(message.text.length === 0 ? [] : [{ role: "assistant", content: message.text }]),
-      ...message.toolCalls.map((call, index) => ({
+      ...message.toolCalls.map((call) => ({
         type: "function_call",
-        call_id: call.id ?? `call_probe_${index}`,
+        call_id: call.id ?? `call_probe_${call.name}`,
         name: call.name,
         arguments: call.argumentsJson,
       })),
@@ -209,9 +387,13 @@ const responsesInput = (message: ModelConversationMessage): Array<unknown> => {
   }));
 };
 
-const parseAnthropic = (body: unknown): Omit<ModelTurn, "status"> => {
+const parseAnthropic = (body: unknown, allocateToolId: () => string): Omit<ModelTurn, "status"> => {
   const record = responseBody(body) ?? {};
-  const blocks = arrayField(record, "content").filter(isRecord);
+  const rawBlocks = arrayField(record, "content").filter(isRecord);
+  const blocks = rawBlocks.map((block) => {
+    if (block.type !== "tool_use" || validToolId(block.id) !== undefined) return block;
+    return { ...block, id: allocateToolId() };
+  });
   const usage = responseBody(record.usage) ?? {};
   return {
     text: blocks
@@ -221,7 +403,7 @@ const parseAnthropic = (body: unknown): Omit<ModelTurn, "status"> => {
     toolCalls: blocks
       .filter((block) => block.type === "tool_use")
       .map((block) => ({
-        ...(typeof block.id === "string" ? { id: block.id } : {}),
+        ...(validToolId(block.id) === undefined ? {} : { id: validToolId(block.id) }),
         name: stringField(block, "name"),
         argumentsJson: bodyText(block.input),
       })),
@@ -234,7 +416,10 @@ const parseAnthropic = (body: unknown): Omit<ModelTurn, "status"> => {
   };
 };
 
-const parseOpenAiChat = (body: unknown): Omit<ModelTurn, "status"> => {
+const parseOpenAiChat = (
+  body: unknown,
+  allocateToolId: () => string,
+): Omit<ModelTurn, "status"> => {
   const record = responseBody(body) ?? {};
   const choice = arrayField(record, "choices").find(isRecord) ?? {};
   const message = responseBody(choice.message) ?? {};
@@ -247,11 +432,14 @@ const parseOpenAiChat = (body: unknown): Omit<ModelTurn, "status"> => {
       : {}),
     toolCalls: arrayField(message, "tool_calls")
       .filter(isRecord)
-      .map((call) => ({
-        ...(typeof call.id === "string" ? { id: call.id } : {}),
-        name: stringField(responseBody(call.function), "name"),
-        argumentsJson: stringField(responseBody(call.function), "arguments"),
-      })),
+      .map((call) => {
+        const id = validToolId(call.id) ?? allocateToolId();
+        return {
+          id,
+          name: stringField(responseBody(call.function), "name"),
+          argumentsJson: stringField(responseBody(call.function), "arguments"),
+        };
+      }),
     usage: {
       durationMs: 0,
       tokens:
@@ -264,11 +452,12 @@ const parseOpenAiChat = (body: unknown): Omit<ModelTurn, "status"> => {
   };
 };
 
-const parseResponses = (body: unknown): Omit<ModelTurn, "status"> => {
+const parseResponses = (body: unknown, allocateToolId: () => string): Omit<ModelTurn, "status"> => {
   const record = responseBody(body) ?? {};
   const usage = responseBody(record.usage) ?? {};
   const inputDetails = responseBody(usage.input_tokens_details);
   const output = arrayField(record, "output").filter(isRecord);
+  const reasoning = output.filter((item) => item.type === "reasoning");
   return {
     text: output
       .filter((item) => item.type === "message")
@@ -279,10 +468,11 @@ const parseResponses = (body: unknown): Omit<ModelTurn, "status"> => {
     toolCalls: output
       .filter((item) => item.type === "function_call")
       .map((item) => ({
-        ...(typeof item.call_id === "string" ? { id: item.call_id } : {}),
+        id: validToolId(item.call_id) ?? allocateToolId(),
         name: stringField(item, "name"),
         argumentsJson: stringField(item, "arguments"),
       })),
+    ...(reasoning.length === 0 ? {} : { rawContent: reasoning }),
     usage: {
       durationMs: 0,
       tokens: numberField(usage, "input_tokens") + numberField(usage, "output_tokens"),
@@ -400,16 +590,16 @@ type AdapterResolution =
   | { readonly ok: false; readonly error: ConformanceTransportError };
 
 function protocolAdapter(protocol: string, probe: string): AdapterResolution {
-  const adapter = (ADAPTERS as Record<string, ProtocolAdapter | undefined>)[protocol];
-  return adapter === undefined
-    ? {
-        ok: false,
-        error: new ConformanceTransportError({
-          probe,
-          message: `Protocol '${protocol}' has no probe transport.`,
-        }),
-      }
-    : { ok: true, adapter };
+  if (!Object.hasOwn(ADAPTERS, protocol)) {
+    return {
+      ok: false,
+      error: new ConformanceTransportError({
+        probe,
+        message: `Protocol '${protocol}' has no probe transport.`,
+      }),
+    };
+  }
+  return { ok: true, adapter: ADAPTERS[protocol as T4HarnessProbeProtocol] };
 }
 
 export interface EndpointConversation {
@@ -426,9 +616,134 @@ const executeJson = (
     // fetch strips `authorization` cross-origin but not custom headers, so an Anthropic
     // `x-api-key` would otherwise reach whatever origin the saved URL redirects to.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout(DEFAULT_TIMEOUT),
     Effect.mapError((error) => failure(probe, `Endpoint request failed: ${String(error)}`, apiKey)),
   );
+
+const decodeJsonBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const isConformanceTransportError = Schema.is(ConformanceTransportError);
+
+const readJsonBody = Effect.fn("t4HarnessEndpoint.readJsonBody")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+  probe: string,
+  apiKey: string | undefined,
+) {
+  const contentLength = response.headers["content-length"];
+  if (contentLength !== undefined) {
+    const declared = Number(contentLength.trim());
+    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+      const web = HttpClientResponse.toWeb(response);
+      if (Option.isSome(web)) {
+        yield* Effect.promise(async () => {
+          await web.value.body?.cancel().catch(() => {});
+        });
+      }
+      return yield* failure(
+        probe,
+        `Endpoint response exceeded the ${MAX_RESPONSE_BYTES} byte limit.`,
+        apiKey,
+      );
+    }
+  }
+  const webResponse = HttpClientResponse.toWeb(response);
+  if (Option.isSome(webResponse) && webResponse.value.body === null) return null;
+  let totalBytes = 0;
+  let tooLarge = false;
+  const chunks: Array<Uint8Array> = [];
+  yield* response.stream.pipe(
+    Stream.runForEachWhile((chunk) =>
+      Effect.sync(() => {
+        totalBytes += chunk.byteLength;
+        if (totalBytes > MAX_RESPONSE_BYTES) {
+          tooLarge = true;
+          return false;
+        }
+        chunks.push(chunk);
+        return true;
+      }),
+    ),
+    Effect.mapError((error) =>
+      failure(probe, `Endpoint returned an unreadable body: ${String(error)}`, apiKey),
+    ),
+  );
+  if (tooLarge) {
+    return yield* failure(
+      probe,
+      `Endpoint response exceeded the ${MAX_RESPONSE_BYTES} byte limit.`,
+      apiKey,
+    );
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder("utf-8").decode(bytes);
+  if (text === "") return null;
+  const decoded = decodeJsonBody(text);
+  if (Option.isNone(decoded)) {
+    return yield* failure(probe, "Endpoint returned unreadable JSON.", apiKey);
+  }
+  return decoded.value;
+});
+
+/** 无 id 的 tool call 也必须可配对：按会话单调分配，assistant 调用与 tool 结果共享同一 id。 */
+const normalizeToolIds = (
+  messages: ReadonlyArray<ModelConversationMessage>,
+  allocateToolId: () => string,
+): ReadonlyArray<ModelConversationMessage> => {
+  const normalized: Array<ModelConversationMessage> = [];
+  let pending: Array<{ readonly id: string; readonly name: string }> = [];
+  for (const message of messages) {
+    if (message.role === "user") {
+      pending = [];
+      normalized.push(message);
+      continue;
+    }
+    if (message.role === "assistant") {
+      pending = [];
+      const toolCalls = message.toolCalls.map((call) => {
+        const id = validToolId(call.id) ?? allocateToolId();
+        pending.push({ id, name: call.name });
+        return call.id === id ? call : { ...call, id };
+      });
+      let rawContent = message.rawContent;
+      if (Array.isArray(rawContent)) {
+        let toolUseIndex = 0;
+        rawContent = rawContent.map((item) => {
+          if (!isRecord(item) || item.type !== "tool_use") return item;
+          const assigned = toolCalls[toolUseIndex]?.id;
+          toolUseIndex += 1;
+          if (validToolId(item.id) !== undefined || assigned === undefined) return item;
+          return { ...item, id: assigned };
+        });
+      }
+      normalized.push({
+        ...message,
+        toolCalls,
+        ...(rawContent === undefined ? {} : { rawContent }),
+      });
+      continue;
+    }
+    const results = message.results.map((result) => {
+      const explicitId = validToolId(result.id);
+      if (explicitId !== undefined) {
+        const matched = pending.findIndex((entry) => entry.id === explicitId);
+        if (matched >= 0) pending.splice(matched, 1);
+        return result;
+      }
+      const sameName = pending.findIndex((entry) => entry.name === result.name);
+      const index = sameName >= 0 ? sameName : pending.length > 0 ? 0 : -1;
+      if (index >= 0) {
+        const [entry] = pending.splice(index, 1);
+        return { ...result, id: entry!.id };
+      }
+      return { ...result, id: allocateToolId() };
+    });
+    normalized.push({ ...message, results });
+  }
+  return normalized;
+};
 
 /** 可注入 client 的会话工厂；测试用它校验任意 maxTokens/thinking 组合下的出站请求体。 */
 export const makeConversationWithClient = Effect.fn("makeConversationWithClient")(
@@ -442,38 +757,72 @@ export const makeConversationWithClient = Effect.fn("makeConversationWithClient"
     if (!resolution.ok) return yield* resolution.error;
     const { adapter } = resolution;
     const url = joinUrl(normalizeT4HarnessBaseUrl(target.baseUrl, target.protocol), adapter.path);
+    if (!URL.canParse(url)) {
+      return yield* failure(input.probe, "The endpoint URL is not a valid URL.", target.apiKey);
+    }
+    const parsedUrl = new URL(url);
+    if (
+      (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+      isBlockedEndpointHost(parsedUrl.hostname)
+    ) {
+      return yield* failure(
+        input.probe,
+        "The endpoint URL targets a blocked cloud metadata or private address.",
+        target.apiKey,
+      );
+    }
     const headers = adapter.headers(target.apiKey);
+    let fallbackSequence = 0;
+    const allocateToolId = () => {
+      fallbackSequence += 1;
+      const prefix = target.protocol === "anthropic" ? "toolu_probe" : "call_probe";
+      return `${prefix}_${fallbackSequence}`;
+    };
 
     const send = Effect.fn("t4HarnessEndpoint.send")(function* (sendInput: SendInput) {
+      const messages = normalizeToolIds(sendInput.messages, allocateToolId);
       const startedAt = yield* Clock.currentTimeMillis;
-      const response = yield* executeJson(
-        client,
-        input.probe,
-        target.apiKey,
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.setHeaders(headers),
-          HttpClientRequest.bodyJsonUnsafe(adapter.body(sendInput, target.model, false)),
-        ),
-      );
-      const body = yield* response.json.pipe(
-        Effect.mapError((error) =>
-          failure(
-            input.probe,
-            `Endpoint returned unreadable JSON: ${String(error)}`,
-            target.apiKey,
-          ),
-        ),
-      );
-      if (response.status < 200 || response.status >= 300) {
-        return yield* failure(
+      const requestEffect = Effect.gen(function* () {
+        const response = yield* executeJson(
+          client,
           input.probe,
-          `Endpoint returned HTTP ${response.status}: ${bodyText(body)}`,
           target.apiKey,
+          HttpClientRequest.post(url).pipe(
+            HttpClientRequest.setHeaders(headers),
+            HttpClientRequest.bodyJsonUnsafe(
+              adapter.body({ ...sendInput, messages }, target.model, false),
+            ),
+          ),
         );
-      }
-      const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-      const turn = adapter.parse(body);
-      return { ...turn, usage: { ...turn.usage, durationMs: elapsed }, status: response.status };
+        const body = yield* readJsonBody(response, input.probe, target.apiKey);
+        if (response.status < 200 || response.status >= 300) {
+          return yield* failure(
+            input.probe,
+            `Endpoint returned HTTP ${response.status}: ${bodyText(body, target.apiKey)}`,
+            target.apiKey,
+          );
+        }
+        const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+        const turn = adapter.parse(body, allocateToolId);
+        return { ...turn, usage: { ...turn.usage, durationMs: elapsed }, status: response.status };
+      });
+      return yield* requestEffect.pipe(
+        Effect.timeout(DEFAULT_TIMEOUT),
+        Effect.mapError((error) => {
+          if (isConformanceTransportError(error)) return error;
+          const tag =
+            typeof error === "object" && error !== null && "_tag" in error
+              ? (error as { readonly _tag?: unknown })._tag
+              : undefined;
+          return failure(
+            input.probe,
+            tag === "TimeoutError"
+              ? `Endpoint request timed out after ${DEFAULT_TIMEOUT}.`
+              : `Endpoint request failed: ${String(error)}`,
+            target.apiKey,
+          );
+        }),
+      );
     });
 
     return { send };
@@ -556,6 +905,10 @@ const COMMAND_TOOL: ModelToolDefinition = {
   },
 };
 
+const SUBMIT_TOOL_NAME = "t4_submit_output";
+
+const isSubmitToolName = (name: string): boolean => name === SUBMIT_TOOL_NAME;
+
 const submitArgumentsValid = (argumentsJson: string): boolean => {
   const parsed = parseJsonRecord(argumentsJson);
   return parsed !== undefined && typeof parsed.value === "string";
@@ -632,9 +985,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           for (let correction = 0; correction < 3; correction += 1) {
             const turn = yield* runTurn({ messages, tools: [SUBMIT_TOOL] });
             usage = sumUsage(usage, usageOf(turn));
-            const submits = turn.toolCalls.filter(
-              (call) => call.name === "t4_submit_output" || call.name.endsWith("t4_submit_output"),
-            );
+            const submits = turn.toolCalls.filter((call) => isSubmitToolName(call.name));
             if (submits.length === 0) break;
             for (const submit of submits) {
               attempts.push({
@@ -646,11 +997,12 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
             messages.push(assistantHistory(turn));
             messages.push({
               role: "tool",
-              results: submits.map((submit) => ({
-                ...(submit.id === undefined ? {} : { id: submit.id }),
-                name: submit.name,
-                content:
-                  "Submission rejected: the arguments must be a JSON object with a string 'value'.",
+              results: turn.toolCalls.map((call) => ({
+                ...(call.id === undefined ? {} : { id: call.id }),
+                name: call.name,
+                content: isSubmitToolName(call.name)
+                  ? "Submission rejected: the arguments must be a JSON object with a string 'value'."
+                  : "Tool call was not executed: submit the result with t4_submit_output.",
                 isError: true,
               })),
             });
@@ -674,9 +1026,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
             tools: [SUBMIT_TOOL],
           });
           const submitIndex = turn.toolCalls.findIndex(
-            (call) =>
-              (call.name === "t4_submit_output" || call.name.endsWith("t4_submit_output")) &&
-              submitArgumentsValid(call.argumentsJson),
+            (call) => isSubmitToolName(call.name) && submitArgumentsValid(call.argumentsJson),
           );
           return {
             submitted: submitIndex >= 0,
@@ -701,7 +1051,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
             tools: [WRITE_TOOL],
             maxTokens: 8192,
           });
-          const write = turn.toolCalls.find((call) => call.name.includes("write"));
+          const write = turn.toolCalls.find((call) => call.name.toLowerCase().includes("write"));
           return {
             writeArgumentsJson: write?.argumentsJson,
             usage: usageOf(turn),
@@ -740,10 +1090,6 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           };
         }
         case "C9": {
-          // 只有 Anthropic 协议有可回传的 thinking 块；其它协议没有该往返。
-          if (target.protocol !== "anthropic") {
-            return { secondTurnStatus: 200, usage: { durationMs: 0, tokens: 0 } };
-          }
           const first = yield* runTurn({
             messages: [
               { role: "user", text: "Read the file admission-probe.txt with the read_file tool." },

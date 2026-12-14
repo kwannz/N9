@@ -11,7 +11,20 @@ export type OverflowErrorClass = "http-413" | "context-length-exceeded";
  */
 const CONTEXT_LENGTH_PATTERN =
   /context[_ ]?length[_ ]?exceeded|\bprompt is too long\b|\binput token count\b[^\n]{0,80}\bexceeds\s+(?:the\s+)?maximum\b|\bmaximum context length\b|\btoo many tokens\b/i;
-const STATUS_413_PATTERN = /(?:^|[^\d])413(?:[^\d]|$)/;
+const CODE_413_PATTERN = /(?:^|[^\d])413(?:[^\d]|$)/;
+/**
+ * 正文里的 413 必须带 HTTP/状态语境；普通叙述里出现数字 413（行号、计数、端口）
+ * 不能当成超限错误。
+ */
+const MESSAGE_413_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?|statuscode|api\s+error|error|response|code)\b\s*(?:(?:[:=]\s*)|\(\s*|\[\s*)?(?:http\s+)?413\b/iu,
+  /(?:^|[\s([:=])413\s*[:.)-]?\s*(?:payload\s+too\s+large|request\s+entity\s+too\s+large|content\s+too\s+large|too\s+large|request\s+too\s+large)\b/iu,
+  /\b(?:payload\s+too\s+large|request\s+entity\s+too\s+large|content\s+too\s+large|too\s+large)\b[^\n]{0,20}?\(?\s*413\s*\)?/iu,
+  /^\s*413\s*$/u,
+];
+
+const isMessage413 = (message: string): boolean =>
+  MESSAGE_413_PATTERNS.some((pattern) => pattern.test(message));
 
 interface ErrorFacts {
   statuses: Array<number>;
@@ -19,10 +32,11 @@ interface ErrorFacts {
   messages: Array<string>;
 }
 
-function collectFacts(value: unknown, facts: ErrorFacts, depth: number): void {
+function collectFacts(value: unknown, facts: ErrorFacts, depth: number, fromArray = false): void {
   if (depth > 3 || value === null || value === undefined) return;
   if (typeof value === "number") {
-    facts.statuses.push(value);
+    // 顶层 413 仍按状态码识别；嵌套数组里的裸数字只是数据，不能冒充 HTTP 状态。
+    if (!(fromArray && depth > 0)) facts.statuses.push(value);
     return;
   }
   if (typeof value === "string") {
@@ -36,7 +50,7 @@ function collectFacts(value: unknown, facts: ErrorFacts, depth: number): void {
   }
   if (typeof value !== "object") return;
   if (Array.isArray(value)) {
-    for (const item of value) collectFacts(item, facts, depth + 1);
+    for (const item of value) collectFacts(item, facts, depth + 1, true);
     return;
   }
 
@@ -102,8 +116,8 @@ export function classifyOverflowError(error: unknown): OverflowErrorClass | unde
 
   const has413 =
     facts.statuses.includes(413) ||
-    facts.codes.some((code) => STATUS_413_PATTERN.test(code)) ||
-    facts.messages.some((message) => STATUS_413_PATTERN.test(message));
+    facts.codes.some((code) => CODE_413_PATTERN.test(code)) ||
+    facts.messages.some((message) => isMessage413(message));
   if (has413) return "http-413";
 
   const hasContextLengthCode = facts.codes.some((code) => CONTEXT_LENGTH_PATTERN.test(code));

@@ -71,9 +71,17 @@ function entryTag(entry: T4AppContextEntry): string {
   return fnv1a64(`${entry.key}\u0000${entry.text}`).slice(0, 16);
 }
 
-export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry>): string {
-  if (entries.length === 0) return "";
+interface RenderedAppContext {
+  readonly body: string;
+  readonly rendered: ReadonlyArray<T4AppContextEntry>;
+  readonly skipped: ReadonlyArray<T4AppContextEntry>;
+}
+
+function renderAppContext(entries: ReadonlyArray<T4AppContextEntry>): RenderedAppContext {
+  if (entries.length === 0) return { body: "", rendered: [], skipped: [] };
   const blocks: string[] = [];
+  const rendered: Array<T4AppContextEntry> = [];
+  const skipped: Array<T4AppContextEntry> = [];
   let length = 0;
   let truncated = false;
   for (const entry of entries) {
@@ -83,16 +91,26 @@ export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry
       `</external_t4_app_context_${tag}>`,
       entry.text,
     );
+    if (block.length > APP_CONTEXT_RENDER_LIMIT) {
+      // 单条就超过上限的条目永远塞不进信封；跳过并记入 skipped，避免每轮只剩 marker。
+      skipped.push(entry);
+      continue;
+    }
     const cost = blocks.length === 0 ? block.length : block.length + "\n\n".length;
     if (length + cost > APP_CONTEXT_RENDER_LIMIT) {
       truncated = true;
       break;
     }
     blocks.push(block);
+    rendered.push(entry);
     length += cost;
   }
-  if (truncated) blocks.push(APP_CONTEXT_TRUNCATION_MARKER);
-  return blocks.join("\n\n");
+  if (truncated || skipped.length > 0) blocks.push(APP_CONTEXT_TRUNCATION_MARKER);
+  return { body: blocks.join("\n\n"), rendered, skipped };
+}
+
+export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry>): string {
+  return renderAppContext(entries).body;
 }
 
 export interface T4AppContextDelta {
@@ -141,19 +159,18 @@ export class T4AppContextBinding {
     const candidates = parsed.entries.filter(
       (entry) => this.seen.get(entry.key) !== fnv1a64(entry.text),
     );
-    const body = renderAppContextEntries(candidates);
+    const { body, rendered, skipped } = renderAppContext(candidates);
     if (body === "") return undefined;
-    const fresh = candidates.filter((entry) =>
-      body.includes(`<external_t4_app_context_${entryTag(entry)} key=`),
-    );
     let committed = false;
     return {
-      entries: fresh,
+      entries: rendered,
       body,
       commit: () => {
         if (committed) return;
         committed = true;
-        for (const entry of fresh) this.seen.set(entry.key, fnv1a64(entry.text));
+        for (const entry of rendered) this.seen.set(entry.key, fnv1a64(entry.text));
+        // 受上限拒绝的超大条目也要记为已消费，否则每轮只渲染出 marker 无限重复。
+        for (const entry of skipped) this.seen.set(entry.key, fnv1a64(entry.text));
       },
     };
   }

@@ -1,6 +1,9 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback HTTP fixture verifies default undici dispatcher pinning.
 // 职责：守住中转站模型发现的安全与解析边界：URL 归一化、origin 锁死、密钥脱敏、异构响应。
 // 边界：不触网络；注入 fetch 与设置层，所有断言都在本地完成。
 // 不变量：origin 不一致时零 fetch；错误 message 永不出现密钥原文；归一化幂等；结果有序去重。
+
+import * as NodeHttp from "node:http";
 
 import {
   PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH,
@@ -428,12 +431,21 @@ describe("relay models endpoint normalization", () => {
     );
   });
 
-  it("blocks cloud metadata hosts and IPs while keeping loopback model servers", () => {
+  it("blocks cloud metadata, unspecified, and IPv6 link-local hosts while keeping self-hosted endpoints", () => {
     const blocked = [
       "http://169.254.169.254/latest/meta-data",
       "http://169.254.170.2/v2/credentials",
       "http://169.254.1.2/v1",
+      "http://0.0.0.0/v1",
+      "http://0.12.34.56/v1",
       "http://[fd00:ec2::254]/v1",
+      "http://[fd00:0ec2::0254]/v1",
+      "http://[fd00:ec2:0:0:0:0:0:254]/v1",
+      "http://[fd00:0ec2:0000:0000:0000:0000:0000:0254]/v1",
+      "http://[::]/v1",
+      "http://[0:0:0:0:0:0:0:0]/v1",
+      "http://[fe80::1]/v1",
+      "http://[febf::ffff]/v1",
       "http://[::ffff:169.254.169.254]/v1",
       "http://[::ffff:a9fe:a9fe]/v1",
       "http://[::ffff:0:a9fe:a9fe]/v1",
@@ -443,6 +455,11 @@ describe("relay models endpoint normalization", () => {
       "http://[64:ff9b:1::a9fe:a9fe]/v1",
       "http://[2002:a9fe:a9fe::1]/v1",
       "http://[::a9fe:a9fe]/v1",
+      "http://[::ffff:0.0.0.0]/v1",
+      "http://[::ffff:0.1.2.3]/v1",
+      "http://[64:ff9b::0.0.0.0]/v1",
+      "http://[2002:0000:0000::1]/v1",
+      "http://[::0.0.0.2]/v1",
       "http://metadata.google.internal/computeMetadata/v1",
       "http://metadata.google.internal./computeMetadata/v1",
       "https://100.100.100.200/latest/meta-data",
@@ -457,6 +474,15 @@ describe("relay models endpoint normalization", () => {
       "http://[::1]:11434/v1",
       "http://[::ffff:7f00:1]:11434/v1",
       "http://[::ffff:127.0.0.1]:11434/v1",
+      "http://10.0.0.12:11434/v1",
+      "http://172.17.0.1:11434/v1",
+      "http://192.168.1.50:11434/v1",
+      "http://100.64.0.1:11434/v1",
+      "http://100.100.100.201:11434/v1",
+      "http://[fd12:3456::1]:11434/v1",
+      "http://[fc00::1]:11434/v1",
+      "http://[fd00:0ec2::253]:11434/v1",
+      "http://[::ffff:10.0.0.12]:11434/v1",
     ]) {
       assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
     }
@@ -1776,4 +1802,302 @@ describe("relay model discovery redaction", () => {
       expect(error.message).not.toContain("sk-body-key");
     }),
   );
+});
+
+describe("relay model discovery DNS rebinding hardening", () => {
+  it.effect("default fetch pins validated DNS addresses through undici and never re-resolves", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const requests: Array<{ readonly host: string | undefined }> = [];
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve, reject) => {
+                const created = NodeHttp.createServer((request, response) => {
+                  requests.push({ host: request.headers.host });
+                  response.writeHead(200, { "content-type": "application/json" });
+                  response.end(JSON.stringify({ data: [{ id: "pinned-model" }] }));
+                });
+                created.once("error", reject);
+                created.listen(0, "127.0.0.1", () => resolve(created));
+              }),
+          ),
+          (created) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  created.close(() => resolve());
+                }),
+            ),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          throw new Error("Loopback test server did not bind a TCP port.");
+        }
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        // 第二次解析若被调用会返回元数据地址：钉住已校验地址后根本不应发生第二次解析。
+        const lookup = ((hostname: string, options: unknown) => {
+          lookupCalls.push({ hostname, options });
+          return Promise.resolve(
+            lookupCalls.length === 1
+              ? [{ address: "127.0.0.1", family: 4 }]
+              : [{ address: "169.254.169.254", family: 4 }],
+          );
+        }) as unknown as DiscoverProviderModelsOptions["lookup"];
+
+        const result = yield* run(
+          {
+            protocol: "openai-chat",
+            baseUrl: `http://rebind.example.test:${address.port}/v1`,
+            apiKey: "sk-rebind-check",
+          },
+          { lookup, timeoutMs: 5_000 },
+          testLayer(),
+        );
+        expect(result.models.map((model) => model.id)).toEqual(["pinned-model"]);
+        expect(lookupCalls).toEqual([
+          { hostname: "rebind.example.test", options: { all: true, verbatim: true } },
+        ]);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.host).toBe(`rebind.example.test:${address.port}`);
+      }),
+    ),
+  );
+
+  it.effect("rejects metadata DNS answers on the default fetch path before any request", () =>
+    Effect.gen(function* () {
+      const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      const lookup = fakeLookup([{ address: "169.254.169.254", family: 4 }], lookupCalls);
+      const error = yield* runFlip(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://rebind-metadata.example.test/v1",
+          apiKey: "sk-default-meta",
+        },
+        { lookup, timeoutMs: 500 },
+        testLayer(),
+      );
+      expect(error.reason).toBe("invalid_url");
+      expect(lookupCalls).toHaveLength(1);
+    }),
+  );
+
+  it.effect("cancels the reader when streaming the response body fails", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const response = {
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              throw new Error("stream broke");
+            },
+            cancel: async () => {
+              cancelled = true;
+            },
+          }),
+        },
+      } as unknown as Response;
+      const fetch = makeFetch(() => response);
+      const error = yield* runFlip(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-stream" },
+        { fetch },
+      );
+      expect(error.reason).toBe("network_error");
+      assert.isTrue(cancelled);
+    }),
+  );
+
+  it("∀ blocked metadata, unspecified, and IPv6 link-local resolved addresses: rejected without fetching", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const blockedIpv4 = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => [169, 254, c, d] as const),
+      fc.constant([100, 100, 100, 200] as const),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => [0, 1 + (c % 255), d, e] as const),
+      fc.constant([0, 0, 0, 0] as const),
+    );
+    const embeddedForm = fc.constantFrom(
+      "mapped",
+      "mapped-dotted",
+      "siit",
+      "nat64",
+      "nat64-dotted",
+      "nat64-1",
+      "6to4",
+      "compatible",
+      "compatible-dotted",
+    );
+    const embeddedAddress = fc.tuple(blockedIpv4, embeddedForm).map(([octets, form]) => {
+      const [a, b, c, d] = octets;
+      const high = ((a << 8) | b).toString(16);
+      const low = ((c << 8) | d).toString(16);
+      switch (form) {
+        case "mapped":
+          return `::ffff:${high}:${low}`;
+        case "mapped-dotted":
+          return `::ffff:${a}.${b}.${c}.${d}`;
+        case "siit":
+          return `::ffff:0:${high}:${low}`;
+        case "nat64":
+          return `64:ff9b::${high}:${low}`;
+        case "nat64-dotted":
+          return `64:ff9b::${a}.${b}.${c}.${d}`;
+        case "nat64-1":
+          return `64:ff9b:1::${high}:${low}`;
+        case "6to4":
+          return `2002:${high}:${low}::1`;
+        case "compatible":
+          return `::${high}:${low}`;
+        case "compatible-dotted":
+          return `::${a}.${b}.${c}.${d}`;
+      }
+    });
+    const blockedAddress = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `169.254.${c}.${d}`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `0.${1 + (c % 255)}.${d}.${c}`),
+      fc.constant("100.100.100.200"),
+      fc.constant("::"),
+      fc.constant("0:0:0:0:0:0:0:0"),
+      fc.integer({ min: 0xfe80, max: 0xfebf }).map((h0) => `${h0.toString(16)}::1`),
+      fc.constant("fe80::ffff:169.254.169.254"),
+      fc.constant("fd00:ec2::254"),
+      fc.constant("fd00:0ec2::0254"),
+      fc.constant("fd00:ec2:0:0:0:0:0:254"),
+      fc.constant("fd00:0ec2:0000:0000:0000:0000:0000:0254"),
+      embeddedAddress,
+    );
+    await fc.assert(
+      fc.asyncProperty(hostname, blockedAddress, async (resolvedHostname, address) => {
+        const recorded: Array<RecordedRequest> = [];
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+        const lookup = fakeLookup(
+          [
+            { address: "93.184.216.34", family: 4 },
+            { address, family: address.includes(":") ? 6 : 4 },
+          ],
+          lookupCalls,
+        );
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        const error = await Effect.runPromise(
+          runFlip(
+            {
+              protocol: "openai-chat",
+              baseUrl: `https://${resolvedHostname}/v1`,
+              apiKey: "sk-dns-blocked",
+            },
+            { fetch, lookup },
+          ),
+        );
+        assert.equal(error.reason, "invalid_url", address);
+        assert.equal(recorded.length, 0, address);
+        assert.equal(lookupCalls.length, 1, address);
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ RFC1918, Tailscale CGNAT, non-EC2 ULA, and loopback resolved addresses: fetch proceeds", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const allowedAddress = fc.oneof(
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `10.${c}.${d}.${e}`),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `172.${16 + (c % 16)}.${d}.${e}`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `192.168.${c}.${d}`),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `100.${64 + (c % 36)}.${d}.${e}`),
+      fc.constant("100.64.0.1"),
+      fc.constant("100.100.100.201"),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `::ffff:10.${c}.${d}.12`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `::ffff:100.64.${c}.${d}`),
+      fc.constant("::1"),
+      fc.integer({ min: 1, max: 0xffff }).map((value) => `fd12:${value.toString(16)}::1`),
+      fc.constant("fc00::1"),
+      fc.constant("fd00:0ec2::253"),
+    );
+    await fc.assert(
+      fc.asyncProperty(hostname, allowedAddress, async (resolvedHostname, address) => {
+        const recorded: Array<RecordedRequest> = [];
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+        const lookup = fakeLookup(
+          [
+            { address: "93.184.216.34", family: 4 },
+            { address, family: address.includes(":") ? 6 : 4 },
+          ],
+          lookupCalls,
+        );
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        const result = await Effect.runPromise(
+          run(
+            {
+              protocol: "openai-chat",
+              baseUrl: `https://${resolvedHostname}/v1`,
+              apiKey: "sk-dns-allowed",
+            },
+            { fetch, lookup },
+          ),
+        );
+        assert.equal(result.models[0]?.id, "m1", address);
+        assert.equal(recorded.length, 1, address);
+        assert.equal(lookupCalls.length, 1, address);
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("allows RFC1918, Tailscale CGNAT, non-EC2 ULA, and loopback model literals", () => {
+    for (const url of [
+      "http://127.0.0.1:11434/v1",
+      "http://localhost:11434/v1",
+      "http://[::1]:11434/v1",
+      "http://10.0.0.12:11434/v1",
+      "http://172.17.0.1:11434/v1",
+      "http://192.168.1.50:11434/v1",
+      "http://100.64.0.1:11434/v1",
+      "http://100.100.100.201:11434/v1",
+      "http://[fd12:3456::1]:11434/v1",
+      "http://[fc00::1]:11434/v1",
+      "http://[fd00:0ec2::253]:11434/v1",
+      "http://[::ffff:10.0.0.12]:11434/v1",
+    ]) {
+      assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
+      assert.isDefined(resolveRelayModelsEndpoint(url, "anthropic"), url);
+    }
+  });
 });

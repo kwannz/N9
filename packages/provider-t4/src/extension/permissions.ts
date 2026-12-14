@@ -58,6 +58,7 @@ export interface T4HarnessExtensionContext {
 }
 
 export interface T4HarnessToolCallEvent {
+  readonly toolCallId?: string | undefined;
   readonly toolName: string;
   readonly input: unknown;
 }
@@ -281,6 +282,44 @@ function approvalDetail(
   return lines.join("\n\n");
 }
 
+interface PendingWriteRevalidation {
+  readonly ok: boolean;
+  readonly reason?: string | undefined;
+}
+
+/** 工具契约扩展在 tool_call 时登记；审批拖了很久后，写入前必须复核锁与目标指纹。 */
+const PENDING_WRITE_REVALIDATIONS_GLOBAL = "__t4HarnessPendingWriteRevalidations";
+
+async function revalidatePendingWrite(
+  event: T4HarnessToolCallEvent,
+): Promise<T4HarnessToolCallResult> {
+  const toolCallId = event.toolCallId;
+  if (toolCallId === undefined || toolCallId.length === 0) return undefined;
+  const host = globalThis as Record<string, unknown>;
+  const registry = host[PENDING_WRITE_REVALIDATIONS_GLOBAL];
+  if (!(registry instanceof Map)) return undefined;
+  const validator = registry.get(toolCallId) as
+    | (() => Promise<PendingWriteRevalidation | undefined>)
+    | undefined;
+  if (typeof validator !== "function") return undefined;
+  try {
+    const result = await validator();
+    if (result === undefined || result.ok) return undefined;
+    return {
+      block: true,
+      reason:
+        typeof result.reason === "string" && result.reason.length > 0
+          ? result.reason
+          : `${event.toolName} was blocked because its path lock could not be revalidated.`,
+    };
+  } catch {
+    return {
+      block: true,
+      reason: `${event.toolName} was blocked because its path lock could not be revalidated.`,
+    };
+  }
+}
+
 export interface T4HarnessPermissionEnforcer {
   check(
     event: T4HarnessToolCallEvent,
@@ -359,7 +398,7 @@ export function createT4HarnessPermissionEnforcer(
         policyUnreadable: policy.unreadable,
         caseInsensitivePaths: options.platform === "darwin" || options.platform === "win32",
       });
-      if (decision.action === "allow") return undefined;
+      if (decision.action === "allow") return await revalidatePendingWrite(event);
       if (decision.action === "deny") {
         return { block: true, reason: deniedByPolicyMessage(event.toolName) };
       }
@@ -392,7 +431,7 @@ export function createT4HarnessPermissionEnforcer(
         approved = false;
       }
       return approved
-        ? undefined
+        ? await revalidatePendingWrite(event)
         : { block: true, reason: `${event.toolName} was declined in T4.` };
     } catch {
       // 绑定层自身的任何错误都 fail closed：先询问一次，而不是放行。
@@ -403,7 +442,7 @@ export function createT4HarnessPermissionEnforcer(
           { signal: ctx.signal },
         );
         return approved
-          ? undefined
+          ? await revalidatePendingWrite(event)
           : { block: true, reason: `${event.toolName} was declined in T4.` };
       } catch {
         return { block: true, reason: `${event.toolName} was declined in T4.` };

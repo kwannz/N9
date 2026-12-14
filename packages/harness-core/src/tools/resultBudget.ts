@@ -47,6 +47,11 @@ const nodeToolResultSpillIo: ToolResultSpillIo = {
       await NodeFSP.writeFile(path, contents, { flag: "wx" });
     } catch (error) {
       if (!isExistingFile(error)) throw error;
+      // 同名文件可能来自并发写到一半或磁盘损坏；必须逐字节核对后才能当作完整原文交付。
+      const existing = await NodeFSP.readFile(path, "utf8");
+      if (existing !== contents) {
+        throw new Error("Refusing to reuse a corrupted tool result spill file.", { cause: error });
+      }
     }
   },
 };
@@ -99,14 +104,24 @@ export function toolResultOverflowNotice(input: OverflowNoticeInput): string {
 export async function applyToolResultBudget(
   input: ToolResultBudgetInput,
 ): Promise<ToolResultBudgetOutput> {
-  if (byteLength(input.text) <= input.maxBytes) {
+  if (input.maxBytes === Number.POSITIVE_INFINITY) {
+    return { text: input.text, truncated: false };
+  }
+  const requestedMaxBytes = Number.isFinite(input.maxBytes)
+    ? Math.floor(input.maxBytes)
+    : Number.NaN;
+  const validBudget = requestedMaxBytes > 0;
+  // NaN/<=0 的预算无法容纳任何正文，但仍必须返回可识别的截断提示而不是空串；
+  // 这类无效预算也不应真的去写溢出文件。
+  const maxBytes = validBudget ? requestedMaxBytes : MINIMAL_OVERFLOW_NOTICE.length;
+  if (byteLength(input.text) <= maxBytes) {
     return { text: input.text, truncated: false };
   }
 
   const totalLines = countLines(input.text);
   const stateDir = input.stateDir?.trim();
   let spillPath: string | undefined;
-  if (stateDir !== undefined && stateDir.length > 0) {
+  if (validBudget && stateDir !== undefined && stateDir.length > 0) {
     const directory = NodePath.join(stateDir, T4_TOOL_RESULT_SPILL_DIRECTORY);
     const fileName = `${safeFileStem(input.fileStem)}-${contentHash(input.text).slice(0, 16)}.txt`;
     const candidate = NodePath.join(directory, fileName);
@@ -122,7 +137,7 @@ export async function applyToolResultBudget(
   }
 
   return {
-    text: truncateWithNotice(input.text, input.maxBytes, totalLines, spillPath),
+    text: truncateWithNotice(input.text, maxBytes, totalLines, spillPath),
     truncated: true,
     ...(spillPath === undefined ? {} : { spillPath }),
   };

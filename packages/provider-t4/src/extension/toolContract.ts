@@ -129,6 +129,29 @@ interface SessionState {
   readonly locks: Map<string, PathLockHandle>;
 }
 
+interface PendingWriteRevalidation {
+  readonly ok: boolean;
+  readonly reason?: string | undefined;
+}
+
+type PendingWriteValidator = () => Promise<PendingWriteRevalidation>;
+
+/** 权限扩展在长人工审批后、真正执行写入前调用；两个扩展各自打包，只能经 globalThis 共享。 */
+const PENDING_WRITE_REVALIDATIONS_GLOBAL = "__t4HarnessPendingWriteRevalidations";
+
+function pendingWriteValidators(): Map<string, PendingWriteValidator> {
+  const host = globalThis as Record<string, unknown>;
+  const existing = host[PENDING_WRITE_REVALIDATIONS_GLOBAL];
+  if (existing instanceof Map) return existing as Map<string, PendingWriteValidator>;
+  const created = new Map<string, PendingWriteValidator>();
+  host[PENDING_WRITE_REVALIDATIONS_GLOBAL] = created;
+  return created;
+}
+
+function forgetPendingWriteValidator(toolCallId: string): void {
+  pendingWriteValidators().delete(toolCallId);
+}
+
 const sessions = new Map<string, SessionState>();
 const gate = new FileWriteGate(nodeFileIo);
 const scheduler = new WriteBatchScheduler();
@@ -160,9 +183,10 @@ function stateFor(key: string): SessionState {
 }
 
 async function releaseLocks(state: SessionState): Promise<void> {
-  const locks = [...state.locks.values()];
+  const locks = [...state.locks.entries()];
   state.locks.clear();
-  await Promise.all(locks.map((lock) => lock.release().catch(() => undefined)));
+  for (const [toolCallId] of locks) forgetPendingWriteValidator(toolCallId);
+  await Promise.all(locks.map(([, lock]) => lock.release().catch(() => undefined)));
 }
 
 async function releaseBatch(state: SessionState): Promise<void> {
@@ -180,6 +204,7 @@ async function releaseCall(state: SessionState, toolCallId: string): Promise<voi
     state.locks.delete(toolCallId);
     await lock.release().catch(() => undefined);
   }
+  forgetPendingWriteValidator(toolCallId);
   state.pending.delete(toolCallId);
   state.decisions.delete(toolCallId);
   if (state.pending.size === 0) {
@@ -292,21 +317,37 @@ async function lockAndAdmitWrite(input: {
   }
   // 状态目录不可用时没有跨进程锁可拿；进程内写批次互斥仍生效（见 pathLock.ts）。
 
-  const admission = await gate.admit({
-    sessionId: input.sessionId,
-    tool: input.tool,
-    path: canonicalPath,
-    cwd: input.cwd,
-  });
-  if (admission.admission === "reject" || admission.canonicalPath !== canonicalPath) {
-    await lock?.release().catch(() => undefined);
-    return {
-      admission: "reject",
-      reason:
-        admission.admission === "reject" ? admission.reason : T4_TOOL_CONTRACT_REJECTION_REASON,
-    };
+  let handedOff = false;
+  try {
+    const admission = await gate.admit({
+      sessionId: input.sessionId,
+      tool: input.tool,
+      path: canonicalPath,
+      cwd: input.cwd,
+    });
+    if (admission.admission === "reject" || admission.canonicalPath !== canonicalPath) {
+      return {
+        admission: "reject",
+        reason:
+          admission.admission === "reject" ? admission.reason : T4_TOOL_CONTRACT_REJECTION_REASON,
+      };
+    }
+    if (lock !== undefined) {
+      let revalidation: Awaited<ReturnType<PathLockHandle["revalidate"]>>;
+      try {
+        revalidation = await lock.revalidate();
+      } catch {
+        revalidation = { ok: false, reason: "target-unreadable" };
+      }
+      if (!revalidation.ok) {
+        return { admission: "reject", reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+      }
+    }
+    handedOff = true;
+    return { admission: "allow", canonicalPath: admission.canonicalPath, lock };
+  } finally {
+    if (!handedOff) await lock?.release().catch(() => undefined);
   }
-  return { admission: "allow", canonicalPath: admission.canonicalPath, lock };
 }
 
 async function beginWrite(
@@ -334,7 +375,26 @@ async function beginWrite(
     await releaseCall(state, toolCallId);
     return { block: true, reason: outcome.reason };
   }
-  if (outcome.lock !== undefined) state.locks.set(toolCallId, outcome.lock);
+  if (outcome.lock !== undefined) {
+    state.locks.set(toolCallId, outcome.lock);
+    pendingWriteValidators().set(toolCallId, async () => {
+      const lock = state.locks.get(toolCallId);
+      if (lock === undefined) {
+        return { ok: false, reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+      }
+      let revalidation: Awaited<ReturnType<PathLockHandle["revalidate"]>>;
+      try {
+        revalidation = await lock.revalidate();
+      } catch {
+        revalidation = { ok: false, reason: "target-unreadable" };
+      }
+      if (!revalidation.ok) {
+        await releaseCall(state, toolCallId);
+        return { ok: false, reason: T4_TOOL_CONTRACT_REJECTION_REASON };
+      }
+      return { ok: true };
+    });
+  }
   state.writes.set(toolCallId, { canonicalPath: outcome.canonicalPath });
   // Pi 保证 tool_call 里的 event.input 可变且作用于实际执行：把目标钉到已校验的真实路径，
   // 执行期间的软链接换靶不能再把写带到未读文件。
@@ -388,6 +448,7 @@ async function executedCanonicalPath(
 async function onToolResult(
   event: ToolResultEventLike,
   ctx: ToolContractContext,
+  options: ToolContractOptions,
 ): Promise<ToolResultResultLike | undefined> {
   const key = sessionKey(ctx);
   const state = sessions.get(key);
@@ -411,16 +472,25 @@ async function onToolResult(
     }
     await releaseCall(state, toolCallId);
   }
-  return budgetResult(event, ctx);
+  return budgetResult(event, ctx, options);
 }
 
 async function budgetResult(
   event: ToolResultEventLike,
   ctx: ToolContractContext,
+  options: ToolContractOptions,
 ): Promise<ToolResultResultLike | undefined> {
   if (!Array.isArray(event.content) || event.content.length === 0) return undefined;
   const maxBytes = toolResultBudgetBytes(ctx.model?.contextWindow);
-  const stateDir = stateDirectory();
+  const stateDir = stateDirectory(options.stateDir);
+  let totalBytes = 0;
+  for (const block of event.content as ReadonlyArray<ContentBlockLike>) {
+    if (block.type === "text" && typeof block.text === "string") {
+      totalBytes += Buffer.byteLength(block.text, "utf8");
+    }
+  }
+  if (totalBytes <= maxBytes) return undefined;
+  let remaining = maxBytes;
   let changed = false;
   const content: Array<Readonly<Record<string, unknown>>> = [];
   for (let index = 0; index < event.content.length; index++) {
@@ -429,22 +499,32 @@ async function budgetResult(
       content.push(block);
       continue;
     }
-    if (Buffer.byteLength(block.text, "utf8") <= maxBytes) {
+    const bytes = Buffer.byteLength(block.text, "utf8");
+    if (bytes <= remaining) {
       content.push(block);
+      remaining -= bytes;
+      continue;
+    }
+    if (remaining <= 0) {
+      // 总预算已用尽：后续正文只能省略，不能让截断提示反过来突破总预算。
+      changed = true;
+      content.push({ ...block, text: "" });
       continue;
     }
     const output = await applyToolResultBudget({
       text: block.text,
-      maxBytes,
+      maxBytes: remaining,
       stateDir,
       fileStem: `${event.toolCallId ?? "call"}-${index}`,
     });
     if (!output.truncated) {
       content.push(block);
+      remaining -= bytes;
       continue;
     }
     changed = true;
     content.push({ ...block, text: output.text });
+    remaining = Math.max(0, remaining - Buffer.byteLength(output.text, "utf8"));
   }
   if (!changed) return undefined;
   return {
@@ -477,7 +557,7 @@ async function registerToolContract(
 ): Promise<void> {
   pi.on("message_end", onMessageEnd);
   pi.on("tool_call", (event, ctx) => onToolCall(event, ctx, options));
-  pi.on("tool_result", onToolResult);
+  pi.on("tool_result", (event, ctx) => onToolResult(event, ctx, options));
   pi.on("tool_execution_end", async (event, ctx) => {
     const key = sessionKey(ctx);
     const state = sessions.get(key);

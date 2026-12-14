@@ -14,6 +14,11 @@ import { canonicalPath, nodeFileIo } from "../../../harness-core/src/tools/finge
 import { acquirePathLock, type PathLockClock } from "../../../harness-core/src/tools/pathLock.ts";
 import { T4_TOOL_CONTRACT_REJECTION_REASON } from "../../../harness-core/src/tools/readBeforeEdit.ts";
 import {
+  registerT4HarnessPermissions,
+  T4_HARNESS_PI_RUNTIME_MODE_ENV,
+  T4_HARNESS_T4_HOME_ENV,
+} from "./permissions.ts";
+import {
   createToolContractExtension,
   type ToolContractContext,
   type ToolContractExtensionApi,
@@ -272,5 +277,192 @@ describe("tool contract cross-process path lock", () => {
       }),
       { numRuns: 5 },
     );
+  });
+
+  it("releases the path lock when gate.admit throws", async () => {
+    const { root, stateDir, target } = await tempWorkspace();
+    const ctx = contextFor(root, NodePath.join(root, "session-admit-throw.jsonl"));
+    const harness = createHarness();
+    await createToolContractExtension({
+      stateDir,
+      pathLock: { clock: autoClock(), timeoutMs: 120, retryMs: 20 },
+    })(harness.api);
+    await readTarget(harness, ctx, target);
+    await harness.emit(
+      "message_end",
+      assistantMessage([{ id: "edit-throw", name: "edit", args: { path: target } }]),
+      ctx,
+    );
+    const canonical = await canonicalPath({ path: target, cwd: root }, nodeFileIo);
+    const originalReadFile = nodeFileIo.readFile;
+    nodeFileIo.readFile = async () => {
+      throw Object.assign(new Error("simulated read failure"), { code: "EIO" });
+    };
+    try {
+      await expect(
+        harness.emit(
+          "tool_call",
+          { toolCallId: "edit-throw", toolName: "edit", input: { path: target } },
+          ctx,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      nodeFileIo.readFile = originalReadFile;
+    }
+    // Pi blocks the tool call and emits tool_execution_end; release the batch slot too.
+    await harness.emit("tool_execution_end", { toolCallId: "edit-throw" }, ctx);
+    const reacquired = await acquirePathLock({
+      directory: stateDir,
+      targetPath: canonical,
+      clock: autoClock(),
+      timeoutMs: 10,
+      retryMs: 5,
+    });
+    expect(reacquired).toBeDefined();
+    await reacquired!.release();
+  });
+
+  it("revalidates the path lock after a long approval and blocks changed targets", async () => {
+    const { root, stateDir, target } = await tempWorkspace();
+    const ctx = contextFor(root, NodePath.join(root, "session-long-approval.jsonl"));
+    const harness = createHarness();
+    await createToolContractExtension({
+      stateDir,
+      pathLock: { clock: autoClock(), timeoutMs: 120, retryMs: 20 },
+    })(harness.api);
+    let confirmCalls = 0;
+    const permCtx = {
+      ...ctx,
+      signal: new AbortController().signal,
+      ui: {
+        confirm: async () => {
+          confirmCalls += 1;
+          await NodeFSP.writeFile(target, "changed during approval\n");
+          return true;
+        },
+      },
+    };
+    registerT4HarnessPermissions(
+      harness.api as unknown as Parameters<typeof registerT4HarnessPermissions>[0],
+      {
+        env: {
+          [T4_HARNESS_PI_RUNTIME_MODE_ENV]: "approval-required",
+          [T4_HARNESS_T4_HOME_ENV]: "/nonexistent-t4-home",
+        },
+        platform: "linux",
+        realpath: async (path) => path,
+      },
+    );
+    await readTarget(harness, ctx, target);
+    await harness.emit(
+      "message_end",
+      assistantMessage([{ id: "edit-approval", name: "edit", args: { path: target } }]),
+      ctx,
+    );
+    const decision = await harness.emit(
+      "tool_call",
+      { toolCallId: "edit-approval", toolName: "edit", input: { path: target } },
+      permCtx,
+    );
+    expect(confirmCalls).toBe(1);
+    expect(decision).toMatchObject({
+      block: true,
+      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+    });
+    const canonical = await canonicalPath({ path: target, cwd: root }, nodeFileIo);
+    const reacquired = await acquirePathLock({
+      directory: stateDir,
+      targetPath: canonical,
+      clock: autoClock(),
+      timeoutMs: 10,
+      retryMs: 5,
+    });
+    expect(reacquired).toBeDefined();
+    await reacquired!.release();
+  });
+
+  it("budgets the sum of multiple text blocks and spills under options.stateDir", async () => {
+    const { root, stateDir } = await tempWorkspace();
+    const harness = createHarness();
+    await createToolContractExtension({ stateDir })(harness.api);
+    const ctx: ToolContractContext = {
+      cwd: root,
+      model: { contextWindow: 1_000 },
+      sessionManager: { getSessionFile: () => NodePath.join(root, "budget-session.jsonl") },
+    };
+    const within = await harness.emit(
+      "tool_result",
+      {
+        toolCallId: "budget-within",
+        toolName: "read",
+        input: { path: "x" },
+        content: [
+          { type: "text", text: "a".repeat(4_000) },
+          { type: "text", text: "b".repeat(3_000) },
+        ],
+      },
+      ctx,
+    );
+    expect(within).toBeUndefined();
+
+    const over = (await harness.emit(
+      "tool_result",
+      {
+        toolCallId: "budget-over",
+        toolName: "read",
+        input: { path: "x" },
+        content: [
+          { type: "text", text: "a".repeat(6_000) },
+          { type: "text", text: "b".repeat(6_000) },
+        ],
+      },
+      ctx,
+    )) as { readonly content?: ReadonlyArray<{ readonly text?: string }> } | undefined;
+    expect(over).toBeDefined();
+    const totalBytes = (over?.content ?? []).reduce(
+      (sum, block) => sum + Buffer.byteLength(block.text ?? "", "utf8"),
+      0,
+    );
+    expect(totalBytes).toBeLessThanOrEqual(8 * 1024);
+    const spillFiles = await NodeFSP.readdir(NodePath.join(stateDir, "tool-results"));
+    expect(spillFiles.length).toBeGreaterThan(0);
+  });
+
+  it("∀ multi-block results: total visible text stays within the single-result budget", async () => {
+    const { root, stateDir } = await tempWorkspace();
+    const harness = createHarness();
+    await createToolContractExtension({ stateDir })(harness.api);
+    const ctx: ToolContractContext = {
+      cwd: root,
+      model: { contextWindow: 1_000 },
+      sessionManager: { getSessionFile: () => NodePath.join(root, "budget-property.jsonl") },
+    };
+    const cases = fc.sample(
+      fc.array(fc.integer({ min: 0, max: 6_000 }), { minLength: 1, maxLength: 5 }),
+      { numRuns: 250, seed: 0x6d2f_91a4 },
+    );
+    for (const [index, sizes] of cases.entries()) {
+      const total = sizes.reduce((sum, size) => sum + size, 0);
+      const result = (await harness.emit(
+        "tool_result",
+        {
+          toolCallId: `budget-prop-${index}`,
+          toolName: "read",
+          input: { path: "x" },
+          content: sizes.map((size) => ({ type: "text", text: "z".repeat(size) })),
+        },
+        ctx,
+      )) as { readonly content?: ReadonlyArray<{ readonly text?: string }> } | undefined;
+      if (total <= 8 * 1024) {
+        expect(result).toBeUndefined();
+      } else {
+        expect(result).toBeDefined();
+        const visible = (result?.content ?? []).reduce(
+          (sum, block) => sum + Buffer.byteLength(block.text ?? "", "utf8"),
+          0,
+        );
+        expect(visible).toBeLessThanOrEqual(8 * 1024);
+      }
+    }
   });
 });

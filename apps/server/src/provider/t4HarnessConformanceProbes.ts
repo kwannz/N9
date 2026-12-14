@@ -32,7 +32,7 @@ import {
 } from "./t4HarnessConformance.ts";
 
 /** A model-authored script runs in-process; a loop without a deadline would hang the server. */
-const C11_RUN_DEADLINE_MS = 60_000;
+export const C11_RUN_DEADLINE_MS = 2_000;
 
 const C11_SYSTEM = `${DYNAMIC_WORKFLOW_GUIDE}
 
@@ -51,22 +51,52 @@ export function extractT4HarnessC11Script(reply: string): string | undefined {
   return /^\s*export\s+const\s+meta\b/u.test(trimmed) ? trimmed : undefined;
 }
 
-/** 按 JSON Schema 的常见子集生成替身结果；字符串默认回传提示词。 */
-function standInT4HarnessValue(schema: unknown, prompt: string): JsonValue {
-  if (!isRecord(schema)) return prompt;
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const first = schema.enum[0];
-    return first === undefined || typeof first === "object" ? prompt : (first as JsonValue);
+const jsonValueOf = (value: unknown): JsonValue | undefined => {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return undefined;
+    return JSON.parse(serialized) as JsonValue;
+  } catch {
+    return undefined;
   }
-  switch (schema.type) {
+};
+
+/** 按 JSON Schema 的常见子集生成替身结果；字符串默认回传提示词。 */
+export function standInT4HarnessValue(schema: unknown, prompt: string): JsonValue {
+  if (!isRecord(schema)) return prompt.slice(0, 400);
+  if (Object.hasOwn(schema, "const")) {
+    const constant = jsonValueOf(schema.const);
+    if (constant !== undefined) return constant;
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    for (const candidate of schema.enum) {
+      const value = jsonValueOf(candidate);
+      if (value !== undefined) return value;
+    }
+  }
+  const types = Array.isArray(schema.type)
+    ? schema.type.filter((entry): entry is string => typeof entry === "string")
+    : typeof schema.type === "string"
+      ? [schema.type]
+      : [];
+  const type = types.find((entry) => entry !== "null") ?? types[0];
+  switch (type) {
     case "object": {
       const properties = isRecord(schema.properties) ? schema.properties : {};
-      return Object.fromEntries(
-        Object.entries(properties).map(([key, value]) => [
-          key,
-          standInT4HarnessValue(value, prompt),
-        ]),
-      );
+      const entries: Array<[string, JsonValue]> = Object.entries(properties).map(([key, value]) => [
+        key,
+        standInT4HarnessValue(value, prompt),
+      ]);
+      const seen = new Set(entries.map(([key]) => key));
+      if (Array.isArray(schema.required)) {
+        for (const key of schema.required) {
+          if (typeof key !== "string" || seen.has(key)) continue;
+          const propertySchema = Object.hasOwn(properties, key) ? properties[key] : undefined;
+          entries.push([key, standInT4HarnessValue(propertySchema, prompt)]);
+          seen.add(key);
+        }
+      }
+      return Object.fromEntries(entries);
     }
     case "array":
       return [standInT4HarnessValue(schema.items, prompt)];
@@ -75,6 +105,8 @@ function standInT4HarnessValue(schema: unknown, prompt: string): JsonValue {
       return 0;
     case "boolean":
       return false;
+    case "null":
+      return null;
     default:
       return prompt.slice(0, 400);
   }
@@ -92,9 +124,45 @@ const standInT4HarnessAgents: AgentPort = {
     ),
 };
 
+const REDACTED = "[redacted]";
+
+/** 与端点传输一致：错误拼接前抹掉密钥原文、URL 编码与 JSON 转义形态。 */
+function redactSecret(reason: string, secret: string | undefined): string {
+  if (secret === undefined || secret.length === 0) return reason;
+  const variants = new Set<string>([secret]);
+  const encoded = encodeURIComponent(secret);
+  if (encoded.length > 0) {
+    variants.add(encoded);
+    variants.add(encoded.replace(/%[0-9A-F]{2}/gu, (match) => match.toLowerCase()));
+  }
+  const json = JSON.stringify(secret);
+  if (json.length >= 2) variants.add(json.slice(1, -1));
+  let redacted = reason;
+  for (const variant of [...variants]
+    .filter((entry) => entry.length > 0)
+    .sort((a, b) => b.length - a.length)) {
+    redacted = redacted.split(variant).join(REDACTED);
+  }
+  return redacted
+    .replace(
+      /\b(bearer|basic)\s+[^\s"',;}]+/giu,
+      (_match, scheme: string) => `${scheme} ${REDACTED}`,
+    )
+    .replace(/\bsk-[A-Za-z0-9._-]+/gu, REDACTED)
+    .replace(
+      /([?&](?:key|api[_-]?key|access[_-]?token|token)=)[^&#\s"',;})]+/giu,
+      (_match, prefix: string) => `${prefix}${REDACTED}`,
+    )
+    .replace(
+      /\b(api[_-]?key|x-api-key|authorization|access[_-]?token|token)(\s*[:=]\s*)(?!["']?(?:bearer|basic)\b)(?!["']?\[redacted\])["']?[^\s"',;}]+/giu,
+      (_match, name: string) => `${name}: ${REDACTED}`,
+    );
+}
+
 export async function gradeT4HarnessC11Script(
   script: string,
   deadlineMs = C11_RUN_DEADLINE_MS,
+  apiKey?: string,
 ): Promise<{
   readonly observation: C11Observation;
   readonly verdict: "pass" | "fail";
@@ -124,14 +192,17 @@ export async function gradeT4HarnessC11Script(
     };
     const check = evaluateC11(observation);
     const failure =
-      result.error === undefined ? undefined : ` The run failed: ${result.error.message}.`;
+      result.error === undefined
+        ? undefined
+        : ` The run failed: ${redactSecret(result.error.message, apiKey)}.`;
+    const reason = failure === undefined ? check.reason : `${check.reason}${failure}`;
     return {
       observation,
       verdict: check.verdict,
-      reason: failure === undefined ? check.reason : `${check.reason}${failure}`,
+      reason: redactSecret(reason, apiKey),
     };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = redactSecret(error instanceof Error ? error.message : String(error), apiKey);
     const observation: C11Observation = {
       preflightOk: false,
       preflightReason: reason,
@@ -140,7 +211,7 @@ export async function gradeT4HarnessC11Script(
       resultStructureOk: false,
     };
     const check = evaluateC11(observation);
-    return { observation, verdict: check.verdict, reason: check.reason };
+    return { observation, verdict: check.verdict, reason: redactSecret(check.reason, apiKey) };
   }
 }
 
@@ -174,7 +245,7 @@ const runC11 = Effect.fn("t4HarnessProbeRunner.runC11")(function* (input: {
   if (!reply.ok) {
     return {
       verdict: "fail" as const,
-      reason: `The endpoint call for C11 failed: ${reply.message}`,
+      reason: `The endpoint call for C11 failed: ${redactSecret(reply.message, input.target.apiKey)}`,
       durationMs,
       tokens: 0,
     };
@@ -189,19 +260,19 @@ const runC11 = Effect.fn("t4HarnessProbeRunner.runC11")(function* (input: {
     };
   }
   const graded = yield* Effect.tryPromise({
-    try: () => gradeT4HarnessC11Script(script),
+    try: () => gradeT4HarnessC11Script(script, C11_RUN_DEADLINE_MS, input.target.apiKey),
     catch: asProbeFailure,
   }).pipe(
     Effect.catch((error) =>
       Effect.succeed({
         verdict: "fail" as const,
-        reason: error.message,
+        reason: redactSecret(error.message, input.target.apiKey),
       }),
     ),
   );
   return {
     verdict: graded.verdict,
-    reason: graded.reason,
+    reason: redactSecret(graded.reason, input.target.apiKey),
     durationMs,
     tokens: reply.value.usage.tokens,
   };

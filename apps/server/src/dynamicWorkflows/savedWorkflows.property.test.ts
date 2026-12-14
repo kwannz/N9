@@ -883,3 +883,76 @@ it("sanitizes arbitrary meta names into names Windows can create", () => {
     { numRuns: 150 },
   );
 });
+
+it("serializes concurrent saves of the same name and never overwrites silently", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "commands");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const sources = Array.from(
+      { length: 8 },
+      (_, index) =>
+        `export const meta = { name: "same", description: "v${index}" }\nreturn ${index}\n`,
+    );
+    const results = await Promise.allSettled(
+      sources.map((source) =>
+        saveWorkflowScript({ name: "same", source, scope: "personal", directory }),
+      ),
+    );
+    const winners = results
+      .map((result, index) => (result.status === "fulfilled" ? index : -1))
+      .filter((index) => index >= 0);
+    expect(winners).toHaveLength(1);
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(rejected).toHaveLength(sources.length - 1);
+    for (const result of rejected) {
+      expect(result.status === "rejected" ? result.reason : undefined).toMatchObject({
+        reason: "invalid-name",
+      });
+    }
+    const winner = winners[0] as number;
+    expect(await NodeFSP.readFile(NodePath.join(directory, "same.js"), "utf8")).toBe(
+      sources[winner],
+    );
+    expect(await NodeFSP.readdir(directory)).toEqual(["same.js"]);
+  });
+});
+
+it("locks case variants together and leaves no temp files behind", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "commands");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    const upper = `export const meta = { name: "Deploy", description: "upper" }\nreturn "upper"\n`;
+    const lower = `export const meta = { name: "deploy", description: "lower" }\nreturn "lower"\n`;
+    const results = await Promise.allSettled([
+      saveWorkflowScript({ name: "Deploy", source: upper, scope: "project", directory }),
+      saveWorkflowScript({ name: "deploy", source: lower, scope: "project", directory }),
+    ]);
+    const fulfilled = results.flatMap((result, index) =>
+      result.status === "fulfilled" ? [{ index, result }] : [],
+    );
+    expect(fulfilled.length).toBeGreaterThanOrEqual(1);
+    if (fulfilled.length === 1) {
+      const only = fulfilled[0];
+      expect(only).toBeDefined();
+      const source = only?.index === 0 ? upper : lower;
+      const savedPath = only?.result.status === "fulfilled" ? only.result.value.path : "";
+      expect(await NodeFSP.readFile(savedPath, "utf8")).toBe(source);
+      const refusal = results.find((result) => result.status === "rejected");
+      expect(refusal?.status === "rejected" ? refusal.reason : undefined).toMatchObject({
+        reason: "invalid-name",
+      });
+    } else {
+      for (const entry of fulfilled) {
+        const source = entry.index === 0 ? upper : lower;
+        const expectedName = entry.index === 0 ? "Deploy.js" : "deploy.js";
+        expect(entry.result.status === "fulfilled" ? entry.result.value.path : "").toBe(
+          NodePath.join(directory, expectedName),
+        );
+        expect(await NodeFSP.readFile(NodePath.join(directory, expectedName), "utf8")).toBe(source);
+      }
+    }
+    const entries = await NodeFSP.readdir(directory);
+    expect(entries.every((name) => name.endsWith(".js"))).toBe(true);
+    expect(entries.some((name) => name.startsWith("."))).toBe(false);
+  });
+});

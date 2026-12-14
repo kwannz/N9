@@ -8,11 +8,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
+import { deniedByPolicyMessage, EMPTY_PERMISSION_POLICY } from "@t4tools/harness-core/permissions";
 import { describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";
 
 import {
+  createT4HarnessPermissionEnforcer,
   T4_HARNESS_MANAGED_MAX_MODE_ENV,
   T4_HARNESS_PERMISSION_POLICY_ENV,
   T4_HARNESS_PI_RUNTIME_MODE_ENV,
@@ -598,5 +599,91 @@ describe("policy denial and dangling symlink properties", () => {
       ),
       { numRuns: 8 },
     );
+  });
+});
+
+describe("permission binding write revalidation hook", () => {
+  const registryKey = "__t4HarnessPendingWriteRevalidations";
+
+  it("∀ pending validators: approval revalidates before allowing and blocks failures", async () => {
+    const enforcer = createT4HarnessPermissionEnforcer({
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      policy: EMPTY_PERMISSION_POLICY,
+      projectRules: [],
+      realpath: identityRealpath,
+    });
+    const ctx: T4HarnessExtensionContext = {
+      cwd: "/repo",
+      signal: new AbortController().signal,
+      ui: { confirm: async () => true },
+    };
+    const cases = fc.sample(fc.tuple(fc.stringMatching(/^[a-z0-9-]{1,24}$/u), fc.boolean()), {
+      numRuns: 250,
+      seed: 0x71c3_4a52,
+    });
+    const host = globalThis as Record<string, unknown>;
+    const previous = host[registryKey];
+    const registry = new Map<
+      string,
+      () => Promise<{ readonly ok: boolean; readonly reason?: string }>
+    >();
+    host[registryKey] = registry;
+    try {
+      for (const [toolCallId, revalidated] of cases) {
+        let calls = 0;
+        registry.set(toolCallId, async () => {
+          calls += 1;
+          return revalidated ? { ok: true } : { ok: false, reason: "lock changed" };
+        });
+        const result = await enforcer.check(
+          { toolCallId, toolName: "edit", input: { path: "src/a.ts" } },
+          ctx,
+        );
+        expect(calls).toBe(1);
+        if (revalidated) {
+          expect(result).toBeUndefined();
+        } else {
+          expect(result).toEqual({ block: true, reason: "lock changed" });
+        }
+      }
+    } finally {
+      if (previous === undefined) delete host[registryKey];
+      else host[registryKey] = previous;
+    }
+  });
+
+  it("fails closed when a pending write validator throws", async () => {
+    const enforcer = createT4HarnessPermissionEnforcer({
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      policy: EMPTY_PERMISSION_POLICY,
+      projectRules: [],
+      realpath: identityRealpath,
+    });
+    const host = globalThis as Record<string, unknown>;
+    const previous = host[registryKey];
+    host[registryKey] = new Map([
+      [
+        "edit-throw",
+        async () => {
+          throw new Error("revalidate exploded");
+        },
+      ],
+    ]);
+    try {
+      const result = await enforcer.check(
+        { toolCallId: "edit-throw", toolName: "edit", input: { path: "src/a.ts" } },
+        {
+          cwd: "/repo",
+          signal: new AbortController().signal,
+          ui: { confirm: async () => true },
+        },
+      );
+      expect(result).toMatchObject({ block: true });
+    } finally {
+      if (previous === undefined) delete host[registryKey];
+      else host[registryKey] = previous;
+    }
   });
 });

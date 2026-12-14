@@ -324,3 +324,144 @@ it("∀ message/run sequences: budget scans only the latest unsettled group and 
     { numRuns: 200 },
   );
 });
+
+it("does not leak an old +N budget from a runId-less human message across a settled turn", () => {
+  const runs = [{ id: "run:settled", status: "completed" }];
+  assert.strictEqual(
+    budgetTotalForUnsettledMessages(
+      [
+        { role: "user", text: "old +500k tokens", createdBy: "user" },
+        { role: "assistant", text: "done", createdBy: "agent", runId: "run:settled" },
+        { role: "user", text: "new task with no budget", createdBy: "user" },
+      ],
+      runs,
+    ),
+    null,
+  );
+  assert.strictEqual(
+    budgetTotalForUnsettledMessages(
+      [
+        { role: "user", text: "old +500k tokens", createdBy: "user" },
+        { role: "user", text: "new task with no budget", createdBy: "user" },
+      ],
+      runs,
+    ),
+    null,
+  );
+  assert.strictEqual(
+    budgetTotalForUnsettledMessages(
+      [
+        { role: "user", text: "old +500k tokens", createdBy: "user", runId: "run:settled" },
+        { role: "user", text: "current +10 tokens", createdBy: "user", runId: "run:active" },
+      ],
+      [...runs, { id: "run:active", status: "running" }],
+    ),
+    10,
+  );
+});
+
+it("∀ mixed message/run histories: run-aware budget scanning never crosses settled assistant or runId-less boundaries", () => {
+  const status = fc.constantFrom(
+    "queued",
+    "preparing",
+    "starting",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "stopped",
+    "cancelled",
+  );
+  const runRef = fc.oneof(
+    fc.constant(null),
+    fc.constant("run:1"),
+    fc.constant("run:2"),
+    fc.constant("run:3"),
+    fc.constant("run:missing"),
+  );
+  const message = fc.record({
+    role: fc.constantFrom("user" as const, "assistant" as const, "system" as const),
+    createdBy: fc.constantFrom("user" as const, "agent" as const),
+    text: fc.oneof(
+      fc.constant("plain progress"),
+      fc.constant("+10 tokens"),
+      fc.constant("+500k tokens"),
+      fc.constant("+2m"),
+    ),
+    runId: runRef,
+  });
+  const runs = fc.uniqueArray(
+    fc.record({ id: fc.constantFrom("run:1", "run:2", "run:3"), status }),
+    { selector: (entry) => entry.id, maxLength: 3 },
+  );
+  fc.assert(
+    fc.property(fc.array(message, { maxLength: 8 }), runs, (messages, loadedRuns) => {
+      const statusById = new Map<string, string>(loadedRuns.map((run) => [run.id, run.status]));
+      const unsettled = new Set(["queued", "preparing", "starting", "running", "waiting"]);
+      let expected: number | null = null;
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const entry = messages[index];
+        if (entry === undefined) continue;
+        if (entry.role === "user") {
+          if (entry.createdBy !== "user") continue;
+          if (loadedRuns.length === 0) {
+            const parsed = parseBudgetInstruction(entry.text);
+            if (parsed !== null) {
+              expected = parsed;
+              break;
+            }
+            continue;
+          }
+          if (entry.runId === null) break;
+          const state = statusById.get(entry.runId);
+          if (state === undefined || !unsettled.has(state)) break;
+          const parsed = parseBudgetInstruction(entry.text);
+          if (parsed !== null) {
+            expected = parsed;
+            break;
+          }
+          continue;
+        }
+        if (loadedRuns.length === 0) break;
+        if (entry.runId === null) break;
+        const state = statusById.get(entry.runId);
+        if (state === undefined || !unsettled.has(state)) break;
+      }
+      assert.strictEqual(
+        budgetTotalForUnsettledMessages(messages, loadedRuns.length === 0 ? undefined : loadedRuns),
+        expected,
+      );
+    }),
+    { numRuns: 250 },
+  );
+});
+
+it("∀ burst configurations: stagger clamps scheduledAt and expires old keys for late calls", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 0, max: 2_000 }),
+      fc.integer({ min: 0, max: 5_000 }),
+      fc.integer({ min: 1, max: 12 }),
+      (stepMs, maxDelayMs, burst) => {
+        const gate = new StaggerGate({ enabled: true, stepMs, maxDelayMs });
+        const startedAt = 1_000_000;
+        const delays = Array.from({ length: burst }, () => gate.schedule("same prefix", startedAt));
+        for (const delay of delays) {
+          assert.isAtLeast(delay, 0);
+          assert.isAtMost(delay, maxDelayMs);
+          assert.isTrue(Number.isFinite(delay));
+        }
+        // The stored scheduled times must never exceed now + maxDelay; a call at the last
+        // allowed slot therefore sees at most one more step, not an unbounded burst tail.
+        const followUpNow = startedAt + maxDelayMs;
+        if (stepMs > 0) {
+          assert.isAtMost(gate.schedule("same prefix", followUpNow), Math.min(stepMs, maxDelayMs));
+        }
+        // Once maxDelay + step has elapsed after the last call, the old key expires and starts now.
+        const lastCallNow = stepMs > 0 ? followUpNow : startedAt;
+        assert.strictEqual(gate.schedule("same prefix", lastCallNow + maxDelayMs + stepMs + 1), 0);
+      },
+    ),
+    { numRuns: 250 },
+  );
+});

@@ -365,7 +365,7 @@ export function withT4HarnessLabsGate(
   };
 }
 
-function buildSnapshot(
+export function buildSnapshot(
   settings: T4HarnessSettings,
   enabled: boolean,
   checkedAt: string,
@@ -388,7 +388,7 @@ function buildSnapshot(
     probe: {
       installed: true,
       version: null,
-      status: enabled && configured ? "ready" : "warning",
+      status: enabled && configured && labsEnabled && !invalidKey ? "ready" : "warning",
       auth:
         apiKey === undefined
           ? { status: "unknown" }
@@ -397,7 +397,6 @@ function buildSnapshot(
               type: "api-key",
               ...(endpoint === undefined ? {} : { endpoint }),
             },
-      ...(labsEnabled ? {} : { message: "T4 Harness is disabled in Labs settings." }),
       ...(invalidKey
         ? {
             message:
@@ -407,6 +406,8 @@ function buildSnapshot(
       ...(enabled && !configured && !invalidKey
         ? { message: "Add an endpoint URL and at least one model to use this instance." }
         : {}),
+      // Labs 关闭是最外层的门禁：提示必须压过密钥格式等实例内问题。
+      ...(labsEnabled ? {} : { message: "T4 Harness is disabled in Labs settings." }),
     },
   });
 }
@@ -507,7 +508,16 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       t4HarnessAgentDirName(String(instanceId)),
     );
     const appContextDir = appContextDirectory(agentDir, pathService);
-    yield* writeT4HarnessModelsConfig(agentDir, effectiveConfig).pipe(
+    // 禁用或 Labs 关闭时不留明文密钥：恢复启用/开启 Labs 时再写回。
+    const modelsConfigForState = (
+      settings: T4HarnessSettings,
+      active: boolean,
+    ): T4HarnessSettings => (active ? settings : { ...settings, apiKey: "" });
+    let lastModelsConfigActive = effectiveEnabled;
+    yield* writeT4HarnessModelsConfig(
+      agentDir,
+      modelsConfigForState(effectiveConfig, effectiveEnabled),
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
       Effect.mapError(
@@ -640,6 +650,23 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       const labsNow = settingsNow.t4HarnessEnabled === true;
       const enabledNow = enabled && labsNow;
       const configNow = { ...config, enabled: enabledNow };
+      if (enabledNow !== lastModelsConfigActive) {
+        yield* writeT4HarnessModelsConfig(
+          agentDir,
+          modelsConfigForState(configNow, enabledNow),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, pathService),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              lastModelsConfigActive = enabledNow;
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("failed to refresh T4 Harness models configuration", error),
+          ),
+        );
+      }
       const admittedNow = yield* readAdmittedModels(configNow);
       const now = yield* DateTime.now;
       return stampIdentity(

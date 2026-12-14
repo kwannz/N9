@@ -17,9 +17,11 @@ import {
   type ServerSettings,
 } from "@t4tools/contracts";
 import * as NodeDnsPromises from "node:dns/promises";
+import * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Agent, fetch as undiciFetch } from "undici";
 
 import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
 
@@ -115,6 +117,9 @@ const isBlockedMetadataIpv4 = (octets: readonly [number, number, number, number]
   (octets[0] === 169 && octets[1] === 254) ||
   (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
 
+const isBlockedIpv4 = (octets: readonly [number, number, number, number]): boolean =>
+  octets[0] === 0 || isBlockedMetadataIpv4(octets);
+
 const ipv4FromHextets = (high: number, low: number): string =>
   `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
 
@@ -200,13 +205,73 @@ const unbracketHostname = (rawHostname: string): string => {
   return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
 };
 
+const AWS_IPV6_METADATA_HEXTETS: ReadonlyArray<number> = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+
+const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
+  hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
+  AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
+
 const isBlockedMetadataHost = (rawHostname: string): boolean => {
   const withoutTrailingDots = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   if (withoutTrailingDots === "metadata.google.internal") return true;
-  if (withoutTrailingDots === "fd00:ec2::254") return true;
   const ipv4 = ipv4FromEmbeddedIpv6(withoutTrailingDots) ?? withoutTrailingDots;
   const octets = parseIpv4(ipv4);
-  return octets !== undefined && isBlockedMetadataIpv4(octets);
+  if (octets !== undefined && isBlockedIpv4(octets)) return true;
+  const hextets = parseIpv6Hextets(withoutTrailingDots);
+  if (hextets !== undefined) {
+    if (hextets.every((part) => part === 0)) return true;
+    // AWS IPv6 元数据按 hextets 判等，非规范缩写/补齐写法都不能绕过。
+    if (isAwsIpv6Metadata(hextets)) return true;
+    const first = hextets[0] ?? 0;
+    // 只封 IPv6 link-local 与未指定地址；普通 ULA、回环 ::1 允许自托管端点使用。
+    if ((first & 0xffc0) === 0xfe80) return true;
+  }
+  return false;
+};
+
+interface ResolvedAddress {
+  readonly address: string;
+  readonly family: number;
+}
+
+const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> => {
+  const entries = Array.isArray(result) ? result : [result];
+  const addresses: Array<ResolvedAddress> = [];
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as { readonly address?: unknown; readonly family?: unknown };
+    if (typeof record.address !== "string" || record.address.length === 0) continue;
+    addresses.push({
+      address: record.address,
+      family:
+        typeof record.family === "number" ? record.family : record.address.includes(":") ? 6 : 4,
+    });
+  }
+  return addresses;
+};
+
+/** 把已校验的地址钉进连接器：net.connect 只拿这些 IP，不再触发第二次 DNS 解析。 */
+const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Agent => {
+  const pinnedLookup = ((
+    _hostname: string,
+    lookupOptions: { readonly all?: boolean } | undefined,
+    callback: (...args: unknown[]) => void,
+  ) => {
+    if (addresses.length === 0) {
+      callback(new Error("DNS lookup returned no addresses"));
+      return;
+    }
+    if (lookupOptions?.all === true) {
+      callback(
+        null,
+        addresses.map((entry) => ({ address: entry.address, family: entry.family })),
+      );
+      return;
+    }
+    const first = addresses[0]!;
+    callback(null, first.address, first.family);
+  }) as unknown as NodeNet.LookupFunction;
+  return new Agent({ connect: { lookup: pinnedLookup } });
 };
 
 const isIpLiteralHostname = (rawHostname: string): boolean => {
@@ -524,7 +589,7 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
     );
   }
 
-  const fetchFn = options.fetch ?? globalThis.fetch;
+  const useDefaultFetch = options.fetch === undefined;
   const lookupFn = options.lookup ?? NodeDnsPromises.lookup;
   const timeoutMs = options.timeoutMs ?? RELAY_MODEL_DISCOVERY_TIMEOUT_MS;
   const endpointOrigin = originOf(endpoint.endpointUrl);
@@ -575,17 +640,26 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
       await response.body?.cancel().catch(() => {});
     });
 
+  let pinnedAgent: Agent | undefined;
   const performRequest = (
     headers: Readonly<Record<string, string>>,
   ): Effect.Effect<Response, DiscoverProviderModelsError> =>
     Effect.tryPromise({
-      try: () =>
-        fetchFn(endpoint.endpointUrl, {
+      try: () => {
+        const init: RequestInit = {
           method: "GET",
           headers: { ...headers },
           redirect: "error",
           signal: controller.signal,
-        }),
+        };
+        if (options.fetch !== undefined) return options.fetch(endpoint.endpointUrl, init);
+        // 默认路径用 undici fetch + 绑定已校验 IP 的 dispatcher，堵住校验与连接之间的 DNS rebinding。
+        const undiciInit = {
+          ...init,
+          ...(pinnedAgent === undefined ? {} : { dispatcher: pinnedAgent }),
+        } as unknown as Parameters<typeof undiciFetch>[1];
+        return undiciFetch(endpoint.endpointUrl, undiciInit) as unknown as Promise<Response>;
+      },
       catch: (cause) =>
         failure("network_error", `Model discovery request failed: ${causeDescription(cause)}`, {
           secret: apiKey,
@@ -650,7 +724,6 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
         if (value === undefined) continue;
         totalBytes += value.byteLength;
         if (totalBytes > MAX_DISCOVERY_RESPONSE_BYTES) {
-          yield* cancelReader();
           return yield* failure(
             "invalid_response",
             `The endpoint response exceeded the ${MAX_DISCOVERY_RESPONSE_BYTES} byte limit.`,
@@ -662,18 +735,21 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
       chunks.push(decoder.decode());
       return chunks.join("");
     });
-    return yield* readLoop.pipe(Effect.onInterrupt(() => cancelReader()));
+    return yield* readLoop.pipe(
+      Effect.onError(() => cancelReader()),
+      Effect.onInterrupt(() => cancelReader()),
+    );
   });
 
   const endpointHostname = new URL(endpoint.endpointUrl).hostname;
   const shouldResolveHostname =
-    (options.lookup !== undefined || options.fetch === undefined) &&
-    !isIpLiteralHostname(endpointHostname);
+    (options.lookup !== undefined || useDefaultFetch) && !isIpLiteralHostname(endpointHostname);
 
   const attempt = Effect.gen(function* () {
     if (shouldResolveHostname) {
       const resolvedAddresses = yield* Effect.tryPromise({
-        try: () => lookupFn(endpointHostname, { all: true, verbatim: true }),
+        try: async () =>
+          normalizeLookupResult(await lookupFn(endpointHostname, { all: true, verbatim: true })),
         catch: (cause) =>
           failure(
             "network_error",
@@ -683,12 +759,20 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
             },
           ),
       });
+      if (resolvedAddresses.length === 0) {
+        return yield* failure(
+          "network_error",
+          "Model discovery DNS lookup returned no addresses.",
+          { secret: apiKey },
+        );
+      }
       if (resolvedAddresses.some((entry) => isBlockedMetadataHost(entry.address))) {
         return yield* failure(
           "invalid_url",
           "The endpoint hostname resolves to a blocked metadata address.",
         );
       }
+      if (useDefaultFetch) pinnedAgent = makePinnedAgent(resolvedAddresses);
     }
     let response = yield* performRequest(
       relayDiscoveryRequestHeaders({
@@ -751,6 +835,11 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
           }),
         ),
     }),
-    Effect.ensuring(Effect.sync(() => controller.abort())),
+    Effect.ensuring(
+      Effect.promise(async () => {
+        controller.abort();
+        if (pinnedAgent !== undefined) await pinnedAgent.destroy().catch(() => {});
+      }),
+    ),
   );
 });

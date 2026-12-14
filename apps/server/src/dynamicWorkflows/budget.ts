@@ -89,13 +89,19 @@ export const budgetTotalForUnsettledMessages = (
     const message = messages[index];
     if (message === undefined) continue;
     if (message.role !== "user") {
-      if (statusById === undefined && (message.role === "assistant" || message.role === "system")) {
-        return null;
+      if (message.role === "assistant" || message.role === "system") {
+        if (statusById === undefined) return null;
+        const runId = (message as { readonly runId?: string | null }).runId;
+        if (runId === undefined || runId === null) return null;
+        const status = statusById.get(runId);
+        if (status === undefined || !UNSETTLED_RUN_STATUSES.has(status)) return null;
       }
       continue;
     }
     if (message.createdBy !== "user") continue;
-    if (statusById !== undefined && message.runId !== undefined && message.runId !== null) {
+    if (statusById !== undefined) {
+      // 旧消息可能没有 runId；在已加载 run 时无法证明它仍属于当前未结算回合，按结算边界失败关闭。
+      if (message.runId === undefined || message.runId === null) return null;
       const status = statusById.get(message.runId);
       if (status === undefined || !UNSETTLED_RUN_STATUSES.has(status)) return null;
     }

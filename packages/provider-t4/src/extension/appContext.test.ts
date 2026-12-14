@@ -197,3 +197,40 @@ describe("appContext envelope escaping property", () => {
     );
   });
 });
+
+describe("appContext oversized entry delivery", () => {
+  it("consumes a single >64KB entry after one truncation marker instead of repeating forever", () => {
+    const raw = file([
+      { key: "room_context_huge", text: "x".repeat(APP_CONTEXT_RENDER_LIMIT + 500) },
+    ]);
+    const binding = createT4AppContextBinding({ read: () => raw });
+    const first = binding.takeAppend();
+    expect(first).toContain("[appContext truncated]");
+    expect(binding.takeAppend()).toBe("");
+    binding.reset();
+    expect(binding.takeAppend()).toBe(first);
+  });
+
+  it("∀ oversized entries: each oversized note does not block smaller ones or repeat markers", () => {
+    const cases = fc.sample(
+      fc.tuple(
+        fc.stringMatching(/^[a-z0-9_-]{1,12}$/u),
+        fc.integer({ min: APP_CONTEXT_RENDER_LIMIT, max: APP_CONTEXT_RENDER_LIMIT + 4_000 }),
+        fc.boolean(),
+      ),
+      { numRuns: 250, seed: 0x4a8f_2c61 },
+    );
+    for (const [key, length, includeSmall] of cases) {
+      const entries = [
+        { key: `room_context_${key}`, text: "z".repeat(length) },
+        ...(includeSmall ? [{ key: "room_context_small", text: "small note" }] : []),
+      ];
+      const raw = file(entries);
+      const binding = createT4AppContextBinding({ read: () => raw });
+      const first = binding.takeAppend();
+      expect(first).toContain("[appContext truncated]");
+      if (includeSmall) expect(first).toContain("small note");
+      expect(binding.takeAppend()).toBe("");
+    }
+  });
+});

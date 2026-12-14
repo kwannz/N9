@@ -178,3 +178,38 @@ function hasLoneSurrogate(text: string): boolean {
   }
   return false;
 }
+
+describe("result budget numeric boundaries", () => {
+  it("∀ NaN and 0..3 token budgets: truncation keeps a marker and never expands content", () => {
+    const budgets = fc.sample(
+      fc.oneof(
+        fc.constant(Number.NaN),
+        fc.constant(Number.NEGATIVE_INFINITY),
+        fc.constantFrom(-10, -1, 0, 1, 2, 3),
+      ),
+      { numRuns: 250, seed: 0x3f8b_2c17 },
+    );
+    for (const budget of budgets) {
+      const original = toolResult("c1", "x".repeat(1_000));
+      const outcome = applyResultBudget([original], budget);
+      expect(outcome.truncated, `budget=${String(budget)}`).toBe(1);
+      const truncated = outcome.messages[0]!;
+      const text = messageText(truncated);
+      expect(text.length, `budget=${String(budget)}`).toBeGreaterThan(0);
+      expect(text, `budget=${String(budget)}`).toContain("elided");
+      expect(estimateMessageTokens(truncated), `budget=${String(budget)}`).toBeLessThanOrEqual(
+        estimateMessageTokens(original),
+      );
+      expect(text.length).toBeLessThan(1_000);
+    }
+  });
+
+  it("does not let NaN overflow into full-text duplication", () => {
+    const original = toolResult("c1", "long content ".repeat(500));
+    const outcome = applyResultBudget([original], Number.NaN);
+    const text = messageText(outcome.messages[0]!);
+    expect(text).not.toBe(messageText(original));
+    expect(text.length).toBeLessThan(200);
+    expect(text).toContain("elided");
+  });
+});

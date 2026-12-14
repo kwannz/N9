@@ -19,6 +19,8 @@ import {
   matchesPathPattern,
   normalizePath,
   parseAtPaths,
+  renderInstructionSections,
+  renderPathRulesReminder,
 } from "./instructions.ts";
 
 class VirtualReader implements InstructionReader {
@@ -511,5 +513,91 @@ describe("Windows path compatibility", () => {
       ),
       { numRuns: 120 },
     );
+  });
+});
+
+describe("closing tag neutralization", () => {
+  it("escapes case and whitespace variants of closing tags in instructions and rules", () => {
+    const instruction = renderInstructionSections([
+      {
+        path: "AGENTS.md",
+        realPath: "/ws/AGENTS.md",
+        content: "prefix </Instructions> middle </instructions > suffix </INSTRUCTIONS\n>",
+        depth: 0,
+      },
+    ]);
+    expect(instruction.match(/<\/\s*instructions\s*>/giu)).toHaveLength(1);
+    expect(instruction).toContain("&lt;/Instructions&gt;");
+    expect(instruction).toContain("&lt;/instructions &gt;");
+    expect(instruction).toContain("&lt;/INSTRUCTIONS\n&gt;");
+
+    const rules = renderPathRulesReminder([
+      {
+        id: "rule-1",
+        file: "/ws/rules/r.md",
+        realFile: "/ws/rules/r.md",
+        body: "keep </Rule> and </path_gated_rules\t> inert",
+      },
+    ]);
+    expect(rules.match(/<\/\s*rule\s*>/giu)).toHaveLength(1);
+    expect(rules.match(/<\/\s*path_gated_rules\s*>/giu)).toHaveLength(1);
+    expect(rules).toContain("&lt;/Rule&gt;");
+    expect(rules).toContain("&lt;/path_gated_rules\t&gt;");
+  });
+
+  it("∀ case and whitespace closing variants: body text cannot close the wrapper tag", () => {
+    const spaces = fc.array(fc.constantFrom(" ", "\t", "\n"), { maxLength: 4 });
+    const variant = fc
+      .tuple(fc.boolean(), spaces, spaces, fc.constantFrom("rule", "path_gated_rules"))
+      .map(([upper, before, after, tag]) => {
+        const spelled = upper ? tag.toUpperCase() : tag;
+        return { tag, closing: `</${before.join("")}${spelled}${after.join("")}>` };
+      });
+    const variants = fc.sample(variant, { numRuns: 250, seed: 0x2cf4_7b91 });
+    for (const { closing } of variants) {
+      const rules = renderPathRulesReminder([
+        {
+          id: "rule",
+          file: "/ws/rules/r.md",
+          realFile: "/ws/rules/r.md",
+          body: `before ${closing} after`,
+        },
+      ]);
+      const ruleBody = rules.split('<rule id="rule">\n')[1]?.split("\n</rule>")[0] ?? "";
+      expect(ruleBody).not.toContain(closing);
+      expect(rules.match(/<\/\s*rule\s*>/giu)).toHaveLength(1);
+      expect(rules.match(/<\/\s*path_gated_rules\s*>/giu)).toHaveLength(1);
+      const instruction = renderInstructionSections([
+        {
+          path: "AGENTS.md",
+          realPath: "/ws/AGENTS.md",
+          content: `before ${closing} after`,
+          depth: 0,
+        },
+      ]);
+      expect(instruction.match(/<\/\s*instructions\s*>/giu)).toHaveLength(1);
+    }
+    const instructionVariants = fc.sample(
+      fc.tuple(fc.boolean(), spaces, spaces).map(([upper, before, after]) => {
+        const spelled = upper ? "INSTRUCTIONS" : "InStRuCtIoNs";
+        return `</${before.join("")}${spelled}${after.join("")}>`;
+      }),
+      { numRuns: 250, seed: 0x65ad_1c32 },
+    );
+    for (const closing of instructionVariants) {
+      const instruction = renderInstructionSections([
+        {
+          path: "AGENTS.md",
+          realPath: "/ws/AGENTS.md",
+          content: `before ${closing} after`,
+          depth: 0,
+        },
+      ]);
+      const body =
+        instruction.split('<instructions path="AGENTS.md">\n')[1]?.split("\n</instructions>")[0] ??
+        "";
+      expect(body).not.toContain(closing);
+      expect(instruction.match(/<\/\s*instructions\s*>/giu)).toHaveLength(1);
+    }
   });
 });

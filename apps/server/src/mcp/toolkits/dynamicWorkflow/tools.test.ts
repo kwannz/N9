@@ -47,6 +47,7 @@ interface StartInput {
 
 const started: Array<StartInput> = [];
 const resumed: Array<DynamicWorkflowResumeInput> = [];
+let getRunCalls = 0;
 let getRun: (runId: string) => {
   parentThreadId: string;
   runId?: string;
@@ -78,6 +79,7 @@ const service = DynamicWorkflowService.DynamicWorkflowService.of({
     }),
   get: (input) =>
     Effect.sync(() => {
+      getRunCalls += 1;
       const run = getRun(input.runId);
       return {
         run: {
@@ -287,7 +289,7 @@ it.effect("returns a full oversized result through getRunId without starting or 
   }),
 );
 
-it.effect("keeps getRunId behind admission and thread isolation", () =>
+it.effect("keeps getRunId behind admission and rejects cross-thread reads", () =>
   Effect.gen(function* () {
     getRun = () => ({ parentThreadId: ThreadId.make("someone-else"), result: { ok: true } });
     const denied = yield* call({ getRunId: "run:dyn-1" }).pipe(
@@ -297,10 +299,38 @@ it.effect("keeps getRunId behind admission and thread isolation", () =>
     const isolated = yield* call({ getRunId: "run:dyn-1" }).pipe(Effect.provide(handlersWith()));
     expect(isolated).toMatchObject({ code: "invalid_request" });
     expect(JSON.stringify(isolated)).toContain("thread that started the run");
+
+    // Even naming the owning thread explicitly does not grant a cross-thread read.
     const other = ThreadId.make("someone-else");
-    const allowed = yield* call({ getRunId: "run:dyn-1", thread: other }).pipe(
+    getRunCalls = 0;
+    const crossThread = yield* call({ getRunId: "run:dyn-1", thread: other }).pipe(
       Effect.provide(handlersWith()),
     );
-    expect(allowed).toMatchObject({ runId: "run:dyn-1", result: { ok: true } });
+    expect(crossThread).toMatchObject({ code: "invalid_request" });
+    expect(getRunCalls).toBe(0);
+
+    // The calling thread remains readable, both with and without an explicit thread argument.
+    getRun = () => ({ parentThreadId: threadId, result: { ok: true } });
+    const same = yield* call({ getRunId: "run:dyn-1", thread: threadId }).pipe(
+      Effect.provide(handlersWith()),
+    );
+    expect(same).toMatchObject({ runId: "run:dyn-1", result: { ok: true } });
+  }),
+);
+
+it.effect("∀ foreign thread ids: getRunId never reads another thread's run", () =>
+  Effect.gen(function* () {
+    const foreignThreads = fc
+      .sample(fc.string({ maxLength: 32 }), 250)
+      .map((suffix) => ThreadId.make(`foreign:${suffix}`));
+    for (const foreign of foreignThreads) {
+      getRun = () => ({ parentThreadId: foreign, result: { secret: "other-thread" } });
+      const named = yield* call({ getRunId: "run:dyn-1", thread: foreign }).pipe(
+        Effect.provide(handlersWith()),
+      );
+      expect(named).toMatchObject({ code: "invalid_request" });
+      const implicit = yield* call({ getRunId: "run:dyn-1" }).pipe(Effect.provide(handlersWith()));
+      expect(implicit).toMatchObject({ code: "invalid_request" });
+    }
   }),
 );

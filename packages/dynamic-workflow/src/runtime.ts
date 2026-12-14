@@ -285,10 +285,27 @@ const UNREPORTED_BUDGET_CALL_LIMIT = 3;
 const budgetNotAppliedMessage = (total: number): string =>
   `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;
 
+const nonNegativeFiniteToken = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
 function usageTokens(usage: AgentUsage | undefined): number {
   if (usage === undefined) return 0;
-  if (usage.totalTokens !== undefined) return usage.totalTokens;
-  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+  const total = nonNegativeFiniteToken(usage.totalTokens);
+  if (total !== undefined) return total;
+  const input = nonNegativeFiniteToken(usage.inputTokens) ?? 0;
+  const output = nonNegativeFiniteToken(usage.outputTokens) ?? 0;
+  const summed = input + output;
+  return Number.isFinite(summed) ? summed : Number.MAX_SAFE_INTEGER;
+}
+
+function normalizeBudgetTotal(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  return nonNegativeFiniteToken(value) ?? 0;
+}
+
+function addSpentTokens(current: number, added: number): number {
+  const next = current + added;
+  return Number.isFinite(next) ? next : Number.MAX_SAFE_INTEGER;
 }
 
 /**
@@ -298,7 +315,7 @@ function usageTokens(usage: AgentUsage | undefined): number {
 function addUsage(shared: SharedRun, usage: AgentUsage | undefined): void {
   const budget = shared.budget;
   const tokens = usageTokens(usage);
-  budget.spent += tokens;
+  budget.spent = addSpentTokens(budget.spent, tokens);
   if (budget.total === null) return;
   // 0 token 的报告仍是「上报过」：只有完全没有 usage 才算端点不支持。
   if (usage !== undefined) {
@@ -1440,7 +1457,7 @@ class GuestSession {
     for (const nested of this.shared.journal.entries) {
       if (!isNestedGroupOf(nested.group, seq) || nested.usage === undefined) continue;
       reported = true;
-      total += usageTokens(nested.usage);
+      total = addSpentTokens(total, usageTokens(nested.usage));
     }
     return reported ? { totalTokens: total } : undefined;
   }
@@ -2080,7 +2097,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     notifier: new BroadcastNotifier(),
     abort: new AbortController(),
     budget: {
-      total: options.budgetTotal ?? null,
+      total: normalizeBudgetTotal(options.budgetTotal),
       spent: 0,
       unreported: 0,
       unenforceable: false,
