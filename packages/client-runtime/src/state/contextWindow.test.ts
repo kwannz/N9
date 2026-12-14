@@ -1,3 +1,6 @@
+// 职责：验证上下文窗口推导的自定义模型优先级、缺失测量兜底、自动压缩语义与压缩建议。
+// 边界：只调用纯状态函数与契约 fixture，不接触真实 provider 或网络。
+// 不变量：百分比与剩余 token 始终在合法范围；属性测试覆盖随机配置与用量组合。
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -12,9 +15,15 @@ import {
   formatClaudeResumeCompactionQuestion,
 } from "@t4tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import {
+  compactBeforeSendTokens,
+  customModelContextWindow,
+  deriveLatestContextWindowSnapshot,
+  resolveContextWindowMaxTokens,
+} from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -201,6 +210,189 @@ describe("compactBeforeSendTokens", () => {
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
+    );
+  });
+});
+
+const compactionItem = (afterTokenCount?: number) => ({
+  item: {
+    id: "compaction-context" as never,
+    threadId: "thread-context" as never,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: null,
+    completedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+    type: "compaction" as const,
+    driver: null,
+    beforeTokenCount: 120_000,
+    ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+  },
+});
+
+const customModelSettings = (contextWindow: number): Pick<ServerSettings, "providerInstances"> =>
+  ({
+    providerInstances: {
+      [codex]: {
+        driver: ProviderDriverKind.make("codex"),
+        config: {
+          customModels: [{ slug: "gpt-custom", contextWindow }],
+        },
+      },
+    },
+  }) as Pick<ServerSettings, "providerInstances">;
+
+describe("context window model configuration and missing measurements", () => {
+  it("prefers CustomModelEntry.contextWindow over live and provider windows", () => {
+    const settings = customModelSettings(64_000);
+    expect(customModelContextWindow(settings, codex, "gpt-custom")).toBe(64_000);
+    expect(customModelContextWindow(settings, codex, "other-model")).toBeNull();
+    expect(customModelContextWindow(settings, claude, "gpt-custom")).toBeNull();
+    expect(
+      resolveContextWindowMaxTokens({
+        configuredContextWindow: 64_000,
+        liveMaxTokens: 200_000,
+        providerMaxTokens: 300_000,
+      }),
+    ).toBe(64_000);
+    expect(
+      resolveContextWindowMaxTokens({ liveMaxTokens: 200_000, providerMaxTokens: 300_000 }),
+    ).toBe(200_000);
+    expect(resolveContextWindowMaxTokens({ providerMaxTokens: 300_000 })).toBe(300_000);
+
+    const liveUsage = {
+      usedTokens: 30_000,
+      maxTokens: 200_000,
+      updatedAt: "2026-06-21T00:00:00.000Z",
+    };
+    const snapshot = deriveLatestContextWindowSnapshot([], liveUsage, null, {
+      providerInstanceId: codex,
+      model: "gpt-custom",
+      settings,
+    });
+    expect(snapshot?.maxTokens).toBe(64_000);
+    expect(snapshot?.remainingTokens).toBe(34_000);
+    expect(snapshot?.usageSource).toBe("live");
+  });
+
+  it("keeps a visible snapshot when a compaction has no afterTokenCount", () => {
+    const snapshot = deriveLatestContextWindowSnapshot(
+      [compactionItem()],
+      {
+        usedTokens: 90_000,
+        maxTokens: 200_000,
+        updatedAt: "2026-06-19T00:00:00.000Z",
+      },
+      null,
+      { configuredContextWindow: 100_000 },
+    );
+    expect(snapshot).not.toBeNull();
+    expect(snapshot).toMatchObject({
+      usedTokens: 0,
+      maxTokens: 100_000,
+      usedPercentage: 0,
+      remainingPercentage: 100,
+      usageSource: "compaction_estimate",
+    });
+    expect(snapshot?.compactsAutomatically).toBeNull();
+  });
+
+  it("never hardcodes automatic compaction when the provider does not report it", () => {
+    const liveSnap = deriveLatestContextWindowSnapshot([], {
+      usedTokens: 10,
+      updatedAt: "2026-06-21T00:00:00.000Z",
+    });
+    expect(liveSnap?.compactsAutomatically).toBeNull();
+    const known = deriveLatestContextWindowSnapshot(
+      [],
+      { usedTokens: 10, updatedAt: "2026-06-21T00:00:00.000Z" },
+      {
+        id: ProviderThreadId.make("provider-thread"),
+        contextUsage: {
+          usedTokens: 10,
+          compactsAutomatically: true,
+          autoCompactThreshold: 150_000,
+        },
+        updatedAt: DateTime.makeUnsafe("2026-06-21T00:00:00.000Z"),
+      },
+    );
+    expect(known?.compactsAutomatically).toBe(true);
+    const compactionWithKnown = deriveLatestContextWindowSnapshot([compactionItem(2_000)], null, {
+      id: ProviderThreadId.make("provider-thread"),
+      contextUsage: {
+        usedTokens: 2_000,
+        maxTokens: 200_000,
+        compactsAutomatically: false,
+      },
+      updatedAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
+    });
+    expect(compactionWithKnown?.compactsAutomatically).toBe(false);
+    expect(compactionWithKnown?.usageSource).toBe("compaction");
+  });
+
+  it("∀ measurements: percentages, remaining tokens and custom-window priority stay consistent", () => {
+    fc.assert(
+      fc.property(
+        fc.option(fc.integer({ min: 0, max: 500_000 }), { nil: undefined }),
+        fc.option(fc.integer({ min: 1, max: 500_000 }), { nil: undefined }),
+        fc.option(fc.integer({ min: 1, max: 500_000 }), { nil: undefined }),
+        fc.option(fc.integer({ min: 1, max: 500_000 }), { nil: undefined }),
+        (afterTokenCount, liveMax, providerMax, configured) => {
+          const providerThread =
+            providerMax === undefined
+              ? null
+              : {
+                  id: ProviderThreadId.make("provider-thread"),
+                  contextUsage: { usedTokens: 1_000, maxTokens: providerMax },
+                  updatedAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
+                };
+          const liveUsage =
+            liveMax === undefined
+              ? null
+              : { usedTokens: 2_000, maxTokens: liveMax, updatedAt: "2026-06-18T00:00:00.000Z" };
+          const snapshot = deriveLatestContextWindowSnapshot(
+            [compactionItem(afterTokenCount)],
+            liveUsage,
+            providerThread,
+            configured === undefined ? {} : { configuredContextWindow: configured },
+          );
+          expect(snapshot).not.toBeNull();
+          const expectedMax = configured ?? liveMax ?? providerMax ?? null;
+          expect(snapshot?.maxTokens).toBe(expectedMax);
+          if (expectedMax === null) {
+            expect(snapshot?.usedPercentage).toBeNull();
+            expect(snapshot?.remainingTokens).toBeNull();
+          } else {
+            expect(snapshot?.usedPercentage).not.toBeNull();
+          }
+          if (snapshot?.usedPercentage != null) {
+            expect(snapshot.usedPercentage).toBeGreaterThanOrEqual(0);
+            expect(snapshot.usedPercentage).toBeLessThanOrEqual(100);
+            expect(snapshot.remainingPercentage).toBeCloseTo(100 - snapshot.usedPercentage, 5);
+          }
+          if (snapshot?.maxTokens != null) {
+            expect(snapshot.remainingTokens).toBe(
+              Math.max(0, Math.round(snapshot.maxTokens - snapshot.usedTokens)),
+            );
+          }
+          expect(["compaction", "compaction_estimate"]).toContain(snapshot?.usageSource);
+          if (afterTokenCount === undefined) {
+            expect(snapshot?.usedTokens).toBe(0);
+            expect(snapshot?.usageSource).toBe("compaction_estimate");
+          } else {
+            expect(snapshot?.usedTokens).toBe(afterTokenCount);
+            expect(snapshot?.usageSource).toBe("compaction");
+          }
+        },
+      ),
+      { numRuns: 150 },
     );
   });
 });

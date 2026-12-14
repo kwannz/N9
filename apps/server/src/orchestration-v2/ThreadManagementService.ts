@@ -1,3 +1,6 @@
+// 职责：线程管理与按需上下文读控服务，封装 Orchestrator 记录读取、上下文概览与 compact/clear 控制。
+// 边界：通过 Orchestrator/EventSink/ProviderSessionManager 访问持久化与运行时，不直接操作 HTTP/WS 传输。
+// 不变量：写控制复用 sendToThread 的真实投递链路；上下文概览不进入热 shell 快照。
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -25,6 +28,10 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2GetThreadContextInput,
+  type OrchestrationV2ControlThreadContextInput,
+  type OrchestrationV2ControlThreadContextResult,
+  type OrchestrationV2ThreadContext,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
@@ -465,6 +472,13 @@ export interface ThreadManagementServiceShape {
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
+  /** Optional on partial test doubles; the production service implements both. */
+  readonly getThreadContext?: (
+    input: OrchestrationV2GetThreadContextInput,
+  ) => Effect.Effect<OrchestrationV2ThreadContext, ThreadManagementFailure>;
+  readonly controlThreadContext?: (
+    input: OrchestrationV2ControlThreadContextInput,
+  ) => Effect.Effect<OrchestrationV2ControlThreadContextResult, ThreadManagementFailure>;
   readonly getCheckpointContext: Orchestrator.OrchestratorV2["Service"]["getCheckpointContext"];
   readonly getThreadSnapshot: Orchestrator.OrchestratorV2["Service"]["getThreadSnapshot"];
   readonly getThreadTranscript: (
@@ -645,6 +659,145 @@ function latestSteerableRun(
         ),
     )
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+const contextTextEncoder = new TextEncoder();
+const contextUtf8Bytes = (text: string) => contextTextEncoder.encode(text).length;
+
+function buildThreadContextOverview(
+  records: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "messages" | "turnItems" | "contextHandoffs"
+  >,
+): OrchestrationV2ThreadContext {
+  const boundaryOrdinal = contextBoundaryOrdinal(records);
+  const boundaryRun =
+    boundaryOrdinal === 0
+      ? undefined
+      : records.runs.find((candidate) => candidate.ordinal === boundaryOrdinal);
+  let latestCompaction: OrchestrationV2ThreadContext["latestCompaction"] = null;
+  let latestCompactionAt = Number.NEGATIVE_INFINITY;
+  let latestHandoff: OrchestrationV2ThreadContext["latestHandoff"] = null;
+  let latestHandoffAt = Number.NEGATIVE_INFINITY;
+  const omittedPointers: Array<OrchestrationV2ThreadContext["omittedPointers"][number]> = [];
+  const pointerKeys = new Set<string>();
+  const addPointer = (pointer: OrchestrationV2ThreadContext["omittedPointers"][number]) => {
+    const key = `${pointer.kind}:${pointer.source}:${pointer.id}`;
+    if (pointerKeys.has(key)) return;
+    pointerKeys.add(key);
+    omittedPointers.push(pointer);
+  };
+  for (const item of records.turnItems) {
+    if (item.type !== "compaction") continue;
+    const at = DateTime.toEpochMillis(item.updatedAt);
+    if (latestCompaction !== null && at < latestCompactionAt) continue;
+    const summary = item.summary ?? null;
+    latestCompactionAt = at;
+    latestCompaction = {
+      turnItemId: item.id,
+      status: item.status,
+      driver: item.driver ?? null,
+      summary,
+      summaryBytes: summary === null ? 0 : contextUtf8Bytes(summary),
+      beforeTokenCount: item.beforeTokenCount ?? null,
+      afterTokenCount: item.afterTokenCount ?? null,
+      updatedAt: item.updatedAt,
+    };
+  }
+  for (const handoff of records.contextHandoffs) {
+    const at = DateTime.toEpochMillis(handoff.updatedAt);
+    if (latestHandoff !== null && at < latestHandoffAt) continue;
+    const omittedItemIds = [
+      ...new Set([
+        ...(handoff.history?.omittedItemIds ?? []),
+        ...(handoff.delivery?.omittedItemIds ?? []),
+      ]),
+    ];
+    latestHandoffAt = at;
+    latestHandoff = {
+      id: handoff.id,
+      strategy: handoff.strategy,
+      status: handoff.status,
+      targetRunId: handoff.targetRunId,
+      fromProviderThreadIds: handoff.fromProviderThreadIds,
+      toProviderThreadId: handoff.toProviderThreadId,
+      coveredRunOrdinals: handoff.coveredRunOrdinals,
+      summaryMessageId: handoff.summaryMessageId,
+      summaryText: handoff.summaryText,
+      summaryBytes: contextUtf8Bytes(handoff.summaryText),
+      historyMessageCount: handoff.history?.messages.length ?? 0,
+      omittedItems: handoff.history?.omittedItems ?? 0,
+      omittedItemIds,
+      deliveryStatus: handoff.delivery?.status ?? null,
+      updatedAt: handoff.updatedAt,
+    };
+  }
+  if (latestCompaction !== null) {
+    addPointer({ kind: "turn_item", id: latestCompaction.turnItemId, source: "compaction" });
+  }
+  if (latestHandoff !== null) {
+    if (latestHandoff.summaryMessageId !== null) {
+      addPointer({
+        kind: "message",
+        id: latestHandoff.summaryMessageId,
+        source: "handoff_summary",
+      });
+    }
+    addPointer({
+      kind: "context_handoff",
+      id: latestHandoff.id,
+      source: "handoff_history",
+    });
+    for (const id of latestHandoff.omittedItemIds) {
+      addPointer({ kind: "turn_item", id, source: "handoff_history" });
+    }
+    const sourceHandoff = records.contextHandoffs.find(
+      (candidate) => candidate.id === latestHandoff?.id,
+    );
+    for (const id of sourceHandoff?.delivery?.omittedItemIds ?? []) {
+      addPointer({ kind: "turn_item", id, source: "handoff_delivery" });
+    }
+  }
+  return {
+    threadId: records.thread.id,
+    boundary: {
+      runOrdinal: boundaryOrdinal,
+      runId: boundaryRun?.id ?? null,
+      providerThreadId: boundaryRun?.providerThreadId ?? null,
+      reason: boundaryOrdinal === 0 ? "thread_start" : "fresh_context",
+    },
+    breakdown: {
+      runs: records.runs.length,
+      activeRuns: records.runs.filter(isActiveRun).length,
+      messages: records.messages.length,
+      turnItems: records.turnItems.length,
+      contextHandoffs: records.contextHandoffs.length,
+      pendingHandoffs: records.contextHandoffs.filter(
+        (handoff) =>
+          handoff.status === "pending" ||
+          (handoff.status === "ready" &&
+            (handoff.delivery === undefined || handoff.delivery.status === "pending")),
+      ).length,
+      compactions: records.turnItems.filter((item) => item.type === "compaction").length,
+      messageBytes: records.messages.reduce(
+        (sum, message) => sum + contextUtf8Bytes(message.text),
+        0,
+      ),
+      handoffSummaryBytes: records.contextHandoffs.reduce(
+        (sum, handoff) => sum + contextUtf8Bytes(handoff.summaryText),
+        0,
+      ),
+      compactionSummaryBytes: records.turnItems.reduce(
+        (sum, item) =>
+          sum + contextUtf8Bytes(item.type === "compaction" ? (item.summary ?? "") : ""),
+        0,
+      ),
+    },
+    latestCompaction,
+    latestHandoff,
+    omittedPointers,
+    updatedAt: records.thread.updatedAt,
+  };
 }
 
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
@@ -1068,6 +1221,64 @@ const make = Effect.gen(function* () {
       ...(read === undefined ? {} : { read }),
     };
   });
+
+  const getThreadContext: NonNullable<ThreadManagementServiceShape["getThreadContext"]> = Effect.fn(
+    "ThreadManagementService.getThreadContext",
+  )(function* (input) {
+    yield* ensureProjectionTranscript(input.threadId);
+    const records = yield* orchestrator.getThreadRecords(input.threadId, [
+      "runs",
+      "messages",
+      "turnItems",
+      "contextHandoffs",
+    ]);
+    if (records.thread.deletedAt !== null) {
+      return yield* new ThreadManagementThreadNotFoundError({
+        projectId: records.thread.projectId,
+        threadId: input.threadId,
+      });
+    }
+    return buildThreadContextOverview(records);
+  });
+
+  const controlThreadContext: NonNullable<ThreadManagementServiceShape["controlThreadContext"]> =
+    Effect.fn("ThreadManagementService.controlThreadContext")(function* (input) {
+      yield* ensureProjectionTranscript(input.threadId);
+      const { thread } = yield* orchestrator.getThreadRecords(input.threadId, []);
+      if (thread.deletedAt !== null) {
+        return yield* new ThreadManagementThreadNotFoundError({
+          projectId: thread.projectId,
+          threadId: input.threadId,
+        });
+      }
+      const commandText =
+        input.action === "compact"
+          ? input.instruction === undefined
+            ? "/compact"
+            : `/compact ${input.instruction}`
+          : (input.instruction ?? "/clear");
+      const messageId = MessageId.make(`${input.commandId}:message`);
+      const result = yield* sendToThread({
+        projectId: thread.projectId,
+        commandId: input.commandId,
+        threadId: input.threadId,
+        messageId,
+        text: commandText,
+        attachments: [],
+        mode: "auto",
+        ...(input.action === "clear" ? { freshContext: true } : {}),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      return {
+        sequence: result.dispatch.sequence,
+        action: input.action,
+        messageId,
+        runId: result.run.id,
+        delivery: result.delivery,
+        commandText,
+      };
+    });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
     "ThreadManagementService.submitRunOutput",
@@ -2225,6 +2436,8 @@ const make = Effect.gen(function* () {
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
+    getThreadContext,
+    controlThreadContext,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
+  ContextHandoffId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -1718,4 +1719,296 @@ it.effect.each([
       }
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect(
+  "getThreadContext reports boundary, breakdown, latest compaction/handoff and omitted pointers",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:thread-management:context");
+      const projectId = ProjectId.make("project:thread-management:context");
+      const earlier = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+      const records = {
+        thread: {
+          id: threadId,
+          projectId,
+          deletedAt: null,
+          updatedAt: later,
+        },
+        runs: [
+          {
+            id: RunId.make("run:1"),
+            ordinal: 1,
+            status: "completed",
+            freshContext: false,
+            startedAt: earlier,
+            providerThreadId: ProviderThreadId.make("pt:1"),
+          },
+          {
+            id: RunId.make("run:2"),
+            ordinal: 2,
+            status: "completed",
+            freshContext: true,
+            startedAt: earlier,
+            providerThreadId: ProviderThreadId.make("pt:2"),
+          },
+          {
+            id: RunId.make("run:3"),
+            ordinal: 3,
+            status: "running",
+            startedAt: later,
+            providerThreadId: ProviderThreadId.make("pt:2"),
+          },
+        ],
+        messages: [
+          { id: MessageId.make("m:1"), text: "hello" },
+          { id: MessageId.make("m:2"), text: "世界" },
+        ],
+        turnItems: [
+          {
+            id: "item:compaction:1",
+            type: "compaction",
+            status: "completed",
+            driver: ProviderDriverKind.make("codex"),
+            summary: "old summary",
+            beforeTokenCount: 100,
+            afterTokenCount: 20,
+            updatedAt: earlier,
+          },
+          {
+            id: "item:compaction:2",
+            type: "compaction",
+            status: "completed",
+            driver: ProviderDriverKind.make("codex"),
+            summary: "new summary",
+            beforeTokenCount: 200,
+            afterTokenCount: 30,
+            updatedAt: later,
+          },
+          { id: "item:user:1", type: "user_message", status: "completed", updatedAt: later },
+        ],
+        contextHandoffs: [
+          {
+            id: ContextHandoffId.make("handoff:1"),
+            strategy: "full_thread_summary",
+            status: "ready",
+            targetRunId: RunId.make("run:3"),
+            fromProviderThreadIds: [ProviderThreadId.make("pt:1")],
+            toProviderThreadId: ProviderThreadId.make("pt:2"),
+            coveredRunOrdinals: { from: 1, to: 2 },
+            summaryMessageId: MessageId.make("m:summary"),
+            summaryText: "handoff body",
+            history: {
+              messages: [{ itemId: "item:1" }, { itemId: "item:2" }],
+              coverage: "c",
+              omittedItems: 2,
+              omittedItemIds: ["item:omitted:1"],
+            },
+            delivery: {
+              nativeThreadId: "native",
+              status: "pending",
+              itemIds: [],
+              omittedItemIds: ["item:omitted:2"],
+            },
+            updatedAt: later,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () => Effect.succeed(records),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const context = yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        expect(service.getThreadContext).toBeDefined();
+        return yield* service.getThreadContext!({ threadId });
+      }).pipe(Effect.provide(layerTest));
+      expect(context.boundary).toEqual({
+        runOrdinal: 2,
+        runId: RunId.make("run:2"),
+        providerThreadId: ProviderThreadId.make("pt:2"),
+        reason: "fresh_context",
+      });
+      expect(context.breakdown).toEqual({
+        runs: 3,
+        activeRuns: 1,
+        messages: 2,
+        turnItems: 3,
+        contextHandoffs: 1,
+        pendingHandoffs: 1,
+        compactions: 2,
+        messageBytes: 11,
+        handoffSummaryBytes: 12,
+        compactionSummaryBytes: 22,
+      });
+      expect(context.latestCompaction).toMatchObject({
+        turnItemId: "item:compaction:2",
+        summary: "new summary",
+        summaryBytes: 11,
+        beforeTokenCount: 200,
+        afterTokenCount: 30,
+      });
+      expect(context.latestHandoff).toMatchObject({
+        id: ContextHandoffId.make("handoff:1"),
+        summaryText: "handoff body",
+        summaryBytes: 12,
+        historyMessageCount: 2,
+        omittedItems: 2,
+        omittedItemIds: ["item:omitted:1", "item:omitted:2"],
+        deliveryStatus: "pending",
+      });
+      expect(context.omittedPointers).toEqual(
+        expect.arrayContaining([
+          { kind: "turn_item", id: "item:compaction:2", source: "compaction" },
+          { kind: "message", id: MessageId.make("m:summary"), source: "handoff_summary" },
+          {
+            kind: "context_handoff",
+            id: ContextHandoffId.make("handoff:1"),
+            source: "handoff_history",
+          },
+          { kind: "turn_item", id: "item:omitted:1", source: "handoff_history" },
+          { kind: "turn_item", id: "item:omitted:2", source: "handoff_delivery" },
+        ]),
+      );
+    }),
+);
+
+it.effect(
+  "controlThreadContext dispatches /compact and fresh /clear through the send pipeline",
+  () =>
+    Effect.gen(function* () {
+      for (const scenario of [
+        {
+          action: "compact" as const,
+          instruction: "focus on parser",
+          expectedText: "/compact focus on parser",
+          freshContext: false,
+        },
+        {
+          action: "clear" as const,
+          instruction: undefined,
+          expectedText: "/clear",
+          freshContext: true,
+        },
+        {
+          action: "clear" as const,
+          instruction: "start over",
+          expectedText: "start over",
+          freshContext: true,
+        },
+      ]) {
+        const threadId = ThreadId.make(
+          `thread:thread-management:control:${scenario.action}:${scenario.expectedText}`,
+        );
+        const projectId = ProjectId.make("project:thread-management:control");
+        const commandId = CommandId.make(`command:thread-management:control:${scenario.action}`);
+        const messageId = MessageId.make(`${commandId}:message`);
+        const runId = RunId.make("run:thread-management:control");
+        const dispatched: Array<Record<string, unknown>> = [];
+        let afterDispatch = false;
+        const now = yield* DateTime.now;
+        const thread = {
+          id: threadId,
+          projectId,
+          deletedAt: null,
+          archivedAt: null,
+          worktreePath: null,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          updatedAt: now,
+        };
+        const layerTest = ThreadManagementService.layer.pipe(
+          Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+          Layer.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getThreadRecords: (_id, fields, filter) =>
+                Effect.sync(() => {
+                  if (
+                    (fields as ReadonlyArray<string>).includes("messages") ||
+                    filter?.messageIds !== undefined
+                  ) {
+                    return {
+                      thread,
+                      runs: [{ id: runId, status: "starting", activeAttemptId: "a:1" }],
+                      messages: [
+                        {
+                          id: messageId,
+                          runId,
+                          role: "user",
+                          text: scenario.expectedText,
+                        },
+                      ],
+                      turnItems: [
+                        {
+                          id: "turn-item:control",
+                          type: "user_message",
+                          messageId,
+                          runId,
+                          inputIntent: "turn_start",
+                          status: "completed",
+                          startedAt: now,
+                          completedAt: now,
+                        },
+                      ],
+                    } as unknown as OrchestrationV2ThreadProjection;
+                  }
+                  return {
+                    thread,
+                    runs: [],
+                    providerTurns: [],
+                  } as unknown as OrchestrationV2ThreadProjection;
+                }),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  dispatched.push(command as unknown as Record<string, unknown>);
+                  afterDispatch = true;
+                  return { sequence: 7, storedEvents: [] } as never;
+                }),
+            }),
+          ),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(layerReceiptsTest),
+        );
+        const result = yield* Effect.gen(function* () {
+          const service = yield* ThreadManagementService.ThreadManagementService;
+          expect(service.controlThreadContext).toBeDefined();
+          return yield* service.controlThreadContext!({
+            threadId,
+            commandId,
+            action: scenario.action,
+            ...(scenario.instruction === undefined ? {} : { instruction: scenario.instruction }),
+          });
+        }).pipe(Effect.provide(layerTest));
+        expect(afterDispatch).toBe(true);
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          threadId,
+          commandId,
+          messageId,
+          text: scenario.expectedText,
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+        });
+        expect(
+          dispatched[0]?.type === "message.dispatch" ? dispatched[0].freshContext === true : null,
+        ).toBe(scenario.freshContext);
+        expect(result).toEqual({
+          sequence: 7,
+          action: scenario.action,
+          messageId,
+          runId,
+          delivery: "started",
+          commandText: scenario.expectedText,
+        });
+      }
+    }),
 );

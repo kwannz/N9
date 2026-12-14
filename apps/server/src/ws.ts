@@ -1,3 +1,6 @@
+// 职责：WebSocket RPC 服务装配与处理器路由，注册线程按需上下文读控等全部环境方法。
+// 边界：只做传输适配、授权中间件注册与服务编排，不承载房间或线程核心业务规则。
+// 不变量：所有 RPC 处理器与契约组一一对应；错误在边界映射为契约 TaggedError。
 import {
   AgentToolsListError,
   GitCommandError,
@@ -139,12 +142,13 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  OrchestrationV2ThreadContextError,
   type ProviderInstanceId,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
-  WsRpcGroup,
+  WsRpcGroupWithThreadContext,
 } from "@t4tools/contracts";
 import {
   HttpRouter,
@@ -1223,7 +1227,7 @@ function projectFileFailureContext(
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroupWithThreadContext.middleware(RpcInstrumentation);
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
@@ -3003,6 +3007,48 @@ export const layerWsRpc = (
           readWorkflowScript({ scriptPath: input.scriptPath }),
         [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
           nativeChildWork.getNativeChildWork(input),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadContext]: (input) => {
+          const getThreadContext = threadManagement.getThreadContext;
+          return getThreadContext === undefined
+            ? Effect.fail(
+                new OrchestrationV2ThreadContextError({
+                  threadId: input.threadId,
+                  message: "Thread context reads are unavailable on this server",
+                }),
+              )
+            : getThreadContext(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadContextError({
+                      threadId: input.threadId,
+                      message: "Failed to load thread context",
+                      cause,
+                    }),
+                ),
+              );
+        },
+        [ORCHESTRATION_V2_WS_METHODS.controlThreadContext]: (input) => {
+          const controlThreadContext = threadManagement.controlThreadContext;
+          return controlThreadContext === undefined
+            ? Effect.fail(
+                new OrchestrationV2ThreadContextError({
+                  threadId: input.threadId,
+                  commandId: input.commandId,
+                  message: "Thread context controls are unavailable on this server",
+                }),
+              )
+            : controlThreadContext(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2ThreadContextError({
+                      threadId: input.threadId,
+                      commandId: input.commandId,
+                      message: "Failed to control thread context",
+                      cause,
+                    }),
+                ),
+              );
+        },
         [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
           threadManagement.getTurnItem(input).pipe(
             Effect.mapError(

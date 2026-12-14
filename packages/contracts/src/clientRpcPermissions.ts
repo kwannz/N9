@@ -1,3 +1,6 @@
+// 职责：声明需要客户端提前校验作用域的 RPC 方法及其授权范围。
+// 边界：只做客户端增量权限映射，最终授权仍由服务端强制。
+// 不变量：写控制与受限读方法必须显式声明作用域，且不与服务端授权映射冲突。
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
@@ -109,6 +112,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
+  // On-demand context reads and compaction/clear controls stay behind thread grants.
+  [ORCHESTRATION_V2_WS_METHODS.getThreadContext]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.controlThreadContext]: AuthOrchestrationOperateScope,
   // A start spends this environment's providers on the run it begins.
   [WS_METHODS.workflowsStart]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.

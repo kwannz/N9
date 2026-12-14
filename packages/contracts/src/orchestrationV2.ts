@@ -1,3 +1,6 @@
+// 职责：定义协调 V2 线程、运行、事件、投影与按需上下文读控的 Schema 契约。
+// 边界：只提供纯 Schema、派生类型与少量纯契约辅助函数，不访问服务端状态。
+// 不变量：热 shell 快照字段保持稳定；按需上下文契约独立于热快照以控制线字节预算。
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -4597,6 +4600,8 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
+  getThreadContext: "orchestration.getThreadContext",
+  controlThreadContext: "orchestration.controlThreadContext",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
@@ -5288,6 +5293,123 @@ export const OrchestrationV2GetTurnItemResult = Schema.Struct({
 });
 export type OrchestrationV2GetTurnItemResult = typeof OrchestrationV2GetTurnItemResult.Type;
 
+export const OrchestrationV2GetThreadContextInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2GetThreadContextInput = typeof OrchestrationV2GetThreadContextInput.Type;
+
+/** Where the live provider conversation starts after the latest fresh-context boundary. */
+export const OrchestrationV2ThreadContextBoundary = Schema.Struct({
+  runOrdinal: NonNegativeInt,
+  runId: Schema.NullOr(RunId),
+  providerThreadId: Schema.NullOr(ProviderThreadId),
+  reason: Schema.Literals(["thread_start", "fresh_context"]),
+});
+export type OrchestrationV2ThreadContextBoundary = typeof OrchestrationV2ThreadContextBoundary.Type;
+
+/** On-demand composition of everything that can enter the thread's model context. */
+export const OrchestrationV2ThreadContextBreakdown = Schema.Struct({
+  runs: NonNegativeInt,
+  activeRuns: NonNegativeInt,
+  messages: NonNegativeInt,
+  turnItems: NonNegativeInt,
+  contextHandoffs: NonNegativeInt,
+  pendingHandoffs: NonNegativeInt,
+  compactions: NonNegativeInt,
+  messageBytes: NonNegativeInt,
+  handoffSummaryBytes: NonNegativeInt,
+  compactionSummaryBytes: NonNegativeInt,
+});
+export type OrchestrationV2ThreadContextBreakdown =
+  typeof OrchestrationV2ThreadContextBreakdown.Type;
+
+export const OrchestrationV2ThreadContextCompaction = Schema.Struct({
+  turnItemId: TurnItemId,
+  status: OrchestrationV2TurnItemStatus,
+  driver: Schema.NullOr(ProviderDriverKind),
+  summary: Schema.NullOr(Schema.String),
+  summaryBytes: NonNegativeInt,
+  beforeTokenCount: Schema.NullOr(NonNegativeInt),
+  afterTokenCount: Schema.NullOr(NonNegativeInt),
+  updatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadContextCompaction =
+  typeof OrchestrationV2ThreadContextCompaction.Type;
+
+export const OrchestrationV2ThreadContextHandoff = Schema.Struct({
+  id: ContextHandoffId,
+  strategy: OrchestrationV2ContextHandoff.fields.strategy,
+  status: OrchestrationV2ContextHandoff.fields.status,
+  targetRunId: RunId,
+  fromProviderThreadIds: Schema.Array(ProviderThreadId),
+  toProviderThreadId: ProviderThreadId,
+  coveredRunOrdinals: OrchestrationV2ContextHandoff.fields.coveredRunOrdinals,
+  summaryMessageId: Schema.NullOr(MessageId),
+  summaryText: Schema.String,
+  summaryBytes: NonNegativeInt,
+  historyMessageCount: NonNegativeInt,
+  omittedItems: NonNegativeInt,
+  omittedItemIds: Schema.Array(TurnItemId),
+  deliveryStatus: Schema.NullOr(Schema.Literals(["pending", "injected", "inline"])),
+  updatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadContextHandoff = typeof OrchestrationV2ThreadContextHandoff.Type;
+
+/** A pointer to material omitted from the compact context view; fetch it by id on demand. */
+export const OrchestrationV2ThreadContextOmissionPointer = Schema.Struct({
+  kind: Schema.Literals(["turn_item", "message", "context_handoff"]),
+  id: Schema.Union([TurnItemId, MessageId, ContextHandoffId]),
+  source: Schema.Literals(["compaction", "handoff_summary", "handoff_history", "handoff_delivery"]),
+});
+export type OrchestrationV2ThreadContextOmissionPointer =
+  typeof OrchestrationV2ThreadContextOmissionPointer.Type;
+
+export const OrchestrationV2ThreadContext = Schema.Struct({
+  threadId: ThreadId,
+  boundary: OrchestrationV2ThreadContextBoundary,
+  breakdown: OrchestrationV2ThreadContextBreakdown,
+  latestCompaction: Schema.NullOr(OrchestrationV2ThreadContextCompaction),
+  latestHandoff: Schema.NullOr(OrchestrationV2ThreadContextHandoff),
+  omittedPointers: Schema.Array(OrchestrationV2ThreadContextOmissionPointer),
+  updatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadContext = typeof OrchestrationV2ThreadContext.Type;
+
+export const OrchestrationV2ThreadContextControlAction = Schema.Literals(["compact", "clear"]);
+export type OrchestrationV2ThreadContextControlAction =
+  typeof OrchestrationV2ThreadContextControlAction.Type;
+
+export const OrchestrationV2ControlThreadContextInput = Schema.Struct({
+  threadId: ThreadId,
+  commandId: CommandId,
+  action: OrchestrationV2ThreadContextControlAction,
+  /** Optional `/compact` focus, or the first prompt sent into a freshly cleared session. */
+  instruction: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_000))),
+});
+export type OrchestrationV2ControlThreadContextInput =
+  typeof OrchestrationV2ControlThreadContextInput.Type;
+
+export const OrchestrationV2ControlThreadContextResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  action: OrchestrationV2ThreadContextControlAction,
+  messageId: MessageId,
+  runId: RunId,
+  delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  commandText: Schema.String,
+});
+export type OrchestrationV2ControlThreadContextResult =
+  typeof OrchestrationV2ControlThreadContextResult.Type;
+
+export class OrchestrationV2ThreadContextError extends Schema.TaggedError<OrchestrationV2ThreadContextError>()(
+  "OrchestrationV2ThreadContextError",
+  {
+    threadId: ThreadId,
+    commandId: Schema.optionalKey(CommandId),
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 const WORKFLOW_SCRIPT_ERROR_MESSAGES = {
   "invalid-path": "Workflow scripts must be absolute .js paths.",
   "root-unavailable": "Script root unavailable.",
@@ -5434,6 +5556,14 @@ export const OrchestrationV2RpcSchemas = {
   getThreadProjection: {
     input: OrchestrationV2GetThreadProjectionInput,
     output: OrchestrationV2ThreadProjection,
+  },
+  getThreadContext: {
+    input: OrchestrationV2GetThreadContextInput,
+    output: OrchestrationV2ThreadContext,
+  },
+  controlThreadContext: {
+    input: OrchestrationV2ControlThreadContextInput,
+    output: OrchestrationV2ControlThreadContextResult,
   },
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,

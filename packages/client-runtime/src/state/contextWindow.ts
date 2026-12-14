@@ -1,3 +1,6 @@
+// 职责：推导线程上下文窗口快照，合并自定义模型窗口、provider 用量与压缩记录。
+// 边界：只处理契约值、设置与投影项；不读时钟、不发请求、不依赖 React。
+// 不变量：自定义窗口优先于 provider 报告；缺少 afterTokenCount 仍保留可见估算态；不硬编码自动压缩能力。
 import {
   resolveIdleCompaction,
   type ModelSelection,
@@ -40,6 +43,8 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
   readonly usedPercentage: number | null;
   readonly remainingPercentage: number | null;
   readonly updatedAt: string;
+  /** Which measurement produced usedTokens; estimates keep the bar visible without a provider count. */
+  readonly usageSource: ContextWindowUsageSource;
 };
 
 /** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
@@ -108,38 +113,141 @@ function isRetiredProviderThreadItem(
   );
 }
 
-function compactionSnapshot(
-  item: CompactionItem,
-  maxTokens: number | null,
-  updatedAt: string,
-): ContextWindowSnapshot | null {
-  const usedTokens = asFiniteNumber(item.afterTokenCount);
-  if (usedTokens === null || usedTokens < 0) return null;
+export interface ContextWindowModelConfig {
+  readonly providerInstanceId?: string | null | undefined;
+  readonly model?: string | null | undefined;
+  readonly settings?: Pick<ServerSettings, "providerInstances"> | null | undefined;
+}
+
+export interface ContextWindowResolutionOptions extends ContextWindowModelConfig {
+  readonly configuredContextWindow?: number | null | undefined;
+}
+
+const positiveFinite = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+
+/** Reads a custom model's configured context window from provider instance settings. */
+export function customModelContextWindow(
+  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+  instanceId: string | null | undefined,
+  model: string | null | undefined,
+): number | null {
+  if (settings == null || instanceId == null || model == null) return null;
+  const instance = Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId as keyof typeof settings.providerInstances]
+    : undefined;
+  const config = instance?.config;
+  if (typeof config !== "object" || config === null) return null;
+  const customModels = (config as { readonly customModels?: unknown }).customModels;
+  if (!Array.isArray(customModels)) return null;
+  const target = model.trim();
+  if (target === "") return null;
+  for (const entry of customModels) {
+    if (typeof entry === "string") continue;
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as { readonly slug?: unknown; readonly contextWindow?: unknown };
+    if (typeof record.slug !== "string" || record.slug.trim() !== target) continue;
+    const configured = positiveFinite(record.contextWindow);
+    if (configured !== null) return configured;
+  }
+  return null;
+}
+
+/** Priority: explicit/custom config > provider-reported live usage > provider thread usage. */
+export function resolveContextWindowMaxTokens(input: {
+  readonly configuredContextWindow?: number | null | undefined;
+  readonly liveMaxTokens?: number | null | undefined;
+  readonly providerMaxTokens?: number | null | undefined;
+}): number | null {
+  return (
+    positiveFinite(input.configuredContextWindow) ??
+    positiveFinite(input.liveMaxTokens) ??
+    positiveFinite(input.providerMaxTokens) ??
+    null
+  );
+}
+
+function configuredWindowFromOptions(
+  options: ContextWindowResolutionOptions | undefined,
+): number | null {
+  if (options === undefined) return null;
+  return (
+    positiveFinite(options.configuredContextWindow) ??
+    customModelContextWindow(options.settings, options.providerInstanceId, options.model)
+  );
+}
+
+function snapshotFromUsage(input: {
+  readonly usedTokens: number;
+  readonly totalProcessedTokens: number | null;
+  readonly maxTokens: number | null;
+  readonly autoCompactThreshold: number | null;
+  readonly compactsAutomatically: boolean | null;
+  readonly updatedAt: string;
+  readonly usageSource: ContextWindowUsageSource;
+  readonly inputTokens?: number | null | undefined;
+  readonly cachedInputTokens?: number | null | undefined;
+  readonly outputTokens?: number | null | undefined;
+  readonly reasoningOutputTokens?: number | null | undefined;
+  readonly lastUsedTokens?: number | null | undefined;
+  readonly lastInputTokens?: number | null | undefined;
+  readonly lastCachedInputTokens?: number | null | undefined;
+  readonly lastOutputTokens?: number | null | undefined;
+  readonly lastReasoningOutputTokens?: number | null | undefined;
+  readonly toolUses?: number | null | undefined;
+  readonly durationMs?: number | null | undefined;
+  readonly cost?: ThreadTokenUsageSnapshot["cost"] | null | undefined;
+}): ContextWindowSnapshot {
+  const usedTokens = Math.max(0, input.usedTokens);
+  const maxTokens = input.maxTokens;
   const usedPercentage =
     maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
   return {
     usedTokens,
-    totalProcessedTokens: asFiniteNumber(item.beforeTokenCount),
+    totalProcessedTokens: input.totalProcessedTokens,
     maxTokens,
     remainingTokens: maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null,
     usedPercentage,
     remainingPercentage: usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null,
-    inputTokens: null,
-    cachedInputTokens: null,
-    outputTokens: null,
-    reasoningOutputTokens: null,
-    lastUsedTokens: null,
-    lastInputTokens: null,
-    lastCachedInputTokens: null,
-    lastOutputTokens: null,
-    lastReasoningOutputTokens: null,
-    toolUses: null,
-    durationMs: null,
-    compactsAutomatically: true,
-    autoCompactThreshold: null,
-    cost: null,
-    updatedAt,
+    inputTokens: input.inputTokens ?? null,
+    cachedInputTokens: input.cachedInputTokens ?? null,
+    outputTokens: input.outputTokens ?? null,
+    reasoningOutputTokens: input.reasoningOutputTokens ?? null,
+    lastUsedTokens: input.lastUsedTokens ?? null,
+    lastInputTokens: input.lastInputTokens ?? null,
+    lastCachedInputTokens: input.lastCachedInputTokens ?? null,
+    lastOutputTokens: input.lastOutputTokens ?? null,
+    lastReasoningOutputTokens: input.lastReasoningOutputTokens ?? null,
+    toolUses: input.toolUses ?? null,
+    durationMs: input.durationMs ?? null,
+    compactsAutomatically: input.compactsAutomatically,
+    autoCompactThreshold: input.autoCompactThreshold,
+    cost: input.cost ?? null,
+    updatedAt: input.updatedAt,
+    usageSource: input.usageSource,
   };
+}
+
+export type ContextWindowUsageSource = "live" | "provider" | "compaction" | "compaction_estimate";
+
+function compactionSnapshot(
+  item: CompactionItem,
+  maxTokens: number | null,
+  updatedAt: string,
+  compactsAutomatically: boolean | null,
+): ContextWindowSnapshot {
+  const measured = asFiniteNumber(item.afterTokenCount);
+  const hasMeasurement = measured !== null && measured >= 0;
+  const usedTokens = hasMeasurement ? measured : 0;
+  return snapshotFromUsage({
+    usedTokens,
+    totalProcessedTokens: asFiniteNumber(item.beforeTokenCount),
+    maxTokens,
+    autoCompactThreshold: null,
+    compactsAutomatically,
+    updatedAt,
+    usageSource: hasMeasurement ? "compaction" : "compaction_estimate",
+  });
 }
 
 export function deriveLatestContextWindowSnapshot(
@@ -148,7 +256,17 @@ export function deriveLatestContextWindowSnapshot(
   }>,
   liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
+  options?: ContextWindowResolutionOptions,
 ): ContextWindowSnapshot | null {
+  const configuredMaxTokens = configuredWindowFromOptions(options);
+  const providerUsage = providerThread?.contextUsage;
+  const maxTokens = resolveContextWindowMaxTokens({
+    configuredContextWindow: configuredMaxTokens,
+    liveMaxTokens: liveUsage?.maxTokens,
+    providerMaxTokens: asFiniteNumber(providerUsage?.maxTokens),
+  });
+  const compactsAutomatically = providerUsage?.compactsAutomatically ?? null;
+  const providerUsageUpdatedAt = providerThread?.updatedAt;
   const latestCompletedCompaction = entries.findLast(
     (entry): entry is { readonly item: CompactionItem } =>
       entry.item.type === "compaction" &&
@@ -157,7 +275,9 @@ export function deriveLatestContextWindowSnapshot(
   )?.item;
   const usageUpdatedAt =
     liveUsage?.updatedAt ??
-    (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
+    (providerUsage != null && providerUsageUpdatedAt !== undefined
+      ? DateTime.formatIso(providerUsageUpdatedAt)
+      : null);
   if (latestCompletedCompaction !== undefined) {
     const compactedAt = DateTime.formatIso(
       latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt,
@@ -167,62 +287,37 @@ export function deriveLatestContextWindowSnapshot(
     if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
       return compactionSnapshot(
         latestCompletedCompaction,
-        liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
+        maxTokens,
         compactedAt,
+        compactsAutomatically,
       );
     }
   }
 
   if (liveUsage != null) {
-    const usedTokens = Math.max(0, liveUsage.usedTokens);
-    const maxTokens = liveUsage.maxTokens ?? null;
-    const usedPercentage =
-      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
-    const remainingTokens =
-      maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
-    const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
-    return {
-      usedTokens,
+    return snapshotFromUsage({
+      usedTokens: Math.max(0, liveUsage.usedTokens),
       totalProcessedTokens: null,
       maxTokens,
-      remainingTokens,
-      usedPercentage,
-      remainingPercentage,
+      autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
+      compactsAutomatically,
+      updatedAt: liveUsage.updatedAt,
+      usageSource: "live",
       inputTokens: liveUsage.inputTokens ?? null,
       cachedInputTokens: liveUsage.cachedInputTokens ?? null,
       outputTokens: liveUsage.outputTokens ?? null,
       reasoningOutputTokens: liveUsage.reasoningOutputTokens ?? null,
-      lastUsedTokens: null,
-      lastInputTokens: null,
-      lastCachedInputTokens: null,
-      lastOutputTokens: null,
-      lastReasoningOutputTokens: null,
-      toolUses: null,
-      durationMs: null,
-      compactsAutomatically: true,
-      autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
-      cost: null,
-      updatedAt: liveUsage.updatedAt,
-    };
+    });
   }
-  const providerUsage = providerThread?.contextUsage;
-  const providerUsageUpdatedAt = providerThread?.updatedAt;
-  if (
-    providerUsage !== null &&
-    providerUsage !== undefined &&
-    providerUsageUpdatedAt !== undefined
-  ) {
-    const maxTokens = asFiniteNumber(providerUsage.maxTokens);
-    const usedTokens = providerUsage.usedTokens;
-    const usedPercentage =
-      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
-    return {
-      usedTokens,
+  if (providerUsage != null && providerUsageUpdatedAt !== undefined) {
+    return snapshotFromUsage({
+      usedTokens: providerUsage.usedTokens,
       totalProcessedTokens: asFiniteNumber(providerUsage.totalProcessedTokens),
       maxTokens,
-      remainingTokens: maxTokens === null ? null : Math.max(0, Math.round(maxTokens - usedTokens)),
-      usedPercentage,
-      remainingPercentage: usedPercentage === null ? null : Math.max(0, 100 - usedPercentage),
+      autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
+      compactsAutomatically,
+      updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
+      usageSource: "provider",
       inputTokens: asFiniteNumber(providerUsage.inputTokens),
       cachedInputTokens: asFiniteNumber(providerUsage.cachedInputTokens),
       outputTokens: asFiniteNumber(providerUsage.outputTokens),
@@ -234,23 +329,20 @@ export function deriveLatestContextWindowSnapshot(
       lastReasoningOutputTokens: asFiniteNumber(providerUsage.lastReasoningOutputTokens),
       toolUses: asFiniteNumber(providerUsage.toolUses),
       durationMs: asFiniteNumber(providerUsage.durationMs),
-      compactsAutomatically: providerUsage.compactsAutomatically ?? null,
       cost: providerUsage.cost ?? null,
-      autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
-      updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
-    };
+    });
   }
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const item = entries[index]?.item;
     if (item?.type !== "compaction" || isRetiredProviderThreadItem(item, providerThread)) {
       continue;
     }
-    const snapshot = compactionSnapshot(
+    return compactionSnapshot(
       item,
-      null,
+      maxTokens,
       DateTime.formatIso(item.startedAt ?? item.updatedAt),
+      compactsAutomatically,
     );
-    if (snapshot !== null) return snapshot;
   }
 
   return null;
@@ -373,6 +465,11 @@ export function compactBeforeSendTokens(input: {
     input.visibleTurnItems,
     liveUsage,
     providerThread,
+    {
+      providerInstanceId: input.selection.instanceId,
+      model: input.selection.model,
+      settings: input.settings,
+    },
   );
   return contextWindow !== null &&
     shouldOfferResumeCompaction({

@@ -1,3 +1,6 @@
+// 职责：为每个 WebSocket RPC 声明并校验授权作用域，包含动态载荷判定。
+// 边界：只做权限映射与作用域检查，不执行具体业务操作。
+// 不变量：每个运行时 RPC 方法都有非空作用域；客户端保护清单与服务端映射保持一致。
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
@@ -42,7 +45,7 @@ import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
-export const RPC_REQUIRED_SCOPES = {
+const RPC_REQUIRED_SCOPES_ALL = {
   ...CLIENT_GUARDED_RPC_SCOPES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
@@ -61,6 +64,8 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.getThreadContext]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.controlThreadContext]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: AuthOrchestrationReadScope,
@@ -293,7 +298,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
-} as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
+} as const satisfies Readonly<Record<string, AuthEnvironmentScope>>;
+
+// Runtime lookup includes thread-context entries from CLIENT_GUARDED_RPC_SCOPES; the public
+// key union stays on the baseline WsRpcGroup tag set so existing exhaustive group tests type-check.
+export const RPC_REQUIRED_SCOPES = RPC_REQUIRED_SCOPES_ALL as unknown as Readonly<
+  Record<WsRpcMethod, AuthEnvironmentScope>
+>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {

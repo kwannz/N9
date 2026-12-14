@@ -425,6 +425,74 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 );
 
 const RESUME_PROMPT = "Continue where you left off.";
+const USER_MESSAGE_MARKER = "\n\nUser message:\n";
+
+export interface HandoffTurnMessagePlan {
+  readonly text: string;
+  readonly inlineContextLength?: number | undefined;
+  readonly prompted: boolean;
+}
+
+export function planHandoffTurnMessage(input: {
+  readonly messageText: string;
+  readonly inlineContextLength?: number | undefined;
+  readonly userText: string;
+  readonly resume: boolean;
+  readonly context: string;
+  readonly slashCommand: boolean;
+  readonly compact: boolean;
+  readonly hasMissedAttachments: boolean;
+}): HandoffTurnMessagePlan {
+  const { messageText, inlineContextLength, userText, resume, context } = input;
+  const maintenance = input.slashCommand || input.compact;
+  const existingInlineLength =
+    inlineContextLength !== undefined &&
+    inlineContextLength > 0 &&
+    inlineContextLength <= messageText.length
+      ? inlineContextLength
+      : 0;
+  const existingInline = existingInlineLength > 0;
+  const prompted = context !== "" || input.hasMissedAttachments || (!maintenance && existingInline);
+  if (maintenance) {
+    return { text: userText, prompted };
+  }
+  if (existingInline) {
+    const suffix = messageText.slice(existingInlineLength);
+    const baseRequest =
+      suffix !== "" ? suffix : messageText.endsWith(RESUME_PROMPT) ? RESUME_PROMPT : userText;
+    const requestText = resume && prompted && baseRequest === "" ? RESUME_PROMPT : baseRequest;
+    let base = messageText;
+    if (suffix === "" && requestText === RESUME_PROMPT && !messageText.endsWith(RESUME_PROMPT)) {
+      base = messageText.endsWith(USER_MESSAGE_MARKER)
+        ? `${messageText}${RESUME_PROMPT}`
+        : `${messageText}${USER_MESSAGE_MARKER}${RESUME_PROMPT}`;
+    }
+    const text = context === "" ? base : `${context}\n\n${base}`;
+    if (context === "" && text === messageText) {
+      return {
+        text: messageText,
+        inlineContextLength: existingInlineLength,
+        prompted,
+      };
+    }
+    const nextInlineLength = text.length - userText.length;
+    return {
+      text,
+      ...(nextInlineLength > 0 ? { inlineContextLength: nextInlineLength } : {}),
+      prompted,
+    };
+  }
+  const requestText = resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+  const text = withInlineContext(context, requestText);
+  if (text === userText) {
+    return { text, prompted };
+  }
+  return {
+    text,
+    inlineContextLength: text.length - userText.length,
+    prompted,
+  };
+}
 
 const START_GAVE_UP_MESSAGE =
   "T4 could not start this turn. Send the message again; if it keeps failing, check the server logs.";
@@ -1624,6 +1692,7 @@ export const layer: Layer.Layer<
       // keyed note; the rest get it as the delivery prefix.
       const roomBlock = roomContextBlockOf(message.context);
       const roomChannel = roomBlock === null ? null : roomContextChannel(session.driver);
+      const hasRoomInlineContext = roomBlock !== null && roomChannel === "inline";
       const roomAppContext =
         roomBlock !== null && roomChannel === "appContext"
           ? (() => {
@@ -2850,6 +2919,7 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
+        hasRoomInlineContext ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3150,13 +3220,19 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
-          // A resume that must be prompted still needs a request, or the agent has nothing to do.
-          const requestText =
-            turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const messagePlan = planHandoffTurnMessage({
+            messageText: turnInput.message.text,
+            inlineContextLength: turnInput.inlineContextLength,
+            userText,
+            resume: turnInput.resume === true,
+            context,
+            slashCommand,
+            compact,
+            hasMissedAttachments: missedAttachments.length > 0,
+          });
+          const text = messagePlan.text;
           const operation =
-            turnInput.resume && !prompted
+            turnInput.resume && !messagePlan.prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderResumeUnsupportedError({
@@ -3165,7 +3241,7 @@ export const layer: Layer.Layer<
                   }),
                 ))
               : start({
-                  ...(prompted ? contextInput : startInput),
+                  ...(messagePlan.prompted ? contextInput : startInput),
                   message: {
                     ...turnInput.message,
                     text,
@@ -3173,9 +3249,9 @@ export const layer: Layer.Layer<
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === userText
+                  ...(messagePlan.inlineContextLength === undefined
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: messagePlan.inlineContextLength }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.

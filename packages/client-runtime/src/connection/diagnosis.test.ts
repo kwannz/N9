@@ -1,4 +1,8 @@
+// 职责：验证连接诊断的降级分级与恢复动作映射覆盖所有失败原因和路径。
+// 边界：只调用纯诊断函数，不建立真实网络连接或依赖时钟。
+// 不变量：所有原因/跳点组合都产出合法级别与确定性动作 code。
 import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -13,6 +17,10 @@ import {
 } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
+  ConnectionFailureCause,
+  ConnectionHop,
+  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -244,5 +252,177 @@ describe("presentConnectionDiagnosis", () => {
     );
     expect(legacy?.headline).toBe("T4 on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
+  });
+});
+
+describe("structured degradation and recovery codes", () => {
+  it("maps offline, pending, unreachable and blocked states to tiers and action codes", () => {
+    const offline = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      state: { ...AVAILABLE_CONNECTION_STATE, desired: true, network: "offline", phase: "offline" },
+      via: "direct",
+    });
+    expect(offline).toMatchObject({
+      degradedLevel: "offline",
+      recoveryAction: "check_network",
+      recoveryActions: ["check_network", "retry"],
+    });
+
+    const blocked = diagnose(
+      backoff(
+        new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "expired",
+          hop: "server",
+          failureCause: "session_expired",
+        }),
+      ),
+      "direct",
+    );
+    expect(blocked).toMatchObject({
+      degradedLevel: "blocked",
+      recoveryAction: "reauth",
+      recoveryActions: ["reauth", "retry"],
+    });
+
+    const unreachable = diagnose(
+      backoff(
+        new ConnectionTransientError({
+          reason: "timeout",
+          detail: "timed out",
+          hop: "tunnel",
+          failureCause: "timeout",
+        }),
+      ),
+      "relay",
+    );
+    expect(unreachable).toMatchObject({
+      degradedLevel: "unreachable",
+      recoveryAction: "wake_host",
+    });
+    expect(unreachable?.steps.length).toBeGreaterThan(0);
+  });
+
+  it("maps every failure cause to a structured level and non-empty action codes", () => {
+    for (const cause of ConnectionFailureCause.literals) {
+      for (const hop of ConnectionHop.literals) {
+        const diagnosis = diagnose(
+          backoff(
+            new ConnectionTransientError({
+              reason: "network",
+              detail: "fixture",
+              hop,
+              failureCause: cause,
+            }),
+          ),
+          hop === "tunnel" || hop === "relay" ? "relay" : "direct",
+        );
+        expect(
+          ["degraded", "unreachable", "blocked", "offline"].includes(
+            diagnosis?.degradedLevel ?? "",
+          ),
+        ).toBe(true);
+        expect(diagnosis?.recoveryActions.length).toBeGreaterThan(0);
+        expect(diagnosis?.recoveryAction).toBe(diagnosis?.recoveryActions[0]);
+      }
+    }
+  });
+
+  it("∀ failures: recovery mapping is deterministic and valid", () => {
+    const allowedLevels = new Set(["degraded", "unreachable", "blocked", "offline"]);
+    const allowedActions = new Set([
+      "check_network",
+      "retry",
+      "wait",
+      "approve_device",
+      "update_host",
+      "fix_clock",
+      "reauth",
+      "reapprove",
+      "repair_credentials",
+      "relink",
+      "enable_connect",
+      "copy_diagnostics",
+      "check_host_connect",
+      "wake_host",
+      "check_vpn",
+      "restart_host_app",
+      "restart_device_app",
+      "pair_again",
+      "sign_out_and_in",
+      "check_permissions",
+    ]);
+    const causeArb = fc.option(fc.constantFrom(...ConnectionFailureCause.literals), {
+      nil: undefined,
+    });
+    const hopArb = fc.constantFrom(...ConnectionHop.literals);
+    const failureReasonArb = fc.constantFrom(
+      "network",
+      "timeout",
+      "transport",
+      "endpoint-unavailable",
+      "relay-unavailable",
+      "remote-unavailable",
+      "session-pending",
+      "approval-pending",
+      "authentication",
+      "configuration",
+      "permission",
+      "unsupported",
+    );
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.constantFrom("online", "offline", "unknown"),
+        hopArb,
+        hopArb,
+        causeArb,
+        failureReasonArb,
+        (hasFailure, network, viaHop, failureHop, failureCause, failureReason) => {
+          const failure = hasFailure
+            ? failureReason === "authentication" ||
+              failureReason === "configuration" ||
+              failureReason === "permission" ||
+              failureReason === "unsupported"
+              ? new ConnectionBlockedError({
+                  reason: failureReason,
+                  detail: "fixture",
+                  hop: failureHop,
+                  ...(failureCause === undefined ? {} : { failureCause }),
+                })
+              : new ConnectionTransientError({
+                  reason: failureReason,
+                  detail: "fixture",
+                  hop: failureHop,
+                  ...(failureCause === undefined ? {} : { failureCause }),
+                })
+            : null;
+          const state: SupervisorConnectionState = {
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network,
+            phase: network === "offline" ? "offline" : failure === null ? "available" : "backoff",
+            lastFailure: failure,
+          };
+          const diagnosis = presentConnectionDiagnosis({
+            hostLabel: "Host",
+            state,
+            via: viaHop === "relay" || viaHop === "tunnel" ? "relay" : "direct",
+          });
+          if (diagnosis === null) return;
+          expect(allowedLevels.has(diagnosis.degradedLevel)).toBe(true);
+          expect(diagnosis.recoveryActions.length).toBeGreaterThan(0);
+          for (const action of diagnosis.recoveryActions) {
+            expect(allowedActions.has(action)).toBe(true);
+          }
+          expect(diagnosis.recoveryAction).toBe(diagnosis.recoveryActions[0]);
+          if (network === "offline") {
+            expect(diagnosis.degradedLevel).toBe("offline");
+          }
+          expect(diagnosis.degradedLevel).not.toMatch(/[A-Z]/u);
+        },
+      ),
+      { numRuns: 200 },
+    );
   });
 });

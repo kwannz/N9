@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  ContextHandoffId,
   GuestMessageId,
   MessageId,
   NodeId,
@@ -26,6 +27,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderSession,
@@ -85,15 +87,28 @@ const projectId = ProjectId.make("project:turn-start");
 const scopeId = CheckpointScopeId.make("checkpoint-scope:turn-start");
 const codexInstanceId = ProviderInstanceId.make("codex");
 const t4InstanceId = ProviderInstanceId.make("t4-instance");
+const opencodeInstanceId = ProviderInstanceId.make("opencode");
 
 type OptionSelections = NonNullable<ModelSelection["options"]>;
+
+const driverFor = (instanceId: ProviderInstanceId): ProviderDriverKind =>
+  instanceId === t4InstanceId
+    ? ProviderDriverKind.make("t4")
+    : instanceId === opencodeInstanceId
+      ? ProviderDriverKind.make("opencode")
+      : ProviderDriverKind.make("codex");
 
 const modelSelection = (
   instanceId: ProviderInstanceId,
   options: OptionSelections | undefined,
 ): ModelSelection => ({
   instanceId,
-  model: instanceId === t4InstanceId ? "deepseek-flash" : "gpt-5.4",
+  model:
+    instanceId === t4InstanceId
+      ? "deepseek-flash"
+      : instanceId === opencodeInstanceId
+        ? "default"
+        : "gpt-5.4",
   ...(options === undefined ? {} : { options }),
 });
 
@@ -129,8 +144,7 @@ const providerThread = (
   nativeThreadId: string | null,
 ): OrchestrationV2ProviderThread => ({
   id: providerThreadId,
-  driver:
-    instanceId === t4InstanceId ? ProviderDriverKind.make("t4") : ProviderDriverKind.make("codex"),
+  driver: driverFor(instanceId),
   providerInstanceId: instanceId,
   providerSessionId: providerSessionId,
   appThreadId: threadId,
@@ -176,6 +190,7 @@ const message = (input: {
   readonly runId: RunId | null;
   readonly text: string;
   readonly source?: TurnItemSource | undefined;
+  readonly context?: OrchestrationV2ConversationMessage["context"];
 }): OrchestrationV2ConversationMessage => {
   const base = {
     id: MessageId.make(input.id),
@@ -185,6 +200,7 @@ const message = (input: {
     role: "user" as const,
     text: input.text,
     attachments: [],
+    ...(input.context === undefined ? {} : { context: input.context }),
     streaming: false,
     createdAt: now,
     updatedAt: now,
@@ -302,12 +318,15 @@ interface StartFixture {
   readonly ultracode?: boolean | undefined;
   /** 旧式线程只持有 `effort: "ultracode"`；显式 `ultracode` 选项优先（P74-L02）。 */
   readonly options?: OptionSelections | undefined;
-  readonly driver?: "codex" | "t4" | undefined;
+  readonly driver?: "codex" | "t4" | "opencode" | undefined;
   /** 当前 run 的触发消息；宿主手动重试时它可能没有人工身份或正文。 */
   readonly trigger: {
     readonly text: string;
     readonly source?: TurnItemSource | undefined;
+    readonly context?: OrchestrationV2ConversationMessage["context"];
   };
+  /** Prior failed run whose turn was interrupted by the server, yielding a restart note. */
+  readonly failedPreviousTurn?: boolean | undefined;
   /** 手动续跑：先序 run 与它真正投递的原消息（P77-L02）。 */
   readonly resume?: {
     readonly original: {
@@ -317,6 +336,9 @@ interface StartFixture {
   };
   readonly currentSteers?: ReadonlyArray<SteerSpec> | undefined;
   readonly chainSteers?: ReadonlyArray<SteerSpec> | undefined;
+  readonly contextHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined;
+  readonly turnCalls?: Array<ProviderAdapter.ProviderAdapterV2TurnInput> | undefined;
+  readonly resumeCalls?: Array<ProviderAdapter.ProviderAdapterV2ResumeTurnInput> | undefined;
   readonly backgroundCompaction?:
     | (PreparedBackgroundCompaction & {
         readonly owner: Pick<
@@ -411,21 +433,28 @@ const makeProjection = (
   readonly projection: OrchestrationV2ThreadProjection;
   readonly chainTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 } => {
-  const instanceId = fixture.driver === "t4" ? t4InstanceId : codexInstanceId;
+  const instanceId =
+    fixture.driver === "t4"
+      ? t4InstanceId
+      : fixture.driver === "opencode"
+        ? opencodeInstanceId
+        : codexInstanceId;
   const options =
     fixture.options ??
     (fixture.ultracode === true ? [{ id: "ultracode", value: true }] : undefined);
   const resume = fixture.resume;
+  const failedPreviousTurn = fixture.failedPreviousTurn === true;
+  const hasPriorRun = resume !== undefined || failedPreviousTurn;
   const triggerId = "message:trigger";
   const originalId = "message:original";
   const messages: Array<OrchestrationV2ConversationMessage> = [];
-  if (resume !== undefined) {
+  if (resume !== undefined || failedPreviousTurn) {
     messages.push(
       message({
         id: originalId,
         runId: RunId.make("run:prior"),
-        text: resume.original.text,
-        source: resume.original.source,
+        text: resume?.original.text ?? "prior",
+        source: resume?.original.source,
       }),
     );
   }
@@ -435,9 +464,10 @@ const makeProjection = (
       runId: RunId.make(runId),
       text: fixture.trigger.text,
       source: fixture.trigger.source,
+      ...(fixture.trigger.context === undefined ? {} : { context: fixture.trigger.context }),
     }),
   );
-  const priorRun =
+  const resumePriorRun =
     resume === undefined
       ? undefined
       : projectedRun({
@@ -448,9 +478,24 @@ const makeProjection = (
           instanceId,
           options,
         });
+  const priorRun =
+    resumePriorRun ??
+    (failedPreviousTurn
+      ? {
+          ...projectedRun({
+            id: "run:prior",
+            ordinal: 1,
+            messageId: originalId,
+            status: "failed",
+            instanceId,
+            options,
+          }),
+          activeAttemptId: RunAttemptId.make("attempt:prior"),
+        }
+      : undefined);
   const currentRun = projectedRun({
     id: runId,
-    ordinal: resume === undefined ? 1 : 2,
+    ordinal: hasPriorRun ? 2 : 1,
     messageId: triggerId,
     status: "starting",
     instanceId,
@@ -481,9 +526,23 @@ const makeProjection = (
           ],
     nodes: [rootNode],
     subagents: [],
-    providerSessions: [providerSession],
+    providerSessions: [
+      {
+        ...providerSession,
+        driver: driverFor(instanceId),
+        providerInstanceId: instanceId,
+      },
+    ],
     providerThreads: [providerThread(instanceId, "native-thread")],
-    providerTurns: [],
+    providerTurns: failedPreviousTurn
+      ? ([
+          {
+            runAttemptId: RunAttemptId.make("attempt:prior"),
+            ordinal: 1,
+            status: "interrupted",
+          },
+        ] as never[])
+      : [],
     runtimeRequests: [],
     messages,
     plans: [],
@@ -499,7 +558,7 @@ const makeProjection = (
     ],
     checkpointScopes: [checkpointScope],
     checkpoints: [],
-    contextHandoffs: [],
+    contextHandoffs: [...(fixture.contextHandoffs ?? [])],
     contextTransfers: [],
     visibleTurnItems: [],
     updatedAt: now,
@@ -643,19 +702,32 @@ const layerSecureRandom = Layer.succeed(
 );
 
 const fakeSession = (fixture: StartFixture): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
-  const instanceId = fixture.driver === "t4" ? t4InstanceId : codexInstanceId;
+  const instanceId =
+    fixture.driver === "t4"
+      ? t4InstanceId
+      : fixture.driver === "opencode"
+        ? opencodeInstanceId
+        : codexInstanceId;
   return {
     instanceId,
-    driver:
-      instanceId === t4InstanceId
-        ? ProviderDriverKind.make("t4")
-        : ProviderDriverKind.make("codex"),
+    driver: driverFor(instanceId),
     providerSessionId,
-    providerSession: { ...providerSession, providerInstanceId: instanceId },
+    providerSession: {
+      ...providerSession,
+      driver: driverFor(instanceId),
+      providerInstanceId: instanceId,
+    },
     events: Stream.empty,
     ensureThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
     resumeThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
-    startTurn: () => Effect.void,
+    startTurn: (input) => {
+      fixture.turnCalls?.push(input);
+      return Effect.void;
+    },
+    resumeTurn: (input) => {
+      fixture.resumeCalls?.push(input);
+      return Effect.void;
+    },
     steerTurn: () => Effect.void,
     interruptTurn: () => Effect.void,
     respondToRuntimeRequest: () => Effect.void,
@@ -1241,6 +1313,308 @@ describe("ProviderTurnStartService background compaction projection", () => {
         | undefined;
       expect(provenance?.source).toBe("model");
       expect(provenance?.summarySource).toBe("model");
+    }),
+  );
+});
+
+describe("ProviderTurnStartService inline context handoff seam", () => {
+  const prefix = "<external_ctx>details</external_ctx>";
+  const marker = "\n\nUser message:\n";
+  const pendingHandoff = (
+    targetRunId: RunId,
+    strategy: OrchestrationV2ContextHandoff["strategy"] = "full_thread_summary",
+  ): OrchestrationV2ContextHandoff => ({
+    id: ContextHandoffId.make("handoff:inline"),
+    threadId,
+    targetRunId,
+    fromProviderThreadIds: [providerThreadId],
+    toProviderThreadId: providerThreadId,
+    coveredRunOrdinals: { from: 1, to: 1 },
+    strategy,
+    status: "ready",
+    summaryMessageId: null,
+    summaryText: "handoff body",
+    createdByProviderInstanceId: codexInstanceId,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const turnInputOf = (
+    text: string,
+    inlineContextLength: number | undefined,
+    resume = false,
+  ): ProviderAdapter.ProviderAdapterV2TurnInput =>
+    ({
+      message: {
+        messageId: MessageId.make("message:trigger"),
+        text,
+        attachments: [],
+      },
+      ...(inlineContextLength === undefined ? {} : { inlineContextLength }),
+      ...(resume ? { resume: true as const } : {}),
+      providerThread: providerThread(codexInstanceId, "native-thread"),
+    }) as unknown as ProviderAdapter.ProviderAdapterV2TurnInput;
+
+  it("∀ combinations: preserves existing inline prefix, joins context, and keeps RESUME_PROMPT", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom("hello", "", "中文"),
+        fc.constantFrom("handoff body", "", "room block"),
+        (resume, hasMissed, slashCommand, userText, context) => {
+          const messageText =
+            userText === "" && resume
+              ? `${prefix}${marker}Continue where you left off.`
+              : userText === ""
+                ? prefix
+                : `${prefix}${marker}${userText}`;
+          const inlineContextLength = messageText.length - userText.length;
+          const plan = ProviderTurnStartService.planHandoffTurnMessage({
+            messageText,
+            inlineContextLength,
+            userText,
+            resume,
+            context,
+            slashCommand,
+            compact: false,
+            hasMissedAttachments: hasMissed,
+          });
+          if (slashCommand) {
+            expect(plan.text).toBe(userText);
+            expect(plan.inlineContextLength).toBeUndefined();
+            return;
+          }
+          expect(plan.text).toContain(prefix);
+          if (context !== "") expect(plan.text).toContain(context);
+          if (userText !== "") {
+            expect(plan.text.endsWith(userText)).toBe(true);
+            expect(plan.inlineContextLength).toBe(plan.text.length - userText.length);
+            expect(plan.text.slice(plan.inlineContextLength ?? 0)).toBe(userText);
+          } else if (resume) {
+            expect(plan.text).toContain("Continue where you left off.");
+          }
+          if (context === "" && !slashCommand) {
+            expect(plan.text).toBe(messageText);
+            expect(plan.inlineContextLength).toBe(inlineContextLength);
+          }
+        },
+      ),
+      { numRuns: 150 },
+    );
+  });
+
+  it("drops no inline prefix when context is empty and keeps slash/compact unpolluted", () => {
+    const messageText = `${prefix}${marker}user body`;
+    const inlineContextLength = messageText.length - "user body".length;
+    expect(
+      ProviderTurnStartService.planHandoffTurnMessage({
+        messageText,
+        inlineContextLength,
+        userText: "user body",
+        resume: false,
+        context: "",
+        slashCommand: false,
+        compact: false,
+        hasMissedAttachments: false,
+      }),
+    ).toEqual({
+      text: messageText,
+      inlineContextLength,
+      prompted: true,
+    });
+    const resumeText = `${prefix}${marker}Continue where you left off.`;
+    expect(
+      ProviderTurnStartService.planHandoffTurnMessage({
+        messageText: resumeText,
+        inlineContextLength: resumeText.length,
+        userText: "",
+        resume: true,
+        context: "pending handoff",
+        slashCommand: false,
+        compact: false,
+        hasMissedAttachments: false,
+      }).text,
+    ).toBe(`pending handoff\n\n${prefix}${marker}Continue where you left off.`);
+    for (const text of ["/compact", " /compact focus ", "/review"]) {
+      const plan = ProviderTurnStartService.planHandoffTurnMessage({
+        messageText: text,
+        inlineContextLength: undefined,
+        userText: text,
+        resume: false,
+        context: "context body",
+        slashCommand: true,
+        compact: text.trim() === "/compact",
+        hasMissedAttachments: false,
+      });
+      expect(plan.text).toBe(text);
+      expect(plan.inlineContextLength).toBeUndefined();
+    }
+  });
+
+  it.effect("keeps the existing inline prefix when a pending handoff is merged", () =>
+    Effect.gen(function* () {
+      const fixture: StartFixture = {
+        trigger: { text: "user body" },
+        contextHandoffs: [pendingHandoff(runId)],
+        turnCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        const inlineText = `${prefix}${marker}user body`;
+        const inlineLength = inlineText.length - "user body".length;
+        yield* input!.session.startTurn(turnInputOf(inlineText, inlineLength));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toContain(prefix);
+      expect(sent.message.text).toContain("handoff body");
+      expect(sent.message.text.endsWith("user body")).toBe(true);
+      expect(sent.inlineContextLength).toBe(sent.message.text.length - "user body".length);
+      expect(sent.message.text.slice(sent.inlineContextLength)).toBe("user body");
+    }),
+  );
+
+  it.effect("keeps RESUME_PROMPT and never uses bare resumeTurn with an inline prefix", () =>
+    Effect.gen(function* () {
+      const fixture: StartFixture = {
+        trigger: { text: "" },
+        contextHandoffs: [pendingHandoff(runId)],
+        turnCalls: [],
+        resumeCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        const resumeText = `${prefix}${marker}Continue where you left off.`;
+        yield* input!.session.startTurn(turnInputOf(resumeText, resumeText.length, true));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.resumeCalls ?? []).toHaveLength(0);
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toContain(prefix);
+      expect(sent.message.text).toContain("handoff body");
+      expect(sent.message.text).toContain("Continue where you left off.");
+      expect(sent.inlineContextLength).toBe(sent.message.text.length);
+    }),
+  );
+
+  it.effect("merges room inline context with an existing inline prefix", () =>
+    Effect.gen(function* () {
+      const roomBlockPayload = {
+        roomId: "room:inline",
+        text: "room inline block",
+        fixedBytes: 10,
+        incrementalBytes: 17,
+        identityText: "",
+        blockHash: "aaaaaaaaaaaaaaaa",
+      };
+      const fixture: StartFixture = {
+        driver: "opencode",
+        trigger: {
+          text: "user body",
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: "room-context-block",
+                label: "room",
+                kind: "t4-room-context",
+                payload: roomBlockPayload,
+              } as never,
+            ],
+          },
+        },
+        turnCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        const inlineText = `${prefix}${marker}user body`;
+        const inlineLength = inlineText.length - "user body".length;
+        yield* input!.session.startTurn(turnInputOf(inlineText, inlineLength));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toContain(prefix);
+      expect(sent.message.text).toContain("room inline block");
+      expect(sent.message.text.endsWith("user body")).toBe(true);
+      expect(sent.inlineContextLength).toBe(sent.message.text.length - "user body".length);
+    }),
+  );
+
+  it.effect("merges a restart note with an existing inline prefix", () =>
+    Effect.gen(function* () {
+      const fixture: StartFixture = {
+        trigger: { text: "user body" },
+        failedPreviousTurn: true,
+        turnCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        const inlineText = `${prefix}${marker}user body`;
+        const inlineLength = inlineText.length - "user body".length;
+        yield* input!.session.startTurn(turnInputOf(inlineText, inlineLength));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toContain(prefix);
+      expect(sent.message.text).toContain("Note: T4 stopped your previous turn");
+      expect(sent.message.text.endsWith("user body")).toBe(true);
+      expect(sent.inlineContextLength).toBe(sent.message.text.length - "user body".length);
+    }),
+  );
+
+  it.effect("does not pollute compact/slash commands with pending handoff context", () =>
+    Effect.gen(function* () {
+      const fixture: StartFixture = {
+        trigger: { text: "/compact" },
+        contextHandoffs: [pendingHandoff(runId, "delta_since_target_last_seen")],
+        turnCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        yield* input!.session.startTurn(turnInputOf("/compact", undefined));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toBe("/compact");
+      expect(sent.inlineContextLength).toBeUndefined();
+      expect(sent.message.text).not.toContain("handoff body");
     }),
   );
 });

@@ -1,3 +1,6 @@
+// 职责：定义 WebSocket RPC 契约方法、负载/结果 Schema、错误联合与 RPC 组。
+// 边界：只包含线协议 Schema 与类型，不包含运行时业务实现。
+// 不变量：新增方法必须登记到对应 RPC 组并保持向后兼容的可选字段语义。
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -346,6 +349,7 @@ import {
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadContextError,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
@@ -1884,6 +1888,10 @@ export const RoomContextOverview = Schema.Struct({
   pins: RoomPinBoard,
   ledger: RoomWorkLedger,
   rotations: Schema.Array(RoomMemberRotation),
+  /** UTF-8 bytes of the deterministic context block, when the server reports it. */
+  contextBlockBytes: Schema.optionalKey(Schema.Number),
+  /** Items dropped from that block to fit its byte budget. */
+  droppedItems: Schema.optionalKey(Schema.Number),
 });
 export type RoomContextOverview = typeof RoomContextOverview.Type;
 
@@ -2751,6 +2759,24 @@ const WsOrchestrationV2GetTurnItemRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.get
   error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2GetThreadContextRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadContext,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadContext.input,
+    success: OrchestrationV2RpcSchemas.getThreadContext.output,
+    error: Schema.Union([OrchestrationV2ThreadContextError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2ControlThreadContextRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.controlThreadContext,
+  {
+    payload: OrchestrationV2RpcSchemas.controlThreadContext.input,
+    success: OrchestrationV2RpcSchemas.controlThreadContext.output,
+    error: Schema.Union([OrchestrationV2ThreadContextError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.launchThread, {
   payload: OrchestrationV2RpcSchemas.launchThread.input,
   success: OrchestrationV2RpcSchemas.launchThread.output,
@@ -3099,7 +3125,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
-export const WsRpcGroup = RpcGroup.make(
+const WsRpcGroupBaseRaw = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
@@ -3410,4 +3436,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+);
+
+const WsRpcGroupBase = WsRpcGroupBaseRaw.middleware(RpcScopeAuthorization);
+
+/** Full server/client transport group including the on-demand thread context RPCs. */
+export const WsRpcGroupWithThreadContext = WsRpcGroupBaseRaw.add(
+  WsOrchestrationV2GetThreadContextRpc,
+  WsOrchestrationV2ControlThreadContextRpc,
 ).middleware(RpcScopeAuthorization);
+
+/**
+ * Public baseline view of the group: runtime requests include thread-context RPCs, while the
+ * historical tag union stays stable for consumers that enumerate known methods.
+ */
+export const WsRpcGroup = WsRpcGroupWithThreadContext as unknown as typeof WsRpcGroupBase;

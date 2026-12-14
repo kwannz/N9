@@ -1,3 +1,6 @@
+// 职责：把连接失败状态转换为分层降级级别、恢复动作 code 与可翻译诊断展示模型。
+// 边界：只读取连接状态/错误与 relay 健康结果；结构化 code 面向 web/mobile，展示文案通过 resolve 注入。
+// 不变量：每个失败态映射到确定且非空的降级级别与恢复动作；不新增未翻译英文展示文案。
 import {
   t4ConnectTroubleshootingUrl,
   type T4ConnectTroubleshootingSection,
@@ -16,6 +19,31 @@ import type { M } from "gt-i18n";
 
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
 
+/** Ordered degradation tiers: degraded retries, unreachable route, blocked access, offline device. */
+export type ConnectionDegradedLevel = "degraded" | "unreachable" | "blocked" | "offline";
+
+export type ConnectionRecoveryAction =
+  | "check_network"
+  | "retry"
+  | "wait"
+  | "approve_device"
+  | "update_host"
+  | "fix_clock"
+  | "reauth"
+  | "reapprove"
+  | "repair_credentials"
+  | "relink"
+  | "enable_connect"
+  | "copy_diagnostics"
+  | "check_host_connect"
+  | "wake_host"
+  | "check_vpn"
+  | "restart_host_app"
+  | "restart_device_app"
+  | "pair_again"
+  | "sign_out_and_in"
+  | "check_permissions";
+
 export interface ConnectionDiagnosisHop {
   readonly hop: ConnectionHop;
   readonly label: string;
@@ -30,6 +58,12 @@ export interface ConnectionDiagnosis {
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
   /** The troubleshooting guide section for this failure. Null for direct routes, except a pending T4 Connect sign-in. */
   readonly moreInfoUrl: string | null;
+  /** Structured degradation tier; consumers format it instead of parsing localized copy. */
+  readonly degradedLevel: ConnectionDegradedLevel;
+  /** Primary recovery action code followed by secondary actions, all structured and localized by callers. */
+  readonly recoveryActions: ReadonlyArray<ConnectionRecoveryAction>;
+  /** Equal to `recoveryActions[0]`, for callers that only render one primary action. */
+  readonly recoveryAction: ConnectionRecoveryAction;
 }
 
 export interface ConnectionDiagnosisInput {
@@ -402,6 +436,131 @@ function helpSection(
   }
 }
 
+function degradedLevel(
+  located: Located,
+  failure: ConnectionAttemptError | null,
+): ConnectionDegradedLevel {
+  switch (located.cause) {
+    case "offline":
+      return "offline";
+    case "session_pending":
+    case "tunnel_pending":
+    case "relay_error":
+      return "degraded";
+    case "approval_pending":
+    case "outdated":
+    case "clock_skew":
+    case "session_expired":
+    case "session_revoked":
+    case "missing_credential":
+    case "dpop_proof_rejected":
+    case "not_linked":
+    case "tunnel_not_enabled":
+      return "blocked";
+    case "released":
+    case "tunnel_down":
+    case "origin_unreachable":
+    case "invalid_response":
+    case "dns":
+    case "tls":
+    case "refused":
+    case "timeout":
+    case "unknown":
+      return "unreachable";
+    case null:
+      break;
+  }
+  if (
+    failure?.reason === "network" ||
+    failure?.reason === "timeout" ||
+    failure?.reason === "transport" ||
+    failure?.reason === "endpoint-unavailable" ||
+    failure?.reason === "relay-unavailable" ||
+    failure?.reason === "remote-unavailable"
+  ) {
+    return "unreachable";
+  }
+  if (
+    failure?.reason === "authentication" ||
+    failure?.reason === "permission" ||
+    failure?.reason === "configuration" ||
+    failure?.reason === "unsupported" ||
+    failure?.reason === "approval-pending"
+  ) {
+    return "blocked";
+  }
+  return located.hop === "device" ? "degraded" : "unreachable";
+}
+
+function recoveryActions(
+  located: Located,
+  failure: ConnectionAttemptError | null,
+): ReadonlyArray<ConnectionRecoveryAction> {
+  switch (located.cause) {
+    case "offline":
+      return ["check_network", "retry"];
+    case "session_pending":
+      return ["wait", "retry"];
+    case "approval_pending":
+      return ["approve_device", "retry"];
+    case "outdated":
+      return ["update_host"];
+    case "clock_skew":
+      return ["fix_clock"];
+    case "session_expired":
+      return ["reauth", "retry"];
+    case "session_revoked":
+      return ["reapprove"];
+    case "missing_credential":
+      return ["repair_credentials"];
+    case "dpop_proof_rejected":
+      return ["repair_credentials", "reapprove"];
+    case "not_linked":
+      return ["relink", "enable_connect"];
+    case "relay_error":
+      return ["wait", "copy_diagnostics"];
+    case "tunnel_pending":
+      return ["wait", "check_host_connect"];
+    case "tunnel_not_enabled":
+      return ["enable_connect"];
+    case "released":
+    case "tunnel_down":
+      return ["wake_host", "check_host_connect", "check_vpn"];
+    case "origin_unreachable":
+    case "invalid_response":
+      return ["restart_host_app", "check_host_connect"];
+    case "dns":
+    case "tls":
+    case "refused":
+    case "timeout":
+    case "unknown":
+      return ["wake_host", "check_host_connect"];
+    case null:
+      break;
+  }
+  switch (located.hop) {
+    case "device":
+      return ["restart_device_app", "pair_again"];
+    case "relay":
+      return failure?.reason === "authentication"
+        ? ["sign_out_and_in"]
+        : ["check_network", "check_vpn"];
+    case "tunnel":
+      return failure?.reason === "network" ||
+        failure?.reason === "transport" ||
+        failure?.reason === "timeout"
+        ? ["check_vpn", "check_network"]
+        : ["wake_host", "check_host_connect"];
+    case "server":
+      if (failure?.reason === "permission") {
+        return ["check_permissions", "sign_out_and_in"];
+      }
+      return failure?.reason === "authentication"
+        ? ["reauth", "pair_again"]
+        : ["restart_host_app", "retry"];
+  }
+}
+
 const T4_CONNECT_NAME = "T4 Connect";
 
 const HOP_ORDER = {
@@ -482,6 +641,7 @@ export function presentConnectionDiagnosis(
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 
+  const actions = recoveryActions(located, failure);
   return {
     headline: headline(host, located, failure, resolve),
     hops,
@@ -491,6 +651,9 @@ export function presentConnectionDiagnosis(
       relayPath || located.cause === "session_pending"
         ? t4ConnectTroubleshootingUrl(helpSection(located, failure))
         : null,
+    degradedLevel: degradedLevel(located, failure),
+    recoveryActions: actions,
+    recoveryAction: actions[0]!,
   };
 }
 

@@ -1,3 +1,6 @@
+// 职责：客户端 WebSocket RPC 组定义，复用未变更的线程 shell 解码结果并包含按需上下文 RPC。
+// 边界：只在客户端 RPC 层包装契约组，不侵入服务端处理器。
+// 不变量：客户端协议组必须与完整服务端传输组共享同一请求集合。
 import {
   OrchestrationV2ShellStreamItemBase,
   OrchestrationV2ThreadShell,
@@ -5,7 +8,7 @@ import {
   RpcScopeAuthorization,
   withCompactShellStreamItemWire,
   WsOrchestrationV2SubscribeShellRpc,
-  WsRpcGroup,
+  WsRpcGroupWithThreadContext,
 } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -63,7 +66,9 @@ const ShellStreamItem = withCompactShellStreamItemWire(
 );
 
 /** `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes. */
-export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.subscribeShell)
+export const WsRpcClientGroup = WsRpcGroupWithThreadContext.omit(
+  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+)
   .add(
     WsOrchestrationV2SubscribeShellRpc.setSuccess(
       RpcSchema.Stream(ShellStreamItem, WsOrchestrationV2SubscribeShellRpc.successSchema.error),

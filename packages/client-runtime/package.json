@@ -820,6 +820,18 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./ux/hitstopGate": {
+      "types": "./src/ux/hitstopGate.ts",
+      "default": "./src/ux/hitstopGate.ts"
+    },
+    "./state/room-context": {
+      "types": "./src/state/roomContext.ts",
+      "default": "./src/state/roomContext.ts"
+    },
+    "./rpc/thread-context": {
+      "types": "./src/rpc/threadContext.ts",
+      "default": "./src/rpc/threadContext.ts"
     }
   },
   "scripts": {
