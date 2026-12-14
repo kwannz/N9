@@ -178,7 +178,7 @@ export const greenfieldBootstrapFiles = (
   "t4.json": greenfieldT4Json(approvedScripts),
 });
 
-const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): string =>
+export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): string =>
   [
     "You are bootstrapping a brand-new project from its approved specification.",
     "Create a minimal compilable and testable project skeleton in the workspace root.",

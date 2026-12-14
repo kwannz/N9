@@ -27,6 +27,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -43,8 +44,13 @@ import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
-import { runT4HarnessInstanceConformance } from "./provider/t4HarnessConformance.ts";
+import {
+  resolveT4HarnessProbeTarget,
+  runT4HarnessInstanceConformance,
+} from "./provider/t4HarnessConformance.ts";
 import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
+import { requestT4HarnessModelText } from "@t4tools/provider-t4/server";
+import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
 import { discoverProviderModels } from "./provider/relayModelDiscovery.ts";
 import {
   AcpRegistryOperationError,
@@ -58,6 +64,8 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  ProviderInstanceId,
+  isProviderTextGenerationCapable,
   type ScheduledTaskListResult,
   DynamicWorkflowRequestError,
   WorkflowRequestError,
@@ -143,7 +151,6 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
-  type ProviderInstanceId,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -151,6 +158,7 @@ import {
   WsRpcGroup,
 } from "@t4tools/contracts";
 import {
+  FetchHttpClient,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
@@ -184,7 +192,12 @@ import {
   type PostNoticeInput,
   type StartProcessInput,
 } from "./workflows/process/autoRoute.ts";
-import { makeProcessClassifier } from "./workflows/process/classifier.ts";
+import {
+  makeFallbackProcessClassifier,
+  makeProcessClassifier,
+  ProcessClassifierError,
+  resolveProcessClassifierTarget,
+} from "./workflows/process/classifier.ts";
 import {
   lookupFromServices,
   makeProcessStartGuards,
@@ -2279,6 +2292,7 @@ export const layerWsRpc = (
         })),
         Effect.orElseSucceed((): AutoRouteSettings | null => null),
       );
+      const textGenerators = yield* TextGenerators.TextGenerators;
       // 自动路由的分类器与 Ultracode 判定读同一份设置、线程壳与实例快照。
       const autoRouteDeps: AutoRouteDeps<
         | Workflows.WorkflowError
@@ -2293,7 +2307,117 @@ export const layerWsRpc = (
           if (settings === null) return null;
           const shell = yield* processStartLookup.threadShell(threadId);
           const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
-          return makeProcessClassifier(settings, preferred) ?? null;
+          const target = resolveProcessClassifierTarget(settings, shell?.modelSelection);
+          const t4Classifier = makeProcessClassifier(settings, preferred, true);
+          if (t4Classifier !== undefined) return t4Classifier;
+          if (target === undefined) return null;
+          const targetInstanceId = ProviderInstanceId.make(target.instanceId);
+          const classifyText = <A, E>(
+            effect: Effect.Effect<A, E>,
+            extract: (value: A) => string,
+          ): Effect.Effect<string, ProcessClassifierError> =>
+            effect.pipe(
+              Effect.map(extract),
+              Effect.catchCause((cause) =>
+                Effect.fail(new ProcessClassifierError({ message: Cause.pretty(cause) })),
+              ),
+              Effect.timeoutOrElse({
+                duration: "12 seconds",
+                orElse: () =>
+                  Effect.fail(
+                    new ProcessClassifierError({ message: "Process classification timed out." }),
+                  ),
+              }),
+            );
+          const resolvedHarness = resolveT4HarnessProbeTarget({
+            settings,
+            instanceId: targetInstanceId,
+            model: target.model,
+          });
+          if (resolvedHarness.ok) {
+            return makeFallbackProcessClassifier({
+              model: target.model,
+              disallowDirect: true,
+              invokeText: (args) =>
+                classifyText(
+                  Effect.suspend(() =>
+                    requestT4HarnessModelText({
+                      target: resolvedHarness.target,
+                      system: args.system,
+                      prompt: args.prompt,
+                      maxTokens: args.maxTokens,
+                    }),
+                  ).pipe(Effect.provide(FetchHttpClient.layer)),
+                  (reply) => reply.text,
+                ),
+            });
+          }
+          const runner = yield* Effect.suspend(() => textGenerators.runner(targetInstanceId)).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.catchDefect(() => Effect.undefined),
+          );
+          if (runner !== undefined) {
+            return makeFallbackProcessClassifier({
+              model: target.model,
+              disallowDirect: true,
+              invokeText: (args) =>
+                classifyText(
+                  Effect.suspend(() =>
+                    runner({
+                      operation: "generateTranscriptionPostProcessing",
+                      outputSchema: TextGenerationOperations.TranscriptionPostProcessingOutput,
+                      cwd: shell?.worktreePath ?? process.cwd(),
+                      modelSelection: { instanceId: targetInstanceId, model: target.model },
+                      prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
+                    }),
+                  ),
+                  (result) => result.transcription,
+                ),
+            });
+          }
+          const instance = yield* Effect.suspend(() =>
+            providerInstances.getInstance(targetInstanceId),
+          ).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.catchDefect(() => Effect.undefined),
+          );
+          if (instance === undefined) return null;
+          const snapshot = yield* Effect.suspend(() => instance.snapshot.getSnapshot).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.catchDefect(() => Effect.succeed(null)),
+          );
+          if (
+            snapshot === null ||
+            !snapshot.enabled ||
+            !snapshot.installed ||
+            snapshot.auth.status === "unauthenticated" ||
+            snapshot.status === "error" ||
+            !isProviderTextGenerationCapable(snapshot)
+          ) {
+            return null;
+          }
+          const projectShell =
+            shell === null
+              ? null
+              : yield* Effect.suspend(() => processStartLookup.projectShell(shell.projectId)).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.catchDefect(() => Effect.succeed(null)),
+                );
+          return makeFallbackProcessClassifier({
+            model: target.model,
+            disallowDirect: true,
+            invokeText: (args) =>
+              classifyText(
+                Effect.suspend(() =>
+                  instance.textGeneration.generateTranscriptionPostProcessing({
+                    cwd: shell?.worktreePath ?? projectShell?.workspaceRoot ?? process.cwd(),
+                    prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
+                    modelSelection: { instanceId: targetInstanceId, model: target.model },
+                  }),
+                ),
+                (result) => result.transcription,
+              ),
+          });
         }),
         thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
           const shell = yield* processStartLookup.threadShell(threadId);
@@ -2403,7 +2527,6 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
-      const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;

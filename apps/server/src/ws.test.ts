@@ -18,6 +18,7 @@ import {
   type WorkflowRun,
   type WorkflowStep,
   AuthSessionId,
+  CommandId,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
   CheckpointId,
@@ -5296,6 +5297,246 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.mock(ServerBrowser.ServerBrowser)({}),
 );
 
+const dispatchCommandRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+    > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+  ),
+);
+
+it.effect(
+  "auto-route uses text generator and provider instance fallbacks without a T4 Harness instance",
+  () =>
+    Effect.gen(function* () {
+      const generatorId = ProviderInstanceId.make("text-generator-fallback");
+      const providerId = ProviderInstanceId.make("provider-fallback");
+      const generatorThreadId = ThreadId.make("thread-auto-route-generator");
+      const providerThreadId = ThreadId.make("thread-auto-route-provider");
+      const worktreePath = "/workspace/demo";
+      const starts: Array<{
+        readonly workflow: string;
+        readonly idempotencyKey: string;
+        readonly payload: unknown;
+      }> = [];
+      const generatorRequests: Array<{
+        readonly operation: string;
+        readonly cwd: string;
+        readonly prompt: string;
+        readonly modelSelection: {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+        };
+      }> = [];
+      const providerRequests: Array<{
+        readonly cwd: string;
+        readonly prompt: string;
+        readonly modelSelection: {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+        };
+      }> = [];
+      const providerSnapshot: ServerProvider = {
+        instanceId: providerId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "provider-model",
+            name: "Provider Model",
+            isCustom: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        supportsTextGeneration: true,
+      };
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          latestApplicationSequence: Effect.succeed(7),
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(Workflows.Workflows)({
+          start: (workflow, payload, options) => {
+            starts.push({
+              workflow,
+              idempotencyKey: options.idempotencyKey,
+              payload,
+            });
+            return Effect.succeed({ runId: "run-routed" });
+          },
+          started: () => Effect.succeed(false),
+          about: () => Effect.succeed({ runs: [], questions: [] }),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadShell: (id) =>
+            Effect.succeed({
+              id,
+              projectId: "project-1",
+              runtimeMode: "approval-required",
+              branch: "thread-branch",
+              worktreePath,
+              modelSelection:
+                id === generatorThreadId
+                  ? { instanceId: generatorId, model: "generator-model" }
+                  : { instanceId: providerId, model: "provider-model" },
+            } as never),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+        }),
+        ServerSettings.layerTest({
+          workflowsEnabled: true,
+          processModeDefault: true,
+          roleModels: "",
+          providerInstances: {
+            [generatorId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+            [providerId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+          },
+        }),
+        Layer.mock(TextGenerators.TextGenerators)({
+          runner: (id) =>
+            Effect.succeed(
+              id === generatorId
+                ? (((request: {
+                    readonly operation: string;
+                    readonly cwd: string;
+                    readonly prompt: string;
+                    readonly modelSelection: {
+                      readonly instanceId: ProviderInstanceId;
+                      readonly model: string;
+                    };
+                  }) => {
+                    generatorRequests.push({
+                      operation: request.operation,
+                      cwd: request.cwd,
+                      prompt: request.prompt,
+                      modelSelection: request.modelSelection,
+                    });
+                    return Effect.succeed({ transcription: "bug-fix" });
+                  }) as never)
+                : undefined,
+            ),
+        }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: (id) =>
+            Effect.succeed(
+              id === providerId
+                ? ({
+                    instanceId: providerId,
+                    driverKind: ProviderDriverKind.make("codex"),
+                    snapshot: { getSnapshot: Effect.succeed(providerSnapshot) },
+                    textGeneration: {
+                      generateTranscriptionPostProcessing: (input: {
+                        readonly cwd: string;
+                        readonly prompt: string;
+                        readonly modelSelection: {
+                          readonly instanceId: ProviderInstanceId;
+                          readonly model: string;
+                        };
+                      }) => {
+                        providerRequests.push({
+                          cwd: input.cwd,
+                          prompt: input.prompt,
+                          modelSelection: input.modelSelection,
+                        });
+                        return Effect.succeed({ transcription: "feature" });
+                      },
+                    },
+                  } as unknown as ProviderInstance)
+                : undefined,
+            ),
+        }),
+      );
+      const client = yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("auto-route-fallback-test"),
+              subject: "auto-route-fallback-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationOperateScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+          ),
+        ),
+      );
+      const dispatch = (threadId: ThreadId, commandId: CommandId) =>
+        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId: MessageId.make("message-auto-route-fallback"),
+          text: "Fix the checkout loop",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+
+      assert.deepEqual(
+        yield* dispatch(generatorThreadId, CommandId.make("command-auto-route-generator")),
+        { sequence: 7 },
+      );
+      assert.deepEqual(
+        yield* dispatch(providerThreadId, CommandId.make("command-auto-route-provider")),
+        { sequence: 7 },
+      );
+
+      expect(starts.map((entry) => entry.workflow)).toEqual(["process-bug-fix", "process-feature"]);
+      expect(generatorRequests).toHaveLength(1);
+      expect(generatorRequests[0]).toMatchObject({
+        operation: "generateTranscriptionPostProcessing",
+        cwd: worktreePath,
+        modelSelection: { instanceId: generatorId, model: "generator-model" },
+      });
+      expect(generatorRequests[0]?.prompt).toContain(
+        'Put only the chosen process word in the "transcription" field.',
+      );
+      expect(generatorRequests[0]?.prompt).toContain("Route this task:");
+      expect(generatorRequests[0]?.prompt).toContain(
+        "You must choose exactly one of these 8 processes",
+      );
+      expect(providerRequests).toHaveLength(1);
+      expect(providerRequests[0]).toMatchObject({
+        cwd: worktreePath,
+        modelSelection: { instanceId: providerId, model: "provider-model" },
+      });
+      expect(providerRequests[0]?.prompt).toContain(
+        'Put only the chosen process word in the "transcription" field.',
+      );
+      expect(providerRequests[0]?.prompt).toContain("Route this task:");
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
 const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
   calls: Array<string>,
@@ -5452,6 +5693,8 @@ it.effect("a session that can operate starts the built-in process-bug-fix playbo
       baseRef: "thread-branch",
       approvedScripts: [],
       task: "Do the task.",
+      clarifierModel: { instanceId: "pi", model: "deepseek" },
+      builderModel: { instanceId: "pi", model: "deepseek" },
       workspace: { type: "root", branch: "thread-branch" },
       reviewers: [
         { instanceId: "pi", model: "deepseek", vendor: "deepseek" },

@@ -107,4 +107,22 @@ describe("allowedDrivers", () => {
       assert.isTrue(resolveProviderInstanceEnabled(effective.providerInstances[CODEX_INSTANCE]!));
     }),
   );
+
+  it.effect("clears requirements and builder selections on excluded drivers", () =>
+    Effect.sync(() => {
+      const selection = { instanceId: T4_INSTANCE, model: "deepseek-flash" };
+      const settings: ServerSettings = {
+        ...settingsWith({
+          [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+          [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
+        }),
+        requirementsModelSelection: selection,
+        builderModelSelection: selection,
+      };
+      const providers = providersFrom({ allowedDrivers: [CODEX] });
+      const effective = providers.applyLimits(settings);
+      assert.isNull(effective.requirementsModelSelection);
+      assert.isNull(effective.builderModelSelection);
+    }),
+  );
 });

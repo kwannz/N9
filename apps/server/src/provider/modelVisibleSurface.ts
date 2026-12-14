@@ -116,7 +116,7 @@ import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { PROBES, PROBE_IDS } from "@t4tools/harness-core/conformance/probes";
 import { Workflows } from "../workflows/Workflows.ts";
-import { ROUTE_SYSTEM } from "../workflows/process/router.ts";
+import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED } from "../workflows/process/router.ts";
 import {
   ARENA_NO_WINNER_BRIEF,
   ULTRACODE_RUBRIC,
@@ -126,6 +126,8 @@ import {
 import { VERIFICATION_BRIEF_PREFIX } from "../workflows/builtin/playbooks/runner.ts";
 import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
+import { clarificationEvaluationBrief } from "../workflows/builtin/clarifyExecutor.ts";
+import { greenfieldBootstrapBrief } from "../workflows/builtin/greenfield.ts";
 import { intentBrief, reviewerBrief, verifierBrief } from "../workflows/builtin/interrogate.ts";
 import { PROCESS_MODEL_VISIBLE_TEXT } from "../workflows/builtin/playbooks/briefs.ts";
 import {
@@ -955,7 +957,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     "mcp-tool-list-with-dynamic-workflow-json": mcpToolListJsonText(mcp, true),
     "orchestration-instructions": orchestrationInstructionsText(),
     "pi-injected-extension-instructions": piInstructions,
-    "process-routing-prompt": ROUTE_SYSTEM,
+    "process-routing-prompt": [ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED].join("\n---\n"),
     "process-verifier-brief": [
       VERIFICATION_BRIEF_PREFIX,
       extractDoubleQuotedTextContaining(verificationRunnerSource, "Return JSON with `evidence`"),
@@ -1029,6 +1031,27 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
         task: "Add a rate-limit filter with a CLI flag and tests.",
         childCommit: "0123456789abcdef0123456789abcdef01234567",
         files: ["src/filter.ts"],
+      }),
+      clarificationEvaluationBrief({
+        task: "Build a CLI task runner.",
+        workspaceSummary: "package.json",
+        qaHistory: [],
+        round: 0,
+      }),
+      greenfieldBootstrapBrief({
+        workspaceRoot: "/workspace/demo",
+        task: "Build a CLI task runner.",
+        spec: {
+          slug: "cli-task-runner",
+          title: "CLI Task Runner",
+          specMarkdown: "# CLI Task Runner",
+          specPath: "docs/spec/cli-task-runner.md",
+          proposedScripts: [{ id: "test", command: "pnpm test" }],
+          rounds: 0,
+          qaHistory: [],
+        },
+        approvedScripts: [{ id: "test", command: "pnpm test" }],
+        project: "project-1",
       }),
     ].join("\n---\n"),
     "turn-end-gate-continuation": [
