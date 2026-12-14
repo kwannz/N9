@@ -3125,7 +3125,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
-const WsRpcGroupBaseRaw = RpcGroup.make(
+const WsRpcGroupRaw = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
@@ -3436,18 +3436,8 @@ const WsRpcGroupBaseRaw = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-);
-
-const WsRpcGroupBase = WsRpcGroupBaseRaw.middleware(RpcScopeAuthorization);
-
-/** Full server/client transport group including the on-demand thread context RPCs. */
-export const WsRpcGroupWithThreadContext = WsRpcGroupBaseRaw.add(
   WsOrchestrationV2GetThreadContextRpc,
   WsOrchestrationV2ControlThreadContextRpc,
-).middleware(RpcScopeAuthorization);
+);
 
-/**
- * Public baseline view of the group: runtime requests include thread-context RPCs, while the
- * historical tag union stays stable for consumers that enumerate known methods.
- */
-export const WsRpcGroup = WsRpcGroupWithThreadContext as unknown as typeof WsRpcGroupBase;
+export const WsRpcGroup = WsRpcGroupRaw.middleware(RpcScopeAuthorization);

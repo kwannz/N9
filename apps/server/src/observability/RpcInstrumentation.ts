@@ -1,3 +1,6 @@
+// 职责：为 WebSocket RPC 中间件记录指标、追踪 span 与聚合标签。
+// 边界：只包装契约 RPC 组，不实现授权或业务逻辑。
+// 不变量：每个 WsRpcGroup 方法必须在 RPC_AGGREGATES 中有稳定聚合标签。
 import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +21,8 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: "orchestration",
+  [ORCHESTRATION_V2_WS_METHODS.getThreadContext]: "orchestration",
+  [ORCHESTRATION_V2_WS_METHODS.controlThreadContext]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: "orchestration",

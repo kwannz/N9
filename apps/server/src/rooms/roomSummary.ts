@@ -268,7 +268,7 @@ export function roomSummaryMetadataHash(input: RoomSummaryMatchInput): string {
 }
 
 /** 从完整消息集提取结构化摘要输入；纯构建与属性测试走这条路径。 */
-export function digestRoomMessages(messages: ReadonlyArray<RoomSummaryMessage>): RoomSummaryDigest {
+function digestRoomMessages(messages: ReadonlyArray<RoomSummaryMessage>): RoomSummaryDigest {
   const messageIdsOrdered = messages.map((message) => message.messageId);
   const visible = messages.filter((message) => !containsSecretFilePath(message.text));
   const visibleMessageIds = new Set(visible.map((message) => message.messageId));
@@ -396,7 +396,7 @@ function fitUnits(
   return { text, units: selected, dropped };
 }
 
-export function buildRoomSummaryFromDigest(
+function buildRoomSummaryFromDigest(
   input: RoomSummaryInput,
   digest: RoomSummaryDigest,
 ): BuiltRoomSummary {

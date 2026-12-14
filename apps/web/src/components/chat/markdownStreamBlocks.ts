@@ -34,7 +34,7 @@ const rootPrefixCache = new Map<string, FinishedBlockPrefix>();
 const MAX_ROOT_PREFIX_CACHE = 256;
 
 // Reuses one token per finished block prefix so renderers can cache derived heading/ID plans.
-export function extendFinishedBlockPrefix(
+function extendFinishedBlockPrefix(
   parent: FinishedBlockPrefix | null,
   blockIndex: number,
   text: string,

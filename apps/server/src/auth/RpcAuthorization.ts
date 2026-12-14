@@ -300,11 +300,8 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
 } as const satisfies Readonly<Record<string, AuthEnvironmentScope>>;
 
-// Runtime lookup includes thread-context entries from CLIENT_GUARDED_RPC_SCOPES; the public
-// key union stays on the baseline WsRpcGroup tag set so existing exhaustive group tests type-check.
-export const RPC_REQUIRED_SCOPES = RPC_REQUIRED_SCOPES_ALL as unknown as Readonly<
-  Record<WsRpcMethod, AuthEnvironmentScope>
->;
+export const RPC_REQUIRED_SCOPES: Readonly<Record<WsRpcMethod, AuthEnvironmentScope>> =
+  RPC_REQUIRED_SCOPES_ALL;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {

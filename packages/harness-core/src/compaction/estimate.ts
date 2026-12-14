@@ -2,15 +2,7 @@
 // 边界：纯字符串与数值逻辑；复用 @t4tools/shared/tokenEstimate 的实现，不依赖 Node 或模型分词器。
 // 不变量：相同输入得到相同估算；空内容为 0；切片不劈断 UTF-16 代理对；估算只用于比较与预算。
 
-import {
-  estimateTokens as sharedEstimateTokens,
-  utf8ByteLength as sharedUtf8ByteLength,
-} from "../../../shared/src/tokenEstimate.ts";
-
-export { sharedUtf8ByteLength as utf8ByteLength };
-
-/** 与共享估算器一致的 ASCII 字节/token 换算常量；文本预算按 UTF-16 字符/令牌估算时使用。 */
-export const CHARS_PER_TOKEN = 4;
+import { estimateTokens as sharedEstimateTokens } from "../../../shared/src/tokenEstimate.ts";
 
 /** 图片无法按字符估算，按一个偏高的固定值计，宁可多压缩也不越线。 */
 export const IMAGE_TOKEN_ESTIMATE = 1_000;
@@ -36,7 +28,7 @@ export function estimateTokens(text: string): number {
 }
 
 /** 单个 Unicode 码点在共享估算器里的权重（1 token = 4 权重单位）。 */
-export function codePointTokenWeight(codePoint: number): number {
+function codePointTokenWeight(codePoint: number): number {
   if (codePoint <= 0x7f) return 1;
   if (codePoint <= 0x7ff) return 4;
   if (codePoint <= 0xffff) return 6;

@@ -853,7 +853,7 @@ export interface TurnMessageInlining {
 }
 
 /** Inlines escaped appContext ahead of the turn text and records the context prefix length. */
-export const inlineTurnMessage = (input: {
+const inlineTurnMessage = (input: {
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly resume: boolean;
   readonly inlineText: string;

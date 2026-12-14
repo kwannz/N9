@@ -1,3 +1,6 @@
+// 职责：定义时间线 minimap 条目类型，并把用户/助手文本渲染为单行预览。
+// 边界：只做纯文本渲染与预览截断；条目由 MessagesTimeline 增量派生，不涉及 React 或数据源。
+// 不变量：预览最多 1500 个 UTF-16 码元且不劈断代理对；同一输入输出确定。
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -5,62 +8,17 @@ import {
 } from "@t4tools/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@t4tools/shared/markdownGithubAlerts";
 import { parseThreadLinkHref } from "@t4tools/shared/threadLinks";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t4tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { markdownTree } from "~/markdown/wordsHast";
-
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 export interface TimelineMinimapItem {
   readonly id: string;
   readonly rowIndex: number;
   readonly userText: string | null;
   readonly assistantText: string | null;
-}
-
-export function deriveTimelineMinimapItems(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-): TimelineMinimapItem[] {
-  const items: TimelineMinimapItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message" || row.message.role !== "user") {
-      continue;
-    }
-
-    items.push({
-      id: row.id,
-      rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
-    });
-  }
-  return items;
-}
-
-function resolveFinalAssistantTextForTurn(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
-) {
-  let finalAssistantText: string | null = null;
-  for (let index = userRowIndex + 1; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message") {
-      continue;
-    }
-    if (row.message.role === "user") {
-      break;
-    }
-    if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
-    }
-  }
-  return finalAssistantText;
 }
 
 // Elements whose children run together; every other element is separated by a space.

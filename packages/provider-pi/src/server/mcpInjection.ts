@@ -1,3 +1,6 @@
+// 职责：解析 Pi 启动参数、构建 RPC 启动命令，并落盘 T4 MCP 扩展。
+// 边界：只做参数/环境与缓存文件准备；不启动 Pi 进程，不实现 MCP 协议或扩展本体。
+// 不变量：T4 保留参数一律拒绝；扩展落盘原子替换；短生命周期压缩扩展按文件名精确识别。
 import { trimUnescapedCliArgEdges } from "@t4tools/contracts";
 import { tokenizeCliArgs } from "@t4tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
@@ -168,7 +171,7 @@ function bearerTokenFromAuthorizationHeader(header: string): string {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
 }
 
-export const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "t4-harness-compaction.mjs";
+const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "t4-harness-compaction.mjs";
 
 export function isShortLivedCompactionExtension(extensionPath: string): boolean {
   const normalized = extensionPath.replace(/\\/g, "/").replace(/\/+$/, "");

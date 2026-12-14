@@ -68,8 +68,16 @@ describe("V2 context window presentation", () => {
     const { afterTokenCount: _, ...withoutCount } = compactionEntry(null).item;
     expect(
       deriveLatestContextWindowSnapshot([{ item: withoutCount }], usageBeforeCompaction),
-    ).toBeNull();
-    // A metadata-only provider thread update reports no usage, so an older count stays hidden.
+    ).toMatchObject({
+      usedTokens: 0,
+      maxTokens: 1_000_000,
+      usedPercentage: 0,
+      remainingPercentage: 100,
+      usageSource: "compaction_estimate",
+      updatedAt: "2026-06-20T00:00:00.000Z",
+    });
+    // A metadata-only provider thread update reports no usage; the newest compaction still wins
+    // with a visible estimate instead of falling back to the older count.
     const olderCompaction = {
       item: {
         ...compactionEntry(null).item,
@@ -82,7 +90,12 @@ describe("V2 context window presentation", () => {
         contextUsage: null,
         updatedAt: DateTime.makeUnsafe("2026-06-21T00:00:00.000Z"),
       }),
-    ).toBeNull();
+    ).toMatchObject({
+      usedTokens: 0,
+      maxTokens: null,
+      usageSource: "compaction_estimate",
+      updatedAt: "2026-06-20T00:00:00.000Z",
+    });
   });
 });
 

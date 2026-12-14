@@ -119,7 +119,7 @@ export function isPathInside(root: string, candidate: string): boolean {
   return foldedCandidate === foldedRoot || foldedCandidate.startsWith(`${foldedRoot}/`);
 }
 
-export function dirnamePath(value: string): string {
+function dirnamePath(value: string): string {
   const normalized = normalizePath(value);
   const index = normalized.lastIndexOf("/");
   if (index < 0) return ".";
