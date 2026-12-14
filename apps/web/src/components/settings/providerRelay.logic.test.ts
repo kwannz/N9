@@ -206,7 +206,7 @@ describe("cliRelayBaseUrlError", () => {
           expect(cliRelayBaseUrlError(base.replace(/^https?/, "ftp"))).toBe("unsupported_protocol");
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 });
@@ -217,7 +217,7 @@ describe("relayMissingCredentialGuidance", () => {
       "save_instance_first",
     );
     expect(relayMissingCredentialGuidance({ hasInstance: false, usesSecretReference: false })).toBe(
-      "save_instance_first",
+      "missing_credentials",
     );
     expect(relayMissingCredentialGuidance({ hasInstance: true, usesSecretReference: true })).toBe(
       "secret_reference_unresolved",
@@ -230,13 +230,14 @@ describe("relayMissingCredentialGuidance", () => {
       fc.property(fc.boolean(), fc.boolean(), (hasInstance, usesSecretReference) => {
         const guidance = relayMissingCredentialGuidance({ hasInstance, usesSecretReference });
         expect(guidance).toBe(
-          !hasInstance
-            ? "save_instance_first"
-            : usesSecretReference
+          !usesSecretReference
+            ? "missing_credentials"
+            : hasInstance
               ? "secret_reference_unresolved"
-              : "missing_credentials",
+              : "save_instance_first",
         );
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -387,6 +388,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             applied.slice(expectedOthers.length).every((entry) => reserved.has(entry.name)),
           ).toBe(true);
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -416,6 +418,7 @@ describe("applyCliRelayEnvironment invariants", () => {
           expect(readCliRelayEnvironment(driver, applied).hasApiKey).toBe(true);
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -437,6 +440,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             hasApiKey: false,
           });
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -450,6 +454,7 @@ describe("applyCliRelayEnvironment invariants", () => {
         expect(twice).toStrictEqual(once);
         expect(new Set(once.map((entry) => entry.name)).size).toBe(once.length);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -469,6 +474,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             hasApiKey: draft.apiKey.trim().length > 0 || keptSecret,
           });
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -502,6 +508,7 @@ describe("parseManualRelayModelInput", () => {
         expect(parsed).toStrictEqual(normalizeModels(segments.map(([[, model]]) => model)));
         expect(parsed.every((model) => model.length > 0 && model === model.trim())).toBe(true);
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -584,7 +591,7 @@ describe("filterDiscoveredRelayModels", () => {
           }
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 250 },
     );
   });
 });
@@ -605,6 +612,7 @@ describe("relay model set algebra", () => {
         expect(merged.every((id) => id.length > 0 && id === id.trim())).toBe(true);
         expect(new Set(merged).size).toBe(merged.length);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -630,6 +638,7 @@ describe("relay model set algebra", () => {
           expect(toggleDiscoveredRelayModel(toggled, modelId)).toStrictEqual(selected);
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -651,6 +660,7 @@ describe("relay model set algebra", () => {
           wasSelected && modelId.length > 0 ? [...remaining, modelId] : normalized,
         );
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -669,6 +679,7 @@ describe("relay model set algebra", () => {
         expect(selectedAll.every((id) => id.length > 0 && id === id.trim())).toBe(true);
         expect(selectAllDiscoveredRelayModels(selectedAll, discovered)).toStrictEqual(selectedAll);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -692,6 +703,7 @@ describe("relay model set algebra", () => {
         expect(cleared.every((id) => !discoveredSet.has(id))).toBe(true);
         expect(clearDiscoveredRelayModels(cleared, discovered)).toStrictEqual(cleared);
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -752,7 +764,7 @@ describe("providerDriverDiscoveryProtocol", () => {
           expect(result).toBeNull();
         }
       }),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 });
@@ -939,7 +951,7 @@ describe("mergeRelayCustomModels", () => {
           ).toStrictEqual(merged);
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 });

@@ -185,8 +185,8 @@ export function relayMissingCredentialGuidance(input: {
   readonly hasInstance: boolean;
   readonly usesSecretReference: boolean;
 }): RelayMissingCredentialGuidance {
-  if (!input.hasInstance) return "save_instance_first";
-  return input.usesSecretReference ? "secret_reference_unresolved" : "missing_credentials";
+  if (!input.usesSecretReference) return "missing_credentials";
+  return input.hasInstance ? "secret_reference_unresolved" : "save_instance_first";
 }
 
 export interface CliRelaySettings {

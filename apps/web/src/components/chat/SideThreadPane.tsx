@@ -210,6 +210,11 @@ export default function SideThreadPane(props: {
       (surface) => surface.kind === "t4-bots",
     ),
   );
+  const panelHasSubagentsSurface = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(parentRef)).surfaces.some(
+      (surface) => surface.kind === "subagents",
+    ),
+  );
   const sideThreadKind = sideThreadKindOf(threadMeta);
   const isSideChat = sideThreadKind === "side-chat";
   const isSubagent = sideThreadKind === "subagent" || sideThreadKind === "provider-subagent";
@@ -442,7 +447,7 @@ export default function SideThreadPane(props: {
           onBackToSubagents={
             isT4BotsThread
               ? backToT4Bots
-              : isSubagent || threadMeta === null
+              : isSubagent || (threadMeta === null && panelHasSubagentsSurface)
                 ? props.onBackToSubagents
                 : undefined
           }

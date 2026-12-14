@@ -99,6 +99,7 @@ describe("filterAddProviderDriverOptions", () => {
           }
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -153,6 +154,7 @@ describe("resolveAddProviderDriverSelection", () => {
           }
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -174,6 +176,7 @@ describe("shouldEnableT4HarnessOnCreate", () => {
           );
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -256,6 +259,7 @@ describe("RELAY_STATION_PRESETS application", () => {
           expect(applyRelayStationPreset(next, preset)).toEqual(next);
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -287,6 +291,7 @@ describe("RELAY_STATION_PRESETS application", () => {
           }
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -315,6 +320,7 @@ describe("RELAY_STATION_PRESETS application", () => {
           );
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -372,7 +378,7 @@ describe("resetRelaySelectionForPresetSwitch", () => {
           expect(afterSwitch.relayDraftByDriver.codex).toBe(manualDraft);
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 250 },
     );
   });
 });
@@ -448,6 +454,7 @@ describe("buildCreateProviderInstanceConfig", () => {
           }
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -539,6 +546,7 @@ describe("buildCreateProviderInstanceEnvironment", () => {
           });
         },
       ),
+      { numRuns: 250 },
     );
   });
 });

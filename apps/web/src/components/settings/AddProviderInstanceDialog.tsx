@@ -249,7 +249,6 @@ function CliRelayEndpointSection(props: {
               protocol={props.protocol}
               baseUrl={props.baseUrl}
               apiKey={props.apiKey.trim().length > 0 ? props.apiKey : undefined}
-              usesSecretReference={props.apiKey.trim().length === 0}
               selectedModels={props.selectedModels}
               onChangeSelectedModels={props.onChangeSelectedModels}
               onDiscoveredModelsChange={props.onDiscoveredModelsChange}
@@ -393,8 +392,7 @@ export function AddProviderInstanceDialog({
     typeof configDraft.apiKey === "string" && configDraft.apiKey.trim().length > 0
       ? configDraft.apiKey
       : undefined;
-  const t4UsesSecretReference =
-    isSecretReference(configDraft.apiKey) || t4ApiKeyDraft === undefined;
+  const t4UsesSecretReference = isSecretReference(configDraft.apiKey);
   const cliRelayBaseUrlIssue = isCliRelayDriver
     ? cliRelayBaseUrlError(cliRelayDraft.baseUrl)
     : null;

@@ -236,6 +236,7 @@ describe("parseRoomSummary", () => {
             .replaceAll("&lt;/room-data-aaaaaaaaaaaaaaaa>", "</room-data-aaaaaaaaaaaaaaaa>"),
         );
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -385,6 +386,7 @@ describe("filterSummaryUnits", () => {
           }),
         ).toEqual({ kind: "thread", messageId: "room:q1", threadId: thread });
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -487,6 +489,7 @@ describe("resolveSummaryTarget", () => {
           ).toEqual({ kind: "thread", messageId: pointer, threadId: sourceThread });
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -503,6 +506,7 @@ describe("resolveSummaryTarget", () => {
           }),
         ).toEqual({ kind: "timeline", messageId: "room:c1", threadId: "thread:red", order: 4 });
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -519,6 +523,7 @@ describe("resolveSummaryTarget", () => {
         expect(target?.kind).toBe("thread");
         return target !== null;
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -534,6 +539,7 @@ describe("resolveSummaryTarget", () => {
             items,
           }) === null,
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -551,6 +557,7 @@ describe("handoffSummaryBody", () => {
           expect(parsed).toEqual({ done: done.trim(), nextStep: nextStep.trim() });
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -672,6 +679,7 @@ describe("filterMemberRotations", () => {
           expect(visible).toEqual(rotations.filter((entry) => allowed.has(entry.memberId)));
         },
       ),
+      { numRuns: 250 },
     );
   });
 });
@@ -700,6 +708,7 @@ describe("roomPinTextRejection", () => {
               : null;
         expect(roomPinTextRejection(text, limit)).toBe(expected);
       }),
+      { numRuns: 250 },
     );
   });
 });

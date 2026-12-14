@@ -130,6 +130,8 @@ export interface OptimisticRoomMessage {
   readonly author: RoomMessageAuthor;
   readonly text: string;
   readonly createdAt: string;
+  /** Only messages delivered after this order may confirm the optimistic post. */
+  readonly afterOrder?: number | undefined;
 }
 
 export type RoomCoyoteAction =
@@ -168,7 +170,37 @@ const itemDeliversOptimisticMessage = (
   item.messageId !== optimisticMessageId(message.localId) &&
   item.threadId === message.threadId &&
   item.author.name === message.author.name &&
-  item.text === message.text;
+  item.text === message.text &&
+  (message.afterOrder === undefined || item.order > message.afterOrder);
+
+const partitionRoomOptimisticMessages = (
+  optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  items: ReadonlyArray<RoomTimelineItem>,
+  roomId: RoomId,
+): {
+  readonly pending: ReadonlyArray<OptimisticRoomMessage>;
+  readonly deliveredLocalIds: ReadonlySet<string>;
+} => {
+  const usedMessageIds = new Set<string>();
+  const deliveredLocalIds = new Set<string>();
+  const pending: OptimisticRoomMessage[] = [];
+  for (const message of optimistic) {
+    if (message.roomId !== roomId) continue;
+    const match = items.find(
+      (item) =>
+        item.type === "message" &&
+        !usedMessageIds.has(item.messageId) &&
+        itemDeliversOptimisticMessage(item, message),
+    );
+    if (match === undefined || match.type !== "message") {
+      pending.push(message);
+      continue;
+    }
+    usedMessageIds.add(match.messageId);
+    deliveredLocalIds.add(message.localId);
+  }
+  return { pending, deliveredLocalIds };
+};
 
 /** Drops optimistic posts once the server timeline carries the same utterance, keyed by localId. */
 export function reclaimDeliveredOptimisticMessages(
@@ -177,10 +209,10 @@ export function reclaimDeliveredOptimisticMessages(
   roomId: RoomId,
 ): ReadonlyArray<OptimisticRoomMessage> {
   if (optimistic.length === 0) return optimistic;
+  const { deliveredLocalIds } = partitionRoomOptimisticMessages(optimistic, items, roomId);
+  if (deliveredLocalIds.size === 0) return optimistic;
   const remaining = optimistic.filter(
-    (message) =>
-      message.roomId !== roomId ||
-      !items.some((item) => itemDeliversOptimisticMessage(item, message)),
+    (message) => message.roomId !== roomId || !deliveredLocalIds.has(message.localId),
   );
   return remaining.length === optimistic.length ? optimistic : remaining;
 }
@@ -197,11 +229,7 @@ export function mergeRoomOptimisticMessages(
   limit = ROOM_TIMELINE_RENDER_LIMIT,
 ): ReadonlyArray<RoomTimelineItem> {
   if (optimistic.length === 0) return items;
-  const scoped = optimistic.filter((message) => message.roomId === roomId);
-  if (scoped.length === 0) return items;
-  const delivered = (message: OptimisticRoomMessage): boolean =>
-    items.some((item) => itemDeliversOptimisticMessage(item, message));
-  const pending = scoped.filter((message) => !delivered(message));
+  const { pending } = partitionRoomOptimisticMessages(optimistic, items, roomId);
   if (pending.length === 0) return items;
   // The cursor is the persisted message sequence; orders may include synthetic proposal numbers.
   let maxOrder = roomTimelineAfterSequence(items) ?? 0;
