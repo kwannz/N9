@@ -4,7 +4,6 @@
 import {
   isRuntimeModeAbove,
   type EnvironmentId,
-  type ProviderInstanceId,
   type RoomSummary,
   type RuntimeMode,
   type ThreadId,
@@ -19,6 +18,11 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import {
+  botModelChoices,
+  selectPreferredBotModel,
+  type BotModelChoice,
+} from "../chat/threadT4BotsPanel.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -38,11 +42,18 @@ import { roomCommandFailure } from "./roomCommandResult";
 const NEW_BOT = "__new__";
 const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
 
-interface ModelChoice {
-  readonly key: string;
-  readonly instanceId: ProviderInstanceId;
-  readonly model: string;
-  readonly label: string;
+type MemberThreadMode = "auto" | "existing";
+
+function choiceForSelection(
+  choices: ReadonlyArray<BotModelChoice>,
+  selection: { readonly instanceId: string; readonly model: string } | null,
+): BotModelChoice | null {
+  if (selection === null) return null;
+  return (
+    choices.find(
+      (choice) => choice.instanceId === selection.instanceId && choice.model === selection.model,
+    ) ?? null
+  );
 }
 
 export function AddMemberDialog(props: {
@@ -68,6 +79,7 @@ export function AddMemberDialog(props: {
   const [persona, setPersona] = useState("");
   const [modelKey, setModelKey] = useState("");
   const [runtimeModeLimit, setRuntimeModeLimit] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE_LIMIT);
+  const [memberThreadMode, setMemberThreadMode] = useState<MemberThreadMode>("auto");
   const [threadId, setThreadId] = useState<ThreadId | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,34 +109,24 @@ export function AddMemberDialog(props: {
     hostThread !== null &&
     isRuntimeModeAbove(thread.runtimeMode, hostThread.runtimeMode);
 
-  const modelChoices: ReadonlyArray<ModelChoice> = providerInstanceEntriesFor(
-    providers,
-    settings,
-    props.room.room.projectId,
-  )
-    .filter((entry) => entry.enabled && entry.isAvailable)
-    .flatMap((entry) =>
-      entry.models
-        .filter((model) => model.supportsTextGeneration !== false)
-        .map((model) => ({
-          key: `${entry.instanceId}:${model.slug}`,
-          instanceId: entry.instanceId,
-          model: model.slug,
-          label: `${entry.displayName} · ${model.name}`,
-        })),
-    );
-  const selectedModel =
-    modelChoices.find((choice) => choice.key === modelKey) ?? modelChoices[0] ?? null;
+  const modelChoices = botModelChoices(
+    providerInstanceEntriesFor(providers, settings, props.room.room.projectId),
+  );
   const creatingNew = botChoice === NEW_BOT;
   const existingBot = bots.find((bot) => bot.id === botChoice) ?? null;
+  const preferredSelection = selectPreferredBotModel(existingBot, modelChoices, null);
+  const manualModel =
+    modelKey === "" ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
+  const selectedModel =
+    manualModel ?? choiceForSelection(modelChoices, preferredSelection) ?? modelChoices[0] ?? null;
   const valid =
-    thread !== null &&
-    !modeAboveHost &&
     !submitting &&
+    (memberThreadMode === "auto" || (thread !== null && !modeAboveHost)) &&
     (creatingNew ? newBotName.trim().length > 0 && selectedModel !== null : existingBot !== null);
 
   const submit = async () => {
-    if (!valid || thread === null) return;
+    if (!valid) return;
+    if (memberThreadMode === "existing" && thread === null) return;
     setSubmitting(true);
     setError(null);
     let botId = existingBot?.id ?? null;
@@ -155,7 +157,19 @@ export function AddMemberDialog(props: {
     }
     const added = await addMember({
       environmentId: props.environmentId,
-      input: { roomId: props.room.room.id, botId, threadId: thread.id },
+      input: {
+        roomId: props.room.room.id,
+        botId,
+        ...(memberThreadMode === "existing" && thread !== null ? { threadId: thread.id } : {}),
+        ...(selectedModel === null
+          ? {}
+          : {
+              modelSelection: {
+                instanceId: selectedModel.instanceId,
+                model: selectedModel.model,
+              },
+            }),
+      },
     });
     setSubmitting(false);
     const failure = roomCommandFailure(added);
@@ -167,6 +181,7 @@ export function AddMemberDialog(props: {
     setPersona("");
     setModelKey("");
     setThreadId(null);
+    setMemberThreadMode("auto");
     props.onOpenChange(false);
   };
 
@@ -192,7 +207,13 @@ export function AddMemberDialog(props: {
               <span className="font-medium">
                 <T>Bot</T>
               </span>
-              <Select value={botChoice} onValueChange={(value) => setBotChoice(String(value))}>
+              <Select
+                value={botChoice}
+                onValueChange={(value) => {
+                  setBotChoice(String(value));
+                  setModelKey("");
+                }}
+              >
                 <SelectTrigger aria-label={gt`Bot`}>
                   <SelectValue>
                     {creatingNew ? <T>New bot…</T> : (existingBot?.name ?? gt`Pick a bot`)}
@@ -236,26 +257,7 @@ export function AddMemberDialog(props: {
                     placeholder={gt`How this bot should work in rooms.`}
                   />
                 </label>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Default model</T>
-                  </span>
-                  <Select
-                    value={selectedModel?.key ?? ""}
-                    onValueChange={(value) => setModelKey(String(value))}
-                  >
-                    <SelectTrigger aria-label={gt`Default model`}>
-                      <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {modelChoices.map((choice) => (
-                        <SelectItem key={choice.key} value={choice.key}>
-                          {choice.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
+
                 <label className="flex flex-col gap-1.5 text-sm">
                   <span className="font-medium">
                     <T>Runtime mode limit</T>
@@ -286,39 +288,97 @@ export function AddMemberDialog(props: {
             ) : null}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
-                <T>Member thread</T>
+                <T>Default model</T>
               </span>
               <Select
-                value={threadId}
-                onValueChange={(value) =>
-                  setThreadId(typeof value === "string" ? (value as ThreadId) : null)
-                }
+                value={selectedModel?.key ?? ""}
+                onValueChange={(value) => setModelKey(String(value))}
               >
-                <SelectTrigger aria-label={gt`Member thread`}>
-                  <SelectValue>{thread === null ? <T>Pick a thread</T> : thread.title}</SelectValue>
+                <SelectTrigger aria-label={gt`Default model`}>
+                  <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {threads.map((candidate) => (
-                    <SelectItem key={candidate.id} value={candidate.id}>
-                      {candidate.title}
+                  {modelChoices.map((choice) => (
+                    <SelectItem key={choice.key} value={choice.key}>
+                      {choice.label}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
-              {modeAboveHost ? (
-                <span className="text-xs text-destructive">
-                  <T>
-                    This thread runs in a broader mode than the room's host thread. Lower its mode
-                    first.
-                  </T>
-                </span>
-              ) : null}
-              {threads.length === 0 ? (
-                <span className="text-xs text-muted-foreground">
-                  <T>Start another thread in this room's project first.</T>
-                </span>
-              ) : null}
             </label>
+            <div className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Member thread</T>
+              </span>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="radio"
+                  name={`member-thread-mode-${props.room.room.id}`}
+                  className="mt-1"
+                  checked={memberThreadMode === "auto"}
+                  onChange={() => setMemberThreadMode("auto")}
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span>
+                    <T>Auto-create dedicated thread for this T4 Bot</T>
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      The server creates a new thread in this project, capped by the host thread's
+                      runtime mode.
+                    </T>
+                  </span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="radio"
+                  name={`member-thread-mode-${props.room.room.id}`}
+                  className="mt-1"
+                  checked={memberThreadMode === "existing"}
+                  onChange={() => setMemberThreadMode("existing")}
+                />
+                <span>
+                  <T>Bind existing thread</T>
+                </span>
+              </label>
+              {memberThreadMode === "existing" ? (
+                <>
+                  <Select
+                    value={threadId}
+                    onValueChange={(value) =>
+                      setThreadId(typeof value === "string" ? (value as ThreadId) : null)
+                    }
+                  >
+                    <SelectTrigger aria-label={gt`Member thread`}>
+                      <SelectValue>
+                        {thread === null ? <T>Pick a thread</T> : thread.title}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {threads.map((candidate) => (
+                        <SelectItem key={candidate.id} value={candidate.id}>
+                          {candidate.title}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {modeAboveHost ? (
+                    <span className="text-xs text-destructive">
+                      <T>
+                        This thread runs in a broader mode than the room's host thread. Lower its
+                        mode first.
+                      </T>
+                    </span>
+                  ) : null}
+                  {threads.length === 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      <T>Start another thread in this room's project first.</T>
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
             {error !== null ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}

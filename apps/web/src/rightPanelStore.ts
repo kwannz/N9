@@ -31,6 +31,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "subagents",
+  "t4-bots",
   "issue",
   "thread",
   "linked-thread",
@@ -95,6 +96,7 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  | { id: "t4-bots"; kind: "t4-bots" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -351,6 +353,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
+    case "t4-bots":
+      return { id: "t4-bots", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -765,6 +769,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
+                    }
+                    if (surface.kind === "t4-bots") {
+                      return surface.id === "t4-bots" ? [surface] : [];
                     }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&

@@ -1,10 +1,18 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、bot 记事编辑器与会话轮换提示。
 // 边界：只读 rooms.context / rooms.botNotes 两个读模型与置顶、记事命令；摘要解析结果只来自服务端预算内的文本。
 // 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转。
-import type { EnvironmentId, RoomId, RoomMember, RoomTimelineItem } from "@t4tools/contracts";
+import type {
+  EnvironmentId,
+  RoomBot,
+  RoomId,
+  RoomMember,
+  RoomTimelineItem,
+} from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
+import { useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { BotNotesEditor } from "./BotNotesEditor";
 import {
@@ -22,7 +30,10 @@ import { RoomPinsEditor } from "./RoomPinsEditor";
 import { RoomWorkLedgerSection } from "./RoomWorkLedgerSection";
 import { roomTimelineTailKey } from "./roomTimeline.logic";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
+import { roomEnvironment } from "./roomAtoms";
+import { roomCommandFailure } from "./roomCommandResult";
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
 
 const SECTION_ORDER: ReadonlyArray<SummarySection> = [
   "goal",
@@ -44,6 +55,7 @@ export function RoomContextPanel(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
+  readonly compact?: boolean;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
   readonly onOpenThread: (threadId: string) => void;
@@ -54,6 +66,11 @@ export function RoomContextPanel(props: {
     input: { roomId: props.roomId },
   });
   const contextQuery = useEnvironmentQuery(contextAtom);
+  const botsQuery = useEnvironmentQuery(
+    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  );
+  const bots = botsQuery.data?.bots ?? [];
+  const botById = new Map(bots.map((bot) => [bot.id, bot]));
   const overview = contextQuery.data;
   const status = panelStatus({ hasData: overview !== null, error: contextQuery.error });
 
@@ -104,7 +121,13 @@ export function RoomContextPanel(props: {
   };
 
   return (
-    <aside className="flex w-80 min-w-64 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background">
+    <aside
+      className={
+        props.compact
+          ? "flex w-80 max-w-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
+          : "flex w-80 min-w-64 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
+      }
+    >
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <h2 className="font-semibold text-sm">
           <T>Room context</T>
@@ -156,17 +179,142 @@ export function RoomContextPanel(props: {
             <T>No bot members yet.</T>
           </p>
         ) : (
-          botMembers.map((bot) => (
-            <BotNotesEditor
-              key={bot.memberId}
-              environmentId={props.environmentId}
-              bot={bot}
-              canEdit={props.canEdit}
-            />
+          botMembers.map((member) => (
+            <div
+              key={member.memberId}
+              className="flex flex-col gap-2 rounded-md border border-border/60 p-2"
+            >
+              <BotPersonaEditor
+                environmentId={props.environmentId}
+                member={member}
+                bot={member.botId === null ? null : (botById.get(member.botId) ?? null)}
+                loaded={botsQuery.data !== null}
+                loadError={botsQuery.error}
+                canEdit={props.canEdit}
+              />
+              <div className="flex flex-col gap-1">
+                <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
+                  <T>MEMORY.md · Bot notes</T>
+                </p>
+                <BotNotesEditor
+                  environmentId={props.environmentId}
+                  bot={member}
+                  canEdit={props.canEdit}
+                />
+              </div>
+            </div>
           ))
         )}
       </section>
     </aside>
+  );
+}
+
+function BotPersonaEditor(props: {
+  readonly environmentId: EnvironmentId;
+  readonly member: RoomMember;
+  readonly bot: RoomBot | null;
+  readonly loaded: boolean;
+  readonly loadError: string | null;
+  readonly canEdit: boolean;
+}) {
+  const m = useMessages();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const updateBot = useAtomCommand(roomEnvironment.updateBot, { reportFailure: false });
+  const botId = props.bot?.id ?? null;
+  const savedPersona = props.bot?.persona ?? "";
+  const value = draft ?? savedPersona;
+  const dirty = draft !== null && draft !== savedPersona;
+  const save = async () => {
+    if (botId === null || !props.canEdit || busy || !dirty) return;
+    setBusy(true);
+    setError(null);
+    const result = await updateBot({
+      environmentId: props.environmentId,
+      input: { botId, persona: draft ?? "" },
+    });
+    setBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      setError(failure);
+      return;
+    }
+    setDraft(null);
+  };
+  return (
+    <section className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
+          <T>SOUL.md · Persona</T>
+        </p>
+        {props.bot?.agentHint === undefined ? null : (
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+            {props.bot.agentHint}
+          </span>
+        )}
+      </div>
+      {props.loaded ? null : (
+        <p
+          role={props.loadError === null ? "status" : "alert"}
+          className={
+            props.loadError === null ? "text-xs text-muted-foreground" : "text-xs text-destructive"
+          }
+        >
+          {props.loadError === null ? <T>Loading persona…</T> : <T>Persona could not be loaded.</T>}
+        </p>
+      )}
+      {botId === null ? null : (
+        <>
+          <Textarea
+            value={value}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setError(null);
+            }}
+            aria-label={`${props.member.name}: ${m(msg("Persona"))}`}
+            placeholder={m(msg("How this bot should work in rooms."))}
+            size="sm"
+            rows={3}
+            disabled={!props.canEdit || busy || !props.loaded}
+          />
+          {props.canEdit ? (
+            <div className="flex items-center justify-end gap-1.5">
+              {dirty ? (
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setDraft(null);
+                    setError(null);
+                  }}
+                >
+                  <T>Cancel</T>
+                </Button>
+              ) : null}
+              <Button
+                size="compact"
+                disabled={!dirty || busy || !props.loaded}
+                onClick={() => void save()}
+              >
+                <T>Save</T>
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              <T>Read-only connection: persona cannot be changed here.</T>
+            </p>
+          )}
+        </>
+      )}
+      {error === null ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

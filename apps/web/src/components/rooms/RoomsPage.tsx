@@ -83,10 +83,10 @@ export function RoomsPage() {
         <WorkspacePageHeader electron={isElectron} className="border-b" />
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
           <h1 className="font-semibold text-xl">
-            <T>Rooms are off</T>
+            <T>T4 Bots are off</T>
           </h1>
           <p className="text-muted-foreground text-sm">
-            <T>Turn on Rooms in Labs to open a room from the command palette.</T>
+            <T>Turn on T4 Bots in Labs to open T4 Bots from the command palette.</T>
           </p>
           <Button render={<Link to="/settings/labs" />}>
             <T>Open Labs</T>
@@ -104,7 +104,7 @@ export function RoomsPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <h1 className="min-w-0 flex-1 truncate font-semibold">
-            <T>Rooms</T>
+            <T>T4 Bots</T>
           </h1>
           {connected.length > 1 && environmentId !== null ? (
             <Select
@@ -130,12 +130,12 @@ export function RoomsPage() {
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1">
           <aside
-            aria-label={gt`Rooms`}
+            aria-label={gt`T4 Bots`}
             className="flex w-64 min-h-0 shrink-0 flex-col border-e border-border/60"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
               <span className="font-medium text-sm">
-                <T>Rooms</T>
+                <T>T4 Bots</T>
               </span>
               <Button
                 size="compact"
@@ -150,7 +150,7 @@ export function RoomsPage() {
               {environmentId === null ? (
                 <p className="p-2 text-muted-foreground text-sm">
                   {asked === null ? (
-                    <T>Connect an environment to use rooms.</T>
+                    <T>Connect an environment to use T4 Bots.</T>
                   ) : (
                     <T>This environment is not connected.</T>
                   )}
@@ -161,7 +161,11 @@ export function RoomsPage() {
                 </p>
               ) : rooms.length === 0 ? (
                 <p className="p-2 text-muted-foreground text-sm">
-                  {listQuery.isPending ? <T>Loading rooms…</T> : <T>No rooms yet.</T>}
+                  {listQuery.isPending ? (
+                    <T>Loading T4 Bots rooms…</T>
+                  ) : (
+                    <T>No T4 Bots rooms yet.</T>
+                  )}
                 </p>
               ) : (
                 rooms.map((summary) => (
@@ -192,10 +196,10 @@ export function RoomsPage() {
           {environmentId === null || selectedRoom === null ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-1 p-8 text-center">
               <p className="font-medium">
-                <T>Pick a room</T>
+                <T>Pick a T4 Bots room</T>
               </p>
               <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Or create one and invite bot threads to work together.</T>
+                <T>Or create one and invite T4 Bots to work together.</T>
               </p>
             </div>
           ) : (
