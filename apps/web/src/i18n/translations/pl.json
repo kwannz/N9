@@ -9423,6 +9423,8 @@
   "0f1b6a056664b5d9": "Nie można otworzyć ścieżki",
   "6a3e1703658aff72": "Nie można zainicjalizować libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Zamknij i otwórz ponownie terminal, aby ponowić."],
+  "f14becff88375716": ["Zamykanie ", ["label"], ". Cofnięcie pozostawi go w działaniu."],
+  "f9891a74a8322bd4": ["Zamykanie terminali: ", ["count"], ". Cofnięcie pozostawi je w działaniu."],
   "75564189a4660dd1": "Znajdź w terminalu",
   "7ddf4a6c388df5f9": "Pojedynczy",
   "8439849a7c713585": "Skumulowany",
@@ -9851,6 +9853,19 @@
       }
     ]
   ],
+  "610f003fe381c38d": [
+    "Usunięto ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek"],
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
   "0571a101175a0207": [
     "Cofnięto dokończenie ",
     [
@@ -9913,6 +9928,19 @@
         "many": [["count"], " szkiców"],
         "one": [["count"], " szkicu"],
         "other": [["count"], " szkiców"]
+      }
+    ]
+  ],
+  "61adf19c31b89333": [
+    "Cofnięto usunięcie ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku"],
+        "few": [["count"], " wątków"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątków"]
       }
     ]
   ],
@@ -10723,8 +10751,8 @@
   "cf29d70fe35f9529": "Przywróć też repozytoria",
   "95021203628e2378": "Przywróć też pliki",
   "c1c9ebabaa960f8c": "Przywróć i zachowaj zmiany",
-  "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
+  "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "3c3c80c2618f768d": [
     "Wymagane zatwierdzenie od ",
     {
@@ -11705,6 +11733,7 @@
   "3237699bd13dd4bb": "Zatrzymaj subagenta",
   "492a438bf9dbd45d": "Ten czat boczny został usunięty.",
   "255a537ab23ddd2d": "Ten wątek nie jest już dostępny.",
+  "e78fbaab8f5608c8": "Ładowanie wątku…",
   "40e1974e273b1144": ["Umiejętność ", ["label"]],
   "0b63f56d3b1ca80b": "Brak opisu dla tej umiejętności.",
   "274e087f814611a7": "Zobacz instrukcje",
@@ -17344,6 +17373,7 @@
   "373b2d596e0d6651": "Bot staje się członkiem pokoju przez jeden wątek w projekcie tego pokoju.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "Nowy bot…",
+  "8e537622505ef7e5": "Ładowanie botów…",
   "4680a96e5d3cd716": "Litery, cyfry, podkreślenia lub myślniki i unikalne na tej maszynie.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Limit trybu działania",
@@ -17365,8 +17395,8 @@
   "cce49a6819116ac9": "Edytuj notatkę",
   "ff24654e84731e74": "Zaproponowane przez bota",
   "171cb53d132a1c5e": "Dodane przez osobę",
-  "ff90c856077e57e3": "Wczytywanie notatek…",
   "ee372e40cf31837b": "Nie udało się wczytać notatek. Edycja pozostaje wyłączona do czasu ich wczytania.",
+  "ff90c856077e57e3": "Wczytywanie notatek…",
   "0fe5811407f794ec": "Nie ma jeszcze notatek.",
   "4e3fc0fd5484575f": "Dodaj notatkę",
   "d79e2fad28fc7cd7": "Połączenie tylko do odczytu: nie można tu zmieniać notatek.",
@@ -17406,6 +17436,7 @@
   "c185f5bc3eff7f6f": "SOUL.md · Persona",
   "7f83cb8ec80c8375": "Wczytywanie persony…",
   "cf5f01cfd3308e33": "Nie udało się wczytać persony.",
+  "e0a2c00e064e5287": "Ten bot nie jest już dostępny.",
   "a54d679601f2fe56": "Połączenie tylko do odczytu: nie można tu zmienić persony.",
   "94a436b8f5449c7a": "Podsumowanie kroczące",
   "d97e3c8e31b70c31": "Wczytywanie kontekstu pokoju…",
@@ -17443,6 +17474,31 @@
   "0aa34a7bc9811b45": "Nie udało się wczytać przypiętych notatek. Dodawanie jest wyłączone do czasu ich wczytania.",
   "8d2e38a7d3719cf5": "Nie ma jeszcze przypiętych notatek.",
   "111a44209dc6e701": "Usuń",
+  "dd21e1f18dfcc2a6": [
+    "Tekst przypięcia ma limit ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bajtów (obecnie ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " bajtów"
+  ],
   "113ba0909ca4c919": "Tablica przypiętych jest pełna. Najpierw usuń jedną.",
   "9f20632581a1de90": "Przypnij",
   "bb2eceefd20d0422": "Połączenie tylko do odczytu: nie można tu zmieniać przypięć.",
@@ -17489,8 +17545,11 @@
   "5253b2ebd6c9e64b": "Nie ma jeszcze pokojów T4 Bots.",
   "b64caa335fca6053": "wzmianki",
   "c0850b88b708db27": "wszyscy",
-  "09ded482ac36c5c2": "Wybierz pokój T4 Bots",
+  "bf6e7a16e3fbe5ed": "Połącz środowisko w Ustawieniach, aby korzystać z T4 Bots.",
+  "1a0f197b9d4d59c3": "Ten pokój T4 Bots nie jest dostępny.",
+  "a5806282c21a75e9": "Wybierz inny pokój z listy lub utwórz nowy.",
   "72075313a5d94711": "Lub utwórz nowy i zaproś T4 Bots do wspólnej pracy.",
+  "09ded482ac36c5c2": "Wybierz pokój T4 Bots",
   "e3c12bab85257cc2": "Żądanie pokoju nie powiodło się.",
   "8ea93270a64cab1d": "Szukaj w zawartości projektu…",
   "3a69e037cacc240b": ["Szukaj w zawartości plików w ", ["project"]],
@@ -17696,6 +17755,7 @@
   "2769938afa6ea521": "Identyfikator instancji musi mieć nie więcej niż 64 znaki.",
   "26be4b5c77d7d068": "Identyfikator instancji musi zaczynać się od litery i używać tylko liter, cyfr, \\\"-\\\" lub \\\"_\\\".",
   "1353c99d1abbf66b": ["Instancja o nazwie '", ["id"], "' już istnieje."],
+  "bdd4f321d5e8a584": "Aktualizacja ustawień nie powiodła się.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Opcjonalne",
   "b32fc56bbecf4451": ["Obszar roboczy ", ["provider"]],
@@ -17704,7 +17764,6 @@
   "41f5ded3b43327ed": "Lokalne polecenie ACP",
   "f2c54a3cbb70d886": "Lokalne ACP",
   "b845e7c4b60b98a0": "Nie udało się włączyć T4 Harness",
-  "bdd4f321d5e8a584": "Aktualizacja ustawień nie powiodła się.",
   "4d4bae0235d33bf5": "Nie udało się dodać instancji dostawcy",
   "6b2748dff14da0f2": "Dodano instancję dostawcy",
   "2d287723ff1c491a": ["Dodano instancję ", ["provider"], " '", ["instanceId"], "'."],
@@ -17736,6 +17795,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "W tym środowisku nie ma dostępnych sterowników dostawców. Poproś administratora o zezwolenie dostawcy.",
   "ad7e13b5449c0e58": "Połącz zamiast tego konto ChatGPT",
   "87885e38700e366f": "Albo wybierz z rejestru ACP",
   "2b69552f9e747c4e": "Szukaj w rejestrze",
@@ -20185,6 +20245,7 @@
   "e02e5f476042e71b": ["Wyczyść ", ["field"]],
   "7933b7e2039e7160": "Zmienne",
   "105ecbbcd01f2146": "Klucze API, bazowe adresy URL i inne ustawienia CLI zależne od instancji.",
+  "38dac586848d462c": "NAZWA_ZMIENNEJ",
   "0cb6a967590dccb3": ["Nazwa zmiennej środowiskowej ", ["number"]],
   "8b7c490563b1d818": ["Usuń zmienną środowiskową ", ["name"]],
   "cf7fe486f775ae12": ["Oznacz zmienną środowiskową ", ["name"], " jako wrażliwą"],
@@ -20371,7 +20432,10 @@
   "25692f9f3c0e85da": "Domyślne z rejestru",
   "961b28144c57c466": "Nigdy",
   "03061f8b23d9e122": "Konto Google",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Klucz API Gemini",
+  "33cf868120557622": "Platforma agentów (Vertex AI)",
+  "a1dd2ca7b02c0f85": "Rejestr ACP",
   "100e50358fc96dc1": "Lokalne polecenie",
   "f5b1b8a844c0bd76": "Adres URL punktu końcowego",
   "6714322d2cc16303": "Bazowy adres URL punktu końcowego API, na przykład https://api.deepseek.com.",
@@ -20657,9 +20721,15 @@
   "d061e6b349414114": "Filtruj wykryte modele",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Usuń ", ["model"]],
+  "e61925c0ee814428": "Adres bazowy URL musi zaczynać się od http:// lub https://.",
+  "04c29989f419bd6f": "Usuń nazwę użytkownika i hasło z adresu bazowego URL.",
+  "2eb18b6d4e841718": "Usuń ciąg zapytania i fragment z adresu bazowego URL.",
+  "cdcb1302c4687b8a": "Wprowadź prawidłowy bezwzględny adres http(s), np. https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Nie udało się pobrać modeli z tego punktu końcowego. Sprawdź adres URL i klucz API, a następnie spróbuj ponownie.",
   "80633a530a58de82": "Adres URL punktu końcowego jest nieprawidłowy. Użyj bezwzględnego adresu http(s) bez osadzonych danych logowania i ciągu zapytania.",
   "a999a5ffb776900e": "Ten adres URL punktu końcowego nie pasuje do źródła powiązanego z zapisanym kluczem API instancji, dlatego zapisany klucz nie został wysłany. Wpisz klucz API dla nowego adresu i pobierz modele ponownie.",
+  "29b9bac21293c105": "Najpierw zapisz tę instancję, a następnie pobierz modele. Serwer może rozwiązać zapisaną referencję sekretu tylko w istniejącej instancji.",
+  "f735e1ce90f769e6": "Nie udało się rozwiązać zapisanej referencji sekretu. Sprawdź dostawcę sekretów w tym środowisku lub wpisz powyżej klucz API.",
   "a17ddb25b18932e1": "Brak dostępnego klucza API dla tego punktu końcowego. Wpisz klucz API i pobierz modele ponownie.",
   "8ebeafb6c605eb0d": "Punkt końcowy odrzucił klucz API (HTTP 401). Sprawdź klucz i spróbuj ponownie.",
   "4ed61221a1ac6813": "Punkt końcowy odrzucił ten klucz API (HTTP 403). Sprawdź jego uprawnienia.",
@@ -20678,6 +20748,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Najpierw wprowadź adres bazowy URL, aby pobrać modele.",
   "8f8048437dda737a": [
     "Punkt końcowy:",
     " ",
@@ -22620,6 +22691,7 @@
   "a899361f5deb3476": "Dowolne lokalne pliki",
   "8c92f29a2b29adb5": "Niezacommitowane zmiany",
   "deb572d6e83f3818": "Edytowane pliki śledzone",
+  "fe11fea98ad79ced": "Sprawdzenie zgodności nie powiodło się.",
   "c8fcc52cf1be7056": ["Tworzenie workflow (C11) nie powiodło się: ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],
@@ -24021,6 +24093,18 @@
         "few": ["Odrzucone ", ["count"], ","],
         "many": ["Odrzucone ", ["count"], ","],
         "other": ["Odrzucone ", ["count"], ","]
+      }
+    ]
+  ],
+  "a6c43c2c0c4d02bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], ","],
+        "few": ["Usunięto ", ["count"], ","],
+        "many": ["Usunięto ", ["count"], ","],
+        "other": ["Usunięto ", ["count"], ","]
       }
     ]
   ],

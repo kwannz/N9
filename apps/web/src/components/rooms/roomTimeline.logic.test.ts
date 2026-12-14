@@ -26,6 +26,7 @@ import {
   mentionTokenAt,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
@@ -847,6 +848,65 @@ describe("mergeRoomTimelineIncrement", () => {
           items = merged;
         }
       }),
+    );
+  });
+});
+
+describe("reclaimDeliveredOptimisticMessages", () => {
+  it("drops only optimistic posts whose localId a delivered server message confirms", () => {
+    const items = [message({ id: "room:1", order: 1, eventSequence: 1, text: "ship it" })];
+    const optimisticPosts = [
+      optimistic({ localId: "a", text: "ship it" }),
+      optimistic({ localId: "b", text: "still pending" }),
+      optimistic({ roomId: otherRoomId, localId: "c", text: "other room" }),
+    ];
+    expect(reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId)).toEqual([
+      optimisticPosts[1],
+      optimisticPosts[2],
+    ]);
+    expect(reclaimDeliveredOptimisticMessages(optimisticPosts, [], roomId)).toBe(optimisticPosts);
+  });
+
+  it("∀ arbitrary optimistic batches never keeps a confirmed post or drops an unconfirmed one", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            roomId: fc.constantFrom(roomId, otherRoomId),
+            localId: fc.uuid(),
+            text: fc.stringMatching(/^[A-Za-z0-9 ]{0,20}$/),
+          }),
+          { maxLength: 8 },
+        ),
+        fc.array(fc.uuid(), { maxLength: 4 }),
+        (entries, deliveredIds) => {
+          const optimisticPosts = entries.map((entry) =>
+            optimistic({
+              roomId: entry.roomId,
+              localId: entry.localId,
+              text: `text ${entry.localId} ${entry.text}`,
+            }),
+          );
+          const deliveredPosts = optimisticPosts.filter((post) =>
+            deliveredIds.includes(post.localId),
+          );
+          const items = deliveredPosts.map((post, index) =>
+            message({
+              id: `room:${post.localId}`,
+              order: index + 1,
+              eventSequence: index + 1,
+              text: post.text,
+            }),
+          );
+          const reclaimed = reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId);
+          const expected = optimisticPosts.filter(
+            (post) =>
+              post.roomId !== roomId ||
+              !deliveredPosts.some((entry) => entry.localId === post.localId),
+          );
+          expect(reclaimed).toEqual(expected);
+        },
+      ),
     );
   });
 });

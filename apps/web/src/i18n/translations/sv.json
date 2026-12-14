@@ -8461,6 +8461,8 @@
   "0f1b6a056664b5d9": "Det gick inte att öppna sökvägen",
   "6a3e1703658aff72": "Det gick inte att initiera libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Stäng och öppna terminalen igen för att försöka igen."],
+  "f14becff88375716": ["Stänger ", ["label"], ". Ångra håller den igång."],
+  "f9891a74a8322bd4": ["Stänger ", ["count"], " terminaler. Ångra håller dem igång."],
   "75564189a4660dd1": "Sök i terminalen",
   "7ddf4a6c388df5f9": "Enkel",
   "8439849a7c713585": "Staplade",
@@ -8870,6 +8872,17 @@
       }
     ]
   ],
+  "610f003fe381c38d": [
+    "Raderade ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
   "0571a101175a0207": [
     "Ångrade markering som klar för ",
     [
@@ -8922,6 +8935,17 @@
       {
         "one": [["count"], " utkast"],
         "other": [["count"], " utkast"]
+      }
+    ]
+  ],
+  "61adf19c31b89333": [
+    "Ångrade radering av ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
       }
     ]
   ],
@@ -9719,8 +9743,8 @@
   "cf29d70fe35f9529": "Återställ även repon",
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
-  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
+  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "3c3c80c2618f768d": [
     "Godkännande behövs från ",
     {
@@ -10678,6 +10702,7 @@
   "3237699bd13dd4bb": "Stoppa subagent",
   "492a438bf9dbd45d": "Den här sidochatten togs bort.",
   "255a537ab23ddd2d": "Den här tråden är inte längre tillgänglig.",
+  "e78fbaab8f5608c8": "Läser in tråd…",
   "40e1974e273b1144": ["Färdighet ", ["label"]],
   "0b63f56d3b1ca80b": "Ingen beskrivning finns för den här färdigheten.",
   "274e087f814611a7": "Visa instruktioner",
@@ -15949,6 +15974,7 @@
   "373b2d596e0d6651": "En bot blir rummedlem genom en tråd i det här rummets projekt.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "Ny bot…",
+  "8e537622505ef7e5": "Läser in botar…",
   "4680a96e5d3cd716": "Bokstäver, siffror, understreck eller bindestreck, unikt på den här datorn.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Gräns för körläge",
@@ -15970,8 +15996,8 @@
   "cce49a6819116ac9": "Redigera anteckning",
   "ff24654e84731e74": "Föreslagen av boten",
   "171cb53d132a1c5e": "Tillagd av en person",
-  "ff90c856077e57e3": "Läser in anteckningar…",
   "ee372e40cf31837b": "Anteckningarna kunde inte läsas in. Redigering är avstängd tills de laddats.",
+  "ff90c856077e57e3": "Läser in anteckningar…",
   "0fe5811407f794ec": "Inga anteckningar än.",
   "4e3fc0fd5484575f": "Lägg till anteckning",
   "d79e2fad28fc7cd7": "Skrivskyddad anslutning: anteckningar kan inte ändras här.",
@@ -16011,6 +16037,7 @@
   "c185f5bc3eff7f6f": "SOUL.md · Persona",
   "7f83cb8ec80c8375": "Läser in persona…",
   "cf5f01cfd3308e33": "Det gick inte att läsa in persona.",
+  "e0a2c00e064e5287": "Den här boten är inte längre tillgänglig.",
   "a54d679601f2fe56": "Skrivskyddad anslutning: personan kan inte ändras här.",
   "94a436b8f5449c7a": "Rullande sammanfattning",
   "d97e3c8e31b70c31": "Läser in rummets kontext…",
@@ -16048,6 +16075,31 @@
   "0aa34a7bc9811b45": "Fästa anteckningar kunde inte läsas in. Tillägg är avstängt tills de laddats.",
   "8d2e38a7d3719cf5": "Inga fästa anteckningar än.",
   "111a44209dc6e701": "Ta bort",
+  "dd21e1f18dfcc2a6": [
+    "Pinnens text är begränsad till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " byte (för närvarande ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " byte"
+  ],
   "113ba0909ca4c919": "Anslagstavlan är full. Ta bort en först.",
   "9f20632581a1de90": "Fäst",
   "bb2eceefd20d0422": "Skrivskyddad anslutning: fästa kan inte ändras här.",
@@ -16094,8 +16146,11 @@
   "5253b2ebd6c9e64b": "Inga T4 Bots-rum ännu.",
   "b64caa335fca6053": "omnämnanden",
   "c0850b88b708db27": "alla",
-  "09ded482ac36c5c2": "Välj ett T4 Bots-rum",
+  "bf6e7a16e3fbe5ed": "Anslut en miljö i Inställningar för att använda T4 Bots.",
+  "1a0f197b9d4d59c3": "Det T4 Bots-rummet är inte tillgängligt.",
+  "a5806282c21a75e9": "Välj ett annat rum i listan eller skapa ett nytt.",
   "72075313a5d94711": "Eller skapa ett och bjud in T4 Bots att samarbeta.",
+  "09ded482ac36c5c2": "Välj ett T4 Bots-rum",
   "e3c12bab85257cc2": "Rumförfrågan misslyckades.",
   "8ea93270a64cab1d": "Sök i projektets innehåll…",
   "3a69e037cacc240b": ["Sök i filinnehåll i ", ["project"]],
@@ -16277,6 +16332,7 @@
   "2769938afa6ea521": "Instans-ID får vara högst 64 tecken.",
   "26be4b5c77d7d068": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
   "1353c99d1abbf66b": ["En instans med namnet '", ["id"], "' finns redan."],
+  "bdd4f321d5e8a584": "Uppdateringen av inställningarna misslyckades.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Valfritt",
   "b32fc56bbecf4451": [["provider"], "-arbetsyta"],
@@ -16285,7 +16341,6 @@
   "41f5ded3b43327ed": "Lokalt ACP-kommando",
   "f2c54a3cbb70d886": "Lokal ACP",
   "b845e7c4b60b98a0": "Det gick inte att aktivera T4 Harness",
-  "bdd4f321d5e8a584": "Uppdateringen av inställningarna misslyckades.",
   "4d4bae0235d33bf5": "Kunde inte lägga till leverantörsinstansen",
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
@@ -16317,6 +16372,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "Inga leverantörsdrivrutiner är tillgängliga i den här miljön. Be en administratör att tillåta en leverantör.",
   "ad7e13b5449c0e58": "Anslut ett ChatGPT-konto i stället",
   "87885e38700e366f": "Eller välj från ACP Registry",
   "2b69552f9e747c4e": "Sök i registret",
@@ -18670,6 +18726,7 @@
   "e02e5f476042e71b": ["Rensa ", ["field"]],
   "7933b7e2039e7160": "Variabler",
   "105ecbbcd01f2146": "API-nycklar, bas-URL:er och andra CLI-inställningar per instans.",
+  "38dac586848d462c": "VARIABELNAMN",
   "0cb6a967590dccb3": ["Namn på miljövariabel ", ["number"]],
   "8b7c490563b1d818": ["Ta bort miljövariabeln ", ["name"]],
   "cf7fe486f775ae12": ["Markera miljövariabeln ", ["name"], " som känslig"],
@@ -18853,7 +18910,10 @@
   "25692f9f3c0e85da": "Registrets standard",
   "961b28144c57c466": "Aldrig",
   "03061f8b23d9e122": "Google-konto",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Gemini API-nyckel",
+  "33cf868120557622": "Agentplattform (Vertex AI)",
+  "a1dd2ca7b02c0f85": "ACP-register",
   "100e50358fc96dc1": "Lokalt kommando",
   "f5b1b8a844c0bd76": "Slutpunktens URL",
   "6714322d2cc16303": "Bas-URL för API-slutpunkten, till exempel https://api.deepseek.com.",
@@ -19137,9 +19197,15 @@
   "d061e6b349414114": "Filtrera hittade modeller",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Ta bort ", ["model"]],
+  "e61925c0ee814428": "Bas-URL:en måste börja med http:// eller https://.",
+  "04c29989f419bd6f": "Ta bort användarnamn och lösenord från bas-URL:en.",
+  "2eb18b6d4e841718": "Ta bort frågesträng och fragment från bas-URL:en.",
+  "cdcb1302c4687b8a": "Ange en giltig absolut http(s)-URL, till exempel https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Det gick inte att hämta modeller från den här slutpunkten. Kontrollera URL och API-nyckel och försök igen.",
   "80633a530a58de82": "Slutpunkts-URL:en är ogiltig. Använd en absolut http(s)-URL utan inbäddade inloggningsuppgifter eller frågesträng.",
   "a999a5ffb776900e": "Den här slutpunkts-URL:en matchar inte ursprunget som instansens sparade API-nyckel är bunden till, så den sparade nyckeln skickades inte. Ange API-nyckeln för den nya adressen och hämta modellerna igen.",
+  "29b9bac21293c105": "Spara först den här instansen och hämta sedan modeller. Servern kan bara lösa en sparad hemlighetsreferens på en befintlig instans.",
+  "f735e1ce90f769e6": "Den sparade hemlighetsreferensen kunde inte lösas. Kontrollera hemlighetsleverantören i den här miljön eller ange en API-nyckel ovan.",
   "a17ddb25b18932e1": "Ingen API-nyckel är tillgänglig för den här slutpunkten. Ange en API-nyckel och hämta modellerna igen.",
   "8ebeafb6c605eb0d": "Slutpunkten avvisade API-nyckeln (HTTP 401). Kontrollera nyckeln och försök igen.",
   "4ed61221a1ac6813": "Slutpunkten nekade den här API-nyckeln (HTTP 403). Kontrollera dess behörigheter.",
@@ -19158,6 +19224,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Ange först en bas-URL för att hämta modeller.",
   "8f8048437dda737a": [
     "Slutpunkt:",
     " ",
@@ -21045,6 +21112,7 @@
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
+  "fe11fea98ad79ced": "Konformitetskontrollen misslyckades.",
   "c8fcc52cf1be7056": ["Det gick inte att skapa workflow (C11): ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],
@@ -22334,6 +22402,16 @@
       {
         "=1": "Kastad,",
         "other": ["Kastade ", ["count"], ","]
+      }
+    ]
+  ],
+  "a6c43c2c0c4d02bb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Raderad,",
+        "other": ["Raderade: ", ["count"], ","]
       }
     ]
   ],

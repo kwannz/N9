@@ -8563,6 +8563,12 @@
     ["message"],
     ". Schließe das Terminal und öffne es erneut, um es noch einmal zu versuchen."
   ],
+  "f14becff88375716": ["Schließen von ", ["label"], ". Rückgängig machen lässt es weiterlaufen."],
+  "f9891a74a8322bd4": [
+    "Schließen von ",
+    ["count"],
+    " Terminals. Rückgängig machen lässt sie weiterlaufen."
+  ],
   "75564189a4660dd1": "Im Terminal suchen",
   "7ddf4a6c388df5f9": "Einzeln",
   "8439849a7c713585": "Gestapelt",
@@ -8983,6 +8989,17 @@
     ],
     " verworfen"
   ],
+  "610f003fe381c38d": [
+    "Gelöscht: ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
   "0571a101175a0207": [
     "Erledigen von ",
     [
@@ -9042,6 +9059,17 @@
       }
     ],
     " rückgängig gemacht"
+  ],
+  "61adf19c31b89333": [
+    "Löschen rückgängig gemacht: ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
   ],
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
@@ -9840,8 +9868,8 @@
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
-  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
+  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "3c3c80c2618f768d": [
     "Genehmigung nötig für ",
     {
@@ -10812,6 +10840,7 @@
   "3237699bd13dd4bb": "Subagent stoppen",
   "492a438bf9dbd45d": "Dieser Nebenchat wurde gelöscht.",
   "255a537ab23ddd2d": "Dieser Thread ist nicht mehr verfügbar.",
+  "e78fbaab8f5608c8": "Thread wird geladen…",
   "40e1974e273b1144": ["Skill ", ["label"]],
   "0b63f56d3b1ca80b": "Für diesen Skill ist keine Beschreibung verfügbar.",
   "274e087f814611a7": "Anweisungen anzeigen",
@@ -16068,6 +16097,7 @@
   "373b2d596e0d6651": "Ein Bot wird über einen Thread im Projekt dieses Raums zum Raum-Mitglied.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "Neuer Bot…",
+  "8e537622505ef7e5": "Bots werden geladen…",
   "4680a96e5d3cd716": "Buchstaben, Ziffern, Unterstriche oder Bindestriche, eindeutig auf diesem Rechner.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Laufzeitmodus-Limit",
@@ -16089,8 +16119,8 @@
   "cce49a6819116ac9": "Notiz bearbeiten",
   "ff24654e84731e74": "Vom Bot vorgeschlagen",
   "171cb53d132a1c5e": "Von einer Person hinzugefügt",
-  "ff90c856077e57e3": "Notizen werden geladen…",
   "ee372e40cf31837b": "Notizen konnten nicht geladen werden. Bearbeiten bleibt aus, bis sie geladen sind.",
+  "ff90c856077e57e3": "Notizen werden geladen…",
   "0fe5811407f794ec": "Noch keine Notizen.",
   "4e3fc0fd5484575f": "Notiz hinzufügen",
   "d79e2fad28fc7cd7": "Nur-Lese-Verbindung: Notizen können hier nicht geändert werden.",
@@ -16130,6 +16160,7 @@
   "c185f5bc3eff7f6f": "SOUL.md · Persona",
   "7f83cb8ec80c8375": "Persona wird geladen…",
   "cf5f01cfd3308e33": "Persona konnte nicht geladen werden.",
+  "e0a2c00e064e5287": "Dieser Bot ist nicht mehr verfügbar.",
   "a54d679601f2fe56": "Nur-Lese-Verbindung: Die Persona kann hier nicht geändert werden.",
   "94a436b8f5449c7a": "Laufende Zusammenfassung",
   "d97e3c8e31b70c31": "Der Raumkontext wird geladen…",
@@ -16167,6 +16198,31 @@
   "0aa34a7bc9811b45": "Angeheftete Notizen konnten nicht geladen werden. Hinzufügen bleibt aus, bis sie geladen sind.",
   "8d2e38a7d3719cf5": "Noch keine angehefteten Notizen.",
   "111a44209dc6e701": "Entfernen",
+  "dd21e1f18dfcc2a6": [
+    "Der Pin-Text ist auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Bytes begrenzt (aktuell ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Bytes"
+  ],
   "113ba0909ca4c919": "Die Pinnwand ist voll. Entferne zuerst eine.",
   "9f20632581a1de90": "Anheften",
   "bb2eceefd20d0422": "Nur-Lese-Verbindung: Anheftungen können hier nicht geändert werden.",
@@ -16213,8 +16269,11 @@
   "5253b2ebd6c9e64b": "Noch keine T4 Bots-Räume.",
   "b64caa335fca6053": "Erwähnungen",
   "c0850b88b708db27": "alle",
-  "09ded482ac36c5c2": "Wähle einen T4 Bots-Raum",
+  "bf6e7a16e3fbe5ed": "Verbinde eine Umgebung in den Einstellungen, um T4 Bots zu verwenden.",
+  "1a0f197b9d4d59c3": "Dieser T4-Bots-Raum ist nicht verfügbar.",
+  "a5806282c21a75e9": "Wähle einen anderen Raum aus der Liste oder erstelle einen neuen.",
   "72075313a5d94711": "Oder erstelle einen und lade T4 Bots zur Zusammenarbeit ein.",
+  "09ded482ac36c5c2": "Wähle einen T4 Bots-Raum",
   "e3c12bab85257cc2": "Die Raumanfrage ist fehlgeschlagen.",
   "8ea93270a64cab1d": "Projektinhalte durchsuchen…",
   "3a69e037cacc240b": ["Dateiinhalte in ", ["project"], " durchsuchen"],
@@ -16406,6 +16465,7 @@
   "2769938afa6ea521": "Die Instanz-ID darf höchstens 64 Zeichen lang sein.",
   "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": ["Eine Instanz namens '", ["id"], "' existiert bereits."],
+  "bdd4f321d5e8a584": "Die Aktualisierung der Einstellungen ist fehlgeschlagen.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Optional",
   "b32fc56bbecf4451": [["provider"], "-Workspace"],
@@ -16414,7 +16474,6 @@
   "41f5ded3b43327ed": "Lokaler ACP-Befehl",
   "f2c54a3cbb70d886": "Lokaler ACP",
   "b845e7c4b60b98a0": "T4 Harness konnte nicht aktiviert werden",
-  "bdd4f321d5e8a584": "Die Aktualisierung der Einstellungen ist fehlgeschlagen.",
   "4d4bae0235d33bf5": "Anbieterinstanz konnte nicht hinzugefügt werden",
   "6b2748dff14da0f2": "Anbieterinstanz hinzugefügt",
   "2d287723ff1c491a": [["provider"], "-Instanz '", ["instanceId"], "' wurde hinzugefügt."],
@@ -16446,6 +16505,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "In dieser Umgebung sind keine Provider-Treiber verfügbar. Bitte einen Administrator bitten, einen Provider zuzulassen.",
   "ad7e13b5449c0e58": "Stattdessen ein ChatGPT-Konto verbinden",
   "87885e38700e366f": "Oder aus der ACP Registry wählen",
   "2b69552f9e747c4e": "Registry durchsuchen",
@@ -18833,6 +18893,7 @@
   "e02e5f476042e71b": [["field"], " leeren"],
   "7933b7e2039e7160": "Variablen",
   "105ecbbcd01f2146": "API-Schlüssel, Basis-URLs und andere CLI-Einstellungen pro Instanz.",
+  "38dac586848d462c": "VARIABLENNAME",
   "0cb6a967590dccb3": ["Name der Umgebungsvariable ", ["number"]],
   "8b7c490563b1d818": ["Umgebungsvariable ", ["name"], " entfernen"],
   "cf7fe486f775ae12": ["Umgebungsvariable ", ["name"], " als sensibel markieren"],
@@ -19016,7 +19077,10 @@
   "25692f9f3c0e85da": "Registry-Standard",
   "961b28144c57c466": "Nie",
   "03061f8b23d9e122": "Google-Konto",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Gemini-API-Schlüssel",
+  "33cf868120557622": "Agentenplattform (Vertex AI)",
+  "a1dd2ca7b02c0f85": "ACP-Registry",
   "100e50358fc96dc1": "Lokaler Befehl",
   "f5b1b8a844c0bd76": "Endpunkt-URL",
   "6714322d2cc16303": "Basis-URL des API-Endpunkts, z. B. https://api.deepseek.com.",
@@ -19305,9 +19369,15 @@
   "d061e6b349414114": "Gefundene Modelle filtern",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Entfernen ", ["model"]],
+  "e61925c0ee814428": "Die Basis-URL muss mit http:// oder https:// beginnen.",
+  "04c29989f419bd6f": "Entferne Benutzername und Passwort aus der Basis-URL.",
+  "2eb18b6d4e841718": "Entferne Abfrageparameter und Fragment aus der Basis-URL.",
+  "cdcb1302c4687b8a": "Gib eine gültige absolute http(s)-URL ein, zum Beispiel https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Modelle konnten von diesem Endpunkt nicht abgerufen werden. Prüfe URL und API-Schlüssel und versuche es erneut.",
   "80633a530a58de82": "Die Endpunkt-URL ist ungültig. Verwende eine absolute http(s)-URL ohne eingebettete Zugangsdaten oder Query-String.",
   "a999a5ffb776900e": "Diese Endpunkt-URL stimmt nicht mit dem Ursprung des gespeicherten API-Schlüssels der Instanz überein, daher wurde der gespeicherte Schlüssel nicht gesendet. Gib den API-Schlüssel für die neue Adresse ein und lade die Modelle erneut.",
+  "29b9bac21293c105": "Speichere zuerst diese Instanz und rufe dann Modelle ab. Der Server kann eine gespeicherte Secret-Referenz nur bei einer vorhandenen Instanz auflösen.",
+  "f735e1ce90f769e6": "Die gespeicherte Secret-Referenz konnte nicht aufgelöst werden. Prüfe den Secret-Provider in dieser Umgebung oder gib oben einen API-Schlüssel ein.",
   "a17ddb25b18932e1": "Für diesen Endpunkt ist kein API-Schlüssel verfügbar. Gib einen API-Schlüssel ein und lade die Modelle erneut.",
   "8ebeafb6c605eb0d": "Der Endpunkt hat den API-Schlüssel abgelehnt (HTTP 401). Prüfe den Schlüssel und versuche es erneut.",
   "4ed61221a1ac6813": "Der Endpunkt hat diesen API-Schlüssel abgelehnt (HTTP 403). Prüfe seine Berechtigungen.",
@@ -19326,6 +19396,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Gib zuerst eine Basis-URL ein, um Modelle abzurufen.",
   "8f8048437dda737a": [
     "Endpunkt:",
     " ",
@@ -21204,6 +21275,7 @@
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
+  "fe11fea98ad79ced": "Die Konformitätsprüfung ist fehlgeschlagen.",
   "c8fcc52cf1be7056": ["Prüfung der Workflow-Erstellung (C11) fehlgeschlagen: ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],
@@ -22505,6 +22577,16 @@
       {
         "=1": "Verworfen,",
         "other": [["count"], " verworfen,"]
+      }
+    ]
+  ],
+  "a6c43c2c0c4d02bb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Gelöscht,",
+        "other": ["Gelöscht: ", ["count"], ","]
       }
     ]
   ],

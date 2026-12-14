@@ -18,6 +18,7 @@ import {
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
   resetRelaySelectionForPresetSwitch,
+  resolveAddProviderDriverSelection,
   shouldEnableT4HarnessOnCreate,
   suggestRelayPresetInstanceLabel,
 } from "./AddProviderInstanceDialog.logic";
@@ -95,6 +96,60 @@ describe("filterAddProviderDriverOptions", () => {
             expect(filtered.some((option) => option.driverKind === t4)).toBe(
               orderedPool.includes(t4),
             );
+          }
+        },
+      ),
+    );
+  });
+});
+
+describe("resolveAddProviderDriverSelection", () => {
+  const options = [
+    { driverKind: codex, featured: true },
+    { driverKind: claudeAgent, featured: true },
+    { driverKind: t4, featured: false },
+    { driverKind: acpRegistry, featured: false },
+    { driverKind: pi, featured: false },
+  ];
+
+  it("keeps an allowed selection and falls back to the first allowed featured driver", () => {
+    expect(resolveAddProviderDriverSelection(options, undefined, claudeAgent)).toBe(claudeAgent);
+    expect(resolveAddProviderDriverSelection(options, policyAllowing([t4]), codex)).toBe(t4);
+    expect(resolveAddProviderDriverSelection(options, policyAllowing([]), codex)).toBeNull();
+    expect(resolveAddProviderDriverSelection(options, policyAllowing([acpRegistry]), codex)).toBe(
+      acpRegistry,
+    );
+    expect(
+      resolveAddProviderDriverSelection(options, policyAllowing([acpRegistry]), acpRegistry),
+    ).toBe(acpRegistry);
+  });
+
+  it("∀ policy/current selection never resolves to a disallowed driver or disabled codex", () => {
+    const pool = [codex, claudeAgent, t4, acpRegistry, pi];
+    const currentOptions = [...pool, null] as const;
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...pool), { maxLength: pool.length }),
+        fc.constantFrom(...currentOptions),
+        (allowed, current) => {
+          const policy = policyAllowing(allowed);
+          const resolved = resolveAddProviderDriverSelection(options, policy, current);
+          const filtered = filterAddProviderDriverOptions(options, policy);
+          if (filtered.length === 0 && !allowed.includes(acpRegistry)) {
+            expect(resolved).toBeNull();
+            return;
+          }
+          expect(resolved).not.toBeNull();
+          if (resolved !== null) {
+            expect(allowed.includes(resolved)).toBe(true);
+            expect(
+              resolved === acpRegistry || filtered.some((o) => o.driverKind === resolved),
+            ).toBe(true);
+            if (current !== null && allowed.includes(current)) {
+              const currentUsable =
+                current === acpRegistry || filtered.some((o) => o.driverKind === current);
+              if (currentUsable) expect(resolved).toBe(current);
+            }
           }
         },
       ),

@@ -54,6 +54,21 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
+  it("resolves titleized fallback labels through the translated field text table", () => {
+    const settingsSchema = makeProviderSettingsSchema({ token: TrimmedString });
+    const translated: string[] = [];
+    const translate = m as unknown as (message: unknown) => string;
+    const resolve = ((message: unknown) => {
+      const text = translate(message);
+      translated.push(text);
+      return text;
+    }) as unknown as MessageResolver;
+
+    const [field] = deriveProviderSettingsFields({ settingsSchema }, undefined, resolve);
+    expect(field?.label).toBe("Token");
+    expect(translated).toEqual(["Token"]);
+  });
+
   it("does not store a text value its field's schema rejects", () => {
     const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
     expect(claude).toBeDefined();

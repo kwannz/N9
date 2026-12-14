@@ -15,13 +15,16 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  filterMemberRotations,
   filterSummaryUnits,
   groupWorkLedger,
   handoffSummaryBody,
   noteAddRejection,
   parseRoomSummary,
   resolveSummaryTarget,
+  roomPinTextRejection,
   summaryUnitTarget,
+  utf8ByteLength,
 } from "./roomContext.logic";
 
 const roomId = RoomId.make("room:test");
@@ -632,5 +635,71 @@ describe("noteAddRejection", () => {
 
   it("accepts a new note", () => {
     expect(noteAddRejection(notes, "Prefers vitest.")).toBeNull();
+  });
+});
+
+describe("filterMemberRotations", () => {
+  const rotation = (memberId: string, rotationCount: number) => ({
+    memberId: RoomMemberId.make(memberId),
+    rotationCount,
+    lastRotationAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  it("drops rotations for members no longer in the room", () => {
+    const rotations = [rotation("bot:red", 2), rotation("bot:ghost", 5), rotation("bot:blue", 1)];
+    expect(filterMemberRotations(rotations, [host, red, blue])).toEqual([
+      rotation("bot:red", 2),
+      rotation("bot:blue", 1),
+    ]);
+  });
+
+  it("∀ subset of members only keeps rotations whose memberId is present, in order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: fc.constantFrom("bot:red", "bot:blue", "bot:ghost", "human:host"),
+            count: fc.integer({ min: 0, max: 20 }),
+          }),
+          { maxLength: 12 },
+        ),
+        fc.array(fc.constantFrom("bot:red", "bot:blue", "human:host"), { maxLength: 4 }),
+        (rawRotations, memberIds) => {
+          const rotations = rawRotations.map((entry) => rotation(entry.id, entry.count));
+          const members = memberIds.map((id) => ({ memberId: RoomMemberId.make(id) }));
+          const visible = filterMemberRotations(rotations, members);
+          const allowed = new Set<string>(memberIds);
+          expect(visible).toEqual(rotations.filter((entry) => allowed.has(entry.memberId)));
+        },
+      ),
+    );
+  });
+});
+
+describe("roomPinTextRejection", () => {
+  const encoder = new TextEncoder();
+
+  it("validates trimmed UTF-8 byte length instead of UTF-16 code units", () => {
+    expect(roomPinTextRejection("   ", 10)).toBe("empty");
+    expect(roomPinTextRejection("hello", 5)).toBeNull();
+    expect(roomPinTextRejection("éé", 4)).toBeNull();
+    expect(roomPinTextRejection("éé", 2)).toBe("too_long");
+    expect(roomPinTextRejection("😀", 3)).toBe("too_long");
+    expect(utf8ByteLength("😀")).toBe(4);
+  });
+
+  it("∀ text and limit matches UTF-8 byte counting on trimmed input", () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 40 }), fc.integer({ min: 0, max: 64 }), (text, limit) => {
+        const trimmed = text.trim();
+        const expected =
+          trimmed.length === 0
+            ? "empty"
+            : encoder.encode(trimmed).byteLength > limit
+              ? "too_long"
+              : null;
+        expect(roomPinTextRejection(text, limit)).toBe(expected);
+      }),
+    );
   });
 });

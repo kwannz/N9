@@ -17,10 +17,12 @@ import {
 } from "lucide-react";
 import * as Arr from "effect/Array";
 import { Fragment, useId, useState, type ReactElement, type ReactNode } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import {
   AuthProvidersManageScope,
   isProviderDriverKind,
+  isSecretReference,
   resolveProviderInstanceEnabled,
   type DiscoveredRelayModel,
   type ProviderInstanceConfig,
@@ -46,9 +48,13 @@ import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { SecretInput } from "./SecretInput";
-import { RelayModelDiscoverySection } from "./RelayModelDiscoverySection";
+import {
+  CliRelayBaseUrlErrorMessage,
+  RelayModelDiscoverySection,
+} from "./RelayModelDiscoverySection";
 import {
   applyCliRelayEnvironment,
+  cliRelayBaseUrlError,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
@@ -120,8 +126,6 @@ function ProviderStatusDiagnostic({
   if (!detail) return children;
   return <SharedTooltipTrigger render={children} label={detail} />;
 }
-
-const ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER = "VARIABLE_NAME";
 
 let environmentVariableDraftId = 0;
 const DRAFT_ROW_ID_PREFIX = "provider-env-";
@@ -571,7 +575,9 @@ export function ProviderEnvironmentSection(props: {
                 value={variable.name}
                 onCommit={(name) => updateVariable(variable.id, { name: name.trim() })}
                 disabled={variable.valueRedacted === true}
-                placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
+                placeholder={gt({
+                  context: "placeholder for an environment variable name",
+                })`VARIABLE_NAME`}
                 spellCheck={false}
                 aria-label={gt`Environment variable name ${{ number: index + 1 }}`}
                 aria-invalid={
@@ -878,6 +884,7 @@ function ProviderRelayModelSync(props: {
   ) => Promise<boolean>;
   readonly disabled: boolean;
   readonly managedReason?: string | undefined;
+  readonly usesSecretReference?: boolean | undefined;
 }) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
@@ -918,6 +925,7 @@ function ProviderRelayModelSync(props: {
   if (modelDraft.key !== storedSlugsKey) {
     setModelDraft({ key: storedSlugsKey, slugs: storedSlugs });
   }
+  const cliBaseUrlError = isCliRelay ? cliRelayBaseUrlError(cliBaseUrlDraft) : null;
 
   const draftSlugs = modelDraft.key === storedSlugsKey ? modelDraft.slugs : storedSlugs;
   const effectiveDraftSlugs = mergeCustomRelayModels(
@@ -974,7 +982,14 @@ function ProviderRelayModelSync(props: {
   };
 
   const handleSaveCliEndpoint = async () => {
-    if (!isCliRelay || editingDisabled || savingCliEndpoint || !canManageProviders) return;
+    if (
+      !isCliRelay ||
+      cliBaseUrlError !== null ||
+      editingDisabled ||
+      savingCliEndpoint ||
+      !canManageProviders
+    )
+      return;
     const baseUrl = cliBaseUrlDraft.trim();
     const apiKey = cliApiKeyDraft.trim();
     const nextEnvironment = applyCliRelayEnvironment(props.driverKind, props.environment, {
@@ -1061,7 +1076,11 @@ function ProviderRelayModelSync(props: {
                     onChange={(event) => setCliBaseUrlDraft(event.target.value)}
                     placeholder={gt`https://api.example.com/v1`}
                     spellCheck={false}
+                    aria-invalid={cliBaseUrlError !== null || undefined}
                   />
+                  {cliBaseUrlError === null ? null : (
+                    <CliRelayBaseUrlErrorMessage error={cliBaseUrlError} />
+                  )}
                 </div>
                 <div className="grid gap-1">
                   <label htmlFor={cliApiKeyId} className="text-xs font-medium text-foreground">
@@ -1105,7 +1124,7 @@ function ProviderRelayModelSync(props: {
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={editingDisabled || savingCliEndpoint}
+                    disabled={editingDisabled || savingCliEndpoint || cliBaseUrlError !== null}
                     onClick={() => void handleSaveCliEndpoint()}
                   >
                     {savingCliEndpoint ? <Spinner /> : null}
@@ -1149,6 +1168,7 @@ function ProviderRelayModelSync(props: {
               baseUrl={discoveryBaseUrl}
               apiKey={discoveryApiKey}
               instanceId={props.instanceId}
+              usesSecretReference={props.usesSecretReference}
               selectedModels={draftSlugs}
               onChangeSelectedModels={handleSelectedModelsChange}
               onDiscoveredModelsChange={handleDiscoveredModelsChange}
@@ -1295,7 +1315,7 @@ export function ProviderInstanceCard({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy ${{ provider: providerName }} update command`,
-          description: error.message,
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
       );
     },
@@ -1966,6 +1986,14 @@ export function ProviderInstanceCard({
                 protocol={relayDiscoveryProtocol}
                 baseUrl={relayDiscoveryBaseUrl}
                 environment={instance.environment}
+                usesSecretReference={
+                  driverKind === "t4" &&
+                  isSecretReference(
+                    instance.config !== null && typeof instance.config === "object"
+                      ? (instance.config as Record<string, unknown>).apiKey
+                      : undefined,
+                  )
+                }
                 customModels={customModels}
                 onUpdateCustomModels={updateCustomModels}
                 onUpdateConfigKey={(key, value) =>

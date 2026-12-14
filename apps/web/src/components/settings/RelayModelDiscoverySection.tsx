@@ -2,6 +2,7 @@
 // 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算与过滤复用 providerRelay.logic。
 // 不变量：探测按钮在无地址或禁用时不可用；任何错误文案与界面绝不回显 API Key 原文；
 // 已选模型保持非本次发现条目的顺序与存在；过期在途响应不得更新状态或回调；归一化地址仅在能写回时提示。
+import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,10 +14,11 @@ import type {
   ProviderInstanceId,
   ProviderRelayDiscoveryProtocol,
 } from "@t4tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
+import type { MessageResolver } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -30,9 +32,40 @@ import {
   filterDiscoveredRelayModels,
   mergeCustomRelayModels,
   parseManualRelayModelInput,
+  relayMissingCredentialGuidance,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
+  type CliRelayBaseUrlError,
 } from "./providerRelay.logic";
+
+export function CliRelayBaseUrlErrorMessage({ error }: { readonly error: CliRelayBaseUrlError }) {
+  switch (error) {
+    case "unsupported_protocol":
+      return (
+        <p role="alert" className="text-2xs text-destructive">
+          <T>The Base URL must start with http:// or https://.</T>
+        </p>
+      );
+    case "embedded_credentials":
+      return (
+        <p role="alert" className="text-2xs text-destructive">
+          <T>Remove the username and password from the Base URL.</T>
+        </p>
+      );
+    case "query_or_hash":
+      return (
+        <p role="alert" className="text-2xs text-destructive">
+          <T>Remove the query string and fragment from the Base URL.</T>
+        </p>
+      );
+    default:
+      return (
+        <p role="alert" className="text-2xs text-destructive">
+          <T>Enter a valid absolute http(s) URL, for example https://api.example.com/v1.</T>
+        </p>
+      );
+  }
+}
 
 export interface RelayModelDiscoverySectionProps {
   readonly environmentId: EnvironmentId;
@@ -40,6 +73,7 @@ export interface RelayModelDiscoverySectionProps {
   readonly baseUrl: string;
   readonly apiKey?: string | undefined;
   readonly instanceId?: ProviderInstanceId | undefined;
+  readonly usesSecretReference?: boolean | undefined;
   readonly selectedModels: ReadonlyArray<string>;
   readonly onChangeSelectedModels: (
     models: ReadonlyArray<string>,
@@ -103,17 +137,30 @@ const isDiscoverProviderModelsErrorShape = (
   return record._tag === "DiscoverProviderModelsError" && typeof record.reason === "string";
 };
 
-const discoveryFailureView = (failure: unknown, secret: string): DiscoveryFailureView => {
+const discoveryFailureView = (
+  failure: unknown,
+  secret: string,
+  resolve: MessageResolver,
+): DiscoveryFailureView => {
   if (isDiscoverProviderModelsErrorShape(failure)) {
     return { kind: "reason", reason: failure.reason };
   }
-  if (failure instanceof Error && failure.message.trim().length > 0) {
-    return { kind: "message", message: redactDraftSecret(failure.message, secret) };
+  const message = errorDisplayMessage(failure, resolve);
+  if (message !== null && message.trim().length > 0) {
+    return { kind: "message", message: redactDraftSecret(message, secret) };
   }
   return { kind: "generic" };
 };
 
-function DiscoveryFailureMessage({ failure }: { readonly failure: DiscoveryFailureView }) {
+function DiscoveryFailureMessage({
+  failure,
+  hasInstance,
+  usesSecretReference,
+}: {
+  readonly failure: DiscoveryFailureView;
+  readonly hasInstance: boolean;
+  readonly usesSecretReference: boolean;
+}) {
   if (failure.kind === "message") return <>{failure.message}</>;
   if (failure.kind === "generic") {
     return (
@@ -135,10 +182,28 @@ function DiscoveryFailureMessage({ failure }: { readonly failure: DiscoveryFailu
           saved key was not sent. Enter the API key for the new address and fetch models again.
         </T>
       );
-    case "missing_credentials":
+    case "missing_credentials": {
+      const guidance = relayMissingCredentialGuidance({ hasInstance, usesSecretReference });
+      if (guidance === "save_instance_first") {
+        return (
+          <T>
+            Save this instance first, then fetch models. The server can only resolve a saved secret
+            reference on an existing instance.
+          </T>
+        );
+      }
+      if (guidance === "secret_reference_unresolved") {
+        return (
+          <T>
+            The saved secret reference could not be resolved. Check the secret provider on this
+            environment, or enter an API key above.
+          </T>
+        );
+      }
       return (
         <T>No API key is available for this endpoint. Enter an API key and fetch models again.</T>
       );
+    }
     case "unauthorized":
       return <T>The endpoint rejected the API key (HTTP 401). Check the key and try again.</T>;
     case "forbidden":
@@ -197,6 +262,7 @@ export function RelayModelDiscoverySection({
   baseUrl,
   apiKey,
   instanceId,
+  usesSecretReference = false,
   selectedModels,
   onChangeSelectedModels,
   onDiscoveredModelsChange,
@@ -205,6 +271,7 @@ export function RelayModelDiscoverySection({
   disabled = false,
 }: RelayModelDiscoverySectionProps) {
   const gt = useGT();
+  const messages = useMessages();
   const manualModelsId = useId();
   const discover = useAtomCommand(serverEnvironment.discoverProviderModels, {
     reportFailure: false,
@@ -311,7 +378,7 @@ export function RelayModelDiscoverySection({
     onDiscoveredModelsChange?.([]);
     setFailureState({
       requestKey,
-      failure: discoveryFailureView(squashAtomCommandFailure(outcome), requestApiKey),
+      failure: discoveryFailureView(squashAtomCommandFailure(outcome), requestApiKey, messages),
     });
   };
 
@@ -364,11 +431,20 @@ export function RelayModelDiscoverySection({
             Selected: <Var>{selectedModels.length}</Var>
           </T>
         </span>
+        {trimmedBaseUrl.length > 0 ? null : (
+          <span className="text-2xs text-muted-foreground">
+            <T>Enter a Base URL first to fetch models.</T>
+          </span>
+        )}
       </div>
 
       {failure === null ? null : (
         <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
-          <DiscoveryFailureMessage failure={failure} />
+          <DiscoveryFailureMessage
+            failure={failure}
+            hasInstance={instanceId !== undefined}
+            usesSecretReference={usesSecretReference}
+          />
         </p>
       )}
 

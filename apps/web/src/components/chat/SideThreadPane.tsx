@@ -1,8 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t4tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t4tools/client-runtime/state/subagent-display";
 import { selectLatestSubagentsByChildThread } from "@t4tools/client-runtime/state/thread-relationships";
+import { threadErrorText } from "@t4tools/client-runtime/state/threads";
 import {
   normalizeSubagentStatus,
   reconcileProjectedSubagentWithShell,
@@ -44,7 +45,11 @@ import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import {
+  environmentThreadStateAtom,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
@@ -149,6 +154,9 @@ export default function SideThreadPane(props: {
   const gt = useGT();
   const m = useMessages();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
+  const refreshThread = useAtomRefresh(
+    environmentThreadStateAtom(parentRef.environmentId, threadId),
+  );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
@@ -216,7 +224,9 @@ export default function SideThreadPane(props: {
       summary.members.some((member) => member.threadId === threadId),
     ) ?? false;
   const isT4BotsThread =
-    !isSideChat && !isSubagent && (panelHasT4BotsSurface || isRoomMemberThread);
+    threadMeta === null
+      ? panelHasT4BotsSurface
+      : !isSideChat && !isSubagent && (panelHasT4BotsSurface || isRoomMemberThread);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -430,7 +440,11 @@ export default function SideThreadPane(props: {
           title={title}
           backLabel={isT4BotsThread ? gt`Back to T4 Bots` : undefined}
           onBackToSubagents={
-            isT4BotsThread ? backToT4Bots : isSubagent ? props.onBackToSubagents : undefined
+            isT4BotsThread
+              ? backToT4Bots
+              : isSubagent || threadMeta === null
+                ? props.onBackToSubagents
+                : undefined
           }
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}
@@ -512,11 +526,26 @@ export default function SideThreadPane(props: {
           )}
         </p>
       ) : loadFailure !== null && thread === null ? (
-        <p className="p-3 text-xs text-muted-foreground">
-          <T>Could not load this thread</T>
-        </p>
-      ) : (renderState === "loading" || renderState === "failed") &&
-        thread === null ? null : poppedOut ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <p role="alert" className="text-xs font-medium text-destructive">
+            <T>Could not load this thread</T>
+          </p>
+          <p className="max-w-sm text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {threadErrorText(loadFailure, m)}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => refreshThread()}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : (renderState === "loading" || renderState === "failed") && thread === null ? (
+        <div
+          role="status"
+          className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground"
+        >
+          <Spinner size="xs" aria-hidden="true" role={undefined} />
+          <T>Loading thread…</T>
+        </div>
+      ) : poppedOut ? (
         <PoppedOutThreadState threadRef={threadRef} />
       ) : (
         <BackgroundThreadContext value>

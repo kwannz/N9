@@ -106,6 +106,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       : (projectRooms.find((summary) => summary.room.id === selectedRoomId) ?? null);
   const activeRoom = selectedRoom ?? hostRoom;
   const roomsResolved = listQuery.data !== null;
+  const firstLoadFailed = listQuery.error !== null && !roomsResolved;
   const listLoading = !creating && !roomsResolved && listQuery.error === null;
   const showCard = creating || (roomsResolved && activeRoom === null);
   const botsQuery = useEnvironmentQuery(
@@ -292,7 +293,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           </span>
         </Button>
       </div>
-      {listQuery.error === null ? null : (
+      {listQuery.error === null || !roomsResolved ? null : (
         <p
           role="alert"
           className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-destructive text-xs"
@@ -300,7 +301,16 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           {listQuery.error}
         </p>
       )}
-      {listLoading ? (
+      {firstLoadFailed ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <p role="alert" className="text-destructive text-xs">
+            {listQuery.error}
+          </p>
+          <Button size="compact" variant="outline" onClick={() => listQuery.refresh()}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : listLoading ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
           <p role="status" className="text-muted-foreground text-xs">
             <T>Loading T4 Bots rooms…</T>

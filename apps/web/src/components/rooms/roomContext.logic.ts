@@ -3,6 +3,7 @@
 // 不变量：指针要么命中当前时间线、要么落到指针自带的源线程、要么落到名字匹配的现存成员，否则返回 null；数据信封内的伪造标签不改变摘要结构；被移除成员的未完成事项不显示。
 import type {
   RoomMember,
+  RoomMemberRotation,
   RoomTimelineItem,
   RoomWorkItem,
   RoomWorkLedger,
@@ -389,6 +390,31 @@ export function groupWorkLedger(
     });
   }
   return result;
+}
+
+export function filterMemberRotations(
+  rotations: ReadonlyArray<RoomMemberRotation>,
+  members: ReadonlyArray<Pick<RoomMember, "memberId">>,
+): ReadonlyArray<RoomMemberRotation> {
+  const memberIds = new Set(members.map((member) => member.memberId));
+  return rotations.filter((rotation) => memberIds.has(rotation.memberId));
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
+export function utf8ByteLength(text: string): number {
+  return UTF8_ENCODER.encode(text).byteLength;
+}
+
+export type RoomPinTextRejection = "empty" | "too_long";
+
+export function roomPinTextRejection(
+  text: string,
+  maxTextBytes: number,
+): RoomPinTextRejection | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return "empty";
+  return utf8ByteLength(trimmed) > maxTextBytes ? "too_long" : null;
 }
 
 export type NoteAddRejection = "empty" | "duplicate" | "too_long";

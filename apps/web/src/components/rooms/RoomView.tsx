@@ -54,6 +54,7 @@ import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
@@ -289,7 +290,15 @@ export function RoomView(props: {
     items: serverItems,
     ...(state === null ? {} : { epoch: state.epoch }),
   });
-  const threadedItems = mergeRoomOptimisticMessages(items, optimisticPosts, props.roomId);
+  const pendingOptimisticPosts = reclaimDeliveredOptimisticMessages(
+    optimisticPosts,
+    items,
+    props.roomId,
+  );
+  if (pendingOptimisticPosts !== optimisticPosts) {
+    setOptimisticPosts(pendingOptimisticPosts);
+  }
+  const threadedItems = mergeRoomOptimisticMessages(items, pendingOptimisticPosts, props.roomId);
   const proposalCount = threadedItems.filter(
     (item) =>
       item.type === "proposal" &&

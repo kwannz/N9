@@ -3,7 +3,7 @@
 // 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；
 //         乐观置顶落库前不提供删除（它的 optimistic:* pinId 服务端不认）；提交失败保留草稿并显示原因。
 import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@t4tools/contracts";
-import { msg, T, useMessages } from "gt-react";
+import { msg, T, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
@@ -14,6 +14,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { roomCommandFailure } from "./roomCommandResult";
 import { roomContextEnvironment } from "./roomContextAtoms";
+import { roomPinTextRejection, utf8ByteLength } from "./roomContext.logic";
 
 const OPTIMISTIC_PIN_PREFIX = "optimistic:";
 
@@ -36,6 +37,7 @@ export function RoomPinsEditor(props: {
   const m = useMessages();
   const [draft, setDraft] = useState("");
   const [optimisticPins, setOptimisticPins] = useState<ReadonlyArray<RoomPin>>([]);
+  const [confirmedPins, setConfirmedPins] = useState<ReadonlyArray<RoomPin>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addPin = useAtomCommand(roomContextEnvironment.addPin, { reportFailure: false });
@@ -59,19 +61,37 @@ export function RoomPinsEditor(props: {
   const loaded = props.status === "ready" && props.board !== null;
   const limits = props.board?.limits ?? null;
   const deliveredPins = props.board?.pins ?? [];
+  const deliveredPinIds = new Set(deliveredPins.map((pin) => pin.pinId));
+  const pendingConfirmedPins = confirmedPins.filter((pin) => !deliveredPinIds.has(pin.pinId));
   // A pin the server already returned replaces its optimistic twin by text.
-  const deliveredTexts = new Set(deliveredPins.map((pin) => pin.text));
+  const deliveredTexts = new Set(
+    [...deliveredPins, ...pendingConfirmedPins].map((pin) => pin.text),
+  );
   const pins = [
     ...deliveredPins,
+    ...pendingConfirmedPins,
     ...optimisticPins.filter((pin) => !deliveredTexts.has(pin.text)),
   ].filter((pin) => pin.pinId !== pendingRemoval?.pinId);
   const full = limits !== null && pins.length >= limits.maxCount;
+  const draftBytes = utf8ByteLength(draft.trim());
+  const draftRejection =
+    limits === null || draft.trim().length === 0
+      ? null
+      : roomPinTextRejection(draft, limits.maxTextBytes);
   const canSubmit =
-    props.canEdit && loaded && !busy && draft.trim().length > 0 && !full && !pendingRemoval;
+    props.canEdit &&
+    loaded &&
+    !busy &&
+    draft.trim().length > 0 &&
+    !full &&
+    !pendingRemoval &&
+    draftRejection === null;
 
   const submit = async () => {
     const text = draft.trim();
-    if (text.length === 0 || busy || !props.canEdit || !loaded) return;
+    if (text.length === 0 || busy || !props.canEdit || !loaded || full || draftRejection !== null)
+      return;
+    const previousPinIds = new Set(deliveredPins.map((candidate) => candidate.pinId));
     const pin: RoomPin = {
       pinId: `${OPTIMISTIC_PIN_PREFIX}${Date.now()}`,
       roomId: props.roomId,
@@ -89,10 +109,25 @@ export function RoomPinsEditor(props: {
     });
     setBusy(false);
     const failure = roomCommandFailure(result);
-    if (failure === null) return;
+    if (failure !== null) {
+      setOptimisticPins((current) => current.filter((candidate) => candidate.pinId !== pin.pinId));
+      setDraft(text);
+      setError(failure);
+      return;
+    }
+    const savedPin =
+      result._tag === "Success"
+        ? result.value.pins.find(
+            (candidate) => candidate.text === text && !previousPinIds.has(candidate.pinId),
+          )
+        : undefined;
     setOptimisticPins((current) => current.filter((candidate) => candidate.pinId !== pin.pinId));
-    setDraft(text);
-    setError(failure);
+    if (savedPin !== undefined) {
+      setConfirmedPins((current) => [
+        ...current.filter((candidate) => candidate.pinId !== savedPin.pinId),
+        savedPin,
+      ]);
+    }
   };
 
   return (
@@ -166,9 +201,23 @@ export function RoomPinsEditor(props: {
             placeholder={m(msg("Add a pin every member should see."))}
             aria-label={m(msg("New pinned note"))}
             className="min-h-14"
-            maxLength={limits?.maxTextBytes ?? 400}
             disabled={full || !loaded || pendingRemoval !== null}
+            aria-invalid={draftRejection === "too_long" || undefined}
           />
+          {limits === null ? null : draftRejection === "too_long" ? (
+            <p role="alert" className="text-2xs text-destructive">
+              <T>
+                Pin text is limited to <Var>{limits.maxTextBytes}</Var> bytes (currently{" "}
+                <Var>{draftBytes}</Var>).
+              </T>
+            </p>
+          ) : (
+            <p className="text-2xs text-muted-foreground">
+              <T>
+                <Var>{draftBytes}</Var> / <Var>{limits.maxTextBytes}</Var> bytes
+              </T>
+            </p>
+          )}
           <div className="flex items-center justify-between gap-2">
             {full ? (
               <span className="text-xs text-muted-foreground">

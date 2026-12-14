@@ -160,6 +160,31 @@ const OPTIMISTIC_MESSAGE_PREFIX = "optimistic:";
 const optimisticMessageId = (localId: string): MessageId =>
   MessageId.make(`${OPTIMISTIC_MESSAGE_PREFIX}${localId}`);
 
+const itemDeliversOptimisticMessage = (
+  item: RoomTimelineItem,
+  message: OptimisticRoomMessage,
+): boolean =>
+  item.type === "message" &&
+  item.messageId !== optimisticMessageId(message.localId) &&
+  item.threadId === message.threadId &&
+  item.author.name === message.author.name &&
+  item.text === message.text;
+
+/** Drops optimistic posts once the server timeline carries the same utterance, keyed by localId. */
+export function reclaimDeliveredOptimisticMessages(
+  optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  items: ReadonlyArray<RoomTimelineItem>,
+  roomId: RoomId,
+): ReadonlyArray<OptimisticRoomMessage> {
+  if (optimistic.length === 0) return optimistic;
+  const remaining = optimistic.filter(
+    (message) =>
+      message.roomId !== roomId ||
+      !items.some((item) => itemDeliversOptimisticMessage(item, message)),
+  );
+  return remaining.length === optimistic.length ? optimistic : remaining;
+}
+
 /**
  * The server timeline plus the utterances still in flight, upserted by message id and ordered
  * after the newest real message. A message the server has since delivered replaces its optimistic
@@ -175,14 +200,7 @@ export function mergeRoomOptimisticMessages(
   const scoped = optimistic.filter((message) => message.roomId === roomId);
   if (scoped.length === 0) return items;
   const delivered = (message: OptimisticRoomMessage): boolean =>
-    items.some(
-      (item) =>
-        item.type === "message" &&
-        item.messageId !== optimisticMessageId(message.localId) &&
-        item.threadId === message.threadId &&
-        item.author.name === message.author.name &&
-        item.text === message.text,
-    );
+    items.some((item) => itemDeliversOptimisticMessage(item, message));
   const pending = scoped.filter((message) => !delivered(message));
   if (pending.length === 0) return items;
   // The cursor is the persisted message sequence; orders may include synthetic proposal numbers.

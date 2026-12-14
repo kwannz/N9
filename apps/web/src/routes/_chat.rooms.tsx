@@ -9,8 +9,8 @@ const PARAM_MAX = 200;
 
 const readParam = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
-  const trimmed = value.slice(0, PARAM_MAX);
-  return trimmed.trim() ? trimmed : undefined;
+  const trimmed = value.trim().slice(0, PARAM_MAX).trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 export const Route = createFileRoute("/_chat/rooms")({

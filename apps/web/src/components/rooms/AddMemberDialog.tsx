@@ -3,6 +3,7 @@
 // 不变量：已在本房间的 bot 与线程不再列出；成员线程模式高于宿主线程时禁止添加并说明原因。
 import {
   isRuntimeModeAbove,
+  type BotId,
   type EnvironmentId,
   type RoomSummary,
   type RuntimeMode,
@@ -10,7 +11,7 @@ import {
 } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
@@ -40,6 +41,32 @@ const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
 
 type MemberThreadMode = "auto" | "existing";
 
+interface AddMemberFormState {
+  readonly botChoice: string;
+  readonly newBotName: string;
+  readonly persona: string;
+  readonly modelKey: string;
+  readonly runtimeModeLimit: RuntimeMode;
+  readonly memberThreadMode: MemberThreadMode;
+  readonly threadId: ThreadId | null;
+  readonly createdBotId: BotId | null;
+  readonly submitting: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_FORM: AddMemberFormState = {
+  botChoice: NEW_BOT,
+  newBotName: "",
+  persona: "",
+  modelKey: "",
+  runtimeModeLimit: DEFAULT_RUNTIME_MODE_LIMIT,
+  memberThreadMode: "auto",
+  threadId: null,
+  createdBotId: null,
+  submitting: false,
+  error: null,
+};
+
 export function AddMemberDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly room: RoomSummary;
@@ -58,15 +85,47 @@ export function AddMemberDialog(props: {
   const createBot = useAtomCommand(roomEnvironment.createBot, { reportFailure: false });
   const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
   const canAdd = useAtomValue(roomEnvironment.addMember.permissionAtom(props.environmentId));
-  const [botChoice, setBotChoice] = useState(NEW_BOT);
-  const [newBotName, setNewBotName] = useState("");
-  const [persona, setPersona] = useState("");
-  const [modelKey, setModelKey] = useState("");
-  const [runtimeModeLimit, setRuntimeModeLimit] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE_LIMIT);
-  const [memberThreadMode, setMemberThreadMode] = useState<MemberThreadMode>("auto");
-  const [threadId, setThreadId] = useState<ThreadId | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const scopeKey = `${props.environmentId}\u0000${props.room.room.id}\u0000${props.open ? "open" : "closed"}`;
+  const [storedForm, setStoredForm] = useState<{
+    readonly scope: string;
+    readonly form: AddMemberFormState;
+  }>(() => ({ scope: scopeKey, form: EMPTY_FORM }));
+  const form = storedForm.scope === scopeKey ? storedForm.form : EMPTY_FORM;
+  const updateForm = (patch: Partial<AddMemberFormState>) => {
+    setStoredForm((current) => {
+      const base = current.scope === scopeKey ? current.form : EMPTY_FORM;
+      return { scope: scopeKey, form: { ...base, ...patch } };
+    });
+  };
+  const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
+  const activeScopeRef = useRef(scopeKey);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- guards late create/add callbacks after the dialog closes or switches environment
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- ignores async command results after unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const {
+    botChoice,
+    newBotName,
+    persona,
+    modelKey,
+    runtimeModeLimit,
+    memberThreadMode,
+    threadId,
+    createdBotId,
+    submitting,
+    error,
+  } = form;
+  const hasCreatedBot = createdBotId !== null;
 
   const memberBotIds = new Set(
     props.room.members.flatMap((member) => (member.botId === null ? [] : [member.botId])),
@@ -105,15 +164,24 @@ export function AddMemberDialog(props: {
   const valid =
     !submitting &&
     (memberThreadMode === "auto" || (thread !== null && !modeAboveHost)) &&
-    (creatingNew ? newBotName.trim().length > 0 && selectedModel !== null : existingBot !== null);
+    (hasCreatedBot ||
+      (creatingNew
+        ? newBotName.trim().length > 0 && selectedModel !== null
+        : existingBot !== null));
+
+  const resetAndClose = () => {
+    if (submitting) return;
+    resetForm();
+    props.onOpenChange(false);
+  };
 
   const submit = async () => {
     if (!valid) return;
     if (memberThreadMode === "existing" && thread === null) return;
-    setSubmitting(true);
-    setError(null);
-    let botId = existingBot?.id ?? null;
-    if (creatingNew && selectedModel !== null) {
+    const submitScope = scopeKey;
+    updateForm({ submitting: true, error: null });
+    let botId = existingBot?.id ?? createdBotId;
+    if (creatingNew && botId === null && selectedModel !== null) {
       const created = await createBot({
         environmentId: props.environmentId,
         input: {
@@ -126,16 +194,18 @@ export function AddMemberDialog(props: {
           runtimeModeLimit,
         },
       });
+      if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
       const failure = roomCommandFailure(created);
-      if (failure !== null) {
-        setSubmitting(false);
-        setError(failure);
+      if (failure !== null || created._tag !== "Success") {
+        updateForm({ submitting: false, error: failure });
         return;
       }
-      if (created._tag === "Success") botId = created.value.id;
+      botId = created.value.id;
+      updateForm({ createdBotId: botId });
+      botsQuery.refresh();
     }
     if (botId === null) {
-      setSubmitting(false);
+      updateForm({ submitting: false });
       return;
     }
     const added = await addMember({
@@ -154,22 +224,27 @@ export function AddMemberDialog(props: {
             }),
       },
     });
-    setSubmitting(false);
+    if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(added);
     if (failure !== null) {
-      setError(failure);
+      updateForm({ submitting: false, error: failure });
+      if (creatingNew) botsQuery.refresh();
       return;
     }
-    setNewBotName("");
-    setPersona("");
-    setModelKey("");
-    setThreadId(null);
-    setMemberThreadMode("auto");
+    if (creatingNew) botsQuery.refresh();
+    resetForm();
     props.onOpenChange(false);
   };
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open && submitting) return;
+        if (!open) resetForm();
+        props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="sm:max-w-lg">
         <form
           onSubmit={(event) => {
@@ -192,9 +267,9 @@ export function AddMemberDialog(props: {
               </span>
               <Select
                 value={botChoice}
+                disabled={submitting || hasCreatedBot}
                 onValueChange={(value) => {
-                  setBotChoice(String(value));
-                  setModelKey("");
+                  updateForm({ botChoice: String(value), modelKey: "" });
                 }}
               >
                 <SelectTrigger aria-label={gt`Bot`}>
@@ -213,6 +288,26 @@ export function AddMemberDialog(props: {
                   ))}
                 </SelectPopup>
               </Select>
+              {botsQuery.error !== null ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-destructive"
+                >
+                  <span className="[overflow-wrap:anywhere]">{botsQuery.error}</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => botsQuery.refresh()}
+                  >
+                    <T>Retry</T>
+                  </Button>
+                </div>
+              ) : botsQuery.data === null ? (
+                <span role="status" className="text-xs text-muted-foreground">
+                  <T>Loading bots…</T>
+                </span>
+              ) : null}
             </label>
             {creatingNew ? (
               <>
@@ -222,7 +317,8 @@ export function AddMemberDialog(props: {
                   </span>
                   <Input
                     value={newBotName}
-                    onChange={(event) => setNewBotName(event.currentTarget.value)}
+                    disabled={submitting || hasCreatedBot}
+                    onChange={(event) => updateForm({ newBotName: event.currentTarget.value })}
                     placeholder={gt`reviewer`}
                   />
                   <span className="text-xs text-muted-foreground">
@@ -236,7 +332,8 @@ export function AddMemberDialog(props: {
                   <Textarea
                     rows={3}
                     value={persona}
-                    onChange={(event) => setPersona(event.currentTarget.value)}
+                    disabled={submitting || hasCreatedBot}
+                    onChange={(event) => updateForm({ persona: event.currentTarget.value })}
                     placeholder={gt`How this bot should work in rooms.`}
                   />
                 </label>
@@ -247,12 +344,13 @@ export function AddMemberDialog(props: {
                   </span>
                   <Select
                     value={runtimeModeLimit}
+                    disabled={submitting || hasCreatedBot}
                     onValueChange={(value) =>
-                      setRuntimeModeLimit(
-                        runtimeModeOptions.includes(value as RuntimeMode)
+                      updateForm({
+                        runtimeModeLimit: runtimeModeOptions.includes(value as RuntimeMode)
                           ? (value as RuntimeMode)
                           : DEFAULT_RUNTIME_MODE_LIMIT,
-                      )
+                      })
                     }
                   >
                     <SelectTrigger aria-label={gt`Runtime mode limit`}>
@@ -275,7 +373,8 @@ export function AddMemberDialog(props: {
               </span>
               <Select
                 value={selectedModel?.key ?? ""}
-                onValueChange={(value) => setModelKey(String(value))}
+                disabled={submitting || hasCreatedBot}
+                onValueChange={(value) => updateForm({ modelKey: String(value) })}
               >
                 <SelectTrigger aria-label={gt`Default model`}>
                   <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
@@ -299,7 +398,8 @@ export function AddMemberDialog(props: {
                   name={`member-thread-mode-${props.room.room.id}`}
                   className="mt-1"
                   checked={memberThreadMode === "auto"}
-                  onChange={() => setMemberThreadMode("auto")}
+                  disabled={submitting}
+                  onChange={() => updateForm({ memberThreadMode: "auto" })}
                 />
                 <span className="flex flex-col gap-0.5">
                   <span>
@@ -319,7 +419,8 @@ export function AddMemberDialog(props: {
                   name={`member-thread-mode-${props.room.room.id}`}
                   className="mt-1"
                   checked={memberThreadMode === "existing"}
-                  onChange={() => setMemberThreadMode("existing")}
+                  disabled={submitting}
+                  onChange={() => updateForm({ memberThreadMode: "existing" })}
                 />
                 <span>
                   <T>Bind existing thread</T>
@@ -329,8 +430,11 @@ export function AddMemberDialog(props: {
                 <>
                   <Select
                     value={threadId}
+                    disabled={submitting}
                     onValueChange={(value) =>
-                      setThreadId(typeof value === "string" ? (value as ThreadId) : null)
+                      updateForm({
+                        threadId: typeof value === "string" ? (value as ThreadId) : null,
+                      })
                     }
                   >
                     <SelectTrigger aria-label={gt`Member thread`}>
@@ -369,7 +473,7 @@ export function AddMemberDialog(props: {
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
+            <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={!valid || !canAdd}>

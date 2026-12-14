@@ -92,3 +92,45 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("Private page");
   });
 });
+
+describe("closedViewStore file tabMode", () => {
+  it("keeps valid preview file tabs and drops malformed tabMode values on rehydrate", async () => {
+    const store = useClosedViewStore.getState();
+    const previewId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        id: "file:src/app.ts",
+        kind: "file",
+        relativePath: "src/app.ts",
+        revealLine: null,
+        revealRequestId: 1,
+        tabMode: "preview",
+      },
+    });
+    store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        id: "file:src/bad.ts",
+        kind: "file",
+        relativePath: "src/bad.ts",
+        revealLine: null,
+        revealRequestId: 2,
+        tabMode: "kept",
+      } as never,
+    });
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: { entries: useClosedViewStore.getState().entries },
+      version: 0,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([
+      expect.objectContaining({
+        id: previewId,
+        surface: expect.objectContaining({ tabMode: "preview" }),
+      }),
+    ]);
+  });
+});

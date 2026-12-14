@@ -33,6 +33,7 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { Spinner } from "../ui/spinner";
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -269,7 +270,13 @@ export function RightPanelSurfaceContent(props: {
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "t4-bots":
       return (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center p-4">
+              <Spinner size="sm" tone="muted" role="status" />
+            </div>
+          }
+        >
           <ThreadT4BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
         </Suspense>
       );
