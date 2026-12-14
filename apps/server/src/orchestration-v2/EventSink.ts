@@ -1,3 +1,6 @@
+// 职责：事件溯源 V2 的规范化写入、投影更新、事务提交与提交后发布。
+// 边界：只通过 EventStore/ProjectionStore/EffectOutbox 落库，发布必须晚于最外层事务提交。
+// 核心不变量：提交前或回滚的事务绝不发布事件；发布与提交按序串行化；不可追踪事务 fail-closed。
 import {
   CommandId,
   type OrchestrationV2Run,
@@ -342,11 +345,8 @@ const layerBase: Layer.Layer<
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublishNow = <A, E, R>(
-      transaction: Effect.Effect<A, E, R>,
-      publish: (committed: A) => Effect.Effect<void>,
-    ) =>
-      Effect.uninterruptibleMask((restore) => {
+    const publishHoldingLane = (publish: Effect.Effect<void>) =>
+      Effect.uninterruptibleMask(() => {
         let holdsLane = false;
         const takeLane = publishLane.take(1).pipe(
           Effect.andThen(
@@ -356,18 +356,76 @@ const layerBase: Layer.Layer<
           ),
           Effect.uninterruptible,
         );
-        // Cancellation may roll back the transaction's work. Once it commits,
-        // every subscriber must hear about it before this writer can exit.
-        // Otherwise a failed child run can leave its parent's task running.
-        return sql
-          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
-          .pipe(
-            Effect.tap(publish),
-            Effect.ensuring(
-              Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
-            ),
-          );
+        return takeLane.pipe(
+          Effect.andThen(publish),
+          Effect.ensuring(Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void))),
+        );
       });
+    const ensureOuterTransactionBuffersAfterCommit = Effect.suspend(() => {
+      let ranImmediately = false;
+      return sql
+        .afterCommit(
+          Effect.sync(() => {
+            ranImmediately = true;
+          }),
+        )
+        .pipe(
+          Effect.andThen(
+            ranImmediately
+              ? Effect.fail(
+                  new EventSinkWriteError({
+                    eventCount: 0,
+                    cause:
+                      "Cannot publish orchestration events inside an untracked SQL transaction.",
+                  }),
+                )
+              : Effect.void,
+          ),
+        );
+    });
+    const commitThenPublishNow = <A, E, R>(
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) => {
+          if (Option.isSome(existing)) {
+            // Savepoint changes are still rolled back with their outer transaction, so
+            // callbacks registered here run only after the outermost COMMIT succeeds.
+            return ensureOuterTransactionBuffersAfterCommit.pipe(
+              Effect.andThen(
+                sql
+                  .withTransaction(restore(transaction))
+                  .pipe(
+                    Effect.tap((committed) =>
+                      sql.afterCommit(publishHoldingLane(publish(committed))),
+                    ),
+                  ),
+              ),
+            );
+          }
+          let holdsLane = false;
+          const takeLane = publishLane.take(1).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                holdsLane = true;
+              }),
+            ),
+            Effect.uninterruptible,
+          );
+          // Cancellation may roll back the transaction's work. Once it commits,
+          // every subscriber must hear about it before this writer can exit.
+          // Otherwise a failed child run can leave its parent's task running.
+          return sql
+            .withTransaction(Effect.tap(restore(transaction), () => takeLane))
+            .pipe(
+              Effect.tap(publish),
+              Effect.ensuring(
+                Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
+              ),
+            );
+        }),
+      );
 
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.

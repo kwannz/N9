@@ -1095,6 +1095,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           const sink = yield* EventSink.EventSinkV2;
           return Layer.mock(ThreadManagementService.ThreadManagementService)({
             ensureLegacyTranscript: () => Effect.void,
+            hasReceipt: () => Effect.succeed(false),
             dispatch: (command) => {
               if (command.type === "message.dispatch") {
                 const providerInstanceId = ProviderInstanceId.make(CODEX_PROVIDER);

@@ -1,3 +1,6 @@
+// 职责：编排副作用的持久化 Outbox、租约领取与崩溃恢复重排。
+// 边界：只通过 SqlClient 访问 outbox 表，不直接执行副作用；通知队列只做唤醒。
+// 核心不变量：领取与结算校验 lease_owner；进程丢失恢复的两条 UPDATE 原子提交。
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -615,32 +618,40 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
-        const cancelledRows = yield* sql<{ readonly effect_id: string }>`
-          UPDATE orchestration_v2_effect_outbox
-          SET
-            status = 'cancelled',
-            lease_owner = NULL,
-            completed_at = ${now},
-            updated_at = ${now},
-            last_error = 'Cancelled because the server process ended before the effect completed.'
-          WHERE status IN ('pending', 'running')
-            AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
-          RETURNING effect_id
-        `;
-        const requeuedRows = yield* sql<{ readonly effect_id: string }>`
-          UPDATE orchestration_v2_effect_outbox
-          SET
-            status = 'pending',
-            lease_owner = NULL,
-            available_at = ${now},
-            updated_at = ${now},
-            last_error = 'Requeued after the previous server process ended.'
-          WHERE status = 'running'
-            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
-          RETURNING effect_id
-        `;
-        if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
-        return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
+        const result = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const cancelledRows = yield* sql<{ readonly effect_id: string }>`
+              UPDATE orchestration_v2_effect_outbox
+              SET
+                status = 'cancelled',
+                lease_owner = NULL,
+                completed_at = ${now},
+                updated_at = ${now},
+                last_error = 'Cancelled because the server process ended before the effect completed.'
+              WHERE status IN ('pending', 'running')
+                AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
+              RETURNING effect_id
+            `;
+            const requeuedRows = yield* sql<{ readonly effect_id: string }>`
+              UPDATE orchestration_v2_effect_outbox
+              SET
+                status = 'pending',
+                lease_owner = NULL,
+                available_at = ${now},
+                updated_at = ${now},
+                last_error = 'Requeued after the previous server process ended.'
+              WHERE status = 'running'
+                AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
+              RETURNING effect_id
+            `;
+            return {
+              requeued: requeuedRows.length,
+              cancelled: cancelledRows.length,
+            };
+          }),
+        );
+        if (result.requeued > 0) yield* notifyAvailable(result.requeued);
+        return result;
       }).pipe(
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "reconcile-process-loss", cause }),

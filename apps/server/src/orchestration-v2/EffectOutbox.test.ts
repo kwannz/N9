@@ -1,0 +1,175 @@
+// 职责：EffectOutbox 进程丢失恢复的原子性与状态分类回归/属性测试。
+// 边界：只使用内存 SQLite 与真实 EffectOutbox.layer，不启动 Worker 或副作用执行器。
+// 核心不变量：恢复的两条 UPDATE 同事务提交；process-bound 取消、replay-safe 重排且计数精确。
+import { assert, it } from "@effect/vitest";
+import { CommandId, RunId, ThreadId } from "@t4tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as fc from "fast-check";
+
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+
+const makeOutboxLayer = () => EffectOutbox.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+
+const nowIso = Effect.gen(function* () {
+  return DateTime.formatIso(yield* DateTime.now);
+});
+
+const insertRow = (input: {
+  readonly id: string;
+  readonly status: string;
+  readonly type: "provider-turn.start" | "delegated-tasks.stop";
+  readonly now: string;
+}) => {
+  const payload =
+    input.type === "provider-turn.start"
+      ? JSON.stringify({ type: input.type, runId: `run:${input.id}` })
+      : JSON.stringify({ type: input.type });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        attempt_count, available_at, lease_owner, created_at, updated_at
+      )
+      VALUES (
+        ${input.id}, ${`command:${input.id}`}, ${`thread:${input.id}`}, ${input.type},
+        ${payload}, ${input.status}, 1, ${input.now}, 'crashed-worker', ${input.now}, ${input.now}
+      )
+    `;
+  });
+};
+
+it.effect("rolls back both reconcile updates when the requeue update fails", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* nowIso;
+    yield* insertRow({
+      id: "effect:reconcile:bound",
+      status: "running",
+      type: "provider-turn.start",
+      now,
+    });
+    yield* insertRow({
+      id: "effect:reconcile:requeue",
+      status: "running",
+      type: "delegated-tasks.stop",
+      now,
+    });
+    yield* sql`
+      CREATE TRIGGER fail_requeue BEFORE UPDATE OF status ON orchestration_v2_effect_outbox
+      WHEN OLD.effect_id = 'effect:reconcile:requeue' AND NEW.status = 'pending'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated requeue failure');
+      END
+    `;
+    const blocked = yield* Effect.exit(outbox.reconcileAfterProcessLoss);
+    assert.isTrue(Exit.isFailure(blocked));
+    for (const id of ["effect:reconcile:bound", "effect:reconcile:requeue"]) {
+      const row = yield* outbox.get(id);
+      assert.isTrue(Option.isSome(row));
+      if (Option.isSome(row)) assert.equal(row.value.status, "running");
+    }
+    yield* sql`DROP TRIGGER fail_requeue`;
+    assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { cancelled: 1, requeued: 1 });
+    const bound = yield* outbox.get("effect:reconcile:bound");
+    const requeued = yield* outbox.get("effect:reconcile:requeue");
+    assert.equal(Option.getOrThrow(bound).status, "cancelled");
+    assert.equal(Option.getOrThrow(requeued).status, "pending");
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect("reconcile classifies arbitrary status/type rows exactly", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* nowIso;
+    const statuses = ["pending", "running", "succeeded", "failed", "cancelled"] as const;
+    const types = ["provider-turn.start", "delegated-tasks.stop"] as const;
+    const cases = fc.sample(
+      fc.record({
+        leftStatus: fc.constantFrom(...statuses),
+        leftType: fc.constantFrom(...types),
+        rightStatus: fc.constantFrom(...statuses),
+        rightType: fc.constantFrom(...types),
+      }),
+      { numRuns: 6, seed: 42 },
+    );
+    yield* Effect.forEach(cases, (sample, index) =>
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox`;
+        const leftId = `effect:prop:${index}:left`;
+        const rightId = `effect:prop:${index}:right`;
+        yield* insertRow({
+          id: leftId,
+          status: sample.leftStatus,
+          type: sample.leftType,
+          now,
+        });
+        yield* insertRow({
+          id: rightId,
+          status: sample.rightStatus,
+          type: sample.rightType,
+          now,
+        });
+        const result = yield* outbox.reconcileAfterProcessLoss;
+        const rows = [
+          { id: leftId, status: sample.leftStatus, type: sample.leftType },
+          { id: rightId, status: sample.rightStatus, type: sample.rightType },
+        ];
+        const expected = rows.map((row) => {
+          const processBound = (
+            EffectOutbox.PROCESS_BOUND_EFFECT_TYPES as ReadonlyArray<string>
+          ).includes(row.type);
+          const active = row.status === "pending" || row.status === "running";
+          if (processBound && active)
+            return { ...row, status: "cancelled" as const, kind: "cancelled" as const };
+          if (!processBound && row.status === "running")
+            return { ...row, status: "pending" as const, kind: "requeued" as const };
+          return { ...row, kind: "unchanged" as const };
+        });
+        assert.equal(result.cancelled, expected.filter((row) => row.kind === "cancelled").length);
+        assert.equal(result.requeued, expected.filter((row) => row.kind === "requeued").length);
+        for (const row of expected) {
+          const stored = Option.getOrThrow(yield* outbox.get(row.id));
+          assert.equal(stored.status, row.status);
+        }
+      }),
+    );
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+const effectRequest = (
+  id: string,
+  request: EffectOutbox.OrchestrationEffectV2["request"],
+): EffectOutbox.PendingOrchestrationEffectV2 => ({
+  id,
+  commandId: CommandId.make(`command:${id}`),
+  threadId: ThreadId.make(`thread:${id}`),
+  request,
+});
+
+it.effect("enqueue deduplicates by effect id and claim respects lease ownership", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const effect = effectRequest("effect:outbox:claim", {
+      type: "provider-turn.start",
+      runId: RunId.make("run:outbox:claim"),
+    });
+    yield* outbox.enqueue([effect]);
+    yield* outbox.enqueue([effect]);
+    const claimed = yield* outbox.claimNext({ workerId: "slot-a" });
+    assert.isTrue(Option.isSome(claimed));
+    if (Option.isSome(claimed)) {
+      assert.equal(claimed.value.leaseOwner, "slot-a");
+      assert.isFalse(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "slot-b" }));
+      assert.isTrue(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "slot-a" }));
+    }
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);

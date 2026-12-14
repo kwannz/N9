@@ -1,3 +1,6 @@
+// 职责：EffectWorker 执行器、取消、租约与有界重试的确定性回归测试。
+// 边界：使用内存 SQLite/真实 outbox 或逐服务替身驱动真实 worker/executor，零 sleep。
+// 核心不变量：slot 租约隔离；starting run 有界重试并终结僵尸 run；进程丢失计数 >= 熔断。
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -13,6 +16,7 @@ import {
   RunId,
   ThreadId,
   VcsProcessExitError,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
@@ -29,6 +33,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -93,6 +98,9 @@ function layerExecutorFor(input: {
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
+  readonly failEveryStart?: Ref.Ref<boolean>;
+  readonly failStartingRun?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["failStartingRun"];
+  readonly getRun?: ProjectionStore.ProjectionStoreV2Shape["getRun"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
   const layerDependencies = Layer.mergeAll(
@@ -133,7 +141,7 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        failStartingRun: () => Effect.void,
+        failStartingRun: input.failStartingRun ?? (() => Effect.void),
         start: () =>
           Effect.gen(function* () {
             yield* record("start");
@@ -144,6 +152,12 @@ function layerExecutorFor(input: {
               return yield* new ProviderTurnStartService.ProviderTurnStartError({
                 runId,
                 cause: "simulated first start failure",
+              });
+            }
+            if (input.failEveryStart !== undefined && (yield* Ref.get(input.failEveryStart))) {
+              return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                runId,
+                cause: "simulated repeated start failure",
               });
             }
           }),
@@ -177,7 +191,9 @@ function layerExecutorFor(input: {
       Layer.mergeAll(
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)(
+          input.getRun === undefined ? {} : { getRun: input.getRun },
+        ),
         Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -667,9 +683,183 @@ it.effect.each([3, 4])(
           request: { type: "provider-runtime.continue", sourceRunId: runId, processLossCount },
         });
       }).pipe(Effect.provide(layer));
-      assert.deepEqual(
-        yield* Ref.get(events),
-        processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
-      );
+      assert.deepEqual(yield* Ref.get(events), ["recover-child"]);
     }),
+);
+
+const layerOutboxMemory = () => EffectOutbox.layer.pipe(Layer.provide(Sqlite.layerMemory));
+
+it.effect("assigns each daemon slot a unique lease owner and fences stale settlements", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const ids = [0, 1, 2, 3].map((index) => `effect:slot-unique:${index}`);
+    const claims = yield* Ref.make<
+      ReadonlyArray<{
+        readonly id: string;
+        readonly leaseOwner: string | null;
+        readonly stale: boolean;
+      }>
+    >([]);
+    const allClaimed = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    yield* outbox.enqueue(
+      ids.map((id, index) => ({
+        id,
+        commandId: CommandId.make(`command:slot-unique:${index}`),
+        threadId: ThreadId.make(`thread:slot-unique:${index}`),
+        request: {
+          type: "provider-turn.start" as const,
+          runId: RunId.make(`run:slot-unique:${index}`),
+        },
+      })),
+    );
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: (effect) =>
+          Effect.gen(function* () {
+            const leaseOwner = effect.leaseOwner;
+            const stale =
+              effect.id === ids[0] && leaseOwner !== null
+                ? yield* outbox
+                    .succeed({
+                      effectId: effect.id,
+                      workerId: `${leaseOwner}:stale`,
+                    })
+                    .pipe(Effect.orDie)
+                : false;
+            const next = yield* Ref.updateAndGet(claims, (current) => [
+              ...current,
+              { id: effect.id, leaseOwner, stale },
+            ]);
+            if (next.length === ids.length) yield* Deferred.succeed(allClaimed, undefined);
+            yield* Deferred.await(release);
+          }),
+      }),
+    );
+    const layerWorker = EffectWorker.layerWithOptions().pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+    yield* Effect.gen(function* () {
+      yield* EffectWorker.runDaemonWithOptions({ concurrency: ids.length }).pipe(Effect.forkScoped);
+      yield* outbox.notifyAvailable(ids.length);
+      yield* Deferred.await(allClaimed);
+      const rows = yield* Ref.get(claims);
+      const owners = rows.map((row) => row.leaseOwner);
+      assert.lengthOf(new Set(owners), ids.length);
+      for (const owner of owners) {
+        assert.isNotNull(owner);
+        assert.isTrue(owner?.startsWith(`orchestration-v2:${process.pid}:`) === true);
+      }
+      assert.isFalse(rows.find((row) => row.id === ids[0])?.stale ?? true);
+      yield* Deferred.succeed(release, undefined);
+      yield* Effect.forEach(ids, (id) => outbox.awaitSettled(id), { discard: true });
+      for (const id of ids) {
+        assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
+      }
+    }).pipe(Effect.provide(layerWorker), Effect.scoped);
+  }).pipe(Effect.provide(layerOutboxMemory())),
+);
+
+it.effect("retries a starting run a bounded number of times before succeeding", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const failFirstStart = yield* Ref.make(true);
+    const layerExecutor = layerExecutorFor({ events, failFirstStart });
+    const layerWorker = EffectWorker.layerWithOptions({
+      workerId: "bounded-start-retry-worker",
+      maxAttempts: 1,
+    }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+    const effectId = "effect:bounded-start-retry";
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: CommandId.make("command:bounded-start-retry"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    yield* Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      assert.isTrue(yield* worker.runOnce());
+      const afterFirst = Option.getOrThrow(yield* outbox.get(effectId));
+      assert.equal(afterFirst.status, "pending");
+      assert.equal(afterFirst.attemptCount, 1);
+      yield* TestClock.adjust(Duration.millis(100));
+      assert.isTrue(yield* worker.runOnce());
+    }).pipe(Effect.provide(layerWorker));
+    const settled = Option.getOrThrow(yield* outbox.get(effectId));
+    assert.equal(settled.status, "succeeded");
+    assert.equal(settled.attemptCount, 2);
+    assert.deepEqual(yield* Ref.get(events), ["start", "start"]);
+  }).pipe(Effect.provide(layerOutboxMemory())),
+);
+
+it.effect("terminalizes a zombie starting run when bounded retries are exhausted", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const failEveryStart = yield* Ref.make(true);
+    const terminalized = yield* Ref.make<
+      ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly attemptId: RunAttemptId;
+        readonly rootNodeId: NodeId;
+        readonly message?: string;
+      }>
+    >([]);
+    const rootNodeId = NodeId.make("node:bounded-start-exhausted");
+    const startingRun = {
+      id: runId,
+      threadId,
+      ordinal: 1,
+      status: "starting",
+      activeAttemptId: attemptId,
+      rootNodeId,
+    } as unknown as OrchestrationV2Run;
+    const layerExecutor = layerExecutorFor({
+      events,
+      failEveryStart,
+      getRun: () => Effect.succeed(startingRun),
+      failStartingRun: (input) => Ref.update(terminalized, (current) => [...current, input]),
+    });
+    const layerWorker = EffectWorker.layerWithOptions({
+      workerId: "bounded-start-exhaust-worker",
+      maxAttempts: 1,
+    }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+    const effectId = "effect:bounded-start-exhaust";
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: CommandId.make("command:bounded-start-exhaust"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    yield* Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      assert.isTrue(yield* worker.runOnce());
+      const afterFirst = Option.getOrThrow(yield* outbox.get(effectId));
+      assert.equal(afterFirst.status, "pending");
+      assert.equal(afterFirst.attemptCount, 1);
+      assert.lengthOf(yield* Ref.get(terminalized), 0);
+      yield* TestClock.adjust(Duration.millis(100));
+      assert.isTrue(yield* worker.runOnce());
+    }).pipe(Effect.provide(layerWorker));
+    const settled = Option.getOrThrow(yield* outbox.get(effectId));
+    assert.equal(settled.status, "failed");
+    assert.equal(settled.attemptCount, 2);
+    const calls = yield* Ref.get(terminalized);
+    assert.lengthOf(calls, 1);
+    assert.equal(calls[0]?.runId, runId);
+    assert.equal(calls[0]?.attemptId, attemptId);
+    assert.equal(calls[0]?.rootNodeId, rootNodeId);
+    assert.include(calls[0]?.message ?? "", "repeated retries");
+  }).pipe(Effect.provide(layerOutboxMemory())),
 );

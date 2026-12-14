@@ -1,3 +1,6 @@
+// 职责：编排副作用 Worker 的领取、执行、结算、取消与并发 slot 守护调度。
+// 边界：通过 EffectOutbox 持久化状态，通过 OrchestrationEffectExecutor 执行副作用。
+// 核心不变量：每个 slot 持有唯一 lease_owner；starting run 重试有界并在超限后终结僵尸 run。
 import { CommandId, type RunId } from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -84,6 +87,11 @@ export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean },
+  ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+  /** Terminalizes a starting run whose owning effect exhausted its bounded retries. */
+  readonly terminalizeStartingRun?: (
+    effect: EffectOutbox.OrchestrationEffectV2,
+    error: string,
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -764,6 +772,50 @@ export const layerExecutor: Layer.Layer<
               );
         }
       }),
+      terminalizeStartingRun: Effect.fn("OrchestrationEffectExecutorV2.terminalizeStartingRun")(
+        function* (effect, error) {
+          const request = effect.request;
+          const runId =
+            request.type === "provider-turn.start" || request.type === "provider-turn.restart"
+              ? request.runId
+              : request.type === "provider-session.detach"
+                ? request.handoffRunId
+                : undefined;
+          if (runId === undefined) return;
+          const run = yield* projectionStore.getRun(effect.threadId, runId);
+          if (
+            run === undefined ||
+            run.status !== "starting" ||
+            run.activeAttemptId === null ||
+            run.rootNodeId === null
+          )
+            return;
+          yield* providerTurnStart
+            .failStartingRun({
+              threadId: effect.threadId,
+              runId,
+              attemptId: run.activeAttemptId,
+              rootNodeId: run.rootNodeId,
+              message: `T4 could not start this turn after repeated retries: ${error}`,
+            })
+            .pipe(
+              Effect.catchTags({
+                ProviderTurnStartRunStateMissingError: () => Effect.void,
+              }),
+            );
+        },
+        (self, effect) =>
+          self.pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          ),
+      ),
     });
   }),
 );
@@ -837,6 +889,13 @@ export interface OrchestrationEffectWorkerOptions {
   readonly maxAttempts?: number;
 }
 
+const CurrentWorkerSlot = Context.Reference<number | undefined>(
+  "t4/orchestration-v2/EffectWorker/CurrentWorkerSlot",
+  { defaultValue: () => undefined },
+);
+
+const STARTING_RUN_RETRY_MULTIPLIER = 2;
+
 export const layerWithOptions = (
   options: OrchestrationEffectWorkerOptions = {},
 ): Layer.Layer<
@@ -849,8 +908,13 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
-      const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
+      const baseWorkerId = options.workerId ?? `orchestration-v2:${process.pid}`;
+      const workerIdForSlot = (slotId: number | undefined) =>
+        slotId === undefined && options.workerId !== undefined
+          ? options.workerId
+          : `${baseWorkerId}:${slotId ?? 0}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      const maxStartingRunAttempts = maxAttempts * STARTING_RUN_RETRY_MULTIPLIER;
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
@@ -861,6 +925,7 @@ export const layerWithOptions = (
           ),
         );
       const requeueClaim = (
+        workerId: string,
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
       ) =>
@@ -895,6 +960,7 @@ export const layerWithOptions = (
                 ),
               );
       const terminalizeClaim = (
+        workerId: string,
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
       ) => {
@@ -934,18 +1000,20 @@ export const layerWithOptions = (
           );
       };
       const recoverPostSuccessSettlement = (
+        workerId: string,
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
       ) =>
         EffectOutbox.REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS.some(
           (effectType) => effectType === effect.request.type,
         )
-          ? requeueClaim(effect, cause)
-          : terminalizeClaim(effect, cause);
+          ? requeueClaim(workerId, effect, cause)
+          : terminalizeClaim(workerId, effect, cause);
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* (filter: ClaimFilter = {}) {
+          const workerId = workerIdForSlot(yield* CurrentWorkerSlot);
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -983,7 +1051,7 @@ export const layerWithOptions = (
               return true;
             }
             return false;
-          }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+          }).pipe(Effect.onError((cause) => requeueClaim(workerId, effect, cause)));
           if (cancelledBeforeExecution) return true;
 
           const execution = executor
@@ -1007,7 +1075,9 @@ export const layerWithOptions = (
                 });
               }
               return true;
-            }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
+            }).pipe(
+              Effect.onError((cause) => recoverPostSuccessSettlement(workerId, effect, cause)),
+            );
           }
 
           const error = Cause.pretty(exit.cause);
@@ -1019,23 +1089,49 @@ export const layerWithOptions = (
             nonRetryable,
             error,
           });
-          const updated = nonRetryable
-            ? yield* outbox
-                .succeed({ effectId: effect.id, workerId })
-                .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
-              ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
-                  .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-              : yield* outbox
-                  .retry({
-                    effectId: effect.id,
-                    workerId,
-                    error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
-                  })
-                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+          let updated: boolean;
+          if (nonRetryable) {
+            updated = yield* outbox
+              .succeed({ effectId: effect.id, workerId })
+              .pipe(Effect.onError((cause) => terminalizeClaim(workerId, effect, cause)));
+          } else if (
+            effect.attemptCount >= maxAttempts &&
+            (!ownsStartingRun(effect.request) ||
+              cannotSettleRun(exit.cause) ||
+              effect.attemptCount >= maxStartingRunAttempts)
+          ) {
+            const startingRun = ownsStartingRun(effect.request);
+            if (
+              startingRun &&
+              effect.attemptCount >= maxStartingRunAttempts &&
+              !cannotSettleRun(exit.cause)
+            ) {
+              const terminalize = executor.terminalizeStartingRun;
+              if (terminalize !== undefined) {
+                yield* terminalize(effect, error).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logError("Failed to terminalize starting run after bounded retries", {
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      error: Cause.pretty(cause),
+                    }),
+                  ),
+                );
+              }
+            }
+            updated = yield* outbox
+              .fail({ effectId: effect.id, workerId, error })
+              .pipe(Effect.onError((cause) => terminalizeClaim(workerId, effect, cause)));
+          } else {
+            updated = yield* outbox
+              .retry({
+                effectId: effect.id,
+                workerId,
+                error,
+                delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+              })
+              .pipe(Effect.onError((cause) => requeueClaim(workerId, effect, cause)));
+          }
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({
@@ -1114,9 +1210,10 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       // Title generation can run for minutes; leave at least one worker free for turn work.
       const claimLimits = concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : {};
       // Notifications wake promptly; availableAt persists retry timing, and liveness polling recovers missed wakeups.
-      const runWorker = Effect.gen(function* () {
+      const runWorker = Effect.fn("EffectWorker.runSlot")(function* (slotId: number) {
         while (true) {
           const attempt = yield* worker.runOnce(claimLimits).pipe(
+            Effect.provideService(CurrentWorkerSlot, slotId),
             Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
             Effect.catchCause((cause) =>
               Effect.logWarning("Orchestration effect worker failed", cause).pipe(
@@ -1165,7 +1262,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       });
 
       return yield* Effect.all(
-        Array.from({ length: concurrency }, () => runWorker),
+        Array.from({ length: concurrency }, (_, slotId) => runWorker(slotId)),
         {
           concurrency: "unbounded",
           discard: true,

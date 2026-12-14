@@ -1,3 +1,6 @@
+// 职责：服务重启或 provider 退出后的续跑判定、熔断与委派任务收尾。
+// 边界：通过 ThreadManagementService 读投影/派发新命令，不直接写投影或事件库。
+// 核心不变量：续跑链与进程丢失计数都使用 >= 上限熔断，避免无限重启循环。
 import { runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
 import {
@@ -39,8 +42,16 @@ import {
 const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
-const MAX_CONTINUATION_CHAIN = 3;
+export const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
+
+export const restartContinuationChainExceeded = (input: {
+  readonly chainLength: number;
+  readonly processLossCount?: number;
+}) =>
+  input.processLossCount === undefined
+    ? input.chainLength >= MAX_CONTINUATION_CHAIN
+    : input.processLossCount >= MAX_CONTINUATION_CHAIN;
 
 export function restartContinuationBlocked(
   projection: Pick<
@@ -303,9 +314,12 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       chainLength += 1;
     }
     if (
-      input.processLossCount === undefined
-        ? chainLength >= MAX_CONTINUATION_CHAIN
-        : input.processLossCount > MAX_CONTINUATION_CHAIN
+      restartContinuationChainExceeded({
+        chainLength,
+        ...(input.processLossCount === undefined
+          ? {}
+          : { processLossCount: input.processLossCount }),
+      })
     ) {
       yield* Effect.logWarning("Not continuing a run restarted too many times in a row", {
         threadId: input.threadId,

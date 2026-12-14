@@ -22,9 +22,12 @@ import {
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -486,4 +489,122 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
     assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "completed");
     assert.equal(projection.turnItems.find((entry) => entry.id === item.id)?.status, "completed");
   }).pipe(Effect.provide(layer)),
+);
+
+const trackedSinkLayer = (published: Ref.Ref<number>) =>
+  EventSink.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        Layer.effect(
+          EventStore.EventStoreV2,
+          Effect.gen(function* () {
+            const inner = yield* EventStore.EventStoreV2;
+            return EventStore.EventStoreV2.of({
+              ...inner,
+              publishCommitted: (events) =>
+                Ref.update(published, (count) => count + 1).pipe(
+                  Effect.andThen(inner.publishCommitted(events)),
+                ),
+            });
+          }),
+        ).pipe(Layer.provide(EventStore.layer)),
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      ),
+    ),
+    Layer.provideMerge(Sqlite.layerMemory),
+  );
+
+const trackedThread = (threadId: ThreadId, now: DateTime.Utc): OrchestrationV2AppThread => {
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  return {
+    id: threadId,
+    projectId: ProjectId.make("project"),
+    title: "Tracked",
+    createdBy: "user",
+    creationSource: "web",
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    lastVisitedAt: null,
+  };
+};
+
+it.effect("publishes after the outermost SQL transaction commits", () =>
+  Effect.gen(function* () {
+    const published = yield* Ref.make(0);
+    const layerTracked = trackedSinkLayer(published);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("outer-tx-commit");
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("outer-tx-commit:thread"),
+                type: "thread.created",
+                threadId,
+                occurredAt: now,
+                payload: trackedThread(threadId, now),
+              },
+            ],
+          });
+          assert.equal(yield* Ref.get(published), 0);
+        }),
+      );
+      assert.equal(yield* Ref.get(published), 1);
+      assert.equal(yield* sink.latestSequence({ threadId }), 1);
+    }).pipe(Effect.provide(layerTracked));
+  }),
+);
+
+it.effect("does not publish events whose outermost SQL transaction rolled back", () =>
+  Effect.gen(function* () {
+    const published = yield* Ref.make(0);
+    const layerTracked = trackedSinkLayer(published);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("outer-tx-rollback");
+      const exit = yield* Effect.exit(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("outer-tx-rollback:thread"),
+                  type: "thread.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: trackedThread(threadId, now),
+                },
+              ],
+            });
+            assert.equal(yield* Ref.get(published), 0);
+            return yield* Effect.fail("rollback");
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.equal(yield* Ref.get(published), 0);
+      assert.equal(yield* sink.latestSequence({ threadId }), 0);
+    }).pipe(Effect.provide(layerTracked));
+  }),
 );
