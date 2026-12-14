@@ -32,6 +32,35 @@ export function copyAdminRequest() {
   );
 }
 
+function threadErrorDiagnosisCode(
+  errorClass: OrchestrationV2ProviderFailureClass | null | undefined,
+  errorCode: string | null | undefined,
+): string {
+  return errorCode && errorCode.trim().length > 0 ? errorCode : (errorClass ?? "provider_error");
+}
+
+function threadErrorRecoveryAction(
+  errorClass: OrchestrationV2ProviderFailureClass | null | undefined,
+  errorCode: string | null | undefined,
+): string {
+  if (errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE) return "copy_admin_request";
+  if (errorCode === CHATGPT_USAGE_LIMIT_CODE) return "open_usage_details";
+  switch (errorClass) {
+    case "usage_limit":
+      return "retry_after_reset";
+    case "permission_error":
+      return "check_provider_permissions";
+    case "transport_error":
+      return "retry_after_connection";
+    case "validation_error":
+      return "review_provider_request";
+    case "provider_error":
+      return "retry_provider_turn";
+    default:
+      return "copy_error_details";
+  }
+}
+
 export function getThreadErrorBannerMessage(error: string): string {
   let payload: unknown;
   try {
@@ -95,9 +124,41 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+  const diagnosisCode = threadErrorDiagnosisCode(errorClass, errorCode);
+  const recoveryAction = threadErrorRecoveryAction(errorClass, errorCode);
+  const recoveryHint = chatGptLimit
+    ? null
+    : errorClass === "permission_error"
+      ? gt`Check this provider's permissions on the environment, then retry.`
+      : errorClass === "transport_error"
+        ? gt`Check the connection, then retry from the composer.`
+        : errorClass === "usage_limit"
+          ? gt`Wait for the limit to reset, then retry the turn.`
+          : gt`Review the error below, then retry from the composer.`;
+  const copyError = () => {
+    void writeTextToClipboard(error, {
+      target: "error details",
+      unavailableMessage: msg("Clipboard API is unavailable while copying error details."),
+      failureMessage: msg("Failed to copy error details to the clipboard."),
+    }).then(
+      () =>
+        toastManager.add({
+          type: "success",
+          title: m(msg("Error details copied")),
+        }),
+      () => toastManager.add({ type: "error", title: m(msg("Could not copy error details")) }),
+    );
+  };
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
-      <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
+      <Alert
+        variant={variant}
+        surface="glass"
+        controlAlignment="first-line"
+        data-variant={variant}
+        data-diagnosis-code={diagnosisCode}
+        data-recovery-action={recoveryAction}
+      >
         {chatGptLimit ? (
           <OpenAI className="size-4 text-foreground!" aria-hidden="true" />
         ) : (
@@ -116,30 +177,37 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <div className="flex flex-col gap-1">
+              <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+              {recoveryHint ? (
+                <p className="text-xs text-muted-foreground">{recoveryHint}</p>
+              ) : null}
+            </div>
           )}
         </AlertDescription>
-        {(chatGptLimit || onDismiss) && (
-          <AlertAction>
-            {workspaceLimit ? (
-              <Button variant="default" size="sm" onClick={copyAdminRequest}>
-                <T>Copy request for admin</T>
-              </Button>
-            ) : chatGptLimit ? (
-              <ChatGptUsageButton variant="default" size="sm" />
-            ) : null}
-            {onDismiss ? (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={gt`Dismiss error`}
-                onClick={onDismiss}
-              >
-                <XIcon />
-              </Button>
-            ) : null}
-          </AlertAction>
-        )}
+        <AlertAction>
+          {workspaceLimit ? (
+            <Button variant="default" size="sm" onClick={copyAdminRequest}>
+              <T>Copy request for admin</T>
+            </Button>
+          ) : chatGptLimit ? (
+            <ChatGptUsageButton variant="default" size="sm" />
+          ) : (
+            <Button variant="outline" size="sm" onClick={copyError}>
+              <T>Copy error details</T>
+            </Button>
+          )}
+          {onDismiss ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Dismiss error`}
+              onClick={onDismiss}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
+        </AlertAction>
       </Alert>
     </div>
   );

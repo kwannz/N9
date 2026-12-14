@@ -567,6 +567,8 @@ function TerminalSessionViewport({
   // The hovered candidate's readings, longest first.
   const [hoveredLink, setHoveredLink] = useState<ReadonlyArray<string> | null>(null);
   const gt = useGT();
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupAttempt, setSetupAttempt] = useState(0);
   const [find, setFind] = useState<{
     readonly open: boolean;
     readonly focusId: number;
@@ -780,6 +782,7 @@ function TerminalSessionViewport({
   useEffect(() => {
     const mount = containerRef.current;
     if (!mount) return;
+    mount.dataset.terminalSetupAttempt = String(setupAttempt);
 
     const localApi = readLocalApi();
     let cancelled = false;
@@ -1317,7 +1320,7 @@ function TerminalSessionViewport({
         if (cancelled) return;
         const message =
           thrownErrorMessage(error, m) ?? m(msg("Unable to initialize libghostty-vt"));
-        mount.textContent = m(msg`${{ message }}. Close and reopen the terminal to retry.`);
+        setSetupError(message);
       });
 
     return () => {
@@ -1328,7 +1331,7 @@ function TerminalSessionViewport({
         mount.focus({ preventScroll: true });
       }
     };
-  }, [cwd, environmentId, terminalId, terminalSessionAtom, threadId]);
+  }, [cwd, environmentId, terminalId, terminalSessionAtom, threadId, setupAttempt]);
 
   const attachContainer = (mount: HTMLDivElement) => {
     containerRef.current = mount;
@@ -1402,6 +1405,32 @@ function TerminalSessionViewport({
         tabIndex={-1}
         className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
       />
+      {setupError !== null ? (
+        <div
+          role="alert"
+          data-terminal-degraded="true"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background px-6 text-center text-xs leading-relaxed"
+        >
+          <p className="font-medium text-destructive">
+            <T>Terminal unavailable</T>
+          </p>
+          <p className="max-w-md text-muted-foreground select-text">{setupError}</p>
+          <p className="text-muted-foreground">
+            <T>Retry the terminal after the environment is reachable.</T>
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setSetupError(null);
+              setSetupAttempt((attempt) => attempt + 1);
+            }}
+          >
+            <T>Retry terminal</T>
+          </Button>
+        </div>
+      ) : null}
       {find.open ? (
         <FindBar
           label={gt`Find in terminal`}

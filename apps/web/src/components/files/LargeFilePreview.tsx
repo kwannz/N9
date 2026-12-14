@@ -5,17 +5,17 @@ import type { ScopedThreadRef } from "@t4tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
+import { lazy, Suspense, useImperativeHandle, useState, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { FileSurfaceLoading, FileSurfaceOversizedNotice } from "./fileSurfaceChrome";
 import {
   countLineBreaks,
   useFullFileMarkdown,
   useFullFileText,
   utf8ByteLength,
 } from "./fullFileText";
-import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
+import { FULL_TEXT_MAX_BYTES, LARGE_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -46,6 +46,20 @@ export default function LargeFilePreview(props: {
   readonly wordWrap: boolean;
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
+  const gt = useGT();
+  const [oversizedExpanded, setOversizedExpanded] = useState(false);
+  if (props.isLocalFile !== true && props.sizeBytes > LARGE_TEXT_MAX_BYTES && !oversizedExpanded) {
+    return (
+      <FileSurfaceOversizedNotice
+        title={gt`This file is too large for an automatic preview.`}
+        description={gt`The lightweight viewer is skipped until you ask to load it.`}
+        expanded={false}
+        onToggle={() => setOversizedExpanded(true)}
+        expandLabel={gt`Load preview`}
+        collapseLabel={gt`Hide preview`}
+      />
+    );
+  }
   const plain = props.delimiter !== null || props.sizeBytes > FULL_TEXT_MAX_BYTES;
   return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} />;
 }
@@ -77,9 +91,23 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 }
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
+  const gt = useGT();
+  const [plainExpanded, setPlainExpanded] = useState(false);
   const file = useFullFileText(props.src, props.preview);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
+  if (file === "too-large" && !plainExpanded) {
+    return (
+      <FileSurfaceOversizedNotice
+        title={gt`This file is too large for a full preview.`}
+        description={gt`Open the lightweight text viewer to inspect it on demand.`}
+        expanded={false}
+        onToggle={() => setPlainExpanded(true)}
+        expandLabel={gt`Open lightweight viewer`}
+        collapseLabel={gt`Close lightweight viewer`}
+      />
+    );
+  }
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
   return (
     <>

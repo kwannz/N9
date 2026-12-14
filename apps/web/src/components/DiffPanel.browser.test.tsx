@@ -493,6 +493,46 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     .toBeVisible();
 });
 
+it("keeps an oversized patch lightweight until the user asks to load it", async () => {
+  using context = setup("origin/orphan");
+  state.checkpoints = [
+    {
+      runId: "big-run",
+      checkpointTurnCount: 1,
+      checkpointRef: "big-ref",
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  state.checkpointDiff = {
+    diff:
+      "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,45000 @@\n" +
+      "+line\n".repeat(45_000),
+  };
+  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("big-run"));
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  expect(screen.getByText("This diff is too large to render automatically.")).toBeVisible();
+  const expand = screen.getByRole("button", { name: "Load full patch", exact: true });
+  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+  await expand.click();
+  const collapse = screen.getByRole("button", { name: "Hide full patch", exact: true });
+  await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("big.txt", { exact: true }).first()).toBeVisible();
+});
+
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
   state.diffFilesCollapsed = true;

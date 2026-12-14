@@ -54,6 +54,7 @@ import {
   canPickExternalProjectFavicon,
   ProjectFaviconPickerDialog,
 } from "./ProjectFaviconPickerDialog";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
@@ -314,6 +315,7 @@ function ProjectDetail({
     allMembers.every((member) => editableIds.has(member.environmentId)) &&
     canOrganizeProjectGroup(allMembers);
   const [isOrganizing, setIsOrganizing] = useState(false);
+  const [isSavingName, setIsSavingName] = useState(false);
   const organize = async (input: ProjectGroupUpdate, failureTitle: string) => {
     setIsOrganizing(true);
     await updateProjectGroup(allMembers, input, failureTitle);
@@ -328,7 +330,12 @@ function ProjectDetail({
       return;
     }
     if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
-    await updateAllMembers({ title }, gt`Failed to rename project`);
+    setIsSavingName(true);
+    const result = await updateAllMembers({ title }, gt`Failed to rename project`);
+    setIsSavingName(false);
+    if (result._tag === "Failure") {
+      input.value = group.displayName;
+    }
   };
 
   const [faviconPickerOpen, setFaviconPickerOpen] = useComposerMenuState(!canEditGroup);
@@ -339,15 +346,17 @@ function ProjectDetail({
     if (savingFaviconRef.current) return;
     savingFaviconRef.current = true;
     setIsSavingFavicon(true);
-    await updateAllMembers(input, gt`Failed to update project icon`);
-    for (const member of group.memberProjects) {
-      const update = typeof input === "function" ? input(member) : input;
-      if (update.faviconPath === undefined || update.projectIcon) continue;
-      refreshProjectFaviconUrl({
-        environmentId: member.environmentId,
-        cwd: member.workspaceRoot,
-        faviconPath: update.faviconPath,
-      });
+    const result = await updateAllMembers(input, gt`Failed to update project icon`);
+    if (result._tag === "Success") {
+      for (const member of group.memberProjects) {
+        const update = typeof input === "function" ? input(member) : input;
+        if (update.faviconPath === undefined || update.projectIcon) continue;
+        refreshProjectFaviconUrl({
+          environmentId: member.environmentId,
+          cwd: member.workspaceRoot,
+          faviconPath: update.faviconPath,
+        });
+      }
     }
     savingFaviconRef.current = false;
     setIsSavingFavicon(false);
@@ -564,6 +573,13 @@ function ProjectDetail({
           <SettingsRow
             title={gt`Name`}
             description={gt`The shared name for this project group in the sidebar and thread lists.`}
+            status={
+              isSavingName ? (
+                <span role="status" data-project-name-saving="true">
+                  <T>Saving...</T>
+                </span>
+              ) : null
+            }
             resetAction={
               canResetScratchTitle ? (
                 <SettingResetButton
@@ -697,9 +713,16 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
-        <ProjectActionsSettings />
-        <ProjectRepositoriesSettings members={group.memberProjects} />
-        <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        <FoldedSettingsSection
+          id={`project-advanced-${group.projectKey}`}
+          title={gt`Advanced`}
+          summary={gt`Actions, repositories, and worktree layout`}
+          headerPlacement="outside"
+        >
+          <ProjectActionsSettings />
+          <ProjectRepositoriesSettings members={group.memberProjects} />
+          <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        </FoldedSettingsSection>
         {checkoutChoices}
         <SettingsSection title={gt`Danger`}>
           <SettingsRow

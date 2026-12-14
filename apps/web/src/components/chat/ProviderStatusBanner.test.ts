@@ -5,6 +5,7 @@ import {
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
   isProviderStatusBannerDismissedForSession,
+  providerRecoveryCode,
   shouldShowProviderStatusBanner,
   welcomeSetupFor,
 } from "./ProviderStatusBanner";
@@ -99,5 +100,36 @@ describe("welcomeSetupFor", () => {
     expect(welcomeSetupFor({ ...provider, ...missing })).toBe(null);
     expect(welcomeSetupFor({ ...provider, ...signedOut })).toBe(null);
     expect(welcomeSetupFor({ ...provider, setup: canSetUp })).toBe(null);
+  });
+});
+
+describe("provider recovery codes", () => {
+  it("maps provider failures to executable recovery action codes", () => {
+    const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+    expect(
+      providerRecoveryCode(
+        { ...healthy, installed: false, setup: { canInstall: true, canAuthenticate: false } },
+        true,
+      ),
+    ).toBe("install_provider");
+    expect(providerRecoveryCode({ ...healthy, auth: { status: "unauthenticated" } }, true)).toBe(
+      "sign_in_provider",
+    );
+    expect(
+      providerRecoveryCode(
+        {
+          ...healthy,
+          status: "ready",
+          compatibilityAdvisory: provider.compatibilityAdvisory!,
+        },
+        true,
+      ),
+    ).toBe("update_provider");
+    expect(providerRecoveryCode({ ...healthy, status: "error" }, true)).toBe(
+      "refresh_provider_status",
+    );
+    expect(providerRecoveryCode({ ...healthy, status: "warning" }, true)).toBe(
+      "check_provider_status",
+    );
   });
 });

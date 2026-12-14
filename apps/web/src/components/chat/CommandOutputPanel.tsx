@@ -2,7 +2,8 @@ import type { CommandOutputView } from "@t4tools/client-runtime/state/command-ou
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t4tools/shared/terminalOutput";
 import { T, Var } from "gt-react";
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { InlineButton } from "../ui/button";
 
 import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
@@ -11,6 +12,19 @@ import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
+const LONG_OUTPUT_CHARS = 8_000;
+const LONG_OUTPUT_LINES = 160;
+
+function isLongCommandOutput(text: string): boolean {
+  if (text.length > LONG_OUTPUT_CHARS) return true;
+  let lines = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) !== 10) continue;
+    lines += 1;
+    if (lines > LONG_OUTPUT_LINES) return true;
+  }
+  return false;
+}
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
   return (
@@ -38,7 +52,10 @@ export function CommandOutputPanel(props: {
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
+  const [outputExpanded, setOutputExpanded] = useState(false);
+  const outputId = useId();
   const text = data?.output.text ?? "";
+  const longOutput = isLongCommandOutput(text);
   const { resolvedTheme } = useTheme();
 
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- pins the output scroller's scrollTop to the bottom after each commit while the user follows
@@ -70,9 +87,10 @@ export function CommandOutputPanel(props: {
       </div>
     );
   }
+  const outputVisible = !longOutput || outputExpanded;
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
-  return (
+  const spans = outputVisible ? terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]) : [];
+  const outputBody = (
     <div
       ref={scrollRef}
       onScroll={(event) => {
@@ -98,6 +116,26 @@ export function CommandOutputPanel(props: {
           </span>
         ),
       )}
+    </div>
+  );
+  if (!longOutput) return outputBody;
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-command-output-collapsed={!outputExpanded}>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <InlineButton
+          aria-expanded={outputExpanded}
+          aria-controls={outputId}
+          onClick={() => setOutputExpanded((expanded) => !expanded)}
+        >
+          {outputExpanded ? <T>Hide full output</T> : <T>Show full output</T>}
+        </InlineButton>
+        <span className="text-muted-foreground">
+          <T>Long command output folded</T>
+        </span>
+      </div>
+      <div id={outputId} hidden={!outputExpanded}>
+        {outputVisible ? outputBody : null}
+      </div>
     </div>
   );
 }

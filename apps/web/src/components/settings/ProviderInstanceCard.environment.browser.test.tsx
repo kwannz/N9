@@ -1,7 +1,7 @@
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 
 const savedSecret = {
@@ -180,5 +180,72 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       { name: "DUP", value: "2", sensitive: false },
       { name: "DUP", value: "2X", sensitive: false, valueRedacted: false },
     ]);
+  });
+});
+
+describe("ProviderInstanceCard progressive disclosure and local rollback", () => {
+  it("folds low-frequency sections and shows a local pending and rollback notice", async () => {
+    const { ProviderInstanceCard } = await import("./ProviderInstanceCard");
+    const { RegistryContext } = await import("@effect/atom-react");
+    const { appAtomRegistry } = await import("../../rpc/atomRegistry");
+    const { ProviderDriverKind, ProviderInstanceId } = await import("@t4tools/contracts");
+    const { providerClients } = await import("./providerDriverMeta");
+    let resolveUpdate!: (value: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      resolveUpdate = resolve;
+    });
+    const onUpdate = vi.fn(() => pending);
+    const driver = ProviderDriverKind.make("codex");
+    const props = {
+      instanceId: ProviderInstanceId.make("codex_work"),
+      instance: { driver, enabled: true, displayName: "Work" },
+      driverOption: providerClients.get(driver),
+      liveProvider: undefined,
+      mode: "editor" as const,
+      onUpdate,
+      hiddenModels: [],
+      favoriteModels: [],
+      modelOrder: [],
+      onHiddenModelsChange: () => {},
+      onFavoriteModelsChange: () => {},
+      onToggleFavorite: () => {},
+      onModelOrderChange: () => {},
+    };
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ProviderInstanceCard {...props} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    for (const title of ["Runtime", "Environment", "Models"]) {
+      const trigger = screen.getByRole("button", { name: new RegExp(`^${title}`) });
+      await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    }
+    await screen.getByRole("button", { name: /^Environment/ }).click();
+    await expect
+      .element(screen.getByRole("button", { name: /^Environment/ }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByRole("button", { name: "Add variable" })).toBeVisible();
+
+    const input = screen.container.querySelector<HTMLInputElement>(
+      "#provider-instance-codex_work-display-name",
+    )!;
+    await userEvent.fill(input, "Renamed");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        page.elementLocator(
+          screen.container.querySelector<HTMLElement>('[data-provider-instance-saving="true"]')!,
+        ),
+      )
+      .toBeVisible();
+    await act(async () => {
+      resolveUpdate(false);
+      await pending;
+    });
+    await expect.element(screen.getByText("Changes were not saved")).toBeVisible();
+    await expect
+      .element(screen.getByText("The previous settings are still active. Try again."))
+      .toBeVisible();
   });
 });

@@ -13,9 +13,14 @@ import {
   squashAtomCommandFailure,
 } from "@t4tools/client-runtime/state/runtime";
 import { WifiOffIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
-import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisHeadline,
+  useConnectionDiagnosis,
+} from "../settings/ConnectionDiagnosisDetails";
+import { ConnectionDegradationStatus } from "./ConnectionDegradation";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -53,6 +58,44 @@ interface SystemComposerBannersInput {
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
   readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
+}
+
+function EnvironmentUnavailableDiagnosis({
+  environment,
+  fallback,
+}: {
+  readonly environment: EnvironmentPresentation | null;
+  readonly fallback: ReactNode | null;
+}) {
+  if (environment === null) {
+    return <ConnectionDegradationStatus diagnosis={null} showDraftNotice />;
+  }
+  return <EnvironmentUnavailableDiagnosisReady environment={environment} fallback={fallback} />;
+}
+
+function EnvironmentUnavailableDiagnosisReady({
+  environment,
+  fallback,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly fallback: ReactNode | null;
+}) {
+  const { diagnosis } = useConnectionDiagnosis(environment);
+  if (diagnosis === null) {
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5">
+        {fallback}
+        <ConnectionDegradationStatus diagnosis={null} showDraftNotice />
+      </span>
+    );
+  }
+  return (
+    <ConnectionDegradationStatus
+      diagnosis={diagnosis}
+      showDraftNotice
+      headline={<ConnectionDiagnosisHeadline environment={environment} />}
+    />
+  );
 }
 
 /**
@@ -213,11 +256,12 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           : environmentReconnecting
             ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
             : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
-        description: awaitingApproval ? (
-          (unavailableConnection.error ?? undefined)
-        ) : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
+        description: (
+          <EnvironmentUnavailableDiagnosis
+            environment={activeEnvironment}
+            fallback={awaitingApproval ? (unavailableConnection.error ?? undefined) : undefined}
+          />
+        ),
         // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (

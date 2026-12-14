@@ -2042,12 +2042,23 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   );
   expect(named!.textContent).not.toContain("Scroll to read");
 
+  expect(long!.textContent).not.toContain("Scroll to read all of it.");
+  await page
+    .elementLocator(long!)
+    .getByRole("button", { name: "Show full command", exact: true })
+    .click();
   await expect
     .element(page.elementLocator(long!).getByText("Scroll to read all of it."))
     .toBeVisible();
 
   expect(detail(plain!).textContent).toBe("git commit -m 'café 👩‍💻'\n\tgit push");
   expect(detail(plain!).querySelector("span")).toBeNull();
+
+  expect(cut!.textContent).not.toContain("characters in the middle are not shown");
+  await page
+    .elementLocator(cut!)
+    .getByRole("button", { name: "Show full command", exact: true })
+    .click();
 
   // Text past the limit is its beginning, a note of what is left out, and its end, which the
   // second box opens on. A run of named characters is one element in both.
@@ -2233,6 +2244,19 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("group", { name: "App permission approval" }))
     .toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("group", { name: "Command approval" })
+        .getByRole("button", { name: "Show full command", exact: true }),
+    )
+    .toHaveAttribute("aria-expanded", "false");
+  await click(
+    screen
+      .getByRole("group", { name: "Command approval" })
+      .getByRole("button", { name: "Show full command", exact: true })
+      .element() as HTMLElement,
+  );
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
   await vi.waitFor(() => {

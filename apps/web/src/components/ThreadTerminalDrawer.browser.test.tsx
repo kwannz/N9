@@ -27,6 +27,8 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
+  createCalls: 0,
+  failNextSurface: false,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
@@ -108,8 +110,13 @@ const createFakeSurface = (): object =>
   );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
-    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
-      new Promise((resolve) => {
+    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) => {
+      fixture.createCalls += 1;
+      if (fixture.failNextSurface) {
+        fixture.failNextSurface = false;
+        return Promise.reject(new Error("wasm unavailable"));
+      }
+      return new Promise((resolve) => {
         fixture.surfaceOptions.push(options);
         fixture.surfaceMounts.push(mount);
         fixture.pendingSurfaces.push(() => {
@@ -117,7 +124,8 @@ vi.mock("~/terminal/ghostty/surface", () => ({
           fixture.pressKey = options.beforeKey ?? null;
           resolve(createFakeSurface());
         });
-      }),
+      });
+    },
   },
 }));
 vi.mock("../state/terminalSessions", async () => {
@@ -386,6 +394,8 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
+  fixture.createCalls = 0;
+  fixture.failNextSurface = false;
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;
   fixture.writes = [];
@@ -934,4 +944,32 @@ it("drops stale queued chunks on session reattach and terminal remount without s
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
+});
+
+it("shows a structured degradation panel and retries terminal initialization", async () => {
+  const { original } = setup("running");
+  fixture.failNextSurface = true;
+  const onCloseTerminal = vi.fn();
+  await using screen = await render(
+    <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />,
+  );
+
+  const degraded = await vi.waitFor(() => {
+    const panel = screen.container.querySelector<HTMLElement>("[data-terminal-degraded]");
+    expect(panel).not.toBeNull();
+    return panel!;
+  });
+  expect(degraded.textContent).toContain("Terminal unavailable");
+  expect(degraded.textContent).toContain("wasm unavailable");
+  expect(fixture.createCalls).toBe(1);
+
+  await screen.getByRole("button", { name: "Retry terminal", exact: true }).click();
+  expect(screen.container.querySelector("[data-terminal-degraded]")).toBeNull();
+  await vi.waitFor(() => expect(fixture.createCalls).toBe(2));
+  expect(fixture.pendingSurfaces).toHaveLength(1);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()!();
+    await Promise.resolve();
+  });
+  expect(screen.container.querySelector("[data-terminal-degraded]")).toBeNull();
 });

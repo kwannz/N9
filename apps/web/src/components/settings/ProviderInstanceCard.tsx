@@ -1348,10 +1348,24 @@ export function ProviderInstanceCard({
     (driverKind === "t4" && instanceLocks?.configKeys.has("baseUrl") === true) ||
     relayEnvironmentLocked;
   const relayManagedReason = relayLocked ? instanceLocks?.reason : undefined;
+  const [pendingUpdates, setPendingUpdates] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const commitUpdate = (next: ProviderInstanceConfig) => {
+    setSaveFailed(false);
+    setPendingUpdates((count) => count + 1);
+    const settle = (saved: boolean) => {
+      setPendingUpdates((count) => Math.max(0, count - 1));
+      if (!saved) setSaveFailed(true);
+      return saved;
+    };
+    return Promise.resolve()
+      .then(() => onUpdate(next))
+      .then(settle, () => settle(false));
+  };
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
     const { displayName: _omit, ...rest } = instance;
-    onUpdate(
+    void commitUpdate(
       trimmed.length > 0
         ? ({ ...rest, displayName: trimmed } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
@@ -1363,19 +1377,20 @@ export function ProviderInstanceCard({
       projectOverride.onChange(value);
       return;
     }
-    onUpdate({ ...instance, enabled: value });
+    void commitUpdate({ ...instance, enabled: value });
   };
 
   const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
     (presentation) => presentation.driverKind === instance.driver,
   );
-  const updateUsageAccess = (allowed: boolean) =>
-    onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
+  const updateUsageAccess = (allowed: boolean) => {
+    void commitUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
+  };
 
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
     const { accentColor: _omit, ...rest } = instance;
-    onUpdate(
+    void commitUpdate(
       normalized
         ? ({ ...rest, accentColor: normalized } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
@@ -1384,7 +1399,7 @@ export function ProviderInstanceCard({
 
   const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
     const { config: _omit, ...rest } = instance;
-    return onUpdate(
+    return commitUpdate(
       nextConfig !== undefined
         ? ({ ...rest, config: nextConfig } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
@@ -1394,7 +1409,7 @@ export function ProviderInstanceCard({
   const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => {
     const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
     const { environment: _omit, ...rest } = instance;
-    return onUpdate(
+    return commitUpdate(
       cleaned.length > 0
         ? ({ ...rest, environment: cleaned } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
@@ -1800,6 +1815,25 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
+        {pendingUpdates > 0 ? (
+          <SettingsRow
+            title={gt`Saving changes`}
+            status={
+              <span role="status" data-provider-instance-saving="true">
+                <T>Saving...</T>
+              </span>
+            }
+          />
+        ) : saveFailed ? (
+          <SettingsRow
+            title={gt`Changes were not saved`}
+            description={
+              <span role="alert">
+                <T>The previous settings are still active. Try again.</T>
+              </span>
+            }
+          />
+        ) : null}
         {showsT4HarnessConformance(instance) ? (
           <T4HarnessConformanceSection
             instanceId={instanceId}
@@ -1902,40 +1936,52 @@ export function ProviderInstanceCard({
           </FoldedSettingsSection>
         </div>
       ) : !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0 ? (
-        <SettingsSection
-          title={gt`Runtime`}
+        <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
-          {runtimeFields}
-        </SettingsSection>
+          <FoldedSettingsSection
+            key={instanceId}
+            id={`provider-instance-${instanceId}-runtime`}
+            title={gt`Runtime`}
+            headerPlacement="outside"
+          >
+            {runtimeFields}
+          </FoldedSettingsSection>
+        </div>
       ) : null}
 
-      <SettingsSection
-        title={gt`Environment`}
+      <div
         inert={readOnly || instanceLocks?.wholeEnvironment}
         aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
         className={readOnly ? "opacity-50 select-none" : undefined}
       >
-        {instanceLocks?.wholeEnvironment ? (
-          <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
-        ) : null}
-        <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-          <ProviderEnvironmentSection
-            environment={genericEnvironment}
-            onChange={updateGenericEnvironment}
-            secretSources={secretSources}
-            environmentId={environmentId}
-            managed={
-              instanceLocks && {
-                names: instanceLocks.environmentNames,
-                reason: instanceLocks.reason,
+        <FoldedSettingsSection
+          key={instanceId}
+          id={`provider-instance-${instanceId}-environment`}
+          title={gt`Environment`}
+          headerPlacement="outside"
+        >
+          {instanceLocks?.wholeEnvironment ? (
+            <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+          ) : null}
+          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+            <ProviderEnvironmentSection
+              environment={genericEnvironment}
+              onChange={updateGenericEnvironment}
+              secretSources={secretSources}
+              environmentId={environmentId}
+              managed={
+                instanceLocks && {
+                  names: instanceLocks.environmentNames,
+                  reason: instanceLocks.reason,
+                }
               }
-            }
-          />
-        </div>
-      </SettingsSection>
+            />
+          </div>
+        </FoldedSettingsSection>
+      </div>
       {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
@@ -1947,7 +1993,12 @@ export function ProviderInstanceCard({
       ) : null}
 
       {driverOption !== undefined ? (
-        <SettingsSection title={gt`Models`}>
+        <FoldedSettingsSection
+          key={instanceId}
+          id={`provider-instance-${instanceId}-models`}
+          title={gt`Models`}
+          headerPlacement="outside"
+        >
           <div className="px-3 py-3 sm:px-4">
             <p className="mb-3 text-xs text-muted-foreground">
               <T>
@@ -1993,7 +2044,7 @@ export function ProviderInstanceCard({
               onModelOrderChange={onModelOrderChange}
             />
           </div>
-        </SettingsSection>
+        </FoldedSettingsSection>
       ) : null}
     </>
   );

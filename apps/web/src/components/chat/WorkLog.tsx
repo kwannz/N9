@@ -133,17 +133,19 @@ export function WorkLogRow({
 }: RowContent & RowProps) {
   const className = useRowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
+  const expanded = toggle?.["aria-expanded"] === true;
+  const toggleProps = toggle ? { ...toggle, "aria-expanded": expanded } : undefined;
   return (
     <div {...rowProps} className={className}>
       <WorkLogLine
         aria-controls={toggle ? detailsId : undefined}
-        {...toggle}
+        {...toggleProps}
         icon={icon}
         label={label}
         trailing={trailing}
         wrapLabel={wrapLabel}
       />
-      {toggle ? <div id={detailsId}>{children}</div> : children}
+      {toggle ? expanded ? <div id={detailsId}>{children}</div> : null : children}
     </div>
   );
 }

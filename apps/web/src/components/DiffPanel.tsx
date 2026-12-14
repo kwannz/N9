@@ -140,6 +140,7 @@ import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
+import { FileSurfaceOversizedNotice } from "./files/fileSurfaceChrome";
 import { projectCommitUrl } from "@t4tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
@@ -161,6 +162,7 @@ const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t4code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
+const OVERSIZED_PATCH_CHARS = 256 * 1024;
 
 // The diff view calls its header slots again for every file whenever the panel renders;
 // memo keeps a file's header from rendering again while its own props are unchanged.
@@ -316,6 +318,7 @@ export default function DiffPanel({
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
+  const [oversizedPatchExpanded, setOversizedPatchExpanded] = useState(false);
 
   const activeThreadId = threadRef?.threadId ?? null;
   const serverThread = useQuietThreadShell(threadRef);
@@ -821,18 +824,24 @@ export default function DiffPanel({
     selectedGitSource.files?.length
       ? selectedGitSource
       : null;
+  const oversizedPatch =
+    lazySource === null &&
+    typeof selectedPatch === "string" &&
+    selectedPatch.length > OVERSIZED_PATCH_CHARS;
   const renderablePatch =
     shownSections.length > 0
       ? getRenderablePatchSections(shownSections, `diff-panel:${resolvedTheme}`)
-      : getRenderablePatch(
-          lazySource ? undefined : selectedPatch,
-          `diff-panel:${resolvedTheme}`,
-          {
-            compactPartialHunkOffsets: isGitSelection,
-            ...(toolCallSelection ? { ignoreWhitespace: diffIgnoreWhitespace } : {}),
-          },
-          messages,
-        );
+      : oversizedPatch && !oversizedPatchExpanded
+        ? null
+        : getRenderablePatch(
+            lazySource ? undefined : selectedPatch,
+            `diff-panel:${resolvedTheme}`,
+            {
+              compactPartialHunkOffsets: isGitSelection,
+              ...(toolCallSelection ? { ignoreWhitespace: diffIgnoreWhitespace } : {}),
+            },
+            messages,
+          );
   const recordedToolCallFileCount =
     toolCallSelection && toolCallItem?.type === "file_change"
       ? (toolCallItem.changes?.length ?? 0)
@@ -1923,12 +1932,28 @@ export default function DiffPanel({
                 {gt`This tool call changed ${{ recorded: recordedToolCallFileCount }} files. The recorded patch omits ${{ omitted: omittedToolCallFiles }} of them.`}
               </p>
             )}
+            {oversizedPatch && oversizedPatchExpanded ? (
+              <div className="flex shrink-0 items-center justify-end border-b border-border/70 bg-muted/40 px-3 py-1.5">
+                <InlineButton aria-expanded={true} onClick={() => setOversizedPatchExpanded(false)}>
+                  <T>Hide full patch</T>
+                </InlineButton>
+              </div>
+            ) : null}
             {selectedPatchError && !renderablePatch && (
               <div className="px-3">
                 <p className="mb-2 text-2xs text-error/80">{selectedPatchError}</p>
               </div>
             )}
-            {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
+            {oversizedPatch && !oversizedPatchExpanded ? (
+              <FileSurfaceOversizedNotice
+                title={gt`This diff is too large to render automatically.`}
+                description={gt`The preview stays lightweight until you choose to load the full patch.`}
+                expanded={false}
+                onToggle={() => setOversizedPatchExpanded(true)}
+                expandLabel={gt`Load full patch`}
+                collapseLabel={gt`Hide full patch`}
+              />
+            ) : !renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
               <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
                 <p className="text-muted-foreground">
                   <T>The provider recorded file content without a diff.</T>

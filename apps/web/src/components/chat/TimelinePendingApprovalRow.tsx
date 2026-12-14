@@ -17,6 +17,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useId,
   useState,
   type ReactNode,
 } from "react";
@@ -35,6 +36,22 @@ const ApprovalHitstopContext = createContext<HitstopGate | null>(null);
 export function ApprovalHitstopProvider({ children }: { readonly children: ReactNode }) {
   const [gate] = useState(() => createHitstopGate());
   return <ApprovalHitstopContext value={gate}>{children}</ApprovalHitstopContext>;
+}
+
+const LONG_APPROVAL_LINES = 6;
+const LONG_APPROVAL_CHARS = 600;
+
+function isLongCommandApproval(approval: PendingApproval): boolean {
+  if (approval.requestKind !== "command" || approval.pushHooks) return false;
+  const detail = approval.detail ?? "";
+  if (detail.length > LONG_APPROVAL_CHARS) return true;
+  let lines = 1;
+  for (let index = 0; index < detail.length; index += 1) {
+    if (detail.charCodeAt(index) !== 10) continue;
+    lines += 1;
+    if (lines > LONG_APPROVAL_LINES) return true;
+  }
+  return false;
 }
 
 const APPROVAL_PRESENTATION = {
@@ -61,6 +78,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const slotHitstop = sharedHitstop ?? localSlotHitstop;
   const [decisionHitstops] = useState(() => new Map<ProviderApprovalDecision, HitstopGate>());
   const [impact, setImpact] = useState(0);
+  const [detailExpanded, setDetailExpanded] = useState(false);
+  const detailId = useId();
   const noteRowCollapsed = useEffectEvent(() => {
     if (respondingRequestIds.includes(approval.requestId)) {
       slotHitstop.noteSlotChange(performance.now());
@@ -69,6 +88,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval slot and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
+  const collapsible = isLongCommandApproval(approval);
   // T4's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
@@ -145,6 +165,29 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             </span>
             <PushHooksApprovalDetails pushHooks={pushHooks} />
           </>
+        ) : collapsible ? (
+          <div className="flex min-w-0 flex-col gap-2" data-approval-collapsible="true">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                <T>Long command details are folded.</T>
+              </span>
+              <InlineButton
+                aria-expanded={detailExpanded}
+                aria-controls={detailId}
+                onClick={() => setDetailExpanded((expanded) => !expanded)}
+              >
+                {detailExpanded ? <T>Hide command</T> : <T>Show full command</T>}
+              </InlineButton>
+            </div>
+            <div id={detailId} hidden={!detailExpanded} className="min-w-0">
+              {detailExpanded ? (
+                <ApprovalText
+                  text={approval.detail ?? m(presentation.label)}
+                  label={m(presentation.detailLabel)}
+                />
+              ) : null}
+            </div>
+          </div>
         ) : (
           <ApprovalText
             text={approval.detail || m(presentation.label)}

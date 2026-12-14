@@ -111,6 +111,22 @@ function usageLimitRecoveryBannerItem(
           ? resolve(msg`Reset ${{ time: formattedTime }}`)
           : resolve(msg`Resets ${{ time: formattedTime }}`)
       : resolve(msg("Reset time unavailable; retry manually"));
+  const diagnosisCode = workspaceLimit
+    ? "workspace_usage_limit"
+    : chatGptLimit
+      ? CHATGPT_USAGE_LIMIT_CODE
+      : (errorCode ?? "usage_limit");
+  const recoveryAction = workspaceLimit
+    ? "copy_admin_request"
+    : chatGptLimit
+      ? "open_usage_details"
+      : canSchedule
+        ? props.resetPassed
+          ? "resume_now"
+          : resumes
+            ? "cancel_auto_resume"
+            : "schedule_auto_resume"
+        : "retry_manually";
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
@@ -118,7 +134,11 @@ function usageLimitRecoveryBannerItem(
       group: "environment",
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
-      description: resetDescription,
+      description: (
+        <span data-diagnosis-code={diagnosisCode} data-recovery-action={recoveryAction}>
+          {resetDescription}
+        </span>
+      ),
       actions: recoveryActions,
     };
   }
@@ -129,11 +149,17 @@ function usageLimitRecoveryBannerItem(
     group: "environment",
     icon: <OpenAI aria-hidden="true" />,
     title: resolve(msg("ChatGPT usage limit reached")),
-    description: workspaceLimit
-      ? resolve(
-          msg("You've reached your workspace's limit for using your ChatGPT plan in other apps."),
-        )
-      : resetDescription,
+    description: (
+      <span data-diagnosis-code={diagnosisCode} data-recovery-action={recoveryAction}>
+        {workspaceLimit
+          ? resolve(
+              msg(
+                "You've reached your workspace's limit for using your ChatGPT plan in other apps.",
+              ),
+            )
+          : resetDescription}
+      </span>
+    ),
     actions: (
       <>
         {recoveryActions}

@@ -16,7 +16,9 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useEnvironments } from "../../state/environments";
+import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
+import { useConnectionDiagnosis } from "../settings/ConnectionDiagnosisDetails";
+import { ConnectionDegradationStatus } from "./ConnectionDegradation";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -91,6 +93,35 @@ export function isProviderStatusBannerDismissedForSession(bannerKey: string | nu
 function subscribeToDismissals(listener: () => void) {
   dismissalListeners.add(listener);
   return () => dismissalListeners.delete(listener);
+}
+
+export function providerRecoveryCode(status: ServerProvider, canManageProviders: boolean): string {
+  if (!status.installed) return canManageProviders ? "install_provider" : "install_provider_cli";
+  if (status.auth.status === "unauthenticated") {
+    return canManageProviders ? "sign_in_provider" : "sign_in_provider_cli";
+  }
+  if (getIncompatibleVersion(status)) return "update_provider";
+  return status.status === "error" ? "refresh_provider_status" : "check_provider_status";
+}
+
+function ProviderConnectionDegradation({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation | undefined;
+}) {
+  if (environment === undefined) {
+    return <ConnectionDegradationStatus diagnosis={null} showDraftNotice />;
+  }
+  return <ProviderConnectionDegradationReady environment={environment} />;
+}
+
+function ProviderConnectionDegradationReady({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const { diagnosis } = useConnectionDiagnosis(environment);
+  return <ConnectionDegradationStatus diagnosis={diagnosis} showDraftNotice />;
 }
 
 export function useProviderStatusBannerDismissed(bannerKey: string | null): boolean {
@@ -193,6 +224,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const recoveryCode = providerRecoveryCode(status, canManageProviders);
+  const providerEnvironment = environments.find(
+    (environment) => environment.environmentId === environmentId,
+  );
   const setup = canManageProviders ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
@@ -227,15 +262,20 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               : gt`${{ provider: providerName }} is not signed in on ${{ computer }}`}
           </AlertTitle>
           <AlertDescription>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>
-                {setup === "install"
-                  ? gt`Install it and sign in. It takes about a minute.`
-                  : gt`Sign in to use it here.`}
-              </span>
-              <Button size="xs" onClick={openSetup}>
-                {gt`Set up ${{ provider: providerName }}`}
-              </Button>
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  {setup === "install"
+                    ? gt`Install it and sign in. It takes about a minute.`
+                    : gt`Sign in to use it here.`}
+                </span>
+                <Button size="xs" onClick={openSetup}>
+                  {gt`Set up ${{ provider: providerName }}`}
+                </Button>
+              </div>
+              <div data-diagnosis-code={recoveryCode}>
+                <ProviderConnectionDegradation environment={providerEnvironment} />
+              </div>
             </div>
           </AlertDescription>
           <AlertAction>
@@ -284,6 +324,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             >
               {message}
             </SharedTooltipTrigger>
+            <div data-diagnosis-code={recoveryCode}>
+              <ProviderConnectionDegradation environment={providerEnvironment} />
+            </div>
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>

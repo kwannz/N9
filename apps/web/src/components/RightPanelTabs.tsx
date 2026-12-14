@@ -1,6 +1,9 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
+  preloadDiffPanel,
+  preloadFilePreviewPanel,
+  preloadPreviewPanel,
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
@@ -424,6 +427,7 @@ function RightPanelEmptyState(props: {
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
+      onPreload: preloadPreviewPanel,
       onClick: props.onAddBrowser,
     },
     {
@@ -440,6 +444,7 @@ function RightPanelEmptyState(props: {
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
+      onPreload: preloadFilePreviewPanel,
       onClick: props.onAddFiles,
     },
     {
@@ -448,6 +453,7 @@ function RightPanelEmptyState(props: {
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
+      onPreload: preloadDiffPanel,
       onClick: props.onAddDiff,
     },
     {
@@ -1479,6 +1485,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
+      onPreload: preloadPreviewPanel,
       onClick: props.onAddBrowser,
     },
     {
@@ -1495,6 +1502,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
+      onPreload: preloadFilePreviewPanel,
       onClick: props.onAddFiles,
     },
     {
@@ -1503,6 +1511,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
+      onPreload: preloadDiffPanel,
       onClick: props.onAddDiff,
     },
     {

@@ -21,6 +21,18 @@ export const loadThreadT4BotsPanel = () =>
     default: module.ThreadT4BotsPanel,
   }));
 
+export const loadDiffPanel = () => import("../DiffPanel");
+
+export const loadFilePreviewPanel = () =>
+  import("../files/FilePreviewPanel").then((module) => ({
+    default: module.default,
+  }));
+
+export const loadPreviewPanel = () =>
+  import("../preview/PreviewPanel").then((module) => ({
+    default: module.PreviewPanel,
+  }));
+
 export function preloadPullRequestDetailPanel(): void {
   preloadChunk(loadPullRequestDetailPanel);
 }
@@ -37,6 +49,18 @@ export function preloadThreadT4BotsPanel(): void {
   preloadChunk(loadThreadT4BotsPanel);
 }
 
+export function preloadDiffPanel(): void {
+  preloadChunk(loadDiffPanel);
+}
+
+export function preloadFilePreviewPanel(): void {
+  preloadChunk(loadFilePreviewPanel);
+}
+
+export function preloadPreviewPanel(): void {
+  preloadChunk(loadPreviewPanel);
+}
+
 export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void {
   switch (kind) {
     case "pull-request":
@@ -50,6 +74,16 @@ export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void 
       return;
     case "t4-bots":
       preloadThreadT4BotsPanel();
+      return;
+    case "diff":
+      preloadDiffPanel();
+      return;
+    case "files":
+    case "file":
+      preloadFilePreviewPanel();
+      return;
+    case "preview":
+      preloadPreviewPanel();
       return;
     default:
       return;

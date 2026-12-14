@@ -33,21 +33,23 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { DelayedSurfaceSkeleton } from "./DelayedSurfaceSkeleton";
 import {
+  loadDiffPanel,
+  loadFilePreviewPanel,
   loadIssueDetailPanel,
+  loadPreviewPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
   loadThreadT4BotsPanel,
 } from "./rightPanelSurfacePreload";
 
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
+const PreviewPanel = lazy(() => trackRequiredChunkLoad(loadPreviewPanel));
+const DiffPanel = lazy(() => trackRequiredChunkLoad(loadDiffPanel));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const FilePreviewPanel = lazy(() => trackRequiredChunkLoad(loadFilePreviewPanel));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -111,11 +113,12 @@ export function RightPanelSurfaceContent(props: {
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
+  const fallback = <DelayedSurfaceSkeleton />;
   if (surface === null) return null;
   switch (surface.kind) {
     case "preview":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <PreviewPanel
             mode="embedded"
             threadRef={threadRef}
@@ -137,7 +140,7 @@ export function RightPanelSurfaceContent(props: {
       );
     case "diff":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <DiffPanel
             key={scopedThreadKey(threadRef)}
             mode="embedded"
@@ -160,7 +163,7 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <PullRequestDetailPanel
             getShortcutContext={props.getShortcutContext}
             shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
@@ -222,7 +225,7 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <IssueDetailPanel
             key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
             environmentId={
@@ -261,7 +264,7 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
@@ -269,7 +272,7 @@ export function RightPanelSurfaceContent(props: {
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "t4-bots":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <ThreadT4BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
         </Suspense>
       );
@@ -304,7 +307,7 @@ export function RightPanelSurfaceContent(props: {
       );
     case "device":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <DevicePanel
             mode="embedded"
             threadRef={threadRef}
@@ -324,7 +327,7 @@ export function RightPanelSurfaceContent(props: {
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={fallback}>
           <FilePreviewPanel
             key={`${props.environmentId}:${
               attachment ? `attachment:${attachment.id}` : files.workspaceRoot

@@ -346,6 +346,17 @@ describe("project organization", () => {
       [remoteId, true],
     ]);
   });
+
+  it("keeps advanced project settings behind FoldedSettingsSection", async () => {
+    setup();
+    await using _screen = await mountPanel();
+    const trigger = page.getByRole("button", { name: /^Advanced/ });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByTestId("project-actions")).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
+  });
 });
 
 describe("project settings permissions", () => {
@@ -389,6 +400,29 @@ describe("project settings permissions", () => {
     await expectProjectAccessDeniedToast("Failed to rename project");
     expect(state.update).toHaveBeenCalledOnce();
     expect(state.update.mock.calls[0]![0].environmentId).toBe(primaryId);
+  });
+
+  it("shows a pending state while renaming and rolls the input back on failure", async () => {
+    setup();
+    const pending = deferred<AsyncResult.Failure<void, Error>>();
+    state.update.mockReturnValueOnce(pending.promise);
+    await using screen = await mountPanel();
+    await rename(screen, "Renamed");
+    await expect.element(page.getByText("Saving...", { exact: true })).toBeVisible();
+    await act(async () => {
+      pending.resolve(AsyncResult.failure(Cause.fail(new Error("Server rejected rename."))));
+      await pending.promise;
+    });
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          title: expect.stringMatching(/^Failed to rename project/),
+        }),
+      ),
+    );
+    await expect.element(nameInput(screen)).toHaveValue("Shared repo");
+    await expect.element(page.getByText("Saving...", { exact: true })).not.toBeInTheDocument();
   });
 
   it("disables removal for a checkout whose project grant is missing", async () => {

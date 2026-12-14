@@ -15,6 +15,7 @@ import { Toggle } from "~/components/ui/toggle";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { FileWarningIcon } from "lucide-react";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
   "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
@@ -121,6 +122,40 @@ export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
       className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground"
     >
       {props.children}
+    </div>
+  );
+}
+
+export function FileSurfaceOversizedNotice(props: {
+  readonly title: ReactNode;
+  readonly description: ReactNode;
+  readonly detail?: ReactNode;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly expandLabel: ReactNode;
+  readonly collapseLabel: ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      data-file-surface-oversized="true"
+      className="flex min-h-0 flex-1 items-center justify-center px-6 py-4 text-center text-xs leading-relaxed"
+    >
+      <div className="flex max-w-md flex-col items-center gap-2 rounded-xl border border-border/60 bg-muted/20 px-5 py-4">
+        <FileWarningIcon aria-hidden className="size-5 text-muted-foreground" />
+        <p className="font-medium text-foreground">{props.title}</p>
+        <p className="text-muted-foreground">{props.description}</p>
+        {props.detail ? <p className="text-2xs text-muted-foreground/80">{props.detail}</p> : null}
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          aria-expanded={props.expanded}
+          onClick={props.onToggle}
+        >
+          {props.expanded ? props.collapseLabel : props.expandLabel}
+        </Button>
+      </div>
     </div>
   );
 }
