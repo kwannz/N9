@@ -1,6 +1,6 @@
 // 职责：将流式 Markdown 按空行切分为可独立渲染的块，并以行级增量前缀状态复用它。
 // 边界：仅负责块切分与增量状态；文档级全局语法（脚注、引用定义、HTML 块、数学块）仍保守整体回退。
-// 不变量：切出的块拼接后与原文一致；增量任意前缀的结果必须与从头扫描完全一致；标题/锚点等全局 ID 由渲染层统一分配。
+// 不变量：切出的块拼接后与原文一致；增量任意前缀的结果必须与从头扫描完全一致；checkpoint 前缀必须逐字符精确匹配，禁止抽样近似。
 import {
   isBlankLine,
   isFenceClose,
@@ -188,53 +188,23 @@ function isDocumentWideLine(line: string): boolean {
   return line.includes("\r") || line.includes("[^") || DOCUMENT_WIDE_LINE_START.test(line);
 }
 
-interface PrefixSampleChunk {
-  readonly position: number;
-  readonly value: string;
-}
-
 interface StreamCheckpoint {
-  readonly prefixLength: number;
-  readonly fullSample: string | null;
-  readonly sampleChunks: ReadonlyArray<PrefixSampleChunk>;
+  readonly prefix: string;
   readonly resumeOffset: number;
   readonly definitionCheckedTo: number;
   readonly state: ScannerState;
 }
 
-const SAMPLE_CHUNK_CHARS = 64;
-const SAMPLE_CHUNK_COUNT = 32;
-const FULL_SAMPLE_MAX_CHARS = SAMPLE_CHUNK_CHARS * SAMPLE_CHUNK_COUNT;
-
-function samplePrefix(text: string): {
-  readonly fullSample: string | null;
-  readonly sampleChunks: ReadonlyArray<PrefixSampleChunk>;
-} {
-  if (text.length <= FULL_SAMPLE_MAX_CHARS) {
-    return { fullSample: text, sampleChunks: [] };
-  }
-  const lastPosition = text.length - SAMPLE_CHUNK_CHARS;
-  const chunks: PrefixSampleChunk[] = [];
-  const seen = new Set<number>();
-  for (let index = 0; index < SAMPLE_CHUNK_COUNT; index += 1) {
-    const position = Math.floor((lastPosition * index) / (SAMPLE_CHUNK_COUNT - 1));
-    if (seen.has(position)) continue;
-    seen.add(position);
-    chunks.push({
-      position,
-      value: text.slice(position, position + SAMPLE_CHUNK_CHARS),
-    });
-  }
-  return { fullSample: null, sampleChunks: chunks };
-}
-
 function checkpointMatchesPrefix(text: string, checkpoint: StreamCheckpoint): boolean {
-  if (text.length < checkpoint.prefixLength) return false;
-  if (checkpoint.fullSample !== null) return text.startsWith(checkpoint.fullSample);
-  for (const chunk of checkpoint.sampleChunks) {
-    if (!text.startsWith(chunk.value, chunk.position)) return false;
+  if (text.length < checkpoint.prefix.length) return false;
+  if (
+    checkpoint.prefix.length > 0 &&
+    text.charCodeAt(checkpoint.prefix.length - 1) !==
+      checkpoint.prefix.charCodeAt(checkpoint.prefix.length - 1)
+  ) {
+    return false;
   }
-  return true;
+  return text.startsWith(checkpoint.prefix);
 }
 
 const streamCheckpoints: Array<StreamCheckpoint> = [];
@@ -243,35 +213,62 @@ const MAX_CACHED_STREAMS = 12;
 const MAX_CACHED_PREFIX_CHARS = 8_000_000;
 const MAX_SINGLE_CACHED_PREFIX_CHARS = 16_000_000;
 
-function saveStreamCheckpoint(checkpoint: StreamCheckpoint) {
-  if (checkpoint.prefixLength > MAX_SINGLE_CACHED_PREFIX_CHARS) return;
-  if (checkpoint.prefixLength > MAX_CACHED_PREFIX_CHARS) {
-    streamCheckpoints.length = 0;
+function saveStreamCheckpoint(replacedIndex: number, checkpoint: StreamCheckpoint) {
+  if (checkpoint.prefix.length > MAX_SINGLE_CACHED_PREFIX_CHARS) {
+    if (replacedIndex !== -1) {
+      cachedPrefixChars -= streamCheckpoints.splice(replacedIndex, 1)[0]!.prefix.length;
+    }
+    return;
+  }
+  if (replacedIndex !== -1) {
+    const replaced = streamCheckpoints[replacedIndex]!;
+    streamCheckpoints[replacedIndex] = checkpoint;
+    cachedPrefixChars += checkpoint.prefix.length - replaced.prefix.length;
+    let evictIndex = 0;
+    while (cachedPrefixChars > MAX_CACHED_PREFIX_CHARS && streamCheckpoints.length > 1) {
+      if (evictIndex === replacedIndex) {
+        evictIndex += 1;
+        continue;
+      }
+      const removed = streamCheckpoints.splice(evictIndex, 1)[0]!;
+      cachedPrefixChars -= removed.prefix.length;
+      if (evictIndex < replacedIndex) replacedIndex -= 1;
+    }
+    return;
+  }
+  if (checkpoint.prefix.length > MAX_CACHED_PREFIX_CHARS) {
     cachedPrefixChars = 0;
+    streamCheckpoints.length = 0;
     streamCheckpoints.push(checkpoint);
-    cachedPrefixChars = checkpoint.prefixLength;
+    cachedPrefixChars = checkpoint.prefix.length;
     return;
   }
   while (
     streamCheckpoints.length >= MAX_CACHED_STREAMS ||
-    cachedPrefixChars + checkpoint.prefixLength > MAX_CACHED_PREFIX_CHARS
+    cachedPrefixChars + checkpoint.prefix.length > MAX_CACHED_PREFIX_CHARS
   ) {
     const oldest = streamCheckpoints.shift();
     if (oldest === undefined) break;
-    cachedPrefixChars -= oldest.prefixLength;
+    cachedPrefixChars -= oldest.prefix.length;
   }
   streamCheckpoints.push(checkpoint);
-  cachedPrefixChars += checkpoint.prefixLength;
+  cachedPrefixChars += checkpoint.prefix.length;
 }
 
-function findMatchingCheckpoint(text: string): StreamCheckpoint | null {
+function findMatchingCheckpoint(
+  text: string,
+): { readonly index: number; readonly checkpoint: StreamCheckpoint } | null {
+  let bestIndex = -1;
   let best: StreamCheckpoint | null = null;
   for (let index = streamCheckpoints.length - 1; index >= 0; index -= 1) {
     const checkpoint = streamCheckpoints[index]!;
-    if (best !== null && checkpoint.prefixLength <= best.prefixLength) continue;
-    if (checkpointMatchesPrefix(text, checkpoint)) best = checkpoint;
+    if (best !== null && checkpoint.prefix.length <= best.prefix.length) continue;
+    if (checkpointMatchesPrefix(text, checkpoint)) {
+      best = checkpoint;
+      bestIndex = index;
+    }
   }
-  return best;
+  return best === null ? null : { index: bestIndex, checkpoint: best };
 }
 
 const invalidPrefixes: Array<string> = [];
@@ -316,7 +313,8 @@ export function splitMarkdownBlocksDocument(text: string): MarkdownStreamDocumen
     return null;
   }
   const match = findMatchingCheckpoint(text);
-  const definitionCheckedTo = match?.definitionCheckedTo ?? 0;
+  const matched = match?.checkpoint ?? null;
+  const definitionCheckedTo = matched?.definitionCheckedTo ?? 0;
   for (
     let position = text.indexOf("]:", Math.max(0, definitionCheckedTo - 1));
     position !== -1;
@@ -328,8 +326,8 @@ export function splitMarkdownBlocksDocument(text: string): MarkdownStreamDocumen
       return null;
     }
   }
-  const resumeOffset = match?.resumeOffset ?? 0;
-  const completeState = cloneState(match?.state ?? createInitialState());
+  const resumeOffset = matched?.resumeOffset ?? 0;
+  const completeState = cloneState(matched?.state ?? createInitialState());
   let cursor = resumeOffset;
   while (cursor < text.length) {
     const newline = text.indexOf("\n", cursor);
@@ -350,11 +348,8 @@ export function splitMarkdownBlocksDocument(text: string): MarkdownStreamDocumen
     }
   }
   const blocks = [...viewState.finishedBlocks, text.slice(viewState.blockStart)];
-  const { fullSample, sampleChunks } = samplePrefix(text);
-  saveStreamCheckpoint({
-    prefixLength: text.length,
-    fullSample,
-    sampleChunks,
+  saveStreamCheckpoint(match?.index ?? -1, {
+    prefix: text,
     resumeOffset: cursor,
     definitionCheckedTo: text.length,
     state: cloneState(completeState),

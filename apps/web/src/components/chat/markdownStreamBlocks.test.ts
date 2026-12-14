@@ -243,4 +243,60 @@ describe("splitMarkdownBlocks properties", () => {
       { numRuns: 35 },
     );
   });
+
+  it("rejects approximate checkpoint matches for >4KB documents after any single-position mutation", async () => {
+    const largeDocArb = fc.array(blockArb, { minLength: 60, maxLength: 100 }).map((blocks) => {
+      let document = `${blocks.join("\n\n")}\n`;
+      let index = 0;
+      while (document.length <= 4096) {
+        document += `\nParagraph filler ${index} with [docs](https://example.com/filler) and more prose.\n`;
+        index += 1;
+      }
+      return document;
+    });
+    const mutationArb = largeDocArb.chain((baseDoc) =>
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: baseDoc.length - 1 }),
+          fc.constantFrom("x", "Z", "mutated", "77"),
+        )
+        .map(([offset, replacement]) => ({
+          baseDoc,
+          mutatedDoc: `${baseDoc.slice(0, offset)}${replacement}${baseDoc.slice(offset + 1)}`,
+          offset,
+          replacement,
+        })),
+    );
+
+    await fc.assert(
+      fc.asyncProperty(mutationArb, async ({ baseDoc, mutatedDoc }) => {
+        expect(baseDoc.length).toBeGreaterThan(4096);
+        expect(mutatedDoc.length).toBeGreaterThan(4096);
+
+        const step = Math.max(512, Math.floor(baseDoc.length / 4));
+        for (let end = step; end < baseDoc.length; end += step) {
+          const prefixDocument = splitMarkdownBlocksDocument(baseDoc.slice(0, end));
+          expect(prefixDocument).not.toBeNull();
+        }
+        const baseDocument = splitMarkdownBlocksDocument(baseDoc);
+        expect(baseDocument).not.toBeNull();
+        expect(baseDocument!.blocks.join("")).toBe(baseDoc);
+
+        const mutatedDocument = splitMarkdownBlocksDocument(mutatedDoc);
+        expect(mutatedDocument).not.toBeNull();
+        expect(mutatedDocument!.blocks.join("")).toBe(mutatedDoc);
+
+        vi.resetModules();
+        const fresh = await import("./markdownStreamBlocks");
+        const oneShot = fresh.splitMarkdownBlocks(mutatedDoc);
+        expect(oneShot).toEqual([...mutatedDocument!.blocks]);
+        expect(mutatedDocument!.blocks).toEqual(oneShot!);
+
+        const baseAgain = splitMarkdownBlocksDocument(baseDoc);
+        expect(baseAgain).not.toBeNull();
+        expect(baseAgain!.blocks).toEqual(baseDocument!.blocks);
+      }),
+      { numRuns: 20 },
+    );
+  });
 });

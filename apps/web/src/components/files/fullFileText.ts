@@ -1,6 +1,6 @@
 // 职责：流式下载大文本并统计行数/UTF-8 字节数，同时把大文件 splitMarkdown 异步下发到 Worker。
 // 边界：只处理下载、缓存与 Worker 分块消息；预览协议定义仍由 largeTextProtocol 提供，不在此改动。
-// 不变量：行数与字节统计必须与逐字符/TextEncoder 一致；Worker 请求需可取消、按文本缓存并支持无 Worker 回退。
+// 不变量：行数与字节统计必须与逐字符/TextEncoder 一致；仅无 Worker 或 ≤1MB 在主线切分，大文本统一走可取消 Worker 且保留最近分块不闪白。
 import { useAtomValue } from "@effect/atom-react";
 import { createLegacyTextEncodingDetector } from "@t4tools/shared/filePreview";
 import { splitMarkdown, type SplitMarkdown } from "@t4tools/shared/markdownChunks";
@@ -234,7 +234,7 @@ function requestMarkdownSplit(
   const worker = markdownSplitWorker();
   if (worker === null) {
     return {
-      promise: Promise.resolve(splitMarkdown(text, undefined, { math, mathHtmlBlocks: true })),
+      promise: Promise.reject(new Error("markdown-worker-unavailable")),
       cancel: () => {},
     };
   }
@@ -269,90 +269,120 @@ interface CachedSplitMarkdown {
   readonly result: SplitMarkdown;
 }
 
-const splitMarkdownCache = new Map<string, CachedSplitMarkdown>();
 const MAX_SPLIT_MARKDOWN_CACHE = 4;
+export const FULL_FILE_MARKDOWN_SYNC_LIMIT_CHARS = 1_048_576;
 
 function splitCacheKey(src: string, math: boolean): string {
   return `${math ? "1" : "0"}\u0000${src}`;
 }
 
-function readSplitMarkdownCache(
-  src: string,
-  text: string,
-  math: boolean,
-): SplitMarkdown | undefined {
-  const key = splitCacheKey(src, math);
-  const cached = splitMarkdownCache.get(key);
-  if (cached?.text !== text) return undefined;
-  splitMarkdownCache.delete(key);
-  splitMarkdownCache.set(key, cached);
-  return cached.result;
-}
-
-function rememberSplitMarkdown(src: string, text: string, math: boolean, result: SplitMarkdown) {
-  const key = splitCacheKey(src, math);
-  splitMarkdownCache.delete(key);
-  splitMarkdownCache.set(key, { text, result });
-  while (splitMarkdownCache.size > MAX_SPLIT_MARKDOWN_CACHE) {
-    const oldest = splitMarkdownCache.keys().next().value;
-    if (oldest === undefined) break;
-    splitMarkdownCache.delete(oldest);
-  }
-}
-
 export type FullFileMarkdown = SplitMarkdown & { readonly pending?: boolean };
+
+export type FullFileMarkdownResolution =
+  | { readonly mode: "sync"; readonly text: string }
+  | {
+      readonly mode: "ready";
+      readonly result: FullFileMarkdown;
+      readonly requestWorker: boolean;
+    };
+
+export interface FullFileMarkdownResolver {
+  resolve(input: {
+    readonly src: string;
+    readonly math: boolean;
+    readonly text: string;
+    readonly workerAvailable: boolean;
+  }): FullFileMarkdownResolution;
+  remember(src: string, math: boolean, text: string, result: SplitMarkdown): void;
+}
 
 const PENDING_SPLIT: FullFileMarkdown = { chunks: [], definitions: "", pending: true };
 
-/** Markdown pieces of the text so far; a finished file's are split once off the main thread. */
+export function createFullFileMarkdownResolver(): FullFileMarkdownResolver {
+  const cache = new Map<string, CachedSplitMarkdown>();
+  return {
+    resolve({ src, math, text, workerAvailable }) {
+      const key = splitCacheKey(src, math);
+      const cached = cache.get(key);
+      if (cached?.text === text) {
+        cache.delete(key);
+        cache.set(key, cached);
+        return { mode: "ready", result: cached.result, requestWorker: false };
+      }
+      if (!workerAvailable || text.length <= FULL_FILE_MARKDOWN_SYNC_LIMIT_CHARS) {
+        return { mode: "sync", text };
+      }
+      if (cached !== undefined) {
+        return {
+          mode: "ready",
+          result: { ...cached.result, pending: true },
+          requestWorker: true,
+        };
+      }
+      return { mode: "ready", result: PENDING_SPLIT, requestWorker: true };
+    },
+    remember(src, math, text, result) {
+      const key = splitCacheKey(src, math);
+      cache.delete(key);
+      cache.set(key, { text, result });
+      while (cache.size > MAX_SPLIT_MARKDOWN_CACHE) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+    },
+  };
+}
+
+const fullFileMarkdownResolver = createFullFileMarkdownResolver();
+
+/** Markdown pieces of the text so far; large text is split off the main thread and keeps the last result while pending. */
 export function useFullFileMarkdown(src: string, text: string): FullFileMarkdown {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const file = useAtomValue(fullFileTextAtom(src));
-  const settled =
-    AsyncResult.isSuccess(file) &&
-    !file.waiting &&
-    !tooLarge(file.value) &&
-    file.value.text === text;
-  const [asyncResult, setAsyncResult] = useState<{
+  const resolution = fullFileMarkdownResolver.resolve({
+    src,
+    math,
+    text,
+    workerAvailable: typeof Worker !== "undefined",
+  });
+  const requestWorker = resolution.mode === "ready" && resolution.requestWorker;
+  const [, setAsyncResult] = useState<{
     readonly src: string;
     readonly math: boolean;
     readonly text: string;
     readonly result: SplitMarkdown;
   } | null>(null);
-  const cached = readSplitMarkdownCache(src, text, math);
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes to the split-markdown worker and stores its async result
   useEffect(() => {
-    if (!settled || cached !== undefined || typeof Worker === "undefined") return;
+    if (!requestWorker) return;
     let active = true;
     const request = requestMarkdownSplit(text, math);
     void request.promise.then(
       (result) => {
         if (!active) return;
-        rememberSplitMarkdown(src, text, math, result);
+        fullFileMarkdownResolver.remember(src, math, text, result);
         setAsyncResult({ src, math, text, result });
       },
       (cause: unknown) => {
         if (!active || (cause instanceof Error && cause.message === "markdown-split-cancelled")) {
           return;
         }
-        const result = splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
-        rememberSplitMarkdown(src, text, math, result);
-        setAsyncResult({ src, math, text, result });
+        if (typeof Worker === "undefined" || text.length <= FULL_FILE_MARKDOWN_SYNC_LIMIT_CHARS) {
+          const result = splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
+          fullFileMarkdownResolver.remember(src, math, text, result);
+          setAsyncResult({ src, math, text, result });
+        }
       },
     );
     return () => {
       active = false;
       request.cancel();
     };
-  }, [settled, cached, src, text, math]);
-  if (cached !== undefined) return cached;
-  if (!settled || typeof Worker === "undefined") {
+  }, [requestWorker, src, text, math]);
+  if (resolution.mode === "sync") {
     const result = splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
-    rememberSplitMarkdown(src, text, math, result);
+    fullFileMarkdownResolver.remember(src, math, text, result);
     return result;
   }
-  if (asyncResult?.src === src && asyncResult.math === math && asyncResult.text === text) {
-    return asyncResult.result;
-  }
-  return PENDING_SPLIT;
+  return resolution.result;
 }
