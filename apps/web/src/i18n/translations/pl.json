@@ -9423,6 +9423,8 @@
   "0f1b6a056664b5d9": "Nie można otworzyć ścieżki",
   "6a3e1703658aff72": "Nie można zainicjalizować libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Zamknij i otwórz ponownie terminal, aby ponowić."],
+  "f14becff88375716": ["Closing ", ["label"], ". Undo keeps it running."],
+  "f9891a74a8322bd4": ["Closing ", ["count"], " terminals. Undo keeps them running."],
   "75564189a4660dd1": "Znajdź w terminalu",
   "7ddf4a6c388df5f9": "Pojedynczy",
   "8439849a7c713585": "Skumulowany",
@@ -9851,6 +9853,17 @@
       }
     ]
   ],
+  "610f003fe381c38d": [
+    "Deleted ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "0571a101175a0207": [
     "Cofnięto dokończenie ",
     [
@@ -9913,6 +9926,17 @@
         "many": [["count"], " szkiców"],
         "one": [["count"], " szkicu"],
         "other": [["count"], " szkiców"]
+      }
+    ]
+  ],
+  "61adf19c31b89333": [
+    "Undid delete of ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
       }
     ]
   ],
@@ -10723,8 +10747,8 @@
   "cf29d70fe35f9529": "Przywróć też repozytoria",
   "95021203628e2378": "Przywróć też pliki",
   "c1c9ebabaa960f8c": "Przywróć i zachowaj zmiany",
-  "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
+  "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "3c3c80c2618f768d": [
     "Wymagane zatwierdzenie od ",
     {
@@ -24021,6 +24045,16 @@
         "few": ["Odrzucone ", ["count"], ","],
         "many": ["Odrzucone ", ["count"], ","],
         "other": ["Odrzucone ", ["count"], ","]
+      }
+    ]
+  ],
+  "a6c43c2c0c4d02bb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Deleted,",
+        "other": ["Deleted ", ["count"], ","]
       }
     ]
   ],

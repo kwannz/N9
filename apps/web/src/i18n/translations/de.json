@@ -8563,6 +8563,8 @@
     ["message"],
     ". Schließe das Terminal und öffne es erneut, um es noch einmal zu versuchen."
   ],
+  "f14becff88375716": ["Closing ", ["label"], ". Undo keeps it running."],
+  "f9891a74a8322bd4": ["Closing ", ["count"], " terminals. Undo keeps them running."],
   "75564189a4660dd1": "Im Terminal suchen",
   "7ddf4a6c388df5f9": "Einzeln",
   "8439849a7c713585": "Gestapelt",
@@ -8983,6 +8985,17 @@
     ],
     " verworfen"
   ],
+  "610f003fe381c38d": [
+    "Deleted ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "0571a101175a0207": [
     "Erledigen von ",
     [
@@ -9042,6 +9055,17 @@
       }
     ],
     " rückgängig gemacht"
+  ],
+  "61adf19c31b89333": [
+    "Undid delete of ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
   ],
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
@@ -9840,8 +9864,8 @@
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
-  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
+  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "3c3c80c2618f768d": [
     "Genehmigung nötig für ",
     {
@@ -22505,6 +22529,16 @@
       {
         "=1": "Verworfen,",
         "other": [["count"], " verworfen,"]
+      }
+    ]
+  ],
+  "a6c43c2c0c4d02bb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Deleted,",
+        "other": ["Deleted ", ["count"], ","]
       }
     ]
   ],

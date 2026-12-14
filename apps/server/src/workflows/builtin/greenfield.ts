@@ -648,7 +648,7 @@ export const ensureGreenfieldIntegrationSpec = Effect.fn(
   return head.stdout.trim();
 });
 
-export const makeWorkflowGreenfieldExecutor = (
+const makeWorkflowGreenfieldExecutor = (
   payload: ProcessPayload,
   runId: string,
 ): GreenfieldExecutor<InRun> => ({
@@ -736,7 +736,7 @@ export const makeWorkflowGreenfieldExecutor = (
     ),
 });
 
-export const makeGreenfield = (
+const makeGreenfield = (
   executorFor: (payload: ProcessPayload, runId: string) => GreenfieldExecutor<InRun>,
 ) =>
   workflow(
