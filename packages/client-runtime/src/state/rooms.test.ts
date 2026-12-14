@@ -216,7 +216,11 @@ type TransientItem = Exclude<RoomTimelineItem, { type: "message" }>;
 const messageItem = (
   eventSequence: number,
   id: string,
-  options: { readonly order?: number; readonly text?: string } = {},
+  options: {
+    readonly order?: number;
+    readonly text?: string;
+    readonly utteranceNumber?: number;
+  } = {},
 ): MessageItem =>
   ({
     type: "message",
@@ -228,7 +232,15 @@ const messageItem = (
     author: { kind: "human", name: "host" },
     text: options.text ?? `message ${id}`,
     createdAt: "2026-01-01T00:00:00.000Z",
+    ...(options.utteranceNumber === undefined ? {} : { utteranceNumber: options.utteranceNumber }),
   }) as unknown as MessageItem;
+
+const compareMessageItems = (left: MessageItem, right: MessageItem): number =>
+  left.order - right.order ||
+  left.eventSequence - right.eventSequence ||
+  (left.utteranceNumber ?? Number.MAX_SAFE_INTEGER) -
+    (right.utteranceNumber ?? Number.MAX_SAFE_INTEGER) ||
+  left.messageId.localeCompare(right.messageId);
 
 // 服务端给瞬态条目的合成 order：maxMessageOrder + 1 …；这里刻意用很大的值，证明它不被当游标。
 const noticeItem = (order: number, kind: "stopped" | "handoff_limit"): TransientItem =>
@@ -270,8 +282,18 @@ const identityOf = (item: RoomTimelineItem): string =>
 const isTransient = (item: RoomTimelineItem): boolean => item.type !== "message";
 
 const anyMessage: fc.Arbitrary<MessageItem> = fc
-  .tuple(fc.nat({ max: 12 }), fc.integer({ min: 0, max: 6 }))
-  .map(([sequence, id]) => messageItem(sequence, `message-${id}`));
+  .tuple(
+    fc.nat({ max: 12 }),
+    fc.integer({ min: 0, max: 6 }),
+    fc.option(fc.nat({ max: 20 }), { nil: undefined }),
+  )
+  .map(([sequence, id, utteranceNumber]) =>
+    messageItem(
+      sequence,
+      `message-${id}`,
+      utteranceNumber === undefined ? {} : { utteranceNumber },
+    ),
+  );
 
 /** 任意旧时间线：持久化消息可能夹着上一轮的瞬态残留。 */
 const anyExistingItem: fc.Arbitrary<RoomTimelineItem> = fc.oneof(
@@ -377,10 +399,7 @@ describe("room timeline increment merge", () => {
           for (let index = 1; index < messages.length; index += 1) {
             const previous = messages[index - 1]!;
             const current = messages[index]!;
-            expect(
-              previous.order < current.order ||
-                (previous.order === current.order && previous.messageId <= current.messageId),
-            ).toBe(true);
+            expect(compareMessageItems(previous, current)).toBeLessThanOrEqual(0);
           }
           // 同一 messageId 的新副本覆盖旧文本，而不是锁死第一份；重复 id 以最后一次为准。
           const byId = new Map(messages.map((item) => [item.messageId, item]));
@@ -516,12 +535,7 @@ describe("room timeline increment merge", () => {
             held.filter((item) => item.type === "message").map((item) => [item.messageId, item]),
           );
           for (const item of fresh) history.set(item.messageId, item);
-          const ordered = [...history.values()].sort(
-            (left, right) =>
-              left.order - right.order ||
-              left.eventSequence - right.eventSequence ||
-              left.messageId.localeCompare(right.messageId),
-          );
+          const ordered = [...history.values()].sort(compareMessageItems);
           if (limit >= keptTail.length) {
             expect(messages).toEqual(
               ordered.slice(Math.max(0, ordered.length - (limit - keptTail.length))),
@@ -561,5 +575,77 @@ describe("room timeline increment merge", () => {
     );
     // limit 2 与活跃尾部 1 条：只留最新 1 条消息 + 尾部。
     expect(merged.map(identityOf)).toEqual(["message-3", "notice:stopped"]);
+  });
+
+  it("∀ same-sequence human utterances: utteranceNumber order beats random messageId order", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.integer({ min: 1, max: 600 }), { minLength: 2, maxLength: 8 }),
+        fc.array(fc.stringMatching(/^[a-f0-9]{4}$/u), { minLength: 1, maxLength: 8 }),
+        (utterances, suffixes) => {
+          const items = utterances.map((utteranceNumber, index) =>
+            messageItem(9, `message-${suffixes[index % suffixes.length]}-${index}`, {
+              utteranceNumber,
+            }),
+          );
+          const merged = mergeRoomTimelineIncrement([], items, 1_000);
+          const messages = merged.filter((item): item is MessageItem => item.type === "message");
+          expect(messages.map((item) => item.utteranceNumber)).toEqual(
+            [...utterances].sort((left, right) => left - right),
+          );
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ cursor overlap: replaying boundary messages is idempotent and stays sorted", () => {
+    const overlapCase = fc
+      .tuple(
+        fc.array(fc.integer({ min: 0, max: 40 }), { minLength: 1, maxLength: 8 }),
+        fc.array(fc.integer({ min: 41, max: 80 }), { maxLength: 4 }),
+        fc.nat({ max: 7 }),
+        fc.boolean(),
+      )
+      .map(([existingNumbers, freshNumbers, overlapCount, reverseIds]) => {
+        const existing = existingNumbers.map((utteranceNumber, index) =>
+          messageItem(
+            5,
+            `existing-${reverseIds ? String(99 - index).padStart(2, "0") : String(index).padStart(2, "0")}`,
+            { utteranceNumber },
+          ),
+        );
+        const overlap = existing.slice(
+          0,
+          Math.min(existing.length, overlapCount % (existing.length + 1)),
+        );
+        const fresh = freshNumbers.map((utteranceNumber, index) =>
+          messageItem(5, `fresh-${String(index).padStart(2, "0")}`, { utteranceNumber }),
+        );
+        return { existing, increment: [...overlap, ...fresh] };
+      });
+    fc.assert(
+      fc.property(overlapCase, ({ existing, increment }) => {
+        const once = mergeRoomTimelineIncrement(existing, increment, 1_000);
+        const twice = mergeRoomTimelineIncrement(once, increment, 1_000);
+        expect(twice).toEqual(once);
+        const messages = once.filter((item): item is MessageItem => item.type === "message");
+        expect(new Set(messages.map((item) => item.messageId)).size).toBe(messages.length);
+        for (let index = 1; index < messages.length; index += 1) {
+          expect(compareMessageItems(messages[index - 1]!, messages[index]!)).toBeLessThanOrEqual(
+            0,
+          );
+        }
+        for (const item of existing) {
+          expect(messages.some((candidate) => candidate.messageId === item.messageId)).toBe(true);
+        }
+        const incrementById = new Map(increment.map((item) => [item.messageId, item]));
+        for (const message of messages) {
+          const latest = incrementById.get(message.messageId);
+          if (latest !== undefined) expect(message).toEqual(latest);
+        }
+      }),
+      { numRuns: 250 },
+    );
   });
 });

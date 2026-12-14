@@ -27,6 +27,7 @@ import {
   normalizeT4BotName,
   parseT4BotMemory,
   resolveBotDirectory,
+  stableT4BotId,
   syncT4BotsFromDisk,
 } from "./t4BotFiles.ts";
 
@@ -155,6 +156,23 @@ describe("t4 bot file path safety", () => {
       assert.strictEqual(normalizeT4BotName("  Bug   调查  "), "Bug_调查");
     }),
   );
+
+  it.effect("property: bot ids starting with bot: stay verbatim and never double-prefix", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(fc.string({ minLength: 1, maxLength: 40 }), (rawId) => {
+          const stable = stableT4BotId(rawId);
+          if (rawId.startsWith("bot:")) {
+            assert.strictEqual(stable, rawId);
+          } else {
+            assert.strictEqual(stable, `bot:t4:${rawId}`);
+            assert.isFalse(stable.startsWith("bot:t4:bot:"));
+          }
+        }),
+        { numRuns: 250 },
+      );
+    }),
+  );
 });
 
 describe("t4 bot disk to SQLite sync", () => {
@@ -250,6 +268,49 @@ describe("t4 bot disk to SQLite sync", () => {
           NodeFS.readFileSync(NodePath.join(sample, "memory", "journal", "note.md"), "utf8"),
           "keep memory untouched\n",
         );
+      }).pipe(
+        Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect("imports a bot.json carrying a bot: id verbatim instead of double-prefixing", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-prefixed-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      writeSampleBotDir(botsRoot, "prefixed", {
+        id: "bot:existing-id",
+        name: "Prefixed",
+        agent: "pi",
+        avatar: "mascot:P1",
+        soul: "prefixed soul\n",
+        memory: sampleMemory("prefixed fact"),
+      });
+      const database = NodeSqliteClient.layer({
+        filename: NodePath.join(work, "statev2.sqlite"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const state = createT4BotFileSyncState();
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-01T00:00:00.000Z",
+        });
+        const rows = yield* sql<{ readonly bot_id: string; readonly name: string }>`
+          SELECT bot_id, name FROM bots
+        `;
+        assert.deepStrictEqual(
+          rows.map((row) => [row.bot_id, row.name]),
+          [["bot:existing-id", "Prefixed"]],
+        );
+        assert.deepStrictEqual(
+          state.metadata.get(BotId.make("bot:existing-id"))?.sourceDir,
+          "prefixed",
+        );
+        assert.isUndefined(state.metadata.get(BotId.make("bot:t4:bot:existing-id")));
       }).pipe(
         Effect.provide(database),
         Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
@@ -559,6 +620,171 @@ describe("t4 bot sync security, watermarks, and bidirectional notes", () => {
         assert.notInclude(row?.persona ?? "", "TOP SECRET");
       }).pipe(
         Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect("keeps the previous synced mtime watermark when a bot folder sync fails", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-failure-watermark-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "retry-bot", {
+        id: "retry-id",
+        name: "Retry Bot",
+        agent: "pi",
+        avatar: "",
+        soul: "old soul\n",
+        memory: sampleMemory("first fact"),
+      });
+      const database = NodeSqliteClient.layer({
+        filename: NodePath.join(work, "statev2.sqlite"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const state = createT4BotFileSyncState();
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-01T00:00:00.000Z",
+        });
+        const syncedBefore = new Map(state.syncedMtimes);
+        const soulPath = NodePath.join(sample, "SOUL.md");
+        writeText(soulPath, "new soul\n");
+        setMtime(soulPath, "2099-01-01T00:00:00.000Z");
+        yield* sql`
+          CREATE TRIGGER fail_bots_update BEFORE UPDATE ON bots
+          BEGIN SELECT RAISE(ABORT, 'simulated bot update failure'); END
+        `;
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-02T00:00:00.000Z",
+        });
+        const [failed] = yield* sql<{ readonly persona: string }>`
+          SELECT persona FROM bots WHERE bot_id = 'bot:t4:retry-id'
+        `;
+        assert.strictEqual(failed?.persona, "old soul\n");
+        assert.deepStrictEqual(state.syncedMtimes, syncedBefore);
+        yield* sql`DROP TRIGGER fail_bots_update`;
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-03T00:00:00.000Z",
+        });
+        const [recovered] = yield* sql<{ readonly persona: string }>`
+          SELECT persona FROM bots WHERE bot_id = 'bot:t4:retry-id'
+        `;
+        assert.strictEqual(recovered?.persona, "new soul\n");
+      }).pipe(
+        Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect(
+    "syncs disk before createBot so an existing same-name folder is not renamed to _2",
+    () =>
+      Effect.gen(function* () {
+        const work = tempDir("t4-bot-create-sync-");
+        const botsRoot = NodePath.join(work, "t4-bots");
+        writeSampleBotDir(botsRoot, "red", {
+          id: "disk-red",
+          name: "red",
+          agent: "pi",
+          avatar: "mascot:R1",
+          soul: "disk red\n",
+          memory: sampleMemory("disk fact"),
+        });
+        const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const rooms = yield* RoomService.RoomService;
+          const conflict = yield* rooms
+            .createBot({
+              name: "red",
+              persona: "new red",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(conflict.code, "conflict");
+          const listed = yield* rooms.listBots();
+          assert.deepStrictEqual(
+            listed.bots.map((bot) => [bot.name, bot.sourceDir]),
+            [["red", "red"]],
+          );
+          assert.isFalse(NodeFS.existsSync(NodePath.join(botsRoot, "red-2")));
+          const botJson = JSON.parse(
+            NodeFS.readFileSync(NodePath.join(botsRoot, "red", "bot.json"), "utf8"),
+          ) as Record<string, unknown>;
+          assert.strictEqual(botJson.id, "disk-red");
+          assert.strictEqual(botJson.name, "red");
+        }).pipe(
+          Effect.provide(Layer.merge(database, roomLayer)),
+          Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+        );
+      }),
+  );
+
+  it.effect("updateBot syncs an external SOUL.md before advancing updated_at", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-update-sync-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "external-bot", {
+        id: "external-id",
+        name: "External",
+        agent: "pi",
+        avatar: "mascot:E1",
+        soul: "external soul\n",
+        memory: sampleMemory("external fact"),
+      });
+      setMtime(NodePath.join(sample, "SOUL.md"), "2026-06-01T00:00:00.000Z");
+      const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const botId = BotId.make("bot:t4:external-id");
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit,
+            created_at, updated_at
+          ) VALUES (
+            ${botId}, 'External', 'external', 'old db soul\n', ${JSON.stringify(model)},
+            'full-access', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        const rooms = yield* RoomService.RoomService;
+        const updated = yield* rooms.updateBot({ botId, name: "Renamed" });
+        assert.strictEqual(updated.name, "Renamed");
+        assert.strictEqual(updated.persona, "external soul\n");
+        const [row] = yield* sql<{ readonly persona: string; readonly name: string }>`
+          SELECT persona, name FROM bots WHERE bot_id = ${botId}
+        `;
+        assert.strictEqual(row?.persona, "external soul\n");
+        assert.strictEqual(row?.name, "Renamed");
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(sample, "SOUL.md"), "utf8"),
+          "external soul\n",
+        );
+        const botJson = JSON.parse(
+          NodeFS.readFileSync(NodePath.join(sample, "bot.json"), "utf8"),
+        ) as Record<string, unknown>;
+        assert.strictEqual(botJson.name, "Renamed");
+        assert.strictEqual(botJson.id, "external-id");
+
+        writeText(NodePath.join(sample, "SOUL.md"), "second external\n");
+        setMtime(NodePath.join(sample, "SOUL.md"), "2099-01-01T00:00:00.000Z");
+        const explicit = yield* rooms.updateBot({ botId, persona: "explicit soul\n" });
+        assert.strictEqual(explicit.persona, "explicit soul\n");
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(sample, "SOUL.md"), "utf8"),
+          "explicit soul\n",
+        );
+      }).pipe(
+        Effect.provide(Layer.merge(database, roomLayer)),
         Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
       );
     }),

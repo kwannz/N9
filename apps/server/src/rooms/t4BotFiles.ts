@@ -121,6 +121,10 @@ const resolveBotFilePath = (
 
 export const normalizeT4BotName = (raw: string): string => raw.trim().replace(/\s+/gu, "_");
 
+/** bot.json 已带 bot: 前缀时保持原样，只有磁盘 slug 才补 bot:t4: 命名空间，避免双前缀断开关联。 */
+export const stableT4BotId = (rawId: string): BotId =>
+  BotId.make(rawId.startsWith("bot:") ? rawId : `bot:t4:${rawId}`);
+
 /** 记事入库与磁盘写回共用同一折行规范：换行折为空格并裁剪空白。 */
 export function normalizeT4BotNoteText(text: string): string | null {
   return normalizeBotNoteText(text.replace(/\r\n?|\n/gu, " "));
@@ -329,6 +333,13 @@ const scanT4BotsDirectory = async (
         soulMtimeMs: soulStat.mtimeMs,
         memoryMtimeMs: memoryStat.mtimeMs,
       };
+      if (
+        watermark.botMtimeMs === null &&
+        watermark.soulMtimeMs === null &&
+        watermark.memoryMtimeMs === null
+      ) {
+        continue;
+      }
       if (sameWatermark(state.syncedMtimes.get(watermarkKey(root, dirent.name)), watermark)) {
         continue;
       }
@@ -741,8 +752,8 @@ export const syncT4BotsFromDisk = Effect.fn("t4BotFiles.syncT4BotsFromDisk")(fun
     const entry = scanned.entry;
     const syncOne = Effect.gen(function* () {
       const rawId = entry.botJsonId ?? entry.slug;
-      const stableId = `bot:t4:${rawId}`;
-      const candidateIds = [stableId, ...(rawId.startsWith("bot:") ? [rawId] : [])];
+      const stableId = stableT4BotId(rawId);
+      const candidateIds = [stableId];
       let row = candidateIds
         .map((candidate) => byId.get(candidate))
         .find((candidate) => candidate !== undefined);
@@ -840,15 +851,15 @@ export const syncT4BotsFromDisk = Effect.fn("t4BotFiles.syncT4BotsFromDisk")(fun
       }
     });
     yield* syncOne.pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          input.state.syncedMtimes.set(watermarkKey(root, entry.slug), scanned.watermark);
+        }),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to sync a T4 bot folder", {
           slug: entry.slug,
           cause: String(cause),
-        }),
-      ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          input.state.syncedMtimes.set(watermarkKey(root, entry.slug), scanned.watermark);
         }),
       ),
     );

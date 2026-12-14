@@ -970,3 +970,189 @@ describe("room mention Unicode and email routing", () => {
     }),
   );
 });
+
+describe("room routing proposal acceptance queue order", () => {
+  const lowA = bot("low-a", "approval-required");
+  const lowB = bot("low-b", "approval-required");
+  const high = bot("high", "full-access");
+
+  it.effect("accepting a proposal moves it behind later deliveries for the same target", () =>
+    Effect.sync(() => {
+      const state = emptyRoomRouteState("room:accept-order", 100);
+      const proposal = applyBotDelivery(state, {
+        tool: "ask",
+        sourceKey: "ask:first",
+        sourceMessageId: MessageId.make("message:ask:first"),
+        target: high,
+        author: { kind: "bot", botId: lowA.botId!, name: lowA.name },
+        authorMemberId: lowA.memberId,
+        authorRuntimeMode: lowA.runtimeMode,
+        text: "first",
+        envelopeText: "first",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        epoch: 0,
+      });
+      assert.isNull(proposal.refusal);
+      const withHuman = applyHumanUtterance(proposal.state, {
+        roomName: "Order",
+        text: "later human",
+        authorName: "You",
+        messageId: MessageId.make("message:human:later"),
+        recipients: [high],
+        eventSequence: 1,
+        createdAt: "2026-01-01T00:00:01.000Z",
+      });
+      assert.isNull(withHuman.refusal);
+      const proposalId = proposal.state.pending[0]!.deliveryId;
+      const accepted = acceptProposal(withHuman.state, proposalId);
+      assert.isNull(accepted.refusal);
+      assert.strictEqual(accepted.state.pending.at(-1)?.deliveryId, proposalId);
+      const delivered: Array<string> = [];
+      let next = accepted.state;
+      for (;;) {
+        const entry = nextPendingForMember(next, high.memberId);
+        if (entry === null) break;
+        delivered.push(entry.deliveryId);
+        next = commitDelivery(next, entry);
+      }
+      assert.lengthOf(delivered, 2);
+      assert.notStrictEqual(delivered[0], proposalId);
+      assert.strictEqual(delivered[1], proposalId);
+      assert.lengthOf(next.pending, 0);
+    }),
+  );
+
+  it.effect(
+    "property: accepting mixed proposal/pending queues never starves entries and drains in order",
+    () =>
+      Effect.sync(() => {
+        const members = [lowA, lowB, high];
+        const Op = fc.record({
+          kind: fc.constantFrom(
+            "human",
+            "proposal-a",
+            "proposal-b",
+            "pending-a",
+            "pending-b",
+            "accept",
+            "drain",
+          ),
+          pick: fc.nat({ max: 999 }),
+        });
+        const drain = (start: RoomRouteState) => {
+          let current = start;
+          const committed: Array<RoomPendingDelivery> = [];
+          for (;;) {
+            let progressed = false;
+            for (const member of members) {
+              const entry = nextPendingForMember(current, member.memberId);
+              if (entry === null) continue;
+              committed.push(entry);
+              current = commitDelivery(current, entry);
+              progressed = true;
+              if (current.paused) return { state: current, committed };
+            }
+            if (!progressed) return { state: current, committed };
+          }
+        };
+        fc.assert(
+          fc.property(fc.array(Op, { maxLength: 16 }), (ops) => {
+            let state = emptyRoomRouteState("room:starvation", 10_000);
+            const committed: Array<RoomPendingDelivery> = [];
+            for (const [index, op] of ops.entries()) {
+              if (op.kind === "human") {
+                const routed = applyHumanUtterance(state, {
+                  roomName: "Starvation",
+                  text: `human ${index}`,
+                  authorName: "You",
+                  messageId: MessageId.make(`message:human:${index}`),
+                  recipients: members,
+                  eventSequence: index,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                });
+                if (routed.refusal !== null) return false;
+                state = routed.state;
+              } else if (op.kind === "proposal-a" || op.kind === "proposal-b") {
+                const author = op.kind === "proposal-a" ? lowA : lowB;
+                const routed = applyBotDelivery(state, {
+                  tool: "ask",
+                  sourceKey: `ask:${index}`,
+                  sourceMessageId: MessageId.make(`message:ask:${index}`),
+                  target: high,
+                  author: { kind: "bot", botId: author.botId!, name: author.name },
+                  authorMemberId: author.memberId,
+                  authorRuntimeMode: author.runtimeMode,
+                  text: `proposal ${index}`,
+                  envelopeText: `proposal ${index}`,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  epoch: state.epoch,
+                });
+                if (routed.refusal !== null) return false;
+                state = routed.state;
+              } else if (op.kind === "pending-a" || op.kind === "pending-b") {
+                const target = op.kind === "pending-a" ? lowA : lowB;
+                const routed = applyBotDelivery(state, {
+                  tool: "ask",
+                  sourceKey: `ask:${index}`,
+                  sourceMessageId: MessageId.make(`message:ask:${index}`),
+                  target,
+                  author: { kind: "bot", botId: high.botId!, name: high.name },
+                  authorMemberId: high.memberId,
+                  authorRuntimeMode: high.runtimeMode,
+                  text: `pending ${index}`,
+                  envelopeText: `pending ${index}`,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  epoch: state.epoch,
+                });
+                if (routed.refusal !== null) return false;
+                state = routed.state;
+              } else if (op.kind === "accept") {
+                const proposals = state.pending.filter((entry) => entry.status === "proposal");
+                if (proposals.length === 0) continue;
+                const chosen = proposals[op.pick % proposals.length]!;
+                const accepted = acceptProposal(state, chosen.deliveryId);
+                if (accepted.refusal !== null) return false;
+                const tail = accepted.state.pending.at(-1);
+                if (tail?.deliveryId !== chosen.deliveryId) return false;
+                if (tail.sequence !== accepted.state.lastSequence) return false;
+                state = accepted.state;
+              } else {
+                const drained = drain(state);
+                committed.push(...drained.committed);
+                state = drained.state;
+              }
+              const sequences = state.pending.map((entry) => entry.sequence);
+              for (let index = 1; index < sequences.length; index += 1) {
+                if (!(sequences[index - 1]! < sequences[index]!)) return false;
+              }
+            }
+            for (;;) {
+              const proposal = state.pending.find((entry) => entry.status === "proposal");
+              if (proposal === undefined) break;
+              const accepted = acceptProposal(state, proposal.deliveryId);
+              if (accepted.refusal !== null) return false;
+              const tail = accepted.state.pending.at(-1);
+              if (tail?.deliveryId !== proposal.deliveryId) return false;
+              state = accepted.state;
+            }
+            const finalDrain = drain(state);
+            committed.push(...finalDrain.committed);
+            state = finalDrain.state;
+            if (state.pending.length !== 0) return false;
+            if (state.paused) return false;
+            const lastSequenceByTarget = new Map<string, number>();
+            const seen = new Set<string>();
+            for (const entry of committed) {
+              if (seen.has(entry.deliveryId)) return false;
+              seen.add(entry.deliveryId);
+              const previous = lastSequenceByTarget.get(entry.targetMemberId) ?? 0;
+              if (!(entry.sequence > previous)) return false;
+              lastSequenceByTarget.set(entry.targetMemberId, entry.sequence);
+            }
+            return true;
+          }),
+          { numRuns: 250, seed: 0x51a7_2504 },
+        );
+      }),
+  );
+});

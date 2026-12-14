@@ -682,22 +682,21 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
           ROOM_UTTERANCE_HISTORY,
         )
       : state.openTells;
+  const acceptedEntry: RoomPendingDelivery = {
+    ...entry,
+    status: "pending",
+    sequence: acceptedSequence,
+    // A human click carries the room's full authority; delivery-time ceiling checks
+    // must not demote it back into a proposal.
+    runtimeModeCeiling: null,
+  };
   return {
     state: {
       ...state,
       lastSequence: acceptedSequence,
-      pending: state.pending.map((candidate) =>
-        candidate.deliveryId === deliveryId
-          ? {
-              ...candidate,
-              status: "pending",
-              sequence: acceptedSequence,
-              // A human click carries the room's full authority; delivery-time ceiling checks
-              // must not demote it back into a proposal.
-              runtimeModeCeiling: null,
-            }
-          : candidate,
-      ),
+      // 新序号最大，必须排到队尾才能维持 pending 按 sequence 严格递增；原地抬高序号会让
+      // 后续旧序号的项永远低于成员水位而被 nextPendingForMember 跳过。
+      pending: [...withoutPending(state, deliveryId), acceptedEntry],
       openAsks,
       openTells,
     },
