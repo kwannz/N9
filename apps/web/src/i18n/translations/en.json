@@ -125,6 +125,16 @@
     ["variable"],
     " on the server."
   ],
+  "9e74bfc4cc7982c2": [
+    ["seats"],
+    " seats · ",
+    ["vendors"],
+    " vendors · ",
+    ["survived"],
+    " survived · ",
+    ["dropped"],
+    " dropped"
+  ],
   "a279312cbf1d834e": "Waiting in the original thread",
   "ba8d5d38bac36bdf": "Sent",
   "d9fb5f81e4193e31": "Not sent",

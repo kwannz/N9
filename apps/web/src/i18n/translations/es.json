@@ -135,6 +135,16 @@
     ["variable"],
     " en el servidor."
   ],
+  "9e74bfc4cc7982c2": [
+    ["seats"],
+    " asientos · ",
+    ["vendors"],
+    " proveedores · ",
+    ["survived"],
+    " sobrevivieron · ",
+    ["dropped"],
+    " descartados"
+  ],
   "a279312cbf1d834e": "En espera en el hilo original",
   "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "No enviado",

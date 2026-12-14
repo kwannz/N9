@@ -140,6 +140,16 @@
     ["variable"],
     " på servern."
   ],
+  "9e74bfc4cc7982c2": [
+    ["seats"],
+    " platser · ",
+    ["vendors"],
+    " leverantörer · ",
+    ["survived"],
+    " överlevde · ",
+    ["dropped"],
+    " bortsorterade"
+  ],
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",
   "ba8d5d38bac36bdf": "Skickat",
   "d9fb5f81e4193e31": "Inte skickat",

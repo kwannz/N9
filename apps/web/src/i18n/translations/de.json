@@ -144,6 +144,16 @@
     ["variable"],
     " auf dem Server."
   ],
+  "9e74bfc4cc7982c2": [
+    ["seats"],
+    " Plätze · ",
+    ["vendors"],
+    " Anbieter · ",
+    ["survived"],
+    " überlebt · ",
+    ["dropped"],
+    " verworfen"
+  ],
   "a279312cbf1d834e": "Wartet im ursprünglichen Thread",
   "ba8d5d38bac36bdf": "Gesendet",
   "d9fb5f81e4193e31": "Nicht gesendet",

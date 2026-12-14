@@ -144,6 +144,16 @@
     ["variable"],
     " sur le serveur."
   ],
+  "9e74bfc4cc7982c2": [
+    ["seats"],
+    " sièges · ",
+    ["vendors"],
+    " fournisseurs · ",
+    ["survived"],
+    " retenus · ",
+    ["dropped"],
+    " écartés"
+  ],
   "a279312cbf1d834e": "En attente dans le fil d'origine",
   "ba8d5d38bac36bdf": "Envoyé",
   "d9fb5f81e4193e31": "Non envoyé",

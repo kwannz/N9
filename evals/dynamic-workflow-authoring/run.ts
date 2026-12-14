@@ -15,10 +15,10 @@ import * as Effect from "effect/Effect";
 
 import {
   dynamicWorkflowAdmissionCachePath,
-  dynamicWorkflowEndpointIdentity,
   writeDynamicWorkflowAdmission,
 } from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/admission.ts";
 import { DYNAMIC_WORKFLOW_GUIDE } from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/guide.ts";
+import { t4HarnessEndpointIdentity } from "../../packages/provider-t4/src/server/conformance.ts";
 import {
   admitDynamicWorkflow,
   C11_PROBE_ID,
@@ -258,7 +258,7 @@ const runCli = async () => {
     const protocol = values.protocol ?? "anthropic";
     const instanceId = ProviderInstanceId.make(instance);
     const entry = {
-      endpoint: dynamicWorkflowEndpointIdentity({ baseUrl, protocol, model }),
+      endpoint: t4HarnessEndpointIdentity({ baseUrl, protocol, model }),
       verdict,
       reason: summary[0]!.cases.flatMap((testCase) => testCase.failReasons).join("; "),
       checkedAt: DateTime.formatIso(DateTime.nowUnsafe()),
