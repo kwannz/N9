@@ -55,7 +55,6 @@ import { forkParked, forkParkedFiber } from "./serverActivation.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
@@ -392,7 +391,7 @@ export const announceStartupPairingUrl = (pairingUrl: string) =>
 
 // Pairing tokens belong only in announceStartupPairingUrl's stdout output.
 export const logBrowserAutoOpenUnavailable = Effect.logInfo("browser auto-open unavailable", {
-  hint: "Open the pairing URL above in your browser.",
+  hint: "Open T4 in your browser.",
 });
 
 export const maybeOpenBrowser = Effect.fn("serverRuntimeStartup.maybeOpenBrowser")(function* (
@@ -418,16 +417,14 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
   );
 
 /**
- * Web mode prints the one-time pairing URL; the browser opens on the pairing page without it,
- * because another OS account can read the launcher's command line.
+ * Web mode logs the URL it is ready on; desktop opens the browser without logging it.
  */
 export const openStartupBrowser = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const target =
     serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
   if (serverConfig.mode !== "desktop") {
-    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
+    yield* Effect.logInfo("T4 web interface ready.", { url: target });
   }
   yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
 });

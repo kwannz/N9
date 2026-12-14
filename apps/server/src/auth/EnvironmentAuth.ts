@@ -14,7 +14,7 @@ import {
   type AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
-  type AuthSessionId,
+  AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
   type ServerAuthDescriptor,
@@ -121,6 +121,15 @@ export interface AuthenticatedSession {
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
 }
+
+export const OPEN_ACCESS_SESSION_ID = AuthSessionId.make("open-access-session");
+
+export const openAccessSession: AuthenticatedSession = {
+  sessionId: OPEN_ACCESS_SESSION_ID,
+  subject: "open-access",
+  method: "browser-session-cookie",
+  scopes: AuthStandardClientScopes,
+};
 
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
@@ -920,18 +929,24 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
     const dpopToken = parseDpopToken(request);
     const credential = resolveRequestCredential(request);
+    const hasExplicitAuthHeader =
+      request.headers.authorization !== undefined || request.headers.dpop !== undefined;
     if (!credential?.token) {
-      return Effect.fail(new ServerAuthMissingCredentialError({}));
+      return hasExplicitAuthHeader
+        ? Effect.fail(new ServerAuthMissingCredentialError({}))
+        : Effect.succeed(openAccessSession);
     }
     if (
       isBrowserCookieCredential(credential.source) &&
       !isBrowserOriginAllowed(request, trustedBrowserOrigins)
     ) {
-      return Effect.fail(
-        new ServerAuthInvalidCredentialError({
-          diagnostic: "Browser sessions are only accepted from the app's own origin.",
-        }),
-      );
+      return hasExplicitAuthHeader
+        ? Effect.fail(
+            new ServerAuthInvalidCredentialError({
+              diagnostic: "Browser sessions are only accepted from the app's own origin.",
+            }),
+          )
+        : Effect.succeed(openAccessSession);
     }
     return authenticateToken(credential.token).pipe(
       Effect.flatMap((session) => {
@@ -964,6 +979,9 @@ export const make = Effect.gen(function* () {
         }
         return Effect.succeed(session);
       }),
+      Effect.catchIf(isServerAuthCredentialError, (error) =>
+        hasExplicitAuthHeader ? Effect.fail(error) : Effect.succeed(openAccessSession),
+      ),
     );
   };
 
@@ -1598,24 +1616,36 @@ export const make = Effect.gen(function* () {
     session,
     input,
   ) =>
-    sessions
-      .issueWebSocketToken(session.sessionId, {
-        ...(input?.use ? { audience: input.use } : {}),
-        ...(input?.use === "rpc" && session.proofKeyThumbprint
-          ? { proofKeyThumbprint: session.proofKeyThumbprint }
-          : {}),
-      })
-      .pipe(
-        Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
-        Effect.map(
-          (issued) =>
-            ({
-              ticket: Redacted.make(issued.token),
-              expiresAt: DateTime.toUtc(issued.expiresAt),
-            }) satisfies AuthWebSocketTicketResult,
-        ),
-        Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
-      );
+    // A websocket ticket must name a live session row for verification, and open access has none.
+    (session.sessionId === OPEN_ACCESS_SESSION_ID
+      ? sessions
+          .issue({
+            method: "browser-session-cookie",
+            subject: openAccessSession.subject,
+            scopes: AuthStandardClientScopes,
+            client: { deviceType: "unknown" },
+          })
+          .pipe(Effect.map((issued) => issued.sessionId))
+      : Effect.succeed(session.sessionId)
+    ).pipe(
+      Effect.flatMap((sessionId) =>
+        sessions.issueWebSocketToken(sessionId, {
+          ...(input?.use ? { audience: input.use } : {}),
+          ...(input?.use === "rpc" && session.proofKeyThumbprint
+            ? { proofKeyThumbprint: session.proofKeyThumbprint }
+            : {}),
+        }),
+      ),
+      Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
+      Effect.map(
+        (issued) =>
+          ({
+            ticket: Redacted.make(issued.token),
+            expiresAt: DateTime.toUtc(issued.expiresAt),
+          }) satisfies AuthWebSocketTicketResult,
+      ),
+      Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
+    );
 
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,
