@@ -234,7 +234,7 @@ export interface ResolvedAddress {
   readonly family: number;
 }
 
-export const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> => {
+const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> => {
   const entries = Array.isArray(result) ? result : [result];
   const addresses: Array<ResolvedAddress> = [];
   for (const entry of entries) {
@@ -322,13 +322,13 @@ const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Agent => {
   return new Agent({ connect: { lookup: pinnedLookup } });
 };
 
-export interface PinnedFetch {
+interface PinnedFetch {
   readonly fetch: typeof globalThis.fetch;
   readonly destroy: () => Promise<void>;
 }
 
 /** 构造绑定已校验地址的 undici fetch；调用方负责通过 destroy 释放连接池。 */
-export const makePinnedFetch = (addresses: ReadonlyArray<ResolvedAddress>): PinnedFetch => {
+const makePinnedFetch = (addresses: ReadonlyArray<ResolvedAddress>): PinnedFetch => {
   const agent = makePinnedAgent(addresses);
   const pinnedFetch = ((
     input: Parameters<typeof undiciFetch>[0],
