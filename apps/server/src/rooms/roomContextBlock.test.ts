@@ -69,7 +69,6 @@ const input = (overrides: Partial<RoomContextBlockInput> = {}): RoomContextBlock
   identity: baseIdentity,
   ledger: ledgerOf(3),
   notes: [note(1), note(2)],
-  conclusions: [{ messageId: "room:msg-1", text: "the parser is the bottleneck" }],
   pointers: [{ messageId: "room:msg-1", author: "blue", kind: "message", text: "PR #12" }],
   roomMessageIds: new Set(["room:msg-1", "room:work-0", "room:work-1"]),
   ...overrides,
@@ -164,32 +163,31 @@ describe("room context block", () => {
     }),
   );
 
-  it.effect("only emits pointers that name room timeline messages", () =>
-    Effect.sync(() => {
-      const rendered = renderRoomContextBlock(
-        input({
-          pointers: [
-            { messageId: "room:msg-1", author: "blue", kind: "message", text: "inside" },
-            { messageId: "thread:elsewhere", author: "x", kind: "message", text: "outside" },
-          ],
-          conclusions: [
-            { messageId: "room:msg-1", text: "inside conclusion" },
-            { messageId: "thread:elsewhere", text: "outside conclusion" },
-          ],
-        }),
-      );
-      assert.include(rendered.incrementalText, "inside conclusion");
-      assert.notInclude(rendered.incrementalText, "outside conclusion");
-      assert.notInclude(rendered.text, "thread:elsewhere");
-      // A ledger item whose message is not in the timeline keeps its text but loses the pointer.
-      const pending = renderRoomContextBlock(
-        input({
-          ledger: ledgerOf(1),
-          roomMessageIds: new Set(),
-        }),
-      );
-      assert.notInclude(pending.incrementalText, "pointer message");
-    }),
+  it.effect(
+    "only emits pointers that name room timeline messages and drops the dead conclusions section",
+    () =>
+      Effect.sync(() => {
+        const rendered = renderRoomContextBlock(
+          input({
+            pointers: [
+              { messageId: "room:msg-1", author: "blue", kind: "message", text: "inside" },
+              { messageId: "thread:elsewhere", author: "x", kind: "message", text: "outside" },
+            ],
+            conclusions: [{ messageId: "room:msg-1", text: "dead conclusion" }],
+          }),
+        );
+        assert.notInclude(rendered.text, "<recent_conclusions>");
+        assert.notInclude(rendered.incrementalText, "dead conclusion");
+        assert.notInclude(rendered.text, "thread:elsewhere");
+        // A ledger item whose message is not in the timeline keeps its text but loses the pointer.
+        const pending = renderRoomContextBlock(
+          input({
+            ledger: ledgerOf(1),
+            roomMessageIds: new Set(),
+          }),
+        );
+        assert.notInclude(pending.incrementalText, "pointer message");
+      }),
   );
 
   it.effect("both delivery channels carry identical block text", () =>

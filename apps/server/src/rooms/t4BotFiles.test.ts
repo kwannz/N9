@@ -21,14 +21,19 @@ import { readBotNotes } from "./botNotes.ts";
 import * as RoomService from "./RoomService.ts";
 import {
   T4_BOT_MEMORY_HEADER,
+  botRenameRetryDelayMs,
   createT4BotFileSyncState,
   formatT4BotMemory,
+  isRetryableBotRenameError,
   isSafeBotSlug,
   normalizeT4BotName,
   parseT4BotMemory,
+  renameWithRetry,
   resolveBotDirectory,
+  resolveDefaultT4BotsRootDir,
   stableT4BotId,
   syncT4BotsFromDisk,
+  T4_BOT_RENAME_RETRY_DELAYS_MS,
 } from "./t4BotFiles.ts";
 
 const model = {
@@ -83,7 +88,7 @@ const futureIso = (iso: string, offsetMs: number): string =>
 describe("t4 bot file path safety", () => {
   it.effect("property: arbitrary strings resolve only when they are safe direct child slugs", () =>
     Effect.sync(() => {
-      const root = "/tmp/t4-bots-root";
+      const root = NodePath.join(NodeOS.tmpdir(), "t4-bots-root");
       const resolvedRoot = NodePath.resolve(root);
       fc.assert(
         fc.property(fc.string(), (slug) => {
@@ -101,7 +106,7 @@ describe("t4 bot file path safety", () => {
 
   it.effect("property: traversal, separators, percent escapes and leading dots are rejected", () =>
     Effect.sync(() => {
-      const root = "/tmp/t4-bots-root";
+      const root = NodePath.join(NodeOS.tmpdir(), "t4-bots-root");
       const malicious = [
         "",
         ".",
@@ -172,6 +177,116 @@ describe("t4 bot file path safety", () => {
         { numRuns: 250 },
       );
     }),
+  );
+
+  it("default t4 bots root prefers T4_BOTS_DIR then baseDir/t4-bots", () => {
+    const previous = process.env.T4_BOTS_DIR;
+    const base = NodePath.join(NodeOS.tmpdir(), "t4-bots-base");
+    try {
+      delete process.env.T4_BOTS_DIR;
+      assert.strictEqual(
+        resolveDefaultT4BotsRootDir({ baseDir: base }),
+        NodePath.join(base, "t4-bots"),
+      );
+      const override = NodePath.join(base, "override-bots");
+      process.env.T4_BOTS_DIR = override;
+      assert.strictEqual(resolveDefaultT4BotsRootDir({ baseDir: base }), override);
+    } finally {
+      if (previous === undefined) delete process.env.T4_BOTS_DIR;
+      else process.env.T4_BOTS_DIR = previous;
+    }
+  });
+
+  it.effect("property: Windows rename retry delays are bounded and non-decreasing", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(fc.integer({ min: -5, max: 12 }), (failureIndex) => {
+          const delay = botRenameRetryDelayMs(failureIndex);
+          if (
+            !Number.isInteger(failureIndex) ||
+            failureIndex < 0 ||
+            failureIndex >= T4_BOT_RENAME_RETRY_DELAYS_MS.length
+          ) {
+            assert.isNull(delay);
+            return;
+          }
+          assert.strictEqual(delay, T4_BOT_RENAME_RETRY_DELAYS_MS[failureIndex]);
+          assert.isAtLeast(delay!, 1);
+          if (failureIndex > 0) assert.isAtLeast(delay!, botRenameRetryDelayMs(failureIndex - 1)!);
+        }),
+        { numRuns: 200 },
+      );
+      assert.isTrue(isRetryableBotRenameError({ code: "EPERM" }));
+      assert.isTrue(isRetryableBotRenameError({ code: "EBUSY" }));
+      assert.isFalse(isRetryableBotRenameError({ code: "ENOENT" }));
+      assert.isFalse(isRetryableBotRenameError(new Error("not retryable")));
+    }),
+  );
+
+  it.effect(
+    "property: renameWithRetry retries only EPERM/EBUSY with short backoff and rethrows",
+    () =>
+      Effect.promise(async () => {
+        await fc.assert(
+          fc.asyncProperty(
+            fc.array(fc.constantFrom("ok", "EPERM", "EBUSY", "ENOENT"), {
+              minLength: 0,
+              maxLength: 8,
+            }),
+            async (outcomes) => {
+              const delays: Array<number> = [];
+              let attempts = 0;
+              let actualError: unknown = null;
+              try {
+                await renameWithRetry({
+                  from: "temp",
+                  to: "target",
+                  rename: async () => {
+                    const outcome = (outcomes[attempts] ?? "ok") as
+                      | "ok"
+                      | "EPERM"
+                      | "EBUSY"
+                      | "ENOENT";
+                    attempts += 1;
+                    if (outcome !== "ok")
+                      throw Object.assign(new Error(outcome), { code: outcome });
+                  },
+                  sleep: async (ms) => {
+                    delays.push(ms);
+                  },
+                });
+              } catch (error) {
+                actualError = error;
+              }
+              let expectedAttempts = 0;
+              let expectedError = false;
+              const expectedDelays: Array<number> = [];
+              let failureIndex = 0;
+              while (true) {
+                const outcome = outcomes[expectedAttempts] ?? "ok";
+                expectedAttempts += 1;
+                if (outcome === "ok") break;
+                if (outcome === "ENOENT") {
+                  expectedError = true;
+                  break;
+                }
+                const delay = T4_BOT_RENAME_RETRY_DELAYS_MS[failureIndex];
+                if (delay === undefined) {
+                  expectedError = true;
+                  break;
+                }
+                expectedDelays.push(delay);
+                failureIndex += 1;
+              }
+              assert.strictEqual(attempts, expectedAttempts);
+              assert.strictEqual(actualError !== null, expectedError);
+              assert.deepStrictEqual(delays, expectedDelays);
+              assert.deepStrictEqual(delays, T4_BOT_RENAME_RETRY_DELAYS_MS.slice(0, delays.length));
+            },
+          ),
+          { numRuns: 150, seed: 0x7e51_7e51 },
+        );
+      }),
   );
 });
 

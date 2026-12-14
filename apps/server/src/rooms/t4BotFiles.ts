@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -80,12 +81,21 @@ const isDirectorySync = (path: string): boolean => {
   }
 };
 
-/** 向上查找仓库根目录的 t4-bots；T4_BOTS_DIR 可显式覆盖，找不到时使用 fallbackRootDir 或返回 null。 */
+/** 环境变量优先；打包部署给 baseDir 时固定为 baseDir/t4-bots，开发树仍向上寻找仓库根目录的 t4-bots。 */
+export interface ResolveT4BotsRootDirOptions {
+  readonly baseDir?: string | null;
+  readonly fallbackRootDir?: string | null;
+}
+
 export const resolveDefaultT4BotsRootDir = (
-  options: { readonly fallbackRootDir?: string | null } = {},
+  options: ResolveT4BotsRootDirOptions = {},
 ): string | null => {
   const configured = process.env[T4_BOTS_DIR_ENV]?.trim();
   if (configured !== undefined && configured.length > 0) return NodePath.resolve(configured);
+  const baseDir = options.baseDir?.trim();
+  if (baseDir !== undefined && baseDir.length > 0) {
+    return NodePath.resolve(baseDir, "t4-bots");
+  }
   let dir = NodePath.resolve(import.meta.dirname);
   for (let depth = 0; depth < 8; depth += 1) {
     const candidate = NodePath.join(dir, "t4-bots");
@@ -376,6 +386,47 @@ const fileKey = (botsRootDir: string, slug: string, fileName: string): string =>
 
 let tempFileCounter = 0;
 
+export const T4_BOT_RENAME_RETRY_DELAYS_MS: ReadonlyArray<number> = [10, 20, 40, 80, 160];
+
+/** 仅 Windows 上文件被杀软或索引器短暂占用时的瞬态错误值得重试；其它错误立即失败。 */
+export function isRetryableBotRenameError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) return false;
+  const code = (error as { readonly code?: unknown }).code;
+  return code === "EPERM" || code === "EBUSY";
+}
+
+/** failureIndex 从 0 计；返回 null 表示重试次数用尽，必须上抛最后一次错误。 */
+export function botRenameRetryDelayMs(failureIndex: number): number | null {
+  if (!Number.isInteger(failureIndex) || failureIndex < 0) return null;
+  return T4_BOT_RENAME_RETRY_DELAYS_MS[failureIndex] ?? null;
+}
+
+export interface RenameWithRetryInput {
+  readonly from: string;
+  readonly to: string;
+  readonly rename: (from: string, to: string) => Promise<void>;
+  readonly sleep: (milliseconds: number) => Promise<void>;
+}
+
+export async function renameWithRetry(input: RenameWithRetryInput): Promise<void> {
+  let failureIndex = 0;
+  while (true) {
+    try {
+      await input.rename(input.from, input.to);
+      return;
+    } catch (error) {
+      if (!isRetryableBotRenameError(error)) throw error;
+      const delay = botRenameRetryDelayMs(failureIndex);
+      if (delay === null) throw error;
+      await input.sleep(delay);
+      failureIndex += 1;
+    }
+  }
+}
+
+const sleep = (milliseconds: number): Promise<void> =>
+  Effect.runPromise(Effect.sleep(Duration.millis(milliseconds)));
+
 const atomicWriteBotFile = Effect.fn("t4BotFiles.atomicWriteBotFile")(function* (
   botsRootDir: string,
   state: T4BotFileSyncState,
@@ -407,7 +458,12 @@ const atomicWriteBotFile = Effect.fn("t4BotFiles.atomicWriteBotFile")(function* 
       const temp = NodePath.join(directory, `.${fileName}.${process.pid}.${tempFileCounter}.tmp`);
       try {
         await NodeFSP.writeFile(temp, content, "utf8");
-        await NodeFSP.rename(temp, target);
+        await renameWithRetry({
+          from: temp,
+          to: target,
+          rename: NodeFSP.rename,
+          sleep,
+        });
       } catch (error) {
         await NodeFSP.rm(temp, { force: true }).catch(() => {});
         throw error;

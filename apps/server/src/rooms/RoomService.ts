@@ -42,6 +42,7 @@ import {
   RoomErrorCode,
   RoomBotNote,
   roomContextBlockRecord,
+  roomEnvelopePayload,
   roomEnvelopeText,
   roomMarkerOf,
   roomMarkerRecord,
@@ -79,6 +80,7 @@ import {
   requiresProposal,
   resolveMemberByName,
   resumeRoom,
+  roomDeliveryId,
   stopRoom,
   type RoomRouteMember,
   type RoomRouteState,
@@ -102,8 +104,14 @@ import {
   recordRotation,
   rotationDecision,
   saveMemberSessionCounters,
+  type RoomMemberSessionCounters,
 } from "./sessionRotation.ts";
-import { renderRoomContextBlock, utf8Bytes, type RoomContextPointer } from "./roomContextBlock.ts";
+import {
+  renderRoomContextBlock,
+  containsSecretFilePath,
+  utf8Bytes,
+  type RoomContextPointer,
+} from "./roomContextBlock.ts";
 import {
   appendRoomPin,
   checkRoomPinCapacity,
@@ -115,9 +123,17 @@ import {
 } from "./roomPins.ts";
 import {
   claimSummaryRebuild,
+  planRoomSummaryRefresh,
   readRoomSummary,
   refreshRoomSummary,
+  roomSummaryMessageIdsHash,
+  roomSummaryMetadataHash,
+  saveRoomSummary,
   summaryMatchesInputs,
+  type RoomSummaryDigest,
+  type RoomSummaryMatchInput,
+  type RoomSummaryMessage,
+  type RoomSummaryRefreshInput,
   type StoredRoomSummary,
 } from "./roomSummary.ts";
 import {
@@ -169,6 +185,33 @@ interface MemberRow {
   readonly name: string;
   readonly bot_name: string | null;
   readonly joined_at: string;
+  readonly thread_runtime_mode: string | null;
+}
+
+interface SummaryMetaRow {
+  readonly message_id: string;
+  readonly thread_id: string;
+  readonly run_id: string | null;
+  readonly role: string;
+  readonly event_sequence: number;
+  readonly created_at: string;
+  readonly streaming: number;
+  readonly packed: string | null;
+}
+
+interface SummaryProjectedMeta {
+  readonly messageId: string;
+  readonly order: number;
+  readonly eventSequence: number;
+  readonly role: "user" | "assistant";
+  readonly threadId: ThreadId;
+  readonly createdAt: string;
+  readonly utteranceNumber: number | null;
+  readonly authorKind: "human" | "bot";
+  readonly text: string;
+  readonly author: RoomSummaryMessage["author"];
+  readonly handoff?: RoomTellHandoff;
+  readonly hasHandoff: boolean;
 }
 
 interface BotNoteRow {
@@ -340,6 +383,20 @@ export interface RoomServiceShape {
   readonly workLedger: (roomId: RoomId) => Effect.Effect<RoomWorkLedger, RoomError>;
   /** Read-only view for the context panel: stored summary, pin board, work ledger and rotations. */
   readonly context: (roomId: RoomId) => Effect.Effect<RoomContextOverview, RoomError>;
+  /** Independent metrics helper; keeps extra fields out of the RoomContextOverview contract. */
+  readonly contextBlockMetrics: (
+    roomId: RoomId,
+  ) => Effect.Effect<
+    { readonly contextBlockBytes: number; readonly droppedItems: number },
+    RoomError
+  >;
+  /** Force a deterministic summary rebuild under the room lock. */
+  readonly rebuildSummary: (roomId: RoomId) => Effect.Effect<StoredRoomSummary | null, RoomError>;
+  /** Rotate one bot member now and use a fresh provider context on its next delivery. */
+  readonly rotateMemberSession: (
+    input: { readonly roomId: RoomId; readonly memberId: RoomMemberId } | RoomId,
+    memberId?: RoomMemberId,
+  ) => Effect.Effect<RoomMemberSessionCounters, RoomError>;
   readonly addPin: (input: {
     readonly roomId: RoomId;
     readonly text: string;
@@ -409,6 +466,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const t4Files = createT4BotFileSyncState();
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
+  const pendingSessionRotations = new Set<string>();
+  const sessionKeyOf = (roomId: string, memberId: string): string => `${roomId}\u0000${memberId}`;
   const countTellCorrection = (key: string): number => {
     const corrections = (tellCorrections.get(key) ?? 0) + 1;
     tellCorrections.set(key, corrections);
@@ -485,10 +544,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (botsRootDir === null) return;
     const metadata = t4Files.metadata.get(botId);
     if (metadata === undefined) return;
-    const notes = yield* sql<{ readonly text: string }>`
-      SELECT text FROM bot_notes WHERE bot_id = ${botId}
-      ORDER BY created_at, note_id
-    `.pipe(Effect.mapError(toRoomError("read bot notes for disk sync")));
+    const notes = yield* provideSql(readBotNotes({ botId })).pipe(
+      Effect.mapError(toRoomError("read bot notes for disk sync")),
+    );
     yield* writeT4BotMemoryFile({
       botsRootDir,
       state: t4Files,
@@ -566,9 +624,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   const readMembers = (roomId: string) =>
     sql<MemberRow>`
-      SELECT m.*, b.name AS bot_name
+      SELECT m.*, b.name AS bot_name,
+             json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode
       FROM room_members m
       LEFT JOIN bots b ON b.bot_id = m.bot_id
+      LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = m.thread_id
       WHERE m.room_id = ${roomId}
       ORDER BY m.joined_at, m.member_id
     `.pipe(Effect.mapError(toRoomError("read room members")));
@@ -686,20 +746,35 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   const loadMembers = Effect.fn("RoomService.loadMembers")(function* (roomId: string) {
     const rows = yield* readMembers(roomId);
+    const resolved = yield* Effect.forEach(
+      rows,
+      (row) => {
+        if (row.thread_runtime_mode !== null) {
+          return Effect.succeed({
+            row,
+            runtimeMode: row.thread_runtime_mode as RoomRouteMember["runtimeMode"],
+          });
+        }
+        // 测试替身或尚未投影的线程没有 runtime mode 列；退回线程壳保持既有语义。
+        return threadShell(ThreadId.make(row.thread_id)).pipe(
+          Effect.map((shell) => ({ row, runtimeMode: shell?.runtimeMode ?? null })),
+        );
+      },
+      { concurrency: 8 },
+    );
     const members: Array<RoomMember> = [];
     const routeMembers: Array<RoomRouteMember> = [];
-    for (const row of rows) {
+    for (const { row, runtimeMode } of resolved) {
       const member = memberOfRow(row);
       members.push(member);
-      const shell = yield* threadShell(member.threadId);
-      if (shell === null) continue;
+      if (runtimeMode === null) continue;
       routeMembers.push({
         memberId: member.memberId,
         botId: member.botId,
         name: member.name,
         threadId: member.threadId,
         kind: member.kind,
-        runtimeMode: shell.runtimeMode,
+        runtimeMode,
       });
     }
     return { members, routeMembers };
@@ -837,15 +912,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ];
       if (candidates.length > 0) {
         const priorSources = yield* sql<{ readonly source_message_id: string }>`
-          SELECT DISTINCT json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id
-          FROM room_timeline_messages i
-          JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
-          , json_each(m.payload_json, '$.context.records') AS record
-          WHERE i.room_id = ${loaded.room.id}
-            AND i.event_sequence <= ${afterSequence}
-            AND i.role <> 'assistant'
-            AND json_extract(record.value, '$.kind') = 't4-room'
-            AND json_extract(record.value, '$.payload.sourceMessageId') IN ${sql.in(candidates)}
+          SELECT DISTINCT source_message_id
+          FROM room_timeline_messages
+          WHERE room_id = ${loaded.room.id}
+            AND source_message_id IN ${sql.in(candidates)}
+            AND event_sequence <= ${afterSequence}
+            AND role <> 'assistant'
         `.pipe(Effect.mapError(toRoomError("read prior bot delivery sources")));
         for (const prior of priorSources) {
           if (prior.source_message_id !== null) seenBotSourceIds.add(prior.source_message_id);
@@ -883,6 +955,261 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     };
   });
 
+  const recordOf = (value: unknown): Record<string, unknown> | null =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const stringOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+  /** 结构化摘要输入：窄列聚合查询取全量元数据与文本，再切出最近 200 条原文节选窗。 */
+  const loadSummaryDigest = Effect.fn("RoomService.loadSummaryDigest")(function* (
+    loaded: LoadedRoom,
+  ): Effect.fn.Return<RoomSummaryDigest, RoomError> {
+    const threadIds = loaded.members.map((member) => member.threadId);
+    const memberByThread = new Map(loaded.members.map((member) => [member.threadId, member]));
+    const projected: Array<SummaryProjectedMeta> = [];
+    for (const utterance of loaded.state.humanUtterances) {
+      projected.push({
+        messageId: utterance.messageId,
+        order: utterance.eventSequence,
+        eventSequence: utterance.eventSequence,
+        role: "user",
+        threadId: loaded.room.hostThreadId,
+        createdAt: utterance.createdAt,
+        utteranceNumber: utterance.utteranceNumber,
+        authorKind: "human",
+        text: utterance.text,
+        author: { kind: "human", name: utterance.authorName },
+        hasHandoff: false,
+      });
+    }
+    const ringUtteranceNumbers = new Set(
+      loaded.state.humanUtterances.map((utterance) => utterance.utteranceNumber),
+    );
+    const renderedHumanCopies = new Set<number>();
+    const seenBotSources = new Set<string>();
+    if (threadIds.length > 0) {
+      const rows = yield* sql<SummaryMetaRow>`
+        SELECT
+          i.message_id,
+          i.thread_id,
+          i.run_id,
+          i.role,
+          i.event_sequence,
+          i.created_at,
+          m.streaming,
+          json_extract(
+            m.payload_json,
+            '$.id',
+            '$.role',
+            '$.runId',
+            '$.createdAt',
+            '$.text',
+            '$.context.records[0]'
+          ) AS packed
+        FROM room_timeline_messages i
+        JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+        WHERE i.room_id = ${loaded.room.id}
+          AND i.thread_id IN ${sql.in(threadIds)}
+        ORDER BY i.event_sequence, i.message_id
+      `.pipe(Effect.mapError(toRoomError("read the room summary aggregate")));
+      for (const row of rows) {
+        const packed = parseJson(row.packed ?? "null");
+        if (!Array.isArray(packed) || packed.length < 6) continue;
+        const messageId = stringOf(packed[0]);
+        const payloadRole = stringOf(packed[1]);
+        if (messageId === null || (payloadRole !== "user" && payloadRole !== "assistant")) {
+          continue;
+        }
+        const payloadRunId = stringOf(packed[2]);
+        const createdAt = stringOf(packed[3]) ?? row.created_at;
+        const rawText = stringOf(packed[4]) ?? "";
+        const markerRecord = recordOf(packed[5]);
+        const threadId = ThreadId.make(row.thread_id);
+        if (payloadRole === "assistant") {
+          if (row.streaming !== 0 || payloadRunId === null) continue;
+          const member = memberByThread.get(threadId);
+          if (member === undefined) continue;
+          projected.push({
+            messageId,
+            order: row.event_sequence,
+            eventSequence: row.event_sequence,
+            role: "assistant",
+            threadId,
+            createdAt,
+            utteranceNumber: null,
+            authorKind: member.kind,
+            text: rawText,
+            author:
+              member.kind === "bot" && member.botId !== null
+                ? { kind: "bot", botId: member.botId, name: member.name }
+                : { kind: "human", name: member.name },
+            hasHandoff: false,
+          });
+          continue;
+        }
+        if (stringOf(markerRecord?.["kind"]) !== "t4-room") continue;
+        const markerPayload = recordOf(markerRecord?.["payload"]);
+        if (markerPayload === null) continue;
+        if (stringOf(markerPayload["roomId"]) !== loaded.room.id) continue;
+        const markerAuthor = recordOf(markerPayload["author"]);
+        if (markerAuthor === null) continue;
+        const markerAuthorKind = stringOf(markerAuthor["kind"]);
+        const markerAuthorName = stringOf(markerAuthor["name"]);
+        if (markerAuthorKind === null || markerAuthorName === null) continue;
+        const rawHandoff = markerPayload["handoff"];
+        let handoff: RoomTellHandoff | undefined;
+        if (rawHandoff !== undefined) {
+          const decoded = handoffDecode(rawHandoff);
+          if (Option.isNone(decoded)) continue;
+          handoff = decoded.value;
+        }
+        const target = memberByThread.get(threadId);
+        if (target === undefined) continue;
+        const deliveryKind = stringOf(markerPayload["kind"]);
+        if (deliveryKind === "human") {
+          const utteranceNumberRaw = markerPayload["utteranceNumber"];
+          const utteranceNumber =
+            typeof utteranceNumberRaw === "number" ? utteranceNumberRaw : null;
+          if (
+            utteranceNumber === null ||
+            markerAuthorKind !== "human" ||
+            target.kind !== "bot" ||
+            ringUtteranceNumbers.has(utteranceNumber) ||
+            renderedHumanCopies.has(utteranceNumber) ||
+            messageId !==
+              roomDeliveryId(loaded.room.id, `human:${utteranceNumber}`, target.memberId)
+          ) {
+            continue;
+          }
+          renderedHumanCopies.add(utteranceNumber);
+          const prefix = `[Room ${loaded.room.name}] ${markerAuthorName}: `;
+          projected.push({
+            messageId,
+            order: row.event_sequence,
+            eventSequence: row.event_sequence,
+            role: "user",
+            threadId,
+            createdAt,
+            utteranceNumber,
+            authorKind: "human",
+            text: rawText.startsWith(prefix) ? rawText.slice(prefix.length) : rawText,
+            author: { kind: "human", name: markerAuthorName },
+            ...(handoff === undefined ? {} : { handoff }),
+            hasHandoff: handoff !== undefined,
+          });
+          continue;
+        }
+        if (markerAuthorKind !== "bot" || target.kind !== "bot") continue;
+        const markerBotId = stringOf(markerAuthor["botId"]);
+        if (markerBotId === null) continue;
+        const author =
+          loaded.members.find(
+            (member) =>
+              member.kind === "bot" &&
+              member.botId !== null &&
+              markerBotId !== null &&
+              member.botId === markerBotId,
+          ) ??
+          loaded.members.find(
+            (member) => member.kind === "bot" && member.name === markerAuthorName,
+          );
+        if (author === undefined || author.memberId === target.memberId) continue;
+        const sourceKey = stringOf(markerPayload["sourceMessageId"]) ?? messageId;
+        if (seenBotSources.has(sourceKey)) continue;
+        seenBotSources.add(sourceKey);
+        projected.push({
+          messageId,
+          order: row.event_sequence,
+          eventSequence: row.event_sequence,
+          role: "user",
+          threadId,
+          createdAt,
+          utteranceNumber: null,
+          authorKind: "bot",
+          text: roomEnvelopePayload(rawText),
+          author: {
+            kind: "bot",
+            botId: author.botId ?? BotId.make(author.memberId),
+            name: author.name,
+          },
+          ...(handoff === undefined ? {} : { handoff }),
+          hasHandoff: handoff !== undefined,
+        });
+      }
+    }
+    const utteranceRank = (meta: SummaryProjectedMeta): number =>
+      meta.utteranceNumber ?? Number.MAX_SAFE_INTEGER;
+    projected.sort(
+      (left, right) =>
+        left.order - right.order ||
+        utteranceRank(left) - utteranceRank(right) ||
+        left.messageId.localeCompare(right.messageId),
+    );
+    const messageFromMeta = (meta: SummaryProjectedMeta): RoomSummaryMessage => ({
+      messageId: meta.messageId,
+      threadId: meta.threadId,
+      author: meta.author,
+      role: meta.role,
+      text: meta.text,
+      createdAt: meta.createdAt,
+      ...(meta.handoff === undefined ? {} : { handoff: meta.handoff }),
+    });
+    const messageIdsOrdered = projected.map((meta) => meta.messageId);
+    const visible = projected.filter((meta) => !containsSecretFilePath(meta.text));
+    const visibleMessageIds = new Set(visible.map((meta) => meta.messageId));
+    const threadByMessageId = new Map<string, string>();
+    for (const meta of visible) threadByMessageId.set(meta.messageId, meta.threadId);
+    const latestHumanMeta = visible.findLast((meta) => meta.authorKind === "human") ?? null;
+    const handoffMessages = visible.flatMap((meta) =>
+      meta.handoff === undefined ? [] : [{ ...messageFromMeta(meta), handoff: meta.handoff }],
+    );
+    const excerptMessages = visible.slice(-200).map((meta) => messageFromMeta(meta));
+    return {
+      messageCount: projected.length,
+      firstMessageId: messageIdsOrdered[0] ?? null,
+      lastMessageId: messageIdsOrdered.at(-1) ?? null,
+      messageIdsOrdered,
+      coveredMessageBytes: projected.reduce((sum, meta) => sum + utf8Bytes(meta.text), 0),
+      coveredMessageIdsHash: roomSummaryMessageIdsHash(messageIdsOrdered),
+      latestHuman: latestHumanMeta === null ? null : messageFromMeta(latestHumanMeta),
+      handoffMessages: handoffMessages as RoomSummaryDigest["handoffMessages"],
+      excerptMessages,
+      messageIds: new Set(messageIdsOrdered),
+      visibleMessageIds,
+      threadByMessageId,
+    };
+  });
+
+  const summaryMatchInputOf = (
+    loaded: LoadedRoom,
+    pins: ReadonlyArray<RoomPin>,
+    ledger: RoomWorkLedger,
+    timelineFingerprint: RoomSummaryMatchInput["timelineFingerprint"],
+  ): RoomSummaryMatchInput => ({
+    timelineFingerprint,
+    room: {
+      roomId: loaded.room.id,
+      roomName: loaded.room.name,
+      replyPolicy: loaded.room.replyPolicy,
+      handoffLimit: loaded.room.handoffLimit,
+    },
+    members: loaded.members.map((candidate) => ({
+      memberId: candidate.memberId,
+      name: candidate.name,
+      kind: candidate.kind,
+    })),
+    status: {
+      epoch: loaded.state.epoch,
+      paused: loaded.state.paused,
+      stopReason: loaded.state.stopReason,
+    },
+    ledger,
+    openAsks: loaded.state.openAsks,
+    openTells: loaded.state.openTells,
+    pins,
+  });
+
   /** Count + high-water event sequence; equal values mean the summary's message window is unchanged. */
   const timelineFingerprintFor = Effect.fn("RoomService.timelineFingerprintFor")(function* (
     loaded: LoadedRoom,
@@ -904,11 +1231,40 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     };
   });
 
-  /** The state inputs the summary fingerprint compares; sorted so storage order is irrelevant. */
-  const summaryStateOf = (loaded: LoadedRoom, pins: ReadonlyArray<RoomPin>) => ({
-    openAskIds: loaded.state.openAsks.map((ask) => ask.askId).sort(),
-    openTellIds: loaded.state.openTells.map((tell) => tell.tellId).sort(),
-    pinIds: pins.map((pin) => pin.pinId).sort(),
+  const summaryRefreshInputOf = (
+    loaded: LoadedRoom,
+    pins: ReadonlyArray<RoomPin>,
+    ledger: RoomWorkLedger,
+    digest: RoomSummaryDigest,
+    timelineFingerprint: RoomSummaryMatchInput["timelineFingerprint"],
+    generatedAt: string,
+    force: boolean,
+  ): RoomSummaryRefreshInput => ({
+    room: {
+      roomId: loaded.room.id,
+      roomName: loaded.room.name,
+      replyPolicy: loaded.room.replyPolicy,
+      handoffLimit: loaded.room.handoffLimit,
+    },
+    members: loaded.members.map((candidate) => ({
+      memberId: candidate.memberId,
+      name: candidate.name,
+      kind: candidate.kind,
+    })),
+    status: {
+      epoch: loaded.state.epoch,
+      paused: loaded.state.paused,
+      stopReason: loaded.state.stopReason,
+    },
+    ledger,
+    openAsks: loaded.state.openAsks,
+    openTells: loaded.state.openTells,
+    messages: [],
+    digest,
+    pins,
+    timelineFingerprint,
+    generatedAt,
+    ...(force ? { force: true } : {}),
   });
 
   /**
@@ -921,7 +1277,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     ledger: RoomWorkLedger,
     options: { readonly force?: boolean } = {},
   ) {
-    const stateIds = summaryStateOf(loaded, pins);
     const fingerprint = yield* timelineFingerprintFor(loaded);
     const previous = yield* provideSql(readRoomSummary({ roomId: loaded.room.id })).pipe(
       Effect.mapError(toRoomError("read the room summary")),
@@ -932,55 +1287,23 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (
       previous !== null &&
       options.force !== true &&
-      summaryMatchesInputs(previous, {
-        timelineFingerprint: fingerprint,
-        ...stateIds,
-      })
+      summaryMatchesInputs(previous, summaryMatchInputOf(loaded, pins, ledger, fingerprint))
     ) {
       return previous;
     }
-    const timeline = yield* readRoomTimeline(loaded);
-    const summaryMessages = timeline.items.flatMap((item) => {
-      if (item.type !== "message") return [];
-      const handoff = timeline.handoffs.get(item.messageId);
-      return [
-        {
-          messageId: item.messageId,
-          author: item.author,
-          role: item.role,
-          text: item.text,
-          createdAt: item.createdAt,
-          ...(handoff === undefined ? {} : { handoff }),
-        },
-      ];
-    });
+    const digest = yield* loadSummaryDigest(loaded);
     return yield* provideSql(
-      refreshRoomSummary({
-        room: {
-          roomId: loaded.room.id,
-          roomName: loaded.room.name,
-          replyPolicy: loaded.room.replyPolicy,
-          handoffLimit: loaded.room.handoffLimit,
-        },
-        members: loaded.members.map((candidate) => ({
-          memberId: candidate.memberId,
-          name: candidate.name,
-          kind: candidate.kind,
-        })),
-        status: {
-          epoch: loaded.state.epoch,
-          paused: loaded.state.paused,
-          stopReason: loaded.state.stopReason,
-        },
-        ledger,
-        openAsks: loaded.state.openAsks,
-        openTells: loaded.state.openTells,
-        messages: summaryMessages,
-        pins,
-        timelineFingerprint: fingerprint,
-        generatedAt: yield* nowIso,
-        ...(options.force === true ? { force: true } : {}),
-      }),
+      refreshRoomSummary(
+        summaryRefreshInputOf(
+          loaded,
+          pins,
+          ledger,
+          digest,
+          fingerprint,
+          yield* nowIso,
+          options.force === true,
+        ),
+      ),
     );
   });
 
@@ -993,22 +1316,87 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       claimSummaryRebuild(inFlightSummaryRebuilds, roomId),
     );
     if (!shouldStart) return;
-    yield* lockRoom(
-      roomId,
-      Effect.gen(function* () {
-        const current = yield* loadRoom(roomId).pipe(Effect.option);
-        if (Option.isNone(current)) return;
-        const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
-          Effect.mapError(toRoomError("read room pins")),
-          Effect.orElseSucceed(() => []),
-        );
-        yield* refreshSummaryForRoom(
-          current.value,
-          pins,
-          deriveWorkLedger(current.value.state),
-        ).pipe(Effect.ignore);
-      }),
-    ).pipe(
+    yield* Effect.gen(function* () {
+      const snapshot = yield* loadRoom(roomId).pipe(Effect.option);
+      if (Option.isNone(snapshot)) return;
+      const loaded = snapshot.value;
+      const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+        Effect.mapError(toRoomError("read room pins")),
+        Effect.orElseSucceed(() => []),
+      );
+      const ledger = deriveWorkLedger(loaded.state);
+      const fingerprint = yield* timelineFingerprintFor(loaded);
+      const previous = yield* provideSql(readRoomSummary({ roomId })).pipe(
+        Effect.mapError(toRoomError("read the room summary")),
+        Effect.orElseSucceed(() => null),
+      );
+      const matchInput = summaryMatchInputOf(loaded, pins, ledger, fingerprint);
+      if (previous !== null && summaryMatchesInputs(previous, matchInput)) return;
+      const digest = yield* loadSummaryDigest(loaded);
+      const generatedAt = yield* nowIso;
+      const refreshInput = summaryRefreshInputOf(
+        loaded,
+        pins,
+        ledger,
+        digest,
+        fingerprint,
+        generatedAt,
+        false,
+      );
+      const plan = planRoomSummaryRefresh(previous, refreshInput, digest);
+      const plannedSummary = plan.built;
+      if (plannedSummary === null) return;
+      const preparedMetaHash = roomSummaryMetadataHash(matchInput);
+      // Heavy digest/plan work happened outside the lock; hold it only for the final freshness
+      // check plus write so a stale rebuild can never overwrite newer state (M1/async single-flight).
+      yield* locks.withLock(
+        `room:${roomId}`,
+        Effect.gen(function* () {
+          const current = yield* loadRoom(roomId).pipe(Effect.option);
+          if (Option.isNone(current)) return;
+          const currentPins = yield* provideSql(readRoomPins({ roomId })).pipe(
+            Effect.mapError(toRoomError("read room pins")),
+            Effect.orElseSucceed(() => []),
+          );
+          const currentLedger = deriveWorkLedger(current.value.state);
+          const currentFingerprint = yield* timelineFingerprintFor(current.value);
+          const currentMatch = summaryMatchInputOf(
+            current.value,
+            currentPins,
+            currentLedger,
+            currentFingerprint,
+          );
+          if (
+            currentFingerprint.messageCount !== fingerprint.messageCount ||
+            currentFingerprint.maxSequence !== fingerprint.maxSequence ||
+            currentFingerprint.humanCount !== fingerprint.humanCount ||
+            currentFingerprint.lastHumanMessageId !== fingerprint.lastHumanMessageId ||
+            roomSummaryMetadataHash(currentMatch) !== preparedMetaHash
+          ) {
+            return;
+          }
+          const currentSummary = yield* provideSql(readRoomSummary({ roomId })).pipe(
+            Effect.mapError(toRoomError("read the room summary")),
+            Effect.orElseSucceed(() => null),
+          );
+          if (
+            (currentSummary?.generatedAt ?? null) !== (previous?.generatedAt ?? null) ||
+            (currentSummary?.summaryInputsHash ?? null) !== (previous?.summaryInputsHash ?? null) ||
+            (currentSummary?.watermark.messageCount ?? null) !==
+              (previous?.watermark.messageCount ?? null)
+          ) {
+            return;
+          }
+          yield* provideSql(
+            saveRoomSummary({
+              summary: plannedSummary,
+              generatedAt,
+              force: plan.forceSave,
+            }),
+          );
+        }),
+      );
+    }).pipe(
       Effect.ensuring(Effect.sync(() => inFlightSummaryRebuilds.delete(roomId))),
       Effect.ignore,
       Effect.forkIn(serviceScope),
@@ -1215,18 +1603,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.mapError(toRoomError("read the room summary")),
       Effect.orElseSucceed(() => null),
     );
-    if (summary !== null) {
-      const fingerprint = yield* timelineFingerprintFor(loaded);
-      if (
-        !summaryMatchesInputs(summary, {
-          timelineFingerprint: fingerprint,
-          ...summaryStateOf(loaded, pins),
-        })
-      ) {
-        // The delivery keeps the last good summary and a detached fiber catches up under the room
-        // lock; the hot path never reads the whole timeline.
-        yield* scheduleSummaryRebuild(loaded.room.id);
-      }
+    const summaryInputs = summaryMatchInputOf(
+      loaded,
+      pins,
+      deriveWorkLedger(loaded.state),
+      yield* timelineFingerprintFor(loaded),
+    );
+    if (summary === null || !summaryMatchesInputs(summary, summaryInputs)) {
+      // The delivery keeps the last good summary and a detached fiber catches up outside the room
+      // lock; the hot path never reads the whole timeline, including the null first-build case.
+      yield* scheduleSummaryRebuild(loaded.room.id);
     }
     const block = yield* buildRoomContextBlock(loaded, member, entry, pins, summary);
     const countersEffect = readMemberSessionCounters({
@@ -1244,6 +1630,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       observedCompaction: signals.observedCompaction,
       counters,
     });
+    const rotationKey = sessionKeyOf(loaded.room.id, member.memberId);
+    const forcedRotation = yield* Effect.sync(() => pendingSessionRotations.has(rotationKey));
+    const shouldRotate = decision.rotate || forcedRotation;
     const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -1254,12 +1643,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         attachments: [],
         context: contextFor(loaded, entry, block) as unknown as OrchestrationMessageContext,
         dispatchMode: { type: "start_immediately" },
-        ...(decision.rotate ? { freshContext: true } : {}),
+        ...(shouldRotate ? { freshContext: true } : {}),
         createdBy: entry.author.kind === "human" ? "user" : "agent",
         creationSource: "server",
         ...(authorMember === undefined ? {} : { senderThreadId: authorMember.threadId }),
       })
       .pipe(Effect.mapError(toRoomError("deliver a room message")));
+    if (forcedRotation) {
+      yield* Effect.sync(() => pendingSessionRotations.delete(rotationKey));
+    }
     // Register the run immediately so a fast assistant reply on a shared thread resolves to this
     // room even before the projection/event trigger has settled.
     const messageEvent = dispatched.storedEvents.find(
@@ -1275,14 +1667,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         `.pipe(Effect.mapError(toRoomError("register a room run")));
         yield* sql`
           INSERT INTO room_timeline_messages (
-            room_id, message_id, thread_id, run_id, role, event_sequence, created_at
+            room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
           ) VALUES (
             ${loaded.room.id}, ${entry.deliveryId}, ${member.threadId}, ${runId}, 'user',
-            ${messageEvent.sequence}, ${DateTime.formatIso(messageEvent.event.payload.createdAt)}
+            ${entry.sourceMessageId}, ${messageEvent.sequence},
+            ${DateTime.formatIso(messageEvent.event.payload.createdAt)}
           )
           ON CONFLICT(room_id, message_id) DO UPDATE SET
             event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
-            run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id)
+            run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id),
+            source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id)
         `.pipe(Effect.mapError(toRoomError("index a room delivery")));
       }
     }
@@ -1826,7 +2220,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (roomRows.length === 0) return [];
     const roomIds = roomRows.map((row) => row.room_id);
     const memberRows = yield* sql<MemberRow>`
-        SELECT m.*, b.name AS bot_name
+        SELECT m.*, b.name AS bot_name, NULL AS thread_runtime_mode
         FROM room_members m
         LEFT JOIN bots b ON b.bot_id = m.bot_id
         WHERE m.room_id IN ${sql.in(roomIds)}
@@ -2234,7 +2628,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.mapError(toRoomError("read the room summary")),
       Effect.orElseSucceed(() => null),
     );
-    const summary = stored === null ? null : { ...stored, roomId: RoomId.make(stored.roomId) };
+    const summary =
+      stored === null
+        ? null
+        : {
+            roomId: RoomId.make(stored.roomId),
+            text: stored.text,
+            bytes: stored.bytes,
+            coveredMessageBytes: stored.coveredMessageBytes,
+            watermark: stored.watermark,
+            pointers: stored.pointers,
+            generatedAt: stored.generatedAt,
+          };
     const pins = yield* readPinBoard(roomId);
     const rotationRows = yield* sql<RotationRow>`
       SELECT member_id, rotation_count, last_rotation_at
@@ -2260,6 +2665,96 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             ],
       ),
     } satisfies RoomContextOverview;
+  });
+
+  const contextBlockMetrics = Effect.fn("RoomService.contextBlockMetrics")(function* (
+    roomId: RoomId,
+  ) {
+    const loaded = yield* loadRoom(roomId);
+    const member =
+      loaded.members.find((candidate) => candidate.kind === "bot") ?? loaded.members[0];
+    if (member === undefined) return yield* fail("not_found", `Room ${roomId} has no member.`);
+    const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+      Effect.mapError(toRoomError("read room pins")),
+      Effect.orElseSucceed(() => []),
+    );
+    const summary = yield* provideSql(readRoomSummary({ roomId })).pipe(
+      Effect.mapError(toRoomError("read the room summary")),
+      Effect.orElseSucceed(() => null),
+    );
+    const hostName = loaded.members.find((candidate) => candidate.kind === "human")?.name ?? "User";
+    const previewEntry: RoomPendingDelivery = {
+      deliveryId: MessageId.make(`room:context-preview:${member.memberId}`),
+      sequence: 0,
+      sourceKey: "context-preview",
+      sourceMessageId: MessageId.make("room:context-preview"),
+      targetMemberId: member.memberId,
+      kind: "human",
+      text: "",
+      author: { kind: "human", name: hostName },
+      runtimeModeCeiling: null,
+      status: "pending",
+      epoch: loaded.state.epoch,
+      createdAt: yield* nowIso,
+    };
+    const block = yield* buildRoomContextBlock(loaded, member, previewEntry, pins, summary);
+    return { contextBlockBytes: block.bytes, droppedItems: block.droppedItems };
+  });
+
+  const rebuildSummary = Effect.fn("RoomService.rebuildSummary")(function* (roomId: RoomId) {
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(roomId);
+        const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+          Effect.mapError(toRoomError("read room pins")),
+          Effect.orElseSucceed(() => []),
+        );
+        yield* refreshSummaryForRoom(loaded, pins, deriveWorkLedger(loaded.state), {
+          force: true,
+        }).pipe(
+          Effect.mapError((cause) =>
+            isRoomError(cause) ? cause : toRoomError("rebuild the room summary")(cause),
+          ),
+        );
+        return yield* provideSql(readRoomSummary({ roomId })).pipe(
+          Effect.mapError(toRoomError("read the room summary")),
+        );
+      }),
+    );
+  });
+
+  const rotateMemberSession = Effect.fn("RoomService.rotateMemberSession")(function* (
+    input: { readonly roomId: RoomId; readonly memberId: RoomMemberId } | RoomId,
+    maybeMemberId?: RoomMemberId,
+  ) {
+    const roomId = typeof input === "string" ? input : input.roomId;
+    const memberId = typeof input === "string" ? maybeMemberId : input.memberId;
+    if (memberId === undefined)
+      return yield* fail("invalid_request", "A member is required to rotate its session.");
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(roomId);
+        const member = loaded.members.find((candidate) => candidate.memberId === memberId);
+        if (member === undefined) {
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only bot members have rotatable sessions.");
+        }
+        const counters = yield* provideSql(readMemberSessionCounters({ roomId, memberId })).pipe(
+          Effect.mapError(toRoomError("read member session counters")),
+        );
+        const rotatedAt = yield* nowIso;
+        const next = recordRotation(counters, rotatedAt);
+        yield* provideSql(
+          saveMemberSessionCounters({ roomId, memberId, counters: next, updatedAt: rotatedAt }),
+        ).pipe(Effect.mapError(toRoomError("save member session counters")));
+        yield* Effect.sync(() => pendingSessionRotations.add(sessionKeyOf(roomId, memberId)));
+        return next;
+      }),
+    );
   });
 
   const addPin = Effect.fn("RoomService.addPin")(function* (input: {
@@ -2707,6 +3202,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     isMemberThread,
     workLedger,
     context,
+    contextBlockMetrics,
+    rebuildSummary,
+    rotateMemberSession,
     addPin,
     removePin,
     listBotNotes,
@@ -2751,12 +3249,10 @@ export interface RoomServiceOptions {
 
 const resolveBotsRootDir = (
   value: string | null | undefined,
-  fallbackRootDir?: string,
+  options: { readonly baseDir?: string; readonly fallbackRootDir?: string } = {},
 ): string | null => {
   if (value === null) return null;
-  if (value === undefined) {
-    return resolveDefaultT4BotsRootDir(fallbackRootDir === undefined ? {} : { fallbackRootDir });
-  }
+  if (value === undefined) return resolveDefaultT4BotsRootDir(options);
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
 };
@@ -2766,10 +3262,13 @@ export const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function
   options: RoomServiceOptions = {},
 ) {
   const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-  const fallbackRootDir = Option.isSome(config)
-    ? NodePath.join(config.value.stateDir, "t4-bots")
-    : undefined;
-  return yield* make({ botsRootDir: resolveBotsRootDir(options.botsRootDir, fallbackRootDir) });
+  const rootOptions: { readonly baseDir?: string; readonly fallbackRootDir?: string } =
+    Option.isNone(config)
+      ? {}
+      : config.value.devUrl === undefined
+        ? { baseDir: config.value.baseDir }
+        : { fallbackRootDir: NodePath.join(config.value.stateDir, "t4-bots") };
+  return yield* make({ botsRootDir: resolveBotsRootDir(options.botsRootDir, rootOptions) });
 });
 
 export const layerWithOptions = (options: RoomServiceOptions = {}) =>

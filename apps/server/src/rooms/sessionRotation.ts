@@ -9,6 +9,8 @@ import type * as SqlError from "effect/sql/SqlError";
 const ROOM_ROTATION_USAGE_RATIO = 0.7;
 export const ROOM_ROTATION_MAX_WAKES = 24;
 export const ROOM_ROTATION_MAX_DELIVERY_BYTES = 96 * 1024;
+/** Provider 只上报 token 却未给出真实窗口时的保守上限，避免活锁与无限增长。 */
+export const ROOM_ROTATION_FALLBACK_CONTEXT_TOKENS = 128 * 1024;
 
 export interface RoomMemberSessionCounters {
   readonly wakesSinceRotation: number;
@@ -51,12 +53,22 @@ export type RoomRotationDecision =
   | { readonly rotate: false }
   | { readonly rotate: true; readonly reason: RoomRotationReason };
 
-/** The usage trigger only fires when a real window or provider threshold is known. */
+/** Provider 声称的可用上限；null 表示只有用量、没有可信窗口，需要保守默认值。 */
+function declaredUsageCeiling(usage: RoomSessionUsage | null): number | null {
+  if (usage === null) return null;
+  for (const candidate of [usage.autoCompactThreshold, usage.maxTokens]) {
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/** 真实窗口用 provider 阈值；缺失或非正时退回保守默认上限，保证用量触发可达。 */
 function usageExceeded(input: RoomRotationInput): boolean {
   const usage = input.usage;
   if (usage === null) return false;
-  const ceiling = usage.autoCompactThreshold ?? usage.maxTokens ?? null;
-  if (ceiling === null || ceiling <= 0) return false;
+  const ceiling = declaredUsageCeiling(usage) ?? ROOM_ROTATION_FALLBACK_CONTEXT_TOKENS;
   const ratio = input.limits?.usageRatio ?? ROOM_ROTATION_USAGE_RATIO;
   return usage.usedTokens >= Math.floor(ceiling * ratio);
 }
@@ -66,8 +78,8 @@ export function rotationDecision(input: RoomRotationInput): RoomRotationDecision
   if (usageExceeded(input)) return { rotate: true, reason: "usage" };
   // A provider compaction is a bonus signal: it may arrive late or never, so it never gates correctness.
   if (input.observedCompaction) return { rotate: true, reason: "compaction" };
-  // Counters stand in only while the provider does not report usage.
-  if (input.usage === null) {
+  // 没有可信窗口时，计数与默认用量阈值共同提供有界兜底；有真实窗口时计数不参与。
+  if (declaredUsageCeiling(input.usage) === null) {
     if (input.counters.wakesSinceRotation >= (input.limits?.maxWakes ?? ROOM_ROTATION_MAX_WAKES)) {
       return { rotate: true, reason: "wake_count" };
     }

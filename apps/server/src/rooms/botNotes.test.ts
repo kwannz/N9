@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { BotId } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as fc from "fast-check";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create a real temporary SQLite file on the Node filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -14,7 +15,9 @@ import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import { runMigrations } from "../persistence/Migrations.ts";
 import {
   BOT_NOTE_MAX_CHARS,
+  BOT_NOTES_MAX_TOTAL_BYTES,
   appendBotNote,
+  clampBotNotesToBudget,
   deleteBotNote,
   normalizeBotNoteText,
   readBotNotes,
@@ -113,5 +116,101 @@ describe("bot notes", () => {
         BOT_NOTE_MAX_CHARS,
       );
     }),
+  );
+
+  it.effect("property: total byte budget keeps the newest contiguous notes within the cap", () =>
+    Effect.sync(() => {
+      const NoteGen = fc.record({
+        createdAt: fc
+          .integer({ min: 0, max: 40 })
+          .map((index) => `2026-12-13T00:00:${String(index).padStart(2, "0")}.000Z`),
+        text: fc.string({ minLength: 1, maxLength: 120 }),
+      });
+      const encoder = new TextEncoder();
+      fc.assert(
+        fc.property(
+          fc.array(NoteGen, { maxLength: 25 }),
+          fc.integer({ min: 0, max: 2_000 }),
+          (raw, maxBytes) => {
+            const sorted = [...raw]
+              .map((entry, index) => ({ ...entry, index }))
+              .toSorted(
+                (left, right) =>
+                  (left.createdAt < right.createdAt
+                    ? -1
+                    : left.createdAt > right.createdAt
+                      ? 1
+                      : 0) || left.index - right.index,
+              )
+              .map((entry, index) => ({
+                noteId: `note:${String(index).padStart(3, "0")}`,
+                botId: red,
+                text: entry.text,
+                source: "person" as const,
+                createdAt: entry.createdAt,
+              }));
+            const clamped = clampBotNotesToBudget(sorted, maxBytes);
+            const totalBytes = clamped.reduce(
+              (sum, note) => sum + encoder.encode(note.text).length,
+              0,
+            );
+            assert.isAtMost(totalBytes, maxBytes);
+            if (maxBytes === 0 || sorted.length === 0) {
+              assert.lengthOf(clamped, 0);
+              return;
+            }
+            const newest = sorted.at(-1)!;
+            assert.strictEqual(clamped.at(-1)?.noteId, newest.noteId);
+            const suffix = sorted.slice(sorted.length - clamped.length);
+            for (const [index, note] of clamped.entries()) {
+              assert.strictEqual(note.noteId, suffix[index]!.noteId);
+              assert.strictEqual(note.createdAt, suffix[index]!.createdAt);
+            }
+            if (clamped.length === 1) {
+              if (encoder.encode(newest.text).length <= maxBytes) {
+                assert.strictEqual(clamped[0]!.text, newest.text);
+              } else {
+                assert.isTrue(newest.text.startsWith(clamped[0]!.text));
+                assert.isAbove(clamped[0]!.text.length, 0);
+                assert.strictEqual(clamped[0]!.text, newest.text.slice(0, clamped[0]!.text.length));
+              }
+            }
+            for (const note of clamped) {
+              assert.isTrue(encoder.encode(note.text).length <= maxBytes);
+            }
+          },
+        ),
+        { numRuns: 250, seed: 0xb071_0e5 },
+      );
+    }),
+  );
+
+  it.effect("readBotNotes drops the oldest notes when the total exceeds the byte cap", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const total = Math.ceil(BOT_NOTES_MAX_TOTAL_BYTES / 2_000) + 2;
+        for (let index = 0; index < total; index += 1) {
+          yield* appendBotNote({
+            noteId: `note:${String(index).padStart(2, "0")}`,
+            botId: red,
+            text: `${String(index).padStart(2, "0")}-${String(index).repeat(1_980)}`,
+            source: "person",
+            createdAt: `2026-12-13T00:00:${String(index).padStart(2, "0")}.000Z`,
+          });
+        }
+        const notes = yield* readBotNotes({ botId: red });
+        const bytes = notes.reduce(
+          (sum, note) => sum + new TextEncoder().encode(note.text).length,
+          0,
+        );
+        assert.isAtMost(bytes, BOT_NOTES_MAX_TOTAL_BYTES);
+        assert.isBelow(notes.length, total);
+        assert.strictEqual(notes.at(-1)?.noteId, `note:${String(total - 1).padStart(2, "0")}`);
+        assert.strictEqual(
+          notes[0]?.noteId,
+          `note:${String(total - notes.length).padStart(2, "0")}`,
+        );
+      }),
+    ),
   );
 });

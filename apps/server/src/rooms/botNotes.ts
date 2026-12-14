@@ -1,12 +1,58 @@
-// 职责：bot 记事的服务端存取：规范化、按 bot 读取、去重追加与删除。
+// 职责：bot 记事的服务端存取：规范化、按 bot 读取、总字节裁剪、去重追加与删除。
 // 边界：只碰 bot_notes 表，不读 bot 文件夹的 Markdown；人设仍由 bots 表提供。
-// 不变量：同一 bot 内相同正文至多一条；正文 trim 后非空且不超过上限；每条记事带来源与时间。
+// 不变量：同一 bot 内相同正文至多一条；正文 trim 后非空且不超过上限；读取按最新优先裁剪到总字节预算且不拆分 UTF-8 字符。
 import type { BotId, RoomBotNote } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
+import { utf8Bytes } from "./roomContextBlock.ts";
 
 export const BOT_NOTE_MAX_CHARS = 2_000;
+/** 单个 bot 全部记事进入上下文与磁盘回写前的总 UTF-8 字节上限。 */
+export const BOT_NOTES_MAX_TOTAL_BYTES = 16 * 1024;
+
+const textEncoder = new TextEncoder();
+
+/** 只保留能完整放下 maxBytes 的首个码点前缀，绝不切开代理对或 UTF-8 序列。 */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let used = 0;
+  let end = 0;
+  for (const char of text) {
+    const bytes = textEncoder.encode(char).length;
+    if (used + bytes > maxBytes) break;
+    used += bytes;
+    end += char.length;
+  }
+  return text.slice(0, end);
+}
+
+/** 输入按 created_at, note_id 升序；从最新一条向前收纳，超预算的旧条整条丢弃。 */
+export function clampBotNotesToBudget(
+  notes: ReadonlyArray<RoomBotNote>,
+  maxBytes: number = BOT_NOTES_MAX_TOTAL_BYTES,
+): ReadonlyArray<RoomBotNote> {
+  if (maxBytes <= 0 || notes.length === 0) return notes.length === 0 ? notes : [];
+  const total = notes.reduce((sum, note) => sum + utf8Bytes(note.text), 0);
+  if (total <= maxBytes) return notes;
+  const selected: Array<RoomBotNote> = [];
+  let used = 0;
+  for (let index = notes.length - 1; index >= 0; index -= 1) {
+    const note = notes[index]!;
+    const bytes = utf8Bytes(note.text);
+    if (used + bytes <= maxBytes) {
+      selected.push(note);
+      used += bytes;
+      continue;
+    }
+    if (selected.length === 0) {
+      const truncated = truncateUtf8(note.text, maxBytes);
+      if (truncated.length > 0) selected.push({ ...note, text: truncated });
+    }
+    break;
+  }
+  return selected.toReversed();
+}
 
 interface BotNoteRow {
   readonly note_id: string;
@@ -40,7 +86,7 @@ export const readBotNotes = Effect.fn("botNotes.read")(function* (input: {
     FROM bot_notes WHERE bot_id = ${input.botId}
     ORDER BY created_at, note_id
   `;
-  return rows.map(toNote);
+  return clampBotNotesToBudget(rows.map(toNote));
 });
 
 /**

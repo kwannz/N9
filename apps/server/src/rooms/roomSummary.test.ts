@@ -17,6 +17,7 @@ import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as fc from "fast-check";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -29,6 +30,7 @@ import {
   refreshRoomSummary,
   roomSummaryTrigger,
   saveRoomSummary,
+  summaryMatchesInputs,
   summaryMessageBytes,
   type RoomSummaryInput,
   type RoomSummaryMessage,
@@ -945,5 +947,205 @@ describe("room rolling summary", () => {
         result._tag === "Passed" ? undefined : Arbitrary.formatCheckFailure(result),
       );
     }),
+  );
+
+  it.effect("property: M1 summaryMatchesInputs hashes every input field and ignores order", () =>
+    Effect.sync(() => {
+      const messages = messagesFor({
+        messageCount: 14,
+        handoffEvery: 3,
+        questionEvery: 4,
+        text: "m1",
+      });
+      const baseInput = summaryInput(messages, {
+        pins: [
+          {
+            pinId: "pin:1",
+            roomId: RoomId.make("room:daily"),
+            text: "keep pins honest",
+            author: { kind: "human", name: "You" },
+            createdAt: iso(1),
+          },
+          {
+            pinId: "pin:2",
+            roomId: RoomId.make("room:daily"),
+            text: "second pin",
+            author: { kind: "bot", botId: BotId.make("bot:red"), name: "red" },
+            createdAt: iso(2),
+          },
+        ],
+        openAsks: [
+          {
+            askId: "ask:1",
+            askerMemberId: RoomMemberId.make("bot:red"),
+            targetMemberId: RoomMemberId.make("bot:blue"),
+            epoch: 1,
+            sourceMessageId: MessageId.make("msg-0"),
+            question: "is it ready?",
+            createdAt: iso(1),
+          },
+        ],
+        openTells: [
+          {
+            tellId: "msg-3",
+            senderMemberId: RoomMemberId.make("bot:red"),
+            targetMemberId: RoomMemberId.make("bot:blue"),
+            epoch: 1,
+            sourceMessageId: MessageId.make("source-3"),
+            summary: "handed off",
+            createdAt: iso(3),
+          },
+        ],
+      });
+      const base = buildRoomSummary(baseInput);
+      const stored = { ...base, generatedAt: iso(9) };
+      const matches = (input: RoomSummaryInput) =>
+        summaryMatchesInputs(stored, {
+          ...input,
+          timelineFingerprint: base.timelineFingerprint,
+        });
+      assert.isTrue(matches(baseInput));
+      // 存储顺序不影响规范哈希。
+      assert.isTrue(
+        matches({
+          ...baseInput,
+          members: [...baseInput.members].reverse(),
+          pins: [...baseInput.pins].reverse(),
+        }),
+      );
+      const mutations = fc.constantFrom(
+        "paused",
+        "epoch",
+        "roomName",
+        "memberName",
+        "pinText",
+        "pinAdd",
+        "pinRemove",
+        "askQuestion",
+        "tellSummary",
+        "ledgerSummary",
+        "replyPolicy",
+        "handoffLimit",
+        "stopReason",
+      );
+      const seen = new Set<string>();
+      fc.assert(
+        fc.property(mutations, (field) => {
+          seen.add(field);
+          const room = { ...baseInput.room };
+          const members = baseInput.members.map((member) => ({ ...member }));
+          const status = { ...baseInput.status };
+          const ledgerItems = baseInput.ledger.items.map((item) => ({ ...item }));
+          const openAsks = baseInput.openAsks.map((ask) => ({ ...ask }));
+          const openTells = baseInput.openTells.map((tell) => ({ ...tell }));
+          let pins = baseInput.pins.map((pin) => ({ ...pin, author: { ...pin.author } }));
+          if (field === "paused") status.paused = !status.paused;
+          if (field === "epoch") status.epoch += 1;
+          if (field === "roomName") room.roomName = `${room.roomName}!`;
+          if (field === "memberName") members[0] = { ...members[0]!, name: "Renamed" };
+          if (field === "pinText") {
+            pins[0] = { ...pins[0]!, text: `${pins[0]!.text} updated` };
+          }
+          if (field === "pinAdd") {
+            pins = [
+              ...pins,
+              {
+                pinId: "pin:3",
+                roomId: RoomId.make("room:daily"),
+                text: "third pin",
+                author: { kind: "human", name: "You" },
+                createdAt: iso(3),
+              },
+            ];
+          }
+          if (field === "pinRemove") pins = pins.slice(1);
+          if (field === "askQuestion") {
+            openAsks[0] = { ...openAsks[0]!, question: "changed?" };
+          }
+          if (field === "tellSummary") {
+            openTells[0] = { ...openTells[0]!, summary: "changed" };
+          }
+          if (field === "ledgerSummary") {
+            ledgerItems[0] = { ...ledgerItems[0]!, summary: "changed ledger" };
+          }
+          if (field === "replyPolicy") room.replyPolicy = "all";
+          if (field === "handoffLimit") room.handoffLimit += 1;
+          if (field === "stopReason") status.stopReason = "user";
+          const mutated: RoomSummaryInput = {
+            ...baseInput,
+            room,
+            members,
+            status,
+            ledger: { items: ledgerItems },
+            openAsks,
+            openTells,
+            pins,
+          };
+          assert.isFalse(matches(mutated), `field ${field} must change the canonical hash`);
+        }),
+        { numRuns: 200, seed: 0x6d31_0001 },
+      );
+      assert.lengthOf(seen, 13);
+    }),
+  );
+
+  it.effect("rebuilds when paused, epoch, room name, member name or pin text changes", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const messages = messagesFor({
+          messageCount: 12,
+          handoffEvery: 12,
+          questionEvery: 12,
+          text: "metadata",
+        });
+        const base = summaryInput(messages, {
+          pins: [
+            {
+              pinId: "pin:1",
+              roomId: RoomId.make("room:daily"),
+              text: "original pin",
+              author: { kind: "human", name: "You" },
+              createdAt: iso(1),
+            },
+          ],
+        });
+        const variants: Array<{ readonly input: RoomSummaryInput; readonly expected: string }> = [
+          {
+            input: { ...base, status: { ...base.status, paused: true, stopReason: "user" } },
+            expected: "paused: yes",
+          },
+          { input: { ...base, status: { ...base.status, epoch: 9 } }, expected: "epoch: 9" },
+          {
+            input: { ...base, room: { ...base.room, roomName: "renamed-room" } },
+            expected: "renamed-room",
+          },
+          {
+            input: {
+              ...base,
+              members: base.members.map((member, index) =>
+                index === 0 ? { ...member, name: "Host Renamed" } : member,
+              ),
+            },
+            expected: "Host Renamed",
+          },
+          {
+            input: {
+              ...base,
+              pins: [{ ...base.pins[0]!, text: "edited pin text" }],
+            },
+            expected: "edited pin text",
+          },
+        ];
+        for (const [index, variant] of variants.entries()) {
+          const refreshed = yield* refreshRoomSummary({
+            ...variant.input,
+            generatedAt: iso(index),
+          });
+          assert.isNotNull(refreshed);
+          assert.strictEqual(refreshed!.generatedAt, iso(index));
+          assert.include(refreshed!.text, variant.expected);
+        }
+      }),
+    ),
   );
 });

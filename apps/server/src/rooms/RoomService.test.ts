@@ -10,6 +10,7 @@ import {
   RoomTellInput,
   ThreadId,
   roomContextBlockOf,
+  roomEnvelopeText,
   roomMarkerRecord,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -124,7 +125,7 @@ const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: Thread
     modelSelection: model,
     providerInstanceId: "claudeAgent",
     branch: threadId === hostThread ? "main" : null,
-    worktreePath: threadId === hostThread ? "/tmp/room-host" : null,
+    worktreePath: threadId === hostThread ? NodePath.join(NodeOS.tmpdir(), "room-host") : null,
     lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
   } as never;
 };
@@ -149,7 +150,7 @@ const instrumentSqlClient = (
 const withHarness = <A, E>(
   file: string,
   use: (harness: Harness) => Effect.Effect<A, E, SqlClient.SqlClient>,
-  options: { readonly instrumentSql?: boolean } = {},
+  options: { readonly instrumentSql?: boolean; readonly emitDispatchEvents?: boolean } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
@@ -269,7 +270,25 @@ const withHarness = <A, E>(
               }));
             }
           }
-          return { sequence: 1, storedEvents: [] } as never;
+          return {
+            sequence: 1,
+            storedEvents:
+              command.type === "message.dispatch" && options.emitDispatchEvents === true
+                ? [
+                    {
+                      sequence: 1,
+                      event: {
+                        type: "message.updated",
+                        payload: {
+                          id: command.messageId,
+                          runId: `run:${command.messageId}`,
+                          createdAt: DateTime.makeUnsafe("2026-12-13T00:00:00.000Z"),
+                        },
+                      },
+                    },
+                  ]
+                : [],
+          } as never;
         }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
       streamDomainEventsFrom: () => Stream.empty,
@@ -450,17 +469,19 @@ const insertTimelineRow = (
     readonly role: "user" | "assistant";
     readonly eventSequence: number;
     readonly createdAt: string;
+    readonly sourceMessageId?: string;
   },
 ) =>
   sql`
     INSERT INTO room_timeline_messages (
-      room_id, message_id, thread_id, run_id, role, event_sequence, created_at
+      room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
     ) VALUES (
       ${input.roomId}, ${input.messageId}, ${input.threadId}, ${input.runId}, ${input.role},
-      ${input.eventSequence}, ${input.createdAt}
+      ${input.sourceMessageId ?? null}, ${input.eventSequence}, ${input.createdAt}
     )
     ON CONFLICT(room_id, message_id) DO UPDATE SET
-      event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence)
+      event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
+      source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id)
   `;
 
 const insertRunOwner = (
@@ -1063,6 +1084,7 @@ describe("RoomService", () => {
                 ? [
                     {
                       messageId: item.messageId,
+                      threadId: item.threadId,
                       author: item.author,
                       role: item.role,
                       text: item.text,
@@ -2238,6 +2260,7 @@ it.effect("property: the real cursor read is the strict suffix of the full timel
           role: "user",
           eventSequence: 1,
           createdAt: "2026-12-13T00:00:00.000Z",
+          sourceMessageId: "msg:source",
         });
         for (const sequence of sequences) {
           const id = `room:message-${sequence}`;
@@ -2396,6 +2419,7 @@ it.effect("property: cursor windows concatenate exactly to the full message hist
           role: "user",
           eventSequence: 6,
           createdAt: "2026-12-13T00:00:06.000Z",
+          sourceMessageId: utterance.messageId,
         });
         const sharedSource = MessageId.make("source:shared-bot");
         yield* insertMarkedUserProjection(sql, {
@@ -2428,6 +2452,7 @@ it.effect("property: cursor windows concatenate exactly to the full message hist
           role: "user",
           eventSequence: 7,
           createdAt: "2026-12-13T00:00:07.000Z",
+          sourceMessageId: sharedSource,
         });
         yield* insertMarkedUserProjection(sql, {
           id: "room:bot-copy-blue",
@@ -2459,6 +2484,7 @@ it.effect("property: cursor windows concatenate exactly to the full message hist
           role: "user",
           eventSequence: 8,
           createdAt: "2026-12-13T00:00:08.000Z",
+          sourceMessageId: sharedSource,
         });
 
         const messageItems = (items: ReadonlyArray<RoomTimelineItem>) =>
@@ -2988,7 +3014,7 @@ describe("room member thread creation and Unicode bots", () => {
             assert.strictEqual(create.runtimeMode, "full-access");
             assert.strictEqual(create.interactionMode, "default");
             assert.strictEqual(create.branch, "main");
-            assert.strictEqual(create.worktreePath, "/tmp/room-host");
+            assert.strictEqual(create.worktreePath, NodePath.join(NodeOS.tmpdir(), "room-host"));
             const member = summary.members.find((candidate) => candidate.kind === "bot");
             assert.isDefined(member);
             assert.strictEqual(member!.threadId, create.threadId);
@@ -3408,6 +3434,7 @@ it.effect("keeps a renamed bot's earlier delivery in the timeline by matching bo
           role: "user",
           eventSequence: 1,
           createdAt,
+          sourceMessageId: "source:old-blue",
         });
         const timeline = yield* harness.rooms.timeline({ roomId });
         const item = timeline.items.find(
@@ -3424,6 +3451,287 @@ it.effect("keeps a renamed bot's earlier delivery in the timeline by matching bo
           }
           assert.strictEqual(item.text, "old delivery from blue");
         }
+      }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("digest summary rebuild matches full-timeline build over mixed projection rows", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        const { roomId, red, blue } = yield* seed(harness.rooms, 10, "mentions");
+        const sql = yield* SqlClient.SqlClient;
+        const memberId = RoomMemberId.make(`bot:${blue.id}`);
+        const humanCopyId = roomDeliveryId(roomId, "human:1", memberId);
+        const humanAt = "2026-12-13T00:00:01.000Z";
+        const humanPayload = {
+          id: humanCopyId,
+          threadId: blueThread,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: "[Room daily] Old User: old question",
+          context: {
+            version: 1,
+            records: [
+              roomMarkerRecord(
+                {
+                  roomId: RoomId.make(roomId),
+                  epoch: 0,
+                  kind: "human",
+                  utteranceNumber: 1,
+                  author: { kind: "human", name: "Old User" },
+                  sourceMessageId: MessageId.make("source:human"),
+                },
+                "daily",
+              ),
+            ],
+          },
+          createdBy: "user",
+          creationSource: "server",
+          attachments: [],
+          streaming: false,
+          createdAt: humanAt,
+          updatedAt: humanAt,
+        };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${humanCopyId}, ${blueThread}, NULL, NULL, 'user', 0, ${humanAt}, ${humanAt},
+            ${JSON.stringify(humanPayload)}
+          )
+        `;
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: humanCopyId,
+          threadId: blueThread,
+          runId: null,
+          role: "user",
+          eventSequence: 1,
+          createdAt: humanAt,
+          sourceMessageId: "source:human",
+        });
+
+        const handoff = {
+          done: "checked the parser",
+          evidence: [{ kind: "url" as const, url: "https://example.com/pr/1" }],
+          openQuestions: ["does the cache need a guard?"],
+          nextStep: "add the regression test",
+        };
+        const told = yield* harness.rooms.tell({
+          room: "daily",
+          target: "blue",
+          threadId: redThread,
+          handoff,
+        });
+        assert.strictEqual(told.status, "delivered");
+        const [route] = yield* sql<{
+          readonly open_tells_json: string;
+          readonly open_asks_json: string;
+          readonly human_utterances_json: string;
+        }>`
+          SELECT open_tells_json, open_asks_json, human_utterances_json
+          FROM room_route_state WHERE room_id = ${roomId}
+        `;
+        const openTells = JSON.parse(route?.open_tells_json ?? "[]") as ReadonlyArray<RoomOpenTell>;
+        const tell = openTells[0]!;
+        const tellAt = "2026-12-13T00:00:02.000Z";
+        const tellText = roomEnvelopeText({
+          tag: "0123456789abcdef",
+          authorName: "red",
+          roomName: "daily",
+          kind: "tell",
+          text: "handoff body",
+        });
+        const tellPayload = {
+          id: tell.tellId,
+          threadId: blueThread,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: tellText,
+          context: {
+            version: 1,
+            records: [
+              roomMarkerRecord(
+                {
+                  roomId: RoomId.make(roomId),
+                  epoch: 0,
+                  kind: "tell",
+                  author: { kind: "bot", botId: red.id, name: "red" },
+                  sourceMessageId: MessageId.make(tell.sourceMessageId),
+                  handoff,
+                },
+                "daily",
+              ),
+            ],
+          },
+          createdBy: "agent",
+          creationSource: "server",
+          attachments: [],
+          streaming: false,
+          createdAt: tellAt,
+          updatedAt: tellAt,
+        };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${tell.tellId}, ${blueThread}, NULL, NULL, 'user', 0, ${tellAt}, ${tellAt},
+            ${JSON.stringify(tellPayload)}
+          )
+        `;
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: tell.tellId,
+          threadId: blueThread,
+          runId: null,
+          role: "user",
+          eventSequence: 2,
+          createdAt: tellAt,
+          sourceMessageId: tell.sourceMessageId,
+        });
+        const replyAt = "2026-12-13T00:00:03.000Z";
+        yield* insertAssistantProjection(sql, {
+          id: "room:assistant-reply",
+          threadId: blueThread,
+          runId: "run:reply",
+          text: "assistant reply body",
+          createdAt: replyAt,
+        });
+        yield* insertTimelineRow(sql, {
+          roomId,
+          messageId: "room:assistant-reply",
+          threadId: blueThread,
+          runId: "run:reply",
+          role: "assistant",
+          eventSequence: 3,
+          createdAt: replyAt,
+        });
+
+        const stored = yield* harness.rooms.rebuildSummary(roomId);
+        assert.isNotNull(stored);
+        const timeline = yield* harness.rooms.timeline({ roomId, limit: 1_000 });
+        const ledger = yield* harness.rooms.workLedger(roomId);
+        const expectedMessages = timeline.items.flatMap((item) =>
+          item.type === "message"
+            ? [
+                {
+                  messageId: item.messageId,
+                  threadId: item.threadId,
+                  author: item.author,
+                  role: item.role,
+                  text: item.text,
+                  createdAt: item.createdAt,
+                  ...(item.messageId === tell.tellId ? { handoff } : {}),
+                },
+              ]
+            : [],
+        );
+        const expected = buildRoomSummary({
+          room: {
+            roomId,
+            roomName: timeline.room.name,
+            replyPolicy: timeline.room.replyPolicy,
+            handoffLimit: timeline.room.handoffLimit,
+          },
+          members: timeline.members,
+          status: {
+            epoch: timeline.state.epoch,
+            paused: timeline.state.paused,
+            stopReason: timeline.state.stopReason,
+          },
+          ledger,
+          openAsks: JSON.parse(route?.open_asks_json ?? "[]"),
+          openTells,
+          messages: expectedMessages,
+          pins: [],
+          timelineFingerprint: stored!.timelineFingerprint,
+        });
+        assert.strictEqual(stored!.text, expected.text);
+        assert.strictEqual(stored!.coveredMessageIdsHash, expected.coveredMessageIdsHash);
+        assert.strictEqual(stored!.coveredMessageBytes, expected.coveredMessageBytes);
+        assert.strictEqual(stored!.watermark.messageCount, expected.watermark.messageCount);
+      }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("writes source_message_id through the application direct-write path", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10, "mentions");
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@red direct path" });
+          const sql = yield* SqlClient.SqlClient;
+          const [route] = yield* sql<{ readonly human_utterances_json: string }>`
+            SELECT human_utterances_json FROM room_route_state WHERE room_id = ${roomId}
+          `;
+          const utterances = JSON.parse(route?.human_utterances_json ?? "[]") as ReadonlyArray<{
+            readonly messageId: string;
+          }>;
+          const rows = yield* sql<{ readonly source_message_id: string | null }>`
+            SELECT source_message_id FROM room_timeline_messages WHERE room_id = ${roomId}
+          `;
+          assert.lengthOf(rows, 1);
+          assert.strictEqual(rows[0]?.source_message_id, utterances[0]?.messageId);
+        }),
+      { emitDispatchEvents: true },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("exposes rebuildSummary, rotateMemberSession and isolated context block metrics", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+        yield* harness.rooms.postHumanMessage({ roomId, text: "@red hello" });
+        const rebuilt = yield* harness.rooms.rebuildSummary(roomId);
+        assert.isNotNull(rebuilt);
+        assert.include(rebuilt!.text, "(thread thread:host)");
+
+        const metrics = yield* harness.rooms.contextBlockMetrics(roomId);
+        assert.isAtLeast(metrics.contextBlockBytes, 0);
+        assert.isAtLeast(metrics.droppedItems, 0);
+        const overview = yield* harness.rooms.context(roomId);
+        assert.deepStrictEqual(Object.keys(overview).toSorted(), [
+          "ledger",
+          "pins",
+          "rotations",
+          "summary",
+        ]);
+
+        const memberId = RoomMemberId.make(`bot:${red.id}`);
+        const rotated = yield* harness.rooms.rotateMemberSession({ roomId, memberId });
+        assert.strictEqual(rotated.rotationCount, 1);
+        const sql = yield* SqlClient.SqlClient;
+        const [row] = yield* sql<{
+          readonly rotation_count: number;
+          readonly last_rotation_at: string | null;
+        }>`
+          SELECT rotation_count, last_rotation_at FROM room_member_sessions
+          WHERE room_id = ${roomId} AND member_id = ${memberId}
+        `;
+        assert.strictEqual(row?.rotation_count, 1);
+        assert.isNotNull(row?.last_rotation_at);
+
+        yield* harness.rooms.postHumanMessage({ roomId, text: "@red after manual rotation" });
+        yield* harness.rooms.postHumanMessage({ roomId, text: "@red second turn" });
+        const dispatches = yield* Ref.get(harness.dispatched);
+        assert.strictEqual(dispatches[0]?.freshContext, false);
+        assert.strictEqual(dispatches[1]?.freshContext, true);
+        assert.strictEqual(dispatches[2]?.freshContext, false);
       }),
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-// 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、最近结论、摘要增量与指针），并做字节预算裁剪。
+// 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、摘要增量与指针），并做字节预算裁剪。
 // 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事、置顶与摘要。
 // 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I40、I41）。
 import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@t4tools/contracts";
@@ -67,7 +67,8 @@ export interface RoomContextBlockInput {
   readonly identity: RoomContextIdentity;
   readonly ledger: RoomWorkLedger;
   readonly notes: ReadonlyArray<RoomBotNote>;
-  readonly conclusions: ReadonlyArray<RoomContextConclusion>;
+  /** 旧版死字段，仅为已有调用方的对象字面量兼容；增量块不再渲染独立结论节。 */
+  readonly conclusions?: ReadonlyArray<RoomContextConclusion>;
   readonly pointers: ReadonlyArray<RoomContextPointer>;
   /** Room-level pinned notebook; each entry keeps its author in a data envelope (I41). */
   readonly pins?: ReadonlyArray<RoomPin>;
@@ -111,7 +112,7 @@ function fnv1a64(text: string): string {
 }
 
 /** Code-unit order, not locale order, so the same state renders the same bytes everywhere. */
-function compareText(left: string, right: string): number {
+export function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
@@ -198,16 +199,6 @@ function renderNote(identity: RoomContextIdentity, note: RoomBotNote): string {
   ].join("\n");
 }
 
-function renderConclusion(
-  identity: RoomContextIdentity,
-  conclusion: RoomContextConclusion,
-): string {
-  return [
-    `- conclusion at pointer ${conclusion.messageId}:`,
-    roomDataEnvelope({ kind: "conclusion", author: identity.botName, text: conclusion.text }),
-  ].join("\n");
-}
-
 function renderPointer(pointer: RoomContextPointer): string {
   return [
     `- pointer ${pointer.messageId} (${pointer.kind}) by ${escapeContextText(pointer.author)}:`,
@@ -251,7 +242,7 @@ function renderFixed(identity: RoomContextIdentity): string {
   ].join("\n");
 }
 
-type IncrementalSection = "unfinished" | "pins" | "notes" | "conclusions" | "pointers" | "summary";
+type IncrementalSection = "unfinished" | "pins" | "notes" | "pointers" | "summary";
 
 interface IncrementalUnit {
   readonly section: IncrementalSection;
@@ -264,7 +255,6 @@ const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, 
   ["unfinished", "<unfinished_work>", "</unfinished_work>"],
   ["pins", "<room_pins>", "</room_pins>"],
   ["notes", "<bot_notes>", "</bot_notes>"],
-  ["conclusions", "<recent_conclusions>", "</recent_conclusions>"],
   ["pointers", "<pointers>", "</pointers>"],
   ["summary", "<room_summary_delta>", "</room_summary_delta>"],
 ];
@@ -304,14 +294,6 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
         compareText(left.createdAt, right.createdAt) || compareText(left.noteId, right.noteId),
     )
     .map((note) => ({ section: "notes" as const, priority: 3, text: renderNote(identity, note) }));
-  const conclusions = input.conclusions
-    .filter((conclusion) => input.roomMessageIds.has(conclusion.messageId))
-    .toSorted((left, right) => compareText(left.messageId, right.messageId))
-    .map((conclusion) => ({
-      section: "conclusions" as const,
-      priority: 4,
-      text: renderConclusion(identity, conclusion),
-    }));
   const pointers = input.pointers
     .filter((pointer) => input.roomMessageIds.has(pointer.messageId))
     .toSorted((left, right) => compareText(left.messageId, right.messageId))
@@ -320,7 +302,7 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
       priority: 5,
       text: renderPointer(pointer),
     }));
-  return [...unfinished, ...summary, ...pins, ...notes, ...conclusions, ...pointers];
+  return [...unfinished, ...summary, ...pins, ...notes, ...pointers];
 }
 
 function renderIncremental(units: ReadonlyArray<IncrementalUnit>, droppedItems: number): string {

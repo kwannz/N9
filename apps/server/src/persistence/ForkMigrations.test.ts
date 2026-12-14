@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as fc from "fast-check";
 
 import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
+import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -57,6 +59,7 @@ describe("fork migrations", () => {
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
+        [10, "F010_RoomTimelineSourceMessageId"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -119,6 +122,7 @@ describe("fork migrations", () => {
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
+        [10, "F010_RoomTimelineSourceMessageId"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -198,6 +202,7 @@ describe("fork migrations", () => {
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
+        [10, "F010_RoomTimelineSourceMessageId"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -238,6 +243,244 @@ describe("fork migrations", () => {
       yield* F009_OrchHotPathIndexes;
       yield* F009_OrchHotPathIndexes;
       assert.deepStrictEqual(yield* indexNames, expected.toSorted());
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("creates the F010 source_message_id column, trigger, and index idempotently", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const markerPayload = (id: string, sourceMessageId: string) => ({
+        id,
+        threadId: "thread:member",
+        runId: "run:1",
+        role: "user",
+        text: "delivery",
+        context: {
+          version: 1,
+          records: [
+            {
+              kind: "t4-room",
+              payload: {
+                roomId: "room:1",
+                epoch: 0,
+                kind: "ask",
+                author: { kind: "bot", botId: "bot:red", name: "red" },
+                sourceMessageId,
+              },
+            },
+          ],
+        },
+        createdBy: "agent",
+        creationSource: "server",
+        attachments: [],
+        streaming: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          'room:1', 'daily', 'project:1', 'thread:host', 'all', 10,
+          0, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
+        VALUES ('room:1', 'bot:red', 'bot', 'bot:red', 'thread:member', 'red', '2026-01-01T00:00:00.000Z')
+      `;
+      const columns = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_info('room_timeline_messages')
+      `;
+      assert.include(
+        columns.map((column) => column.name),
+        "source_message_id",
+      );
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND name = 'room_timeline_messages_room_source_idx'
+      `;
+      assert.lengthOf(indexes, 1);
+
+      const firstPayload = markerPayload("room:delivery-1", "source:first");
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (
+          'room:delivery-1', 'thread:member', 'run:1', NULL, 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ${JSON.stringify(firstPayload)}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+          metadata_json, application_event_version
+        ) VALUES (
+          'event:delivery-1', 'thread', 'thread:member', 1, 'message.updated',
+          '2026-01-01T00:00:00.000Z', NULL, NULL, NULL, 'server',
+          ${JSON.stringify(firstPayload)}, '{}', 2
+        )
+      `;
+      const [triggered] = yield* sql<{ readonly source_message_id: string | null }>`
+        SELECT source_message_id FROM room_timeline_messages WHERE room_id = 'room:1' AND message_id = 'room:delivery-1'
+      `;
+      assert.strictEqual(triggered?.source_message_id, "source:first");
+
+      // 模拟升级前的历史行：列为空时重跑 F010 必须从投影标记回填，并保持触发器可用。
+      yield* sql`UPDATE room_timeline_messages SET source_message_id = NULL WHERE room_id = 'room:1'`;
+      yield* F010_RoomTimelineSourceMessageId;
+      yield* F010_RoomTimelineSourceMessageId;
+      const [backfilled] = yield* sql<{ readonly source_message_id: string | null }>`
+        SELECT source_message_id FROM room_timeline_messages WHERE room_id = 'room:1' AND message_id = 'room:delivery-1'
+      `;
+      assert.strictEqual(backfilled?.source_message_id, "source:first");
+      const secondPayload = markerPayload("room:delivery-2", "source:second");
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (
+          'room:delivery-2', 'thread:member', 'run:1', NULL, 'user', 0,
+          '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', ${JSON.stringify(secondPayload)}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+          metadata_json, application_event_version
+        ) VALUES (
+          'event:delivery-2', 'thread', 'thread:member', 2, 'message.updated',
+          '2026-01-01T00:00:01.000Z', NULL, NULL, NULL, 'server',
+          ${JSON.stringify(secondPayload)}, '{}', 2
+        )
+      `;
+      const [second] = yield* sql<{ readonly source_message_id: string | null }>`
+        SELECT source_message_id FROM room_timeline_messages WHERE room_id = 'room:1' AND message_id = 'room:delivery-2'
+      `;
+      assert.strictEqual(second?.source_message_id, "source:second");
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT DISTINCT source_message_id FROM room_timeline_messages
+        WHERE room_id = 'room:1' AND source_message_id IN ('source:first', 'source:second')
+          AND event_sequence <= 2 AND role <> 'assistant'
+      `;
+      assert.isTrue(plan.every((row) => !row.detail.includes("SCAN")));
+      assert.isTrue(
+        plan.some((row) => row.detail.includes("room_timeline_messages_room_source_idx")),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps F010 priorSources query semantics identical to the legacy json_each scan", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          'room:1', 'daily', 'project:1', 'thread:host', 'all', 10,
+          0, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
+        VALUES ('room:1', 'bot:red', 'bot', 'bot:red', 'thread:member', 'red', '2026-01-01T00:00:00.000Z')
+      `;
+      const sources = ["source:a", "source:b", "source:c", "source:d", "source:e", "source:f"];
+      for (let sequence = 1; sequence <= 16; sequence += 1) {
+        const messageId = `room:delivery-${sequence}`;
+        const source = sources[sequence % sources.length]!;
+        const assistant = sequence % 5 === 0;
+        const payload = {
+          id: messageId,
+          threadId: "thread:member",
+          runId: `run:${sequence}`,
+          role: assistant ? "assistant" : "user",
+          text: assistant ? "reply" : "delivery",
+          ...(assistant
+            ? {}
+            : {
+                context: {
+                  version: 1,
+                  records: [
+                    {
+                      kind: "t4-room",
+                      payload: {
+                        roomId: "room:1",
+                        epoch: 0,
+                        kind: "ask",
+                        author: { kind: "bot", botId: "bot:red", name: "red" },
+                        sourceMessageId: source,
+                      },
+                    },
+                  ],
+                },
+              }),
+          createdBy: "agent",
+          creationSource: "server",
+          attachments: [],
+          streaming: false,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${messageId}, 'thread:member', ${`run:${sequence}`}, NULL, ${assistant ? "assistant" : "user"}, 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ${JSON.stringify(payload)}
+          )
+        `;
+        yield* sql`
+          INSERT INTO room_timeline_messages (
+            room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
+          ) VALUES (
+            'room:1', ${messageId}, 'thread:member', ${`run:${sequence}`}, ${assistant ? "assistant" : "user"},
+            ${assistant ? null : source}, ${sequence}, '2026-01-01T00:00:00.000Z'
+          )
+        `;
+      }
+      const samples = fc.sample(
+        fc.record({
+          cursor: fc.integer({ min: 0, max: 18 }),
+          picks: fc.array(fc.integer({ min: 0, max: 8 }), { minLength: 1, maxLength: 4 }),
+        }),
+        { numRuns: 60, seed: 0x51a7_010 },
+      );
+      for (const sample of samples) {
+        const candidates = [
+          ...new Set(sample.picks.map((pick) => sources[pick % sources.length]!)),
+        ];
+        const oldRows = yield* sql<{ readonly source_message_id: string }>`
+          SELECT DISTINCT json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id
+          FROM room_timeline_messages i
+          JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+          , json_each(m.payload_json, '$.context.records') AS record
+          WHERE i.room_id = 'room:1'
+            AND i.event_sequence <= ${sample.cursor}
+            AND i.role <> 'assistant'
+            AND json_extract(record.value, '$.kind') = 't4-room'
+            AND json_extract(record.value, '$.payload.sourceMessageId') IN ${sql.in(candidates)}
+        `;
+        const newRows = yield* sql<{ readonly source_message_id: string }>`
+          SELECT DISTINCT source_message_id
+          FROM room_timeline_messages
+          WHERE room_id = 'room:1'
+            AND source_message_id IN ${sql.in(candidates)}
+            AND event_sequence <= ${sample.cursor}
+            AND role <> 'assistant'
+        `;
+        assert.deepStrictEqual(
+          newRows.map((row) => row.source_message_id).toSorted(),
+          oldRows.map((row) => row.source_message_id).toSorted(),
+          `cursor=${sample.cursor} candidates=${candidates.join(",")}`,
+        );
+      }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

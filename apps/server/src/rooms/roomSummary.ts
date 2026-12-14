@@ -23,6 +23,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
 import {
+  compareText,
   containsSecretFilePath,
   escapeContextText,
   roomDataEnvelope,
@@ -122,16 +123,53 @@ export interface BuiltRoomSummary {
   readonly openTellIds: ReadonlyArray<string>;
   /** 生成时存在的置顶 id；置顶增删后同样要重建。 */
   readonly pinIds: ReadonlyArray<string>;
+  /** 影响摘要的非消息输入的全字段规范哈希（M1）。 */
+  readonly summaryInputsHash: string;
 }
 
 export interface RoomSummaryRefreshInput extends RoomSummaryInput {
   readonly generatedAt: string;
   /** Skip the batching/state triggers; a forced caller knows the stored text is stale. */
   readonly force?: boolean;
+  /** Precomputed aggregate + recent window; omitted pure callers digest `messages` directly. */
+  readonly digest?: RoomSummaryDigest;
 }
 
 export interface StoredRoomSummary extends BuiltRoomSummary {
   readonly generatedAt: string;
+}
+
+/** 结构化摘要输入：全量计数/指纹/首尾与少量手选消息，最近 200 条原文单独窗口提供。 */
+export interface RoomSummaryDigest {
+  readonly messageCount: number;
+  readonly firstMessageId: string | null;
+  readonly lastMessageId: string | null;
+  readonly messageIdsOrdered: ReadonlyArray<string>;
+  readonly coveredMessageBytes: number;
+  readonly coveredMessageIdsHash: string;
+  readonly latestHuman: RoomSummaryMessage | null;
+  readonly handoffMessages: ReadonlyArray<
+    RoomSummaryMessage & { readonly handoff: RoomTellHandoff }
+  >;
+  readonly excerptMessages: ReadonlyArray<RoomSummaryMessage>;
+  readonly messageIds: ReadonlySet<string>;
+  readonly visibleMessageIds: ReadonlySet<string>;
+  readonly threadByMessageId: ReadonlyMap<string, string>;
+}
+
+export interface RoomSummaryMatchInput {
+  readonly timelineFingerprint: RoomTimelineFingerprint;
+  readonly room?: RoomSummaryInput["room"];
+  readonly members?: RoomSummaryInput["members"];
+  readonly status?: RoomSummaryStatus;
+  readonly ledger?: RoomWorkLedger;
+  readonly openAsks?: ReadonlyArray<RoomOpenAsk>;
+  readonly openTells?: ReadonlyArray<RoomOpenTell>;
+  readonly pins?: ReadonlyArray<RoomPin>;
+  readonly openAskIds?: ReadonlyArray<string>;
+  readonly openTellIds?: ReadonlyArray<string>;
+  readonly pinIds?: ReadonlyArray<string>;
+  readonly maxBytes?: number;
 }
 
 export const summaryMessageBytes = (text: string): number => utf8Bytes(text);
@@ -139,15 +177,124 @@ export const summaryMessageBytes = (text: string): number => utf8Bytes(text);
 const roomSummaryMessageBytes = (messages: ReadonlyArray<RoomSummaryMessage>): number =>
   messages.reduce((sum, message) => sum + utf8Bytes(message.text), 0);
 
-/** 有序 id 集合的 64 位 FNV-1a；同一指纹等价于同一覆盖窗口，无需落库整份 id 列表。 */
-function messageIdsFingerprint(messages: ReadonlyArray<RoomSummaryMessage>): string {
-  const ids = messages.map((message) => message.messageId).join("\u0000");
+function fnv1aText(value: string): string {
   let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < ids.length; index += 1) {
-    hash ^= BigInt(ids.charCodeAt(index));
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= BigInt(value.charCodeAt(index));
     hash = BigInt.asUintN(64, hash * 0x100000001b3n);
   }
   return hash.toString(16).padStart(16, "0");
+}
+
+/** 有序 id 集合的 64 位 FNV-1a；同一指纹等价于同一覆盖窗口，无需落库整份 id 列表。 */
+function messageIdsFingerprintFromIds(ids: ReadonlyArray<string>): string {
+  return fnv1aText(ids.join("\u0000"));
+}
+
+export const roomSummaryMessageIdsHash = messageIdsFingerprintFromIds;
+
+const sortedBy = <T>(items: ReadonlyArray<T>, key: (item: T) => string): ReadonlyArray<T> =>
+  [...items].sort((left, right) => compareText(key(left), key(right)));
+
+/** M1：覆盖所有会改变摘要文本的非消息输入；排序消除存储顺序漂移。 */
+export function roomSummaryMetadataHash(input: RoomSummaryMatchInput): string {
+  const room = input.room;
+  const status = input.status;
+  const members = sortedBy(input.members ?? [], (member) => member.memberId).map((member) => [
+    member.memberId,
+    member.name,
+    member.kind,
+  ]);
+  const ledger = sortedBy(
+    input.ledger?.items ?? [],
+    (item) =>
+      `${item.createdAt}\u0000${item.workId}\u0000${item.kind}\u0000${item.memberId}\u0000${item.counterpartMemberId}\u0000${item.summary}`,
+  ).map((item) => [
+    item.kind,
+    item.memberId,
+    item.counterpartMemberId,
+    item.workId,
+    item.summary,
+    item.createdAt,
+  ]);
+  const openAsks =
+    input.openAsks === undefined
+      ? [...(input.openAskIds ?? [])].sort()
+      : sortedBy(input.openAsks, (ask) => ask.askId).map((ask) => [
+          ask.askId,
+          ask.askerMemberId,
+          ask.targetMemberId,
+          ask.epoch,
+          ask.sourceMessageId,
+          ask.question,
+          ask.createdAt,
+        ]);
+  const openTells =
+    input.openTells === undefined
+      ? [...(input.openTellIds ?? [])].sort()
+      : sortedBy(input.openTells, (tell) => tell.tellId).map((tell) => [
+          tell.tellId,
+          tell.senderMemberId,
+          tell.targetMemberId,
+          tell.epoch,
+          tell.sourceMessageId,
+          tell.summary,
+          tell.createdAt,
+        ]);
+  const pins =
+    input.pins === undefined
+      ? [...(input.pinIds ?? [])].sort()
+      : sortedBy(input.pins, (pin) => pin.pinId).map((pin) => [
+          pin.pinId,
+          pin.roomId,
+          pin.text,
+          pin.author.kind,
+          pin.author.name,
+          pin.author.kind === "bot" ? pin.author.botId : null,
+          pin.createdAt,
+        ]);
+  return fnv1aText(
+    JSON.stringify([
+      room === undefined ? null : [room.roomId, room.roomName, room.replyPolicy, room.handoffLimit],
+      status === undefined ? null : [status.epoch, status.paused ? 1 : 0, status.stopReason],
+      members,
+      ledger,
+      openAsks,
+      openTells,
+      pins,
+      input.maxBytes ?? ROOM_SUMMARY_MAX_BYTES,
+    ]),
+  );
+}
+
+/** 从完整消息集提取结构化摘要输入；纯构建与属性测试走这条路径。 */
+export function digestRoomMessages(messages: ReadonlyArray<RoomSummaryMessage>): RoomSummaryDigest {
+  const messageIdsOrdered = messages.map((message) => message.messageId);
+  const visible = messages.filter((message) => !containsSecretFilePath(message.text));
+  const visibleMessageIds = new Set(visible.map((message) => message.messageId));
+  const threadByMessageId = new Map<string, string>();
+  for (const message of visible) {
+    if (message.threadId !== undefined) {
+      threadByMessageId.set(message.messageId, message.threadId);
+    }
+  }
+  return {
+    messageCount: messages.length,
+    firstMessageId: messages[0]?.messageId ?? null,
+    lastMessageId: messages.at(-1)?.messageId ?? null,
+    messageIdsOrdered,
+    coveredMessageBytes: roomSummaryMessageBytes(messages),
+    coveredMessageIdsHash: messageIdsFingerprintFromIds(messageIdsOrdered),
+    latestHuman: visible.findLast((message) => message.author.kind === "human") ?? null,
+    handoffMessages: visible.filter(
+      (message): message is RoomSummaryMessage & { readonly handoff: RoomTellHandoff } =>
+        message.handoff !== undefined,
+    ),
+    excerptMessages: visible.slice(-ROOM_SUMMARY_MAX_RAW_MESSAGES),
+    messageIds: new Set(messageIdsOrdered),
+    visibleMessageIds,
+    threadByMessageId,
+  };
 }
 
 /** Pure trigger: only new messages or new bytes since the stored watermark count; time is not an input. */
@@ -194,9 +341,6 @@ interface SummaryUnit {
   /** Server-generated pointers this unit lists in bulk (omitted excerpt ids). */
   readonly pointers?: ReadonlyArray<string>;
 }
-
-const compareText = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 function renderUnits(
   watermark: RoomSummaryWatermark,
@@ -252,23 +396,28 @@ function fitUnits(
   return { text, units: selected, dropped };
 }
 
-export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
+export function buildRoomSummaryFromDigest(
+  input: RoomSummaryInput,
+  digest: RoomSummaryDigest,
+): BuiltRoomSummary {
   const maxBytes = input.maxBytes ?? ROOM_SUMMARY_MAX_BYTES;
   const watermark: RoomSummaryWatermark = {
-    messageCount: input.messages.length,
-    lastMessageId: input.messages.at(-1)?.messageId ?? null,
+    messageCount: digest.messageCount,
+    lastMessageId: digest.lastMessageId,
   };
-  const coveredMessageBytes = roomSummaryMessageBytes(input.messages);
-  const coveredFirstMessageId = input.messages[0]?.messageId ?? null;
-  const coveredMessageIdsHash = messageIdsFingerprint(input.messages);
-  const visible = input.messages.filter((message) => !containsSecretFilePath(message.text));
+  const coveredMessageBytes = digest.coveredMessageBytes;
+  const coveredFirstMessageId = digest.firstMessageId;
+  const coveredMessageIdsHash = digest.coveredMessageIdsHash;
   const nameOf = (memberId: string): string =>
     input.members.find((member) => member.memberId === memberId)?.name ?? memberId;
-  const messageIds = new Set(visible.map((message) => message.messageId));
-  const threadOf = new Map<string, string>();
-  for (const message of visible) {
-    if (message.threadId !== undefined) threadOf.set(message.messageId, message.threadId);
-  }
+  const messageIds = digest.visibleMessageIds;
+  const threadOf = digest.threadByMessageId;
+  const timelineFingerprint = input.timelineFingerprint ?? {
+    messageCount: digest.messageCount,
+    maxSequence: 0,
+    humanCount: 0,
+    lastHumanMessageId: null,
+  };
   // 指针必须能直接交给 t4_thread_read：只给消息 id 不够，调用方还需要源线程。后缀放在行首
   // 指针 id 与 `at <id>` 之外，客户端既有的标签解析规则才能继续解析出同一个指针。
   const threadSuffix = (messageId: string): string => {
@@ -283,7 +432,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     priority: 0,
     text: `- room: ${escapeContextText(input.room.roomName)} (${input.room.roomId}); replies: ${input.room.replyPolicy}; paused: ${input.status.paused ? `yes (${input.status.stopReason ?? "stopped"})` : "no"}; epoch: ${input.status.epoch}`,
   });
-  const latestHuman = visible.findLast((message) => message.author.kind === "human");
+  const latestHuman = digest.latestHuman ?? undefined;
   if (latestHuman !== undefined) {
     units.push({
       section: "goal",
@@ -319,10 +468,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
   }
 
   // 已定结论：每条送达移交单的 done 与 nextStep 字段，不解析正文。
-  const handoffMessages = visible.filter(
-    (message): message is RoomSummaryMessage & { readonly handoff: RoomTellHandoff } =>
-      message.handoff !== undefined,
-  );
+  const handoffMessages = digest.handoffMessages;
   for (const message of handoffMessages.slice(-ROOM_SUMMARY_MAX_CONCLUSIONS)) {
     units.push({
       section: "conclusions",
@@ -421,7 +567,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
   }
 
   // 原文节选：复用可移植交接的选择算法，原文按预算挑最近的消息，并留下可解析的省略指针。
-  const excerptCandidates = visible.slice(-ROOM_SUMMARY_MAX_RAW_MESSAGES);
+  const excerptCandidates = digest.excerptMessages;
   const excerptBudget = Math.max(
     0,
     Math.floor(Math.min(maxBytes * ROOM_SUMMARY_EXCERPT_SHARE, maxBytes)),
@@ -487,12 +633,7 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     text: fitted.text,
     bytes: utf8Bytes(fitted.text),
     watermark,
-    timelineFingerprint: input.timelineFingerprint ?? {
-      messageCount: input.messages.length,
-      maxSequence: 0,
-      humanCount: 0,
-      lastHumanMessageId: null,
-    },
+    timelineFingerprint,
     coveredMessageBytes,
     coveredFirstMessageId,
     coveredMessageIdsHash,
@@ -500,7 +641,12 @@ export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
     openAskIds: input.openAsks.map((ask) => ask.askId).sort(),
     openTellIds: input.openTells.map((tell) => tell.tellId).sort(),
     pinIds: input.pins.map((pin) => pin.pinId).sort(),
+    summaryInputsHash: roomSummaryMetadataHash({ ...input, timelineFingerprint }),
   };
+}
+
+export function buildRoomSummary(input: RoomSummaryInput): BuiltRoomSummary {
+  return buildRoomSummaryFromDigest(input, digestRoomMessages(input.messages));
 }
 
 interface SummaryRow {
@@ -530,6 +676,7 @@ const stateKeysOfJson = (raw: string) => {
   const pinIds: Array<string> = [];
   let coveredFirstMessageId: string | null = null;
   let coveredMessageIdsHash = "";
+  let summaryInputsHash = "";
   let timelineCount = 0;
   let timelineSequence = 0;
   let humanCount = 0;
@@ -539,6 +686,8 @@ const stateKeysOfJson = (raw: string) => {
       coveredFirstMessageId = token.slice("window-first:".length) || null;
     } else if (token.startsWith("window-ids:")) {
       coveredMessageIdsHash = token.slice("window-ids:".length);
+    } else if (token.startsWith("inputs-hash:")) {
+      summaryInputsHash = token.slice("inputs-hash:".length);
     } else if (token.startsWith("timeline-count:")) {
       timelineCount = Number(token.slice("timeline-count:".length)) || 0;
     } else if (token.startsWith("timeline-seq:")) {
@@ -558,6 +707,7 @@ const stateKeysOfJson = (raw: string) => {
     pinIds,
     coveredFirstMessageId,
     coveredMessageIdsHash,
+    summaryInputsHash,
     timelineFingerprint: {
       messageCount: timelineCount,
       maxSequence: timelineSequence,
@@ -602,29 +752,21 @@ export function claimSummaryRebuild(inFlight: Set<string>, roomId: string): bool
 }
 
 /**
- * True when a stored summary already covers exactly this timeline revision and open-work set.
- * Callers pass sorted id arrays; this is the cheap gate before reading any message payloads.
+ * True when a stored summary already covers exactly this timeline revision and every input
+ * field that shapes its metadata (M1); callers pay only one row read before skipping payloads.
  */
 export function summaryMatchesInputs(
   previous: StoredRoomSummary,
-  input: {
-    readonly timelineFingerprint: RoomTimelineFingerprint;
-    readonly openAskIds: ReadonlyArray<string>;
-    readonly openTellIds: ReadonlyArray<string>;
-    readonly pinIds: ReadonlyArray<string>;
-  },
+  input: RoomSummaryMatchInput,
 ): boolean {
-  const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
-    left.length === right.length && left.every((id, index) => id === right[index]);
   return (
     previous.timelineFingerprint.messageCount === input.timelineFingerprint.messageCount &&
     previous.timelineFingerprint.maxSequence === input.timelineFingerprint.maxSequence &&
     previous.timelineFingerprint.humanCount === input.timelineFingerprint.humanCount &&
     previous.timelineFingerprint.lastHumanMessageId ===
       input.timelineFingerprint.lastHumanMessageId &&
-    sameIds(previous.openAskIds, input.openAskIds) &&
-    sameIds(previous.openTellIds, input.openTellIds) &&
-    sameIds(previous.pinIds, input.pinIds)
+    previous.summaryInputsHash !== "" &&
+    previous.summaryInputsHash === roomSummaryMetadataHash(input)
   );
 }
 
@@ -650,6 +792,7 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
       ? []
       : [`window-first:${summary.coveredFirstMessageId}`]),
     `window-ids:${summary.coveredMessageIdsHash}`,
+    `inputs-hash:${summary.summaryInputsHash}`,
     `timeline-count:${summary.timelineFingerprint.messageCount}`,
     `timeline-seq:${summary.timelineFingerprint.maxSequence}`,
     `human-count:${summary.timelineFingerprint.humanCount}`,
@@ -685,11 +828,19 @@ export const saveRoomSummary = Effect.fn("roomSummary.save")(function* (input: {
  * Rebuilds the summary from the current room state when enough new messages arrived. The stored row
  * is returned unchanged otherwise. Callers treat a failure as "no summary", never as a delivery error.
  */
-export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
+export interface RoomSummaryRefreshOutcome {
+  readonly reused: StoredRoomSummary | null;
+  readonly built: BuiltRoomSummary | null;
+  readonly forceSave: boolean;
+}
+
+/** Pure plan step so detached rebuilds can compute outside the room lock and save under a revision guard. */
+export function planRoomSummaryRefresh(
+  previous: StoredRoomSummary | null,
   input: RoomSummaryRefreshInput,
-): Effect.fn.Return<StoredRoomSummary | null, SqlError.SqlError, SqlClient.SqlClient> {
-  const previous = yield* readRoomSummary({ roomId: input.room.roomId });
-  const messageBytes = roomSummaryMessageBytes(input.messages);
+  digest: RoomSummaryDigest,
+): RoomSummaryRefreshOutcome {
+  const messageBytes = digest.coveredMessageBytes;
   const trigger = roomSummaryTrigger({
     previous:
       previous === null
@@ -698,37 +849,37 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
             messageCount: previous.watermark.messageCount,
             messageBytes: previous.coveredMessageBytes,
           },
-    messageCount: input.messages.length,
+    messageCount: digest.messageCount,
     messageBytes,
   });
-  const openAskIds = input.openAsks.map((ask) => ask.askId).sort();
-  const openTellIds = input.openTells.map((tell) => tell.tellId).sort();
-  const pinIds = input.pins.map((pin) => pin.pinId).sort();
-  const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
-    left.length === right.length && left.every((id, index) => id === right[index]);
-  // 提问/移交/置顶变化时可能没有新消息，同样要重建，避免旧摘要继续列出已结束的工作。
+  const timelineFingerprint = input.timelineFingerprint ?? {
+    messageCount: digest.messageCount,
+    maxSequence: 0,
+    humanCount: 0,
+    lastHumanMessageId: null,
+  };
+  const metadataHash = roomSummaryMetadataHash({ ...input, timelineFingerprint });
+  // 提问/移交/置顶/房间名称/成员名称/暂停与纪元等任一输入变化都要重建；无哈希的旧行重建一次。
   const stateChanged =
     previous !== null &&
-    (!sameIds(previous.openAskIds, openAskIds) ||
-      !sameIds(previous.openTellIds, openTellIds) ||
-      !sameIds(previous.pinIds, pinIds));
+    (previous.summaryInputsHash === "" || previous.summaryInputsHash !== metadataHash);
   // The timeline is a sliding window (200-utterance ring) and shrinks when a member leaves.
   // A stored summary covers the whole timeline that existed when it was built, so the current
   // first N ids must still be that same window. Any removal or backfill inside it changes the
   // prefix fingerprint even when appends keep the total above the count/byte trigger.
-  const messageIds = new Set(input.messages.map((message) => message.messageId));
+  const messageIds = digest.messageIds;
   const coveredCount = previous?.watermark.messageCount ?? 0;
   const prefixMatches =
     previous !== null &&
-    coveredCount <= input.messages.length &&
+    coveredCount <= digest.messageCount &&
     (previous.coveredMessageIdsHash === ""
       ? // 旧库行没有指纹：旧窗口的最后一条必须仍停在第 N 位，否则窗口内已有消息离开。
-        input.messages.findIndex(
-          (message) => message.messageId === previous.watermark.lastMessageId,
-        ) +
+        (previous.watermark.lastMessageId === null
+          ? -1
+          : digest.messageIdsOrdered.indexOf(previous.watermark.lastMessageId)) +
           1 ===
         coveredCount
-      : messageIdsFingerprint(input.messages.slice(0, coveredCount)) ===
+      : messageIdsFingerprintFromIds(digest.messageIdsOrdered.slice(0, coveredCount)) ===
         previous.coveredMessageIdsHash);
   const staleWindow =
     previous !== null &&
@@ -738,12 +889,31 @@ export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
       (previous.coveredFirstMessageId !== null &&
         !messageIds.has(previous.coveredFirstMessageId)) ||
       previous.pointers.some((pointer) => !messageIds.has(pointer)));
-  if (input.force !== true && !trigger.needed && !stateChanged && !staleWindow) return previous;
-  const built = buildRoomSummary(input);
+  if (input.force !== true && !trigger.needed && !stateChanged && !staleWindow) {
+    return { reused: previous, built: null, forceSave: false };
+  }
+  return {
+    reused: null,
+    built: buildRoomSummaryFromDigest(input, digest),
+    forceSave: input.force === true || staleWindow,
+  };
+}
+
+/**
+ * Rebuilds the summary from the current room state when enough new messages arrived. The stored row
+ * is returned unchanged otherwise. Callers treat a failure as "no summary", never as a delivery error.
+ */
+export const refreshRoomSummary = Effect.fn("roomSummary.refresh")(function* (
+  input: RoomSummaryRefreshInput,
+): Effect.fn.Return<StoredRoomSummary | null, SqlError.SqlError, SqlClient.SqlClient> {
+  const previous = yield* readRoomSummary({ roomId: input.room.roomId });
+  const digest = input.digest ?? digestRoomMessages(input.messages);
+  const plan = planRoomSummaryRefresh(previous, input, digest);
+  if (plan.built === null) return plan.reused;
   yield* saveRoomSummary({
-    summary: built,
+    summary: plan.built,
     generatedAt: input.generatedAt,
-    force: input.force === true || staleWindow,
+    force: plan.forceSave,
   });
-  return { ...built, generatedAt: input.generatedAt };
+  return { ...plan.built, generatedAt: input.generatedAt };
 });
