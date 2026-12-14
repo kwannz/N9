@@ -3,6 +3,7 @@
 // 不变量：Labs 开关关闭时实例不可运行（每次 openSession/回合都复查）；同一实例始终复用同一
 // agentDir；快照不含密钥字面量；C11 未通过的模型不暴露 Ultracode 开关。
 import {
+  type ModelSelection,
   type ServerProvider,
   type ServerProviderModel,
   TextGenerationError,
@@ -94,12 +95,132 @@ export function t4HarnessSnapshotModels(
   return readCustomModelEntries(settings.customModels).map((entry, index) => ({
     slug: `${T4_HARNESS_PI_PROVIDER_ID}/${entry.slug}`,
     name: entry.name,
+    // 自定义显示名会遮住裸 slug；别名让选择器仍能解析回带前缀的同一模型。
+    aliases: [entry.slug],
     isCustom: true,
     ...(index === 0 ? { isDefault: true } : {}),
     capabilities: t4HarnessModelCapabilities(entry.capabilities, {
       ultracode: admittedModels.has(entry.slug),
     }),
   }));
+}
+
+/**
+ * Pi 只认 `provider/model` 形式的 slug，而 T4 Harness 的模型都挂在 `t4-harness` 下。
+ * 空白与 `default` 原样透传；已带前缀的输入先 trim 再原样返回，保证幂等。
+ */
+export function t4HarnessPiModelSlug(model: string): string {
+  const trimmed = model.trim();
+  if (trimmed.length === 0 || trimmed === "default") return model;
+  return trimmed.startsWith(`${T4_HARNESS_PI_PROVIDER_ID}/`)
+    ? trimmed
+    : `${T4_HARNESS_PI_PROVIDER_ID}/${trimmed}`;
+}
+
+/** 引用未变时保持同一对象，避免客户端因选择器身份变化触发无谓更新。 */
+export function t4HarnessPiModelSelection(selection: ModelSelection): ModelSelection {
+  const model = t4HarnessPiModelSlug(selection.model);
+  return model === selection.model ? selection : { ...selection, model };
+}
+
+type ModelSelectionInput = { readonly modelSelection: ModelSelection };
+type OptionalModelSelectionInput = { readonly modelSelection?: ModelSelection };
+
+function withNormalizedModelSelection<Input extends ModelSelectionInput>(input: Input): Input {
+  const modelSelection = t4HarnessPiModelSelection(input.modelSelection);
+  return (modelSelection === input.modelSelection ? input : { ...input, modelSelection }) as Input;
+}
+
+function withOptionalNormalizedModelSelection<Input extends OptionalModelSelectionInput>(
+  input: Input,
+): Input {
+  const selection = input.modelSelection;
+  if (selection === undefined) return input;
+  const modelSelection = t4HarnessPiModelSelection(selection);
+  return (modelSelection === selection ? input : { ...input, modelSelection }) as Input;
+}
+
+/** 包住 session 的所有 ModelSelection 入口，只包装底层实际存在的可选方法。 */
+function withT4HarnessPiModelSelectionSession(
+  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  const getModelContextWindow = session.getModelContextWindow;
+  const canReuseContextUsage = session.canReuseContextUsage;
+  const normalizeThreadLoadModelSelection = session.normalizeThreadLoadModelSelection;
+  const resumeTurn = session.resumeTurn;
+  const compactThread = session.compactThread;
+  const prepareCompaction = session.prepareCompaction;
+  const applyPreparedCompaction = session.applyPreparedCompaction;
+  const applyModelSelection = session.applyModelSelection;
+  return {
+    ...session,
+    ...(getModelContextWindow === undefined
+      ? {}
+      : {
+          getModelContextWindow: (selection: ModelSelection, cwd?: string | null) =>
+            getModelContextWindow(t4HarnessPiModelSelection(selection), cwd),
+        }),
+    ...(canReuseContextUsage === undefined
+      ? {}
+      : {
+          canReuseContextUsage: (previous: ModelSelection, next: ModelSelection) =>
+            canReuseContextUsage(
+              t4HarnessPiModelSelection(previous),
+              t4HarnessPiModelSelection(next),
+            ),
+        }),
+    ...(normalizeThreadLoadModelSelection === undefined
+      ? {}
+      : {
+          normalizeThreadLoadModelSelection: (selection: ModelSelection) =>
+            normalizeThreadLoadModelSelection(t4HarnessPiModelSelection(selection)),
+        }),
+    ensureThread: (input) => session.ensureThread(withNormalizedModelSelection(input)),
+    resumeThread: (input) => session.resumeThread(withOptionalNormalizedModelSelection(input)),
+    startTurn: (input) => session.startTurn(withNormalizedModelSelection(input)),
+    steerTurn: (input) => session.steerTurn(withOptionalNormalizedModelSelection(input)),
+    ...(resumeTurn === undefined
+      ? {}
+      : { resumeTurn: (input) => resumeTurn(withNormalizedModelSelection(input)) }),
+    ...(compactThread === undefined
+      ? {}
+      : { compactThread: (input) => compactThread(withNormalizedModelSelection(input)) }),
+    ...(prepareCompaction === undefined
+      ? {}
+      : { prepareCompaction: (input) => prepareCompaction(withNormalizedModelSelection(input)) }),
+    ...(applyPreparedCompaction === undefined
+      ? {}
+      : {
+          applyPreparedCompaction: (input) =>
+            applyPreparedCompaction(withNormalizedModelSelection(input)),
+        }),
+    ...(applyModelSelection === undefined
+      ? {}
+      : {
+          applyModelSelection: (input) => applyModelSelection(withNormalizedModelSelection(input)),
+        }),
+    forkThread: (input) => session.forkThread(withOptionalNormalizedModelSelection(input)),
+  };
+}
+
+/** 在 adapter 边界统一补上 `t4-harness/` 前缀，让下层 Pi 始终收到完整 provider/model。 */
+export function withT4HarnessPiModelSelection(
+  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+): ProviderAdapter.ProviderAdapterV2["Service"] {
+  return {
+    ...adapter,
+    planSelectionTransition: (input) =>
+      adapter.planSelectionTransition({
+        ...input,
+        current: t4HarnessPiModelSelection(input.current),
+        target: t4HarnessPiModelSelection(input.target),
+      }),
+    openSession: (input) =>
+      Effect.map(
+        adapter.openSession(withNormalizedModelSelection(input)),
+        withT4HarnessPiModelSelectionSession,
+      ),
+  };
 }
 
 function endpointOrigin(baseUrl: string): string | undefined {
@@ -428,22 +549,24 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
 
     // The Pi flavor keeps Pi's event vocabulary; the registry still needs this driver's kind.
     // The wrapper writes each turn's appContext for the in-process extension to consume.
-    const orchestrationAdapter = withAppContextAdapter(
-      ProviderAdapter.ProviderAdapterV2.of({
-        ...piAdapter,
-        driver: DRIVER_KIND,
-        openSession: Effect.fn("T4HarnessDriver.openSession")(function* (input) {
-          if (!(yield* labsEnabledNow)) {
-            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver: DRIVER_KIND,
-              providerSessionId: input.providerSessionId,
-              cause: new Error("T4 Harness is disabled in Settings → Labs."),
-            });
-          }
-          return withT4HarnessLabsGate(yield* piAdapter.openSession(input), labsEnabledNow);
+    const orchestrationAdapter = withT4HarnessPiModelSelection(
+      withAppContextAdapter(
+        ProviderAdapter.ProviderAdapterV2.of({
+          ...piAdapter,
+          driver: DRIVER_KIND,
+          openSession: Effect.fn("T4HarnessDriver.openSession")(function* (input) {
+            if (!(yield* labsEnabledNow)) {
+              return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: DRIVER_KIND,
+                providerSessionId: input.providerSessionId,
+                cause: new Error("T4 Harness is disabled in Settings → Labs."),
+              });
+            }
+            return withT4HarnessLabsGate(yield* piAdapter.openSession(input), labsEnabledNow);
+          }),
         }),
-      }),
-      appContextDir,
+        appContextDir,
+      ),
     );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);

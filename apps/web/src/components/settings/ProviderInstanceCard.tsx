@@ -15,7 +15,6 @@ import {
   LockOpenIcon,
 } from "lucide-react";
 import * as Arr from "effect/Array";
-import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -210,11 +209,14 @@ function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelWithWindow>;
 }): ReadonlyArray<ServerProviderModel> {
-  const liveCustomModelsBySlug = new Map(
-    Arr.filterMap(input.liveModels ?? [], (model) =>
-      model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
+  const liveCustomModels = Arr.filter(input.liveModels ?? [], (model) => model.isCustom);
+  // 直连 slug 后写入，确保别名（如裸 deepseek-flash）不会覆盖同名的快照模型。
+  const liveCustomModelsBySlug = new Map([
+    ...Arr.flatMap(liveCustomModels, (model) =>
+      (model.aliases ?? []).map((alias) => [alias, model] as const),
     ),
-  );
+    ...liveCustomModels.map((model) => [model.slug, model] as const),
+  ]);
   const serverModels = input.liveModels?.filter((model) => !model.isCustom) ?? [];
   const serverSlugs = new Set(serverModels.map((model) => model.slug));
   const customModels = input.customModels.flatMap((entry) =>

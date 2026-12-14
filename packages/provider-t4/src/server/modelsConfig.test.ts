@@ -10,11 +10,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
+  T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4_HARNESS_RECORDED_PROTOCOLS,
   T4_HARNESS_SELECTABLE_PROTOCOLS,
   T4HarnessSettings,
 } from "../settings.ts";
+import { resolveSelectableModel } from "@t4tools/shared/model";
 import { t4HarnessSnapshotModels } from "./driver.ts";
 import {
   buildT4HarnessModelsConfig,
@@ -389,6 +391,44 @@ describe("T4 Harness models config", () => {
       assert.equal(models[2]?.contextWindow, 128_000);
       assert.equal(models[3]?.contextWindow, 1_000_000);
     }),
+  );
+
+  it.effect(
+    "resolves arbitrary custom display names back to the prefixed model with ultracode",
+    () =>
+      Effect.sync(() => {
+        const trimmed = (value: string) => value.trim();
+        const nonEmptyString = fc
+          .string({ minLength: 1 })
+          .map(trimmed)
+          .filter((value) => value.length > 0);
+
+        fc.assert(
+          fc.property(nonEmptyString, nonEmptyString, (slug, name) => {
+            const settings = makeSettings({ customModels: [{ slug, name }] });
+            const models = t4HarnessSnapshotModels(settings, new Set([slug]));
+            const prefixedSlug = `${T4_HARNESS_PI_PROVIDER_ID}/${slug}`;
+
+            assert.equal(
+              resolveSelectableModel(T4_HARNESS_DRIVER_KIND, slug, models),
+              prefixedSlug,
+            );
+            assert.equal(
+              resolveSelectableModel(T4_HARNESS_DRIVER_KIND, name, models),
+              prefixedSlug,
+            );
+            assert.isTrue(
+              models.some(
+                (model) =>
+                  model.slug === prefixedSlug &&
+                  model.capabilities?.optionDescriptors?.some(
+                    (descriptor) => descriptor.id === T4_HARNESS_ULTRACODE_OPTION_ID,
+                  ) === true,
+              ),
+            );
+          }),
+        );
+      }),
   );
 
   it.effect("tightens an existing models.json and agent directory to owner-only", () =>

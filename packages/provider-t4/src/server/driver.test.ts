@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
+  type ModelSelection,
   type ServerProvider,
   type ServerSettings,
   ThreadId,
@@ -19,7 +20,11 @@ import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
 import { noCompatibilityPolicy } from "@t4tools/provider-core/server/compatibility";
-import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
+import {
+  T4_HARNESS_DRIVER_KIND,
+  T4_HARNESS_PI_PROVIDER_ID,
+  T4HarnessSettings,
+} from "@t4tools/provider-t4/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,10 +36,17 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
+import * as fc from "fast-check";
 
 import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
 import { t4HarnessEndpointIdentity } from "./conformance.ts";
-import { T4HarnessDriver, withT4HarnessLabsGate } from "./driver.ts";
+import {
+  T4HarnessDriver,
+  t4HarnessPiModelSelection,
+  t4HarnessPiModelSlug,
+  withT4HarnessLabsGate,
+  withT4HarnessPiModelSelection,
+} from "./driver.ts";
 
 const MODEL = "deepseek-flash";
 
@@ -212,6 +224,252 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
           }),
         );
         assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+      }),
+    ),
+  );
+});
+
+describe("T4 Harness Pi model selection", () => {
+  const arbitraryModel = fc
+    .oneof(
+      fc.string({ minLength: 1 }),
+      fc.constantFrom(
+        "deepseek-flash",
+        "vendor/model",
+        "t4-harness/deepseek-flash",
+        "  deepseek-flash  ",
+        "\t t4-harness/deepseek-flash \n",
+      ),
+    )
+    .filter((model) => model.trim().length > 0 && model.trim() !== "default");
+
+  const selectionOf = (model: string): ModelSelection => ({
+    instanceId: ProviderInstanceId.make("t4-harness-selection"),
+    model,
+  });
+
+  function makeRecordingSession(calls: Array<string>, includeOptional: boolean) {
+    const session = {
+      instanceId: ProviderInstanceId.make("t4-harness-selection"),
+      driver: T4_HARNESS_DRIVER_KIND,
+      providerSessionId: ProviderSessionId.make("session"),
+      providerSession: {},
+      events: Stream.empty,
+      ensureThread: (input: { readonly modelSelection: ModelSelection }) => {
+        calls.push(`ensureThread:${input.modelSelection.model}`);
+        return Effect.succeed({} as never);
+      },
+      resumeThread: (input: { readonly modelSelection?: ModelSelection }) => {
+        calls.push(`resumeThread:${input.modelSelection?.model ?? "none"}`);
+        return Effect.succeed({} as never);
+      },
+      startTurn: (input: { readonly modelSelection: ModelSelection }) => {
+        calls.push(`startTurn:${input.modelSelection.model}`);
+        return Effect.void;
+      },
+      steerTurn: (input: { readonly modelSelection?: ModelSelection }) => {
+        calls.push(`steerTurn:${input.modelSelection?.model ?? "none"}`);
+        return Effect.void;
+      },
+      forkThread: (input: { readonly modelSelection?: ModelSelection }) => {
+        calls.push(`forkThread:${input.modelSelection?.model ?? "none"}`);
+        return Effect.succeed({} as never);
+      },
+      ...(includeOptional
+        ? {
+            getModelContextWindow: (selection: ModelSelection) => {
+              calls.push(`getModelContextWindow:${selection.model}`);
+              return 4096;
+            },
+            canReuseContextUsage: (previous: ModelSelection, next: ModelSelection) => {
+              calls.push(`canReuseContextUsage:${previous.model}->${next.model}`);
+              return true;
+            },
+            normalizeThreadLoadModelSelection: (selection: ModelSelection) => {
+              calls.push(`normalizeThreadLoadModelSelection:${selection.model}`);
+              return selection;
+            },
+            resumeTurn: (input: { readonly modelSelection: ModelSelection }) => {
+              calls.push(`resumeTurn:${input.modelSelection.model}`);
+              return Effect.void;
+            },
+            compactThread: (input: { readonly modelSelection: ModelSelection }) => {
+              calls.push(`compactThread:${input.modelSelection.model}`);
+              return Effect.void;
+            },
+            prepareCompaction: (input: { readonly modelSelection: ModelSelection }) => {
+              calls.push(`prepareCompaction:${input.modelSelection.model}`);
+              return Effect.succeed({} as never);
+            },
+            applyPreparedCompaction: (input: { readonly modelSelection: ModelSelection }) => {
+              calls.push(`applyPreparedCompaction:${input.modelSelection.model}`);
+              return Effect.succeed({} as never);
+            },
+            applyModelSelection: (input: { readonly modelSelection: ModelSelection }) => {
+              calls.push(`applyModelSelection:${input.modelSelection.model}`);
+              return Effect.void;
+            },
+          }
+        : {}),
+    };
+    return session as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  }
+
+  function makeRecordingAdapter(
+    calls: Array<string>,
+    session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  ) {
+    return {
+      instanceId: ProviderInstanceId.make("t4-harness-selection"),
+      driver: T4_HARNESS_DRIVER_KIND,
+      getCapabilities: () => Effect.succeed({} as never),
+      planSelectionTransition: (input: {
+        readonly current: ModelSelection;
+        readonly target: ModelSelection;
+      }) => {
+        calls.push(`planSelectionTransition:${input.current.model}->${input.target.model}`);
+        return Effect.succeed({ type: "apply_on_next_turn" } as const);
+      },
+      openSession: (input: { readonly modelSelection: ModelSelection }) => {
+        calls.push(`openSession:${input.modelSelection.model}`);
+        return Effect.succeed(session);
+      },
+    } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+  }
+
+  it.effect("is idempotent and always prefixes non-empty, non-default slugs", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(arbitraryModel, (model) => {
+          const normalized = t4HarnessPiModelSlug(model);
+          assert.isTrue(normalized.startsWith(`${T4_HARNESS_PI_PROVIDER_ID}/`));
+          assert.equal(t4HarnessPiModelSlug(normalized), normalized);
+        }),
+      );
+    }),
+  );
+
+  it.effect("passes empty and default selections through unchanged", () =>
+    Effect.sync(() => {
+      for (const model of ["", "   ", "default", " default ", "\tdefault\n"]) {
+        assert.equal(t4HarnessPiModelSlug(model), model);
+      }
+      for (const model of ["deepseek-flash", " default ", "t4-harness/deepseek-flash"]) {
+        const selection = selectionOf(model);
+        const normalized = t4HarnessPiModelSelection(selection);
+        assert.equal(t4HarnessPiModelSelection(normalized), normalized);
+      }
+    }),
+  );
+
+  it.effect("normalizes every ModelSelection before it reaches the Pi adapter", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<string> = [];
+        const adapter = withT4HarnessPiModelSelection(
+          makeRecordingAdapter(calls, makeRecordingSession(calls, true)),
+        );
+
+        yield* adapter.planSelectionTransition({
+          current: selectionOf("plain"),
+          target: selectionOf("vendor/model"),
+          sessionCapabilities: {},
+        } as never);
+        const opened = yield* adapter.openSession({
+          modelSelection: selectionOf("deepseek-flash"),
+        } as never);
+
+        assert.equal(opened.getModelContextWindow?.(selectionOf("deepseek-flash")), 4096);
+        assert.equal(
+          opened.canReuseContextUsage?.(selectionOf("first"), selectionOf("vendor/second")),
+          true,
+        );
+        assert.deepEqual(opened.normalizeThreadLoadModelSelection?.(selectionOf("plain")), {
+          instanceId: ProviderInstanceId.make("t4-harness-selection"),
+          model: "t4-harness/plain",
+        });
+
+        yield* opened.ensureThread({ modelSelection: selectionOf("plain") } as never);
+        yield* opened.resumeThread({
+          providerThread: {},
+          modelSelection: selectionOf("vendor/model"),
+        } as never);
+        yield* opened.resumeThread({ providerThread: {} } as never);
+        yield* opened.startTurn({ modelSelection: selectionOf("plain") } as never);
+        yield* (
+          opened.resumeTurn?.({ modelSelection: selectionOf("plain") } as never) ?? Effect.void
+        );
+        yield* (
+          opened.compactThread?.({ modelSelection: selectionOf("plain") } as never) ?? Effect.void
+        );
+        yield* (
+          opened.prepareCompaction?.({ modelSelection: selectionOf("plain") } as never) ??
+          Effect.void
+        );
+        yield* (
+          opened.applyPreparedCompaction?.({
+            modelSelection: selectionOf("plain"),
+          } as never) ?? Effect.void
+        );
+        yield* (
+          opened.applyModelSelection?.({ modelSelection: selectionOf("plain") } as never) ??
+          Effect.void
+        );
+        yield* opened.forkThread({ modelSelection: selectionOf("vendor/model") } as never);
+        yield* opened.forkThread({} as never);
+        yield* opened.steerTurn({ modelSelection: selectionOf("plain") } as never);
+        yield* opened.steerTurn({} as never);
+
+        assert.deepEqual(calls, [
+          "planSelectionTransition:t4-harness/plain->t4-harness/vendor/model",
+          "openSession:t4-harness/deepseek-flash",
+          "getModelContextWindow:t4-harness/deepseek-flash",
+          "canReuseContextUsage:t4-harness/first->t4-harness/vendor/second",
+          "normalizeThreadLoadModelSelection:t4-harness/plain",
+          "ensureThread:t4-harness/plain",
+          "resumeThread:t4-harness/vendor/model",
+          "resumeThread:none",
+          "startTurn:t4-harness/plain",
+          "resumeTurn:t4-harness/plain",
+          "compactThread:t4-harness/plain",
+          "prepareCompaction:t4-harness/plain",
+          "applyPreparedCompaction:t4-harness/plain",
+          "applyModelSelection:t4-harness/plain",
+          "forkThread:t4-harness/vendor/model",
+          "forkThread:none",
+          "steerTurn:t4-harness/plain",
+          "steerTurn:none",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("does not fabricate optional methods the Pi session lacks", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<string> = [];
+        const adapter = withT4HarnessPiModelSelection(
+          makeRecordingAdapter(calls, makeRecordingSession(calls, false)),
+        );
+        const opened = yield* adapter.openSession({
+          modelSelection: selectionOf("deepseek-flash"),
+        } as never);
+
+        assert.isUndefined(opened.getModelContextWindow);
+        assert.isUndefined(opened.canReuseContextUsage);
+        assert.isUndefined(opened.normalizeThreadLoadModelSelection);
+        assert.isUndefined(opened.resumeTurn);
+        assert.isUndefined(opened.compactThread);
+        assert.isUndefined(opened.prepareCompaction);
+        assert.isUndefined(opened.applyPreparedCompaction);
+        assert.isUndefined(opened.applyModelSelection);
+        assert.isFunction(opened.startTurn);
+
+        yield* opened.startTurn({ modelSelection: selectionOf("plain") } as never);
+        assert.deepEqual(calls, [
+          "openSession:t4-harness/deepseek-flash",
+          "startTurn:t4-harness/plain",
+        ]);
       }),
     ),
   );
