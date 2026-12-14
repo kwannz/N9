@@ -1,5 +1,5 @@
 // 职责：普通人类聊天消息的自动路由：显式命令优先，否则一次分类；合法流程走服务端富化启动，
-// direct 走普通回合，两次非法输入停下问人。
+// 默认禁止 direct 路由，两次非法输入停下问人。
 // 边界：只做决策与编排；分类器、启动管线与消息落库由调用方注入（生产见 ws.ts）。
 // 不变量：同一 commandId 不重复分类；非法分类绝不猜流程，也不把原文当普通回合偷偷发出去。
 
@@ -141,7 +141,7 @@ const PROCESS_WORKFLOWS: ReadonlyArray<string> = PROCESS_COMMANDS.flatMap((entry
 /**
  * 分类与路由。`classifier` 为 null（没有 judgment 模型或没有可用 T4 Harness 端点）时普通回合；
  * 分类调用本身失败（provider/网络错误）也普通回合——路由是增强，不能扣住人的消息；
- * 只有拿到两次可读但非法的答案才停下问人。
+ * 分类时始终禁止 direct，只有拿到两次可读但非法的答案（含 direct）才停下问人。
  */
 export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* <E>(
   command: OrchestrationV2Command,
@@ -168,14 +168,14 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
 
   const thread = yield* deps.thread(command.threadId);
   if (thread === null) return { kind: "dispatch" } as const;
-  const options = { avoidDirect: thread.avoidDirect };
+  const options = { avoidDirect: thread.avoidDirect, disallowDirect: true };
   const task = command.text.trim();
   const explicit = routeExplicitCommand(task, options);
   if (explicit !== undefined) return { kind: "dispatch" } as const;
 
   let providerFailed = false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const raw = yield* classifier.classify(task).pipe(
+    const raw = yield* classifier.classify(task, { disallowDirect: true }).pipe(
       Effect.map((value) => ({ ok: true as const, value })),
       Effect.catch(() => {
         providerFailed = true;
@@ -186,8 +186,7 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
     const decision = routeReadAttempt(task, raw.value, options, attempt === 1);
     if (decision === undefined) continue;
     if (decision.kind !== "classified") return { kind: "dispatch" } as const;
-    // direct（含 Ultracode 下第二次仍取 direct）是合法路由：普通回合照常收到消息。
-    if (decision.route === "direct") return { kind: "dispatch" } as const;
+    if (decision.route === "direct") continue;
     const workflow = playbookNameFor(decision.route);
     if (workflow === undefined) return { kind: "dispatch" } as const;
     const started = yield* deps.startProcess({

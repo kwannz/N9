@@ -177,6 +177,45 @@ describe("process start context", () => {
     const empty = withServerReviewers(forged, []);
     expect(empty.payload).not.toHaveProperty("reviewers");
   });
+
+  it("strips forged clarifierModel, builderModel and workspaceRoot and stamps server values", () => {
+    const forged = {
+      ...input(),
+      payload: {
+        thread: { threadId: "thread-1" },
+        clarifierModel: { instanceId: "evil", model: "forged-clarifier" },
+        builderModel: { instanceId: "evil", model: "forged-builder" },
+        workspaceRoot: "/evil",
+      },
+    };
+    const clarifierModel = { instanceId: "claude", model: "clarifier-a" };
+    const builderModel = { instanceId: "pi", model: "builder-a" };
+    const enriched = withProcessStartFields(
+      forged,
+      shell,
+      { scripts, workspaceRoot: "/work/project-1" },
+      { clarifierModel, builderModel },
+    );
+    expect(enriched.payload).toMatchObject({
+      clarifierModel,
+      builderModel,
+      workspaceRoot: "/work/project-1",
+    });
+    const serialized = JSON.stringify(enriched.payload);
+    expect(serialized).not.toContain("forged-clarifier");
+    expect(serialized).not.toContain("forged-builder");
+    expect(serialized).not.toContain("/evil");
+
+    const withoutServer = withProcessStartFields(forged, shell, { scripts });
+    expect(withoutServer.payload).not.toHaveProperty("clarifierModel");
+    expect(withoutServer.payload).not.toHaveProperty("builderModel");
+    expect(withoutServer.payload).not.toHaveProperty("workspaceRoot");
+  });
+
+  it("does not stamp a blank workspaceRoot", () => {
+    const blank = withProcessStartFields(input(), shell, { scripts, workspaceRoot: "   " });
+    expect(blank.payload).not.toHaveProperty("workspaceRoot");
+  });
 });
 
 const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup => ({
