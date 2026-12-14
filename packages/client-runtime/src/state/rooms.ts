@@ -263,10 +263,12 @@ export function roomTimelineAfterSequence(
   return latest;
 }
 
-/** Server order for messages: `order`, then the sequence, then the id the projection ties by. */
+/** Server order for messages: `order`, sequence, utterance number, then the projection's id tiebreak. */
 const compareMessages = (left: RoomTimelineMessage, right: RoomTimelineMessage): number =>
   left.order - right.order ||
   left.eventSequence - right.eventSequence ||
+  (left.utteranceNumber ?? Number.MAX_SAFE_INTEGER) -
+    (right.utteranceNumber ?? Number.MAX_SAFE_INTEGER) ||
   left.messageId.localeCompare(right.messageId);
 
 /** Re-ordering the active tail never invents fields: each item keeps everything but its order. */

@@ -204,6 +204,25 @@ interface RouteStateRow {
   readonly updated_at: string;
 }
 
+interface RoomListRow extends RoomRow {
+  readonly route_room_id: string | null;
+  readonly route_epoch: number | null;
+  readonly route_last_sequence: number | null;
+  readonly route_human_utterance_count: number | null;
+  readonly route_handoff_count: number | null;
+  readonly route_handoff_limit: number | null;
+  readonly route_paused: number | null;
+  readonly route_stop_reason: string | null;
+  readonly route_watermarks_json: string | null;
+  readonly route_pending_json: string | null;
+  readonly route_open_asks_json: string | null;
+  readonly route_open_tells_json: string | null;
+  readonly route_human_utterances_json: string | null;
+  readonly route_delivered_json: string | null;
+  readonly route_command_receipts_json: string | null;
+  readonly route_updated_at: string | null;
+}
+
 interface LoadedRoom {
   readonly room: RoomSummary["room"];
   readonly members: ReadonlyArray<RoomMember>;
@@ -523,6 +542,28 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     updatedAt: row.updated_at,
   });
 
+  const routeRowOfListRow = (row: RoomListRow): RouteStateRow | undefined => {
+    if (row.route_room_id === null) return undefined;
+    return {
+      room_id: row.route_room_id,
+      epoch: row.route_epoch ?? 0,
+      last_sequence: row.route_last_sequence ?? 0,
+      human_utterance_count: row.route_human_utterance_count ?? 0,
+      handoff_count: row.route_handoff_count ?? 0,
+      handoff_limit: row.route_handoff_limit ?? row.handoff_limit,
+      paused: row.route_paused ?? 0,
+      stop_reason: row.route_stop_reason,
+      watermarks_json: row.route_watermarks_json ?? "{}",
+      pending_json: row.route_pending_json ?? "[]",
+      open_asks_json: row.route_open_asks_json ?? "[]",
+      open_tells_json: row.route_open_tells_json ?? "[]",
+      human_utterances_json: row.route_human_utterances_json ?? "[]",
+      delivered_json: row.route_delivered_json ?? "[]",
+      command_receipts_json: row.route_command_receipts_json ?? "{}",
+      updated_at: row.route_updated_at ?? row.updated_at,
+    };
+  };
+
   const readMembers = (roomId: string) =>
     sql<MemberRow>`
       SELECT m.*, b.name AS bot_name
@@ -818,7 +859,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         : {
             ...loaded.state,
             humanUtterances: loaded.state.humanUtterances.filter(
-              (utterance) => utterance.eventSequence > afterSequence,
+              (utterance) => utterance.eventSequence >= afterSequence,
             ),
           };
     // The index only contains rows owned by this room, so the window's own run ids are enough
@@ -1593,6 +1634,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const createBot = (input: RoomCreateBotInput) =>
     lockBots(
       Effect.gen(function* () {
+        yield* syncBotsFromDisk();
         const name = input.name.trim();
         if (!BOT_NAME.test(name)) {
           return yield* fail(
@@ -1650,6 +1692,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const updateBot = (input: RoomUpdateBotInput) =>
     lockBots(
       Effect.gen(function* () {
+        yield* syncBotsFromDisk();
         const current = yield* loadBot(input.botId);
         const name = input.name === undefined ? current.name : input.name.trim();
         if (!BOT_NAME.test(name)) {
@@ -1756,17 +1799,61 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* getRoom(roomId);
   });
 
-  const listRooms = () =>
-    sql<RoomRow>`SELECT * FROM rooms ORDER BY created_at DESC`.pipe(
-      Effect.mapError(toRoomError("list rooms")),
-      Effect.flatMap((rows) =>
-        Effect.forEach(
-          rows,
-          (row) => loadRoom(RoomId.make(row.room_id)).pipe(Effect.map(summaryOf)),
-          { concurrency: 4 },
-        ),
-      ),
-    );
+  const listRooms = Effect.fn("RoomService.listRooms")(function* () {
+    const roomRows = yield* sql<RoomListRow>`
+        SELECT
+          rooms.*,
+          room_route_state.room_id AS route_room_id,
+          room_route_state.epoch AS route_epoch,
+          room_route_state.last_sequence AS route_last_sequence,
+          room_route_state.human_utterance_count AS route_human_utterance_count,
+          room_route_state.handoff_count AS route_handoff_count,
+          room_route_state.handoff_limit AS route_handoff_limit,
+          room_route_state.paused AS route_paused,
+          room_route_state.stop_reason AS route_stop_reason,
+          room_route_state.watermarks_json AS route_watermarks_json,
+          room_route_state.pending_json AS route_pending_json,
+          room_route_state.open_asks_json AS route_open_asks_json,
+          room_route_state.open_tells_json AS route_open_tells_json,
+          room_route_state.human_utterances_json AS route_human_utterances_json,
+          room_route_state.delivered_json AS route_delivered_json,
+          room_route_state.command_receipts_json AS route_command_receipts_json,
+          room_route_state.updated_at AS route_updated_at
+        FROM rooms
+        LEFT JOIN room_route_state ON room_route_state.room_id = rooms.room_id
+        ORDER BY rooms.created_at DESC
+      `.pipe(Effect.mapError(toRoomError("list rooms")));
+    if (roomRows.length === 0) return [];
+    const roomIds = roomRows.map((row) => row.room_id);
+    const memberRows = yield* sql<MemberRow>`
+        SELECT m.*, b.name AS bot_name
+        FROM room_members m
+        LEFT JOIN bots b ON b.bot_id = m.bot_id
+        WHERE m.room_id IN ${sql.in(roomIds)}
+        ORDER BY m.joined_at ASC, m.member_id ASC
+      `.pipe(Effect.mapError(toRoomError("list room members")));
+    const membersByRoom = new Map<string, Array<RoomMember>>();
+    for (const row of memberRows) {
+      const member = memberOfRow(row);
+      const existing = membersByRoom.get(row.room_id);
+      if (existing === undefined) membersByRoom.set(row.room_id, [member]);
+      else existing.push(member);
+    }
+    return roomRows.map((row) => {
+      const room = roomOfRow(row);
+      const routeRow = routeRowOfListRow(row);
+      const state =
+        routeRow === undefined
+          ? emptyRoomRouteState(room.id, room.handoffLimit)
+          : routeStateOfRow(routeRow);
+      return summaryOf({
+        room,
+        members: membersByRoom.get(row.room_id) ?? [],
+        routeMembers: [],
+        state,
+      });
+    });
+  });
 
   const getRoom = (roomId: RoomId) => loadRoom(roomId).pipe(Effect.map(summaryOf));
 
@@ -1788,6 +1875,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const now = yield* nowIso;
         let threadId: ThreadId;
+        let createdThreadId: ThreadId | null = null;
         if (input.threadId === undefined) {
           const host = loaded.members.find((member) => member.kind === "human");
           if (host === undefined) {
@@ -1821,6 +1909,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             })
             .pipe(Effect.mapError(toRoomError("create a member thread")));
           threadId = newThreadId;
+          createdThreadId = newThreadId;
         } else {
           const shell = yield* threadShell(input.threadId);
           if (shell === null || shell.projectId !== loaded.room.projectId) {
@@ -1845,7 +1934,23 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         yield* sql`
           INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
           VALUES (${input.roomId}, ${memberId}, 'bot', ${bot.id}, ${threadId}, ${bot.name}, ${now})
-        `.pipe(Effect.mapError(toRoomError("add a room member")));
+        `.pipe(
+          Effect.mapError(toRoomError("add a room member")),
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              if (createdThreadId !== null) {
+                yield* threads
+                  .dispatch({
+                    type: "thread.delete",
+                    commandId: CommandId.make(`room-member-cleanup:${yield* random.uuidV4()}`),
+                    threadId: createdThreadId,
+                  })
+                  .pipe(Effect.catchCause(() => Effect.void));
+              }
+              return yield* Effect.failCause(cause);
+            }),
+          ),
+        );
         return yield* getRoom(input.roomId);
       }),
     );

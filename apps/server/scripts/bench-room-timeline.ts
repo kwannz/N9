@@ -206,6 +206,7 @@ const seed = (db: NodeSqlite.DatabaseSync) => {
       }
     }
 
+    const lastRoomSequence = lastSequence;
     // Noise events make the old full-table json_extract join pay for rows outside the room.
     for (let index = 0; index < NOISE_EVENTS; index += 1) {
       const threadId = "thread:noise";
@@ -232,7 +233,7 @@ const seed = (db: NodeSqlite.DatabaseSync) => {
       now(clock),
     );
     db.exec("COMMIT");
-    return { threadIds, lastSequence };
+    return { threadIds, lastSequence, lastRoomSequence };
   } catch (cause) {
     db.exec("ROLLBACK");
     throw cause;
@@ -377,11 +378,11 @@ const main = async () => {
     const db = new NodeSqlite.DatabaseSync(databasePath);
     try {
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-      const { threadIds, lastSequence } = seed(db);
+      const { threadIds, lastRoomSequence } = seed(db);
       const rowCount = db
         .prepare("SELECT COUNT(*) AS count FROM room_timeline_messages WHERE room_id = ?")
         .get(ROOM_ID) as { readonly count: number };
-      const deltaCursor = lastSequence - 10;
+      const deltaCursor = Math.max(0, lastRoomSequence - 10);
 
       const oldRows = () =>
         db

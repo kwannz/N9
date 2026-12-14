@@ -133,13 +133,21 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       continue;
     }
     // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
+    // 优先按 botId 匹配，改名后仍能找回成员；缺失 botId 的旧行再退化到名称匹配。
     const target = memberByThread.get(message.threadId);
+    const markerAuthor = marker.author.kind === "bot" ? marker.author : null;
     const author =
-      marker.author.kind === "bot"
-        ? input.members.find(
-            (candidate) => candidate.kind === "bot" && candidate.name === marker.author.name,
-          )
-        : undefined;
+      markerAuthor === null
+        ? undefined
+        : (input.members.find(
+            (candidate) =>
+              candidate.kind === "bot" &&
+              candidate.botId !== null &&
+              candidate.botId === markerAuthor.botId,
+          ) ??
+          input.members.find(
+            (candidate) => candidate.kind === "bot" && candidate.name === markerAuthor.name,
+          ));
     if (target === undefined || target.kind !== "bot" || author === undefined) continue;
     if (author.memberId === target.memberId) continue;
     const sourceKey = marker.sourceMessageId ?? message.id;
@@ -162,7 +170,12 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     });
   }
 
-  // 事件序号缺失会退化成 0；再用稳定的条目 id 兜底，避免同序条目随排序实现漂移。
+  // 事件序号缺失会退化成 0；同序消息先按发言编号升序，再用稳定的条目 id 兜底，
+  // 避免连续人类发言共享 eventSequence 时随 messageId 排序颠倒或随实现漂移。
+  const utteranceRank = (item: RoomTimelineItem): number =>
+    item.type === "message" && item.utteranceNumber !== undefined
+      ? item.utteranceNumber
+      : Number.MAX_SAFE_INTEGER;
   const tiebreak = (item: RoomTimelineItem): string =>
     item.type === "message"
       ? item.messageId
@@ -173,6 +186,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     (left, right) =>
       left.order - right.order ||
       left.type.localeCompare(right.type) ||
+      utteranceRank(left) - utteranceRank(right) ||
       tiebreak(left).localeCompare(tiebreak(right)),
   );
   const maxOrder = items.reduce((max, item) => Math.max(max, item.order), 0);
