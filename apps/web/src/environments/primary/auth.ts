@@ -8,7 +8,12 @@ import type {
   AuthSessionId,
   AuthSessionState,
 } from "@t4tools/contracts";
-import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t4tools/contracts";
+import {
+  AuthRelayConfigureScope,
+  EnvironmentHttpCommonError,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+  sessionGrantsScope,
+} from "@t4tools/contracts";
 import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -314,8 +319,27 @@ function isTransportError(error: unknown): boolean {
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
   const currentSession = await fetchSessionState();
-  // A stale token from a bookmarked URL must never downgrade a live session.
   if (currentSession.authenticated) {
+    if (urlCredential) {
+      try {
+        await exchangeBootstrapCredential(urlCredential);
+      } catch {
+        // A stale or already-used link must not lock an already authenticated local session.
+      }
+      return { status: "authenticated" };
+    }
+
+    const desktopCredential = getDesktopBootstrapCredential();
+    const isOpenAccessSession =
+      currentSession.sessionMethod?.toLowerCase() === "open-access" ||
+      !sessionGrantsScope(currentSession, AuthRelayConfigureScope);
+    if (desktopCredential && isOpenAccessSession) {
+      try {
+        await exchangeBootstrapCredential(desktopCredential);
+      } catch {
+        // Keep the usable local session if the desktop credential cannot be exchanged.
+      }
+    }
     return { status: "authenticated" };
   }
 

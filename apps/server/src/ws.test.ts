@@ -5,12 +5,13 @@ import { WebSocket } from "@effect/platform-node/NodeWS";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type ManagedPolicySummary,
@@ -263,6 +264,9 @@ import {
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
 } from "./ws.ts";
+
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-built live auth service.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
   const base: ServerProvider = {
@@ -1916,6 +1920,201 @@ it.live("keeps a credential-free open-access socket connected past invalidation"
     }).pipe(Effect.provide(protocol), Effect.scoped);
     assert.isDefined(probe);
     assert.isString(probe.serverTime);
+  }).pipe(Effect.scoped),
+);
+
+it.live("enforces loopback open access and session boundaries on HTTP and socket upgrades", () =>
+  Effect.gen(function* () {
+    const realAuth = EnvironmentAuth.layer.pipe(
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(SqlitePersistence.layerMemory),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(
+        ServerConfigModule.layerTest(process.cwd(), { prefix: "t4-ws-auth-boundary-test-" }),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const context = yield* Layer.build(realAuth);
+    const serverAuth = Context.get(context, EnvironmentAuth.EnvironmentAuth);
+    const sessions = Context.get(context, SessionStore.SessionStore);
+    const requestMetadata = {
+      deviceType: "desktop" as const,
+      os: "macOS",
+      browser: "Chrome",
+    };
+    const narrowPairing = yield* serverAuth.issuePairingCredential({
+      scopes: ["orchestration:read"],
+    });
+    const narrow = yield* serverAuth.createBrowserSession(
+      narrowPairing.credential,
+      requestMetadata,
+    );
+    const narrowSessionId = (yield* sessions.verify(narrow.sessionToken)).sessionId;
+    const revokedPairing = yield* serverAuth.issuePairingCredential();
+    const revoked = yield* serverAuth.createBrowserSession(
+      revokedPairing.credential,
+      requestMetadata,
+    );
+    const revokedSessionId = (yield* sessions.verify(revoked.sessionToken)).sessionId;
+    yield* serverAuth.revokeSession(revokedSessionId);
+    const loopbackHostArb = fc.oneof(
+      fc
+        .tuple(
+          fc.constantFrom("localhost", "127.0.0.1", "[::1]"),
+          fc.integer({ min: 1, max: 65_535 }),
+        )
+        .map(([hostname, port]) => ({
+          host: `${hostname}:${port}`,
+          origin: `http://${hostname}:${port}`,
+        })),
+      fc.constant({ host: "::1", origin: undefined }),
+    );
+    const nonLoopbackHostArb = fc.oneof(
+      fc
+        .tuple(
+          fc.constantFrom(192, 10),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 1, max: 65_535 }),
+        )
+        .map(([first, second, third, port]) => ({
+          host: `${first}.${second}.${third}.23:${port}`,
+          origin: `http://${first}.${second}.${third}.23:${port}`,
+        })),
+      fc
+        .tuple(
+          fc.constantFrom("box.example.ts.net", "app.t4.codes", "203.0.113.7"),
+          fc.integer({ min: 1, max: 65_535 }),
+        )
+        .map(([hostname, port]) => ({
+          host: `${hostname}:${port}`,
+          origin: `http://${hostname}:${port}`,
+        })),
+    );
+    const maliciousOriginArb = fc.oneof(
+      fc.constant("null"),
+      fc.constantFrom("https://evil.example", "http://localhost:1", "http://192.168.1.50:8080"),
+      fc
+        .stringMatching(/^[a-z0-9-]{1,20}$/u)
+        .filter((label) => label !== "localhost")
+        .map((label) => `https://${label}.attacker.example`),
+    );
+    const proxyHeaderArb = fc.oneof(
+      fc.record({ "cf-ray": fc.constant("8f1-SJC") }),
+      fc.record({ "x-forwarded-for": fc.constant("203.0.113.7") }),
+      fc.record({ forwarded: fc.constant("for=203.0.113.7;proto=https") }),
+    );
+    const caseArb = fc.oneof(
+      fc.record({
+        kind: fc.constant("malicious-origin" as const),
+        host: loopbackHostArb,
+        origin: maliciousOriginArb,
+        withCookie: fc.boolean(),
+      }),
+      fc.record({
+        kind: fc.constant("non-loopback-host" as const),
+        host: nonLoopbackHostArb,
+      }),
+      fc.record({
+        kind: fc.constant("proxy-header" as const),
+        host: loopbackHostArb,
+        headers: proxyHeaderArb,
+      }),
+      fc.record({
+        kind: fc.constant("invalid-bearer" as const),
+        host: loopbackHostArb,
+        token: fc.stringMatching(/^[A-Za-z0-9+/=._~-]{1,48}$/u),
+      }),
+      fc.record({ kind: fc.constant("revoked-cookie" as const), host: loopbackHostArb }),
+      fc.record({ kind: fc.constant("open-access" as const), host: loopbackHostArb }),
+      fc.record({ kind: fc.constant("narrow-cookie" as const), host: loopbackHostArb }),
+    );
+    let checked = 0;
+    yield* Effect.promise(() =>
+      fc.assert(
+        fc.asyncProperty(caseArb, async (sample) => {
+          const requestUrl = "/api/auth/session";
+          const cookies: Record<string, string> = {};
+          const headers: Record<string, string> = { host: sample.host.host };
+          if (
+            (sample.kind === "malicious-origin" ||
+              sample.kind === "open-access" ||
+              sample.kind === "narrow-cookie" ||
+              sample.kind === "revoked-cookie" ||
+              sample.kind === "invalid-bearer") &&
+            sample.host.origin !== undefined &&
+            sample.kind !== "malicious-origin"
+          ) {
+            headers.origin = sample.host.origin;
+          }
+          if (sample.kind === "malicious-origin") {
+            headers.origin = sample.origin;
+            if (sample.withCookie) cookies[sessions.cookieName] = narrow.sessionToken;
+          } else if (sample.kind === "proxy-header") {
+            Object.assign(headers, sample.headers);
+          } else if (sample.kind === "invalid-bearer") {
+            headers.authorization = `Bearer ${sample.token}`;
+          } else if (sample.kind === "revoked-cookie") {
+            cookies[sessions.cookieName] = revoked.sessionToken;
+          } else if (sample.kind === "narrow-cookie") {
+            cookies[sessions.cookieName] = narrow.sessionToken;
+          }
+          const request = {
+            method: "GET",
+            url: requestUrl,
+            cookies,
+            headers,
+          } as never;
+          const upgradeRequest = {
+            method: "GET",
+            url: "/ws",
+            cookies,
+            headers,
+          } as never;
+
+          if (sample.kind === "open-access") {
+            const session = await runEffect(serverAuth.authenticateHttpRequest(request));
+            expect(session.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+            expect(session.scopes).toEqual([...AuthStandardClientScopes]);
+            const upgrade = await runEffect(
+              serverAuth.authenticateWebSocketUpgrade(upgradeRequest, "rpc"),
+            );
+            expect(upgrade.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+            expect(upgrade.scopes).toEqual([...AuthStandardClientScopes]);
+          } else if (sample.kind === "narrow-cookie") {
+            const session = await runEffect(serverAuth.authenticateHttpRequest(request));
+            expect(session.sessionId).toBe(narrowSessionId);
+            expect(session.scopes).toEqual(["orchestration:read"]);
+            const upgrade = await runEffect(
+              serverAuth.authenticateWebSocketUpgrade(upgradeRequest, "rpc"),
+            );
+            expect(upgrade.sessionId).toBe(narrowSessionId);
+            expect(upgrade.scopes).toEqual(["orchestration:read"]);
+          } else {
+            const state = await runEffect(serverAuth.getSessionState(request));
+            expect(state.authenticated).toBe(false);
+            const failure = await runEffect(
+              serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+            );
+            expect([
+              "ServerAuthMissingCredentialError",
+              "ServerAuthInvalidCredentialError",
+            ]).toContain(failure._tag);
+            const upgradeFailure = await runEffect(
+              serverAuth.authenticateWebSocketUpgrade(upgradeRequest, "rpc").pipe(Effect.flip),
+            );
+            expect([
+              "ServerAuthMissingCredentialError",
+              "ServerAuthInvalidCredentialError",
+            ]).toContain(upgradeFailure._tag);
+          }
+          checked += 1;
+        }),
+        { numRuns: 250, seed: 0x7773_6175 },
+      ),
+    );
+    expect(checked).toBe(250);
   }).pipe(Effect.scoped),
 );
 

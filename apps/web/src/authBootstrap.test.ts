@@ -1,4 +1,7 @@
 import {
+  AuthAdministrativeClientScopes,
+  AuthSessionId,
+  AuthStandardClientScopes,
   EnvironmentAuthInvalidError,
   type AuthBrowserSessionResult,
   type AuthCreatePairingCredentialInput,
@@ -44,10 +47,23 @@ const unauthenticatedSession = (auth: AuthSessionState["auth"]): AuthSessionStat
   auth,
 });
 
-const authenticatedSession = (auth: AuthSessionState["auth"]): AuthSessionState => ({
+const openAccessSession = (auth: AuthSessionState["auth"]): AuthSessionState => ({
   authenticated: true,
   auth,
   sessionMethod: "browser-session-cookie",
+  sessionId: AuthSessionId.make("open-access-session"),
+  scopes: [...AuthStandardClientScopes],
+  permissions: [...AuthStandardClientScopes],
+  expiresAt: SESSION_EXPIRES_AT,
+});
+
+const administrativeSession = (auth: AuthSessionState["auth"]): AuthSessionState => ({
+  authenticated: true,
+  auth,
+  sessionMethod: "browser-session-cookie",
+  sessionId: AuthSessionId.make("desktop-administrative-session"),
+  scopes: [...AuthAdministrativeClientScopes],
+  permissions: [...AuthAdministrativeClientScopes],
   expiresAt: SESSION_EXPIRES_AT,
 });
 
@@ -76,11 +92,6 @@ function installTestBrowser(url: string) {
   vi.stubGlobal("document", { title: "T4" });
 
   return testWindow;
-}
-
-function sequence<A>(...values: ReadonlyArray<A>) {
-  let index = 0;
-  return () => values[Math.min(index++, values.length - 1)]!;
 }
 
 function pairingLocation(input: {
@@ -152,13 +163,14 @@ describe("resolveInitialServerAuthGateState", () => {
   });
 
   it("reuses an in-flight silent bootstrap attempt", async () => {
-    const nextSession = sequence(
-      unauthenticatedSession(DESKTOP_AUTH),
-      authenticatedSession(DESKTOP_AUTH),
-    );
+    let currentSession = openAccessSession(DESKTOP_AUTH);
     const testApi = await installAuthApi({
-      session: nextSession,
-      browserSession: () => Effect.succeed(browserSession(["orchestration:read", "access:write"])),
+      session: () => currentSession,
+      browserSession: () =>
+        Effect.sync(() => {
+          currentSession = administrativeSession(DESKTOP_AUTH);
+          return browserSession([...AuthAdministrativeClientScopes]);
+        }),
     });
 
     const testWindow = installTestBrowser("http://localhost/");
@@ -178,18 +190,19 @@ describe("resolveInitialServerAuthGateState", () => {
 
     await Promise.all([resolveInitialServerAuthGateState(), resolveInitialServerAuthGateState()]);
 
-    expect(testApi.calls.session).toBe(2);
+    expect(testApi.calls.session).toBe(1);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });
 
   it("retries the desktop bootstrap while the backend is still unreachable", async () => {
-    const nextSession = sequence(
-      unauthenticatedSession(DESKTOP_AUTH),
-      authenticatedSession(DESKTOP_AUTH),
-    );
+    let currentSession = openAccessSession(DESKTOP_AUTH);
     const testApi = await installAuthApi({
-      session: nextSession,
-      browserSession: () => Effect.succeed(browserSession(["orchestration:read", "access:write"])),
+      session: () => currentSession,
+      browserSession: () =>
+        Effect.sync(() => {
+          currentSession = administrativeSession(DESKTOP_AUTH);
+          return browserSession([...AuthAdministrativeClientScopes]);
+        }),
     });
     // What FetchHttpClient yields when nothing listens on the backend port.
     const connectionRefused = new HttpClientError.HttpClientError({
@@ -227,6 +240,7 @@ describe("resolveInitialServerAuthGateState", () => {
       expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" }),
       vi.advanceTimersByTimeAsync(1_000),
     ]);
+    expect(testApi.calls.session).toBe(1);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });
 
@@ -245,16 +259,24 @@ describe("resolveInitialServerAuthGateState", () => {
     { suffix: "?token=stale-token", cached: false },
     { suffix: "?token=stale-token", cached: true },
   ])(
-    "keeps an authenticated browser signed in when the URL carries $suffix (cached=$cached)",
+    "keeps an open-access browser signed in when the URL carries $suffix (cached=$cached)",
     async ({ suffix, cached }) => {
-      let scopes: AuthBrowserSessionResult["scopes"] = ["orchestration:read"];
+      let currentSession = openAccessSession(LOOPBACK_AUTH);
       const testApi = await installAuthApi({
-        session: () => ({ ...authenticatedSession(LOOPBACK_AUTH), scopes }),
-        browserSession: () =>
-          Effect.sync(() => {
-            scopes = ["orchestration:read", "orchestration:operate"];
-            return browserSession(scopes);
-          }),
+        session: () => currentSession,
+        browserSession: (credential) =>
+          credential === "stale-token"
+            ? Effect.fail(
+                new EnvironmentAuthInvalidError({
+                  code: "auth_invalid",
+                  reason: "invalid_credential",
+                  traceId: "trace-stale-token",
+                }),
+              )
+            : Effect.sync(() => {
+                currentSession = administrativeSession(LOOPBACK_AUTH);
+                return browserSession([...AuthAdministrativeClientScopes]);
+              }),
       });
       const testWindow = installTestBrowser("http://localhost/");
       const {
@@ -275,7 +297,7 @@ describe("resolveInitialServerAuthGateState", () => {
       await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
         status: "authenticated",
       });
-      expect(testApi.calls.browserSession).toEqual([]);
+      expect(testApi.calls.browserSession).toEqual([{ credential: "stale-token" }]);
       expect(peekPairingTokenFromUrl()).toBeNull();
       expect(testWindow.location.hash).not.toContain("token=");
       expect(testWindow.location.searchParams.get("token")).toBeNull();
@@ -286,10 +308,13 @@ describe("resolveInitialServerAuthGateState", () => {
       expect(token).toBe("replacement-token");
       await submitServerAuthCredential(token!);
 
-      expect(testApi.calls.browserSession).toEqual([{ credential: "replacement-token" }]);
+      expect(testApi.calls.browserSession).toEqual([
+        { credential: "stale-token" },
+        { credential: "replacement-token" },
+      ]);
       await expect(fetchSessionState()).resolves.toMatchObject({
         authenticated: true,
-        scopes: ["orchestration:read", "orchestration:operate"],
+        permissions: expect.arrayContaining(["relay:configure"]),
       });
       await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
         status: "authenticated",
@@ -382,29 +407,104 @@ describe("resolveInitialServerAuthGateState", () => {
     }
   });
 
-  it("reports a rejected URL token without caching false success", async () => {
+  it("falls back to an authenticated open-access session when a URL token is rejected", async () => {
     const cause = new EnvironmentAuthInvalidError({
       code: "auth_invalid",
       reason: "invalid_credential",
       traceId: "trace-invalid-url-credential",
     });
     const testApi = await installAuthApi({
-      session: () => unauthenticatedSession(LOOPBACK_AUTH),
+      session: () => openAccessSession(LOOPBACK_AUTH),
       browserSession: () => Effect.fail(cause),
     });
     installTestBrowser("http://localhost/#token=rejected-token");
     const { resolveInitialServerAuthGateState } = await import("./environments/primary");
 
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
-      status: "requires-auth",
-      auth: LOOPBACK_AUTH,
-      errorMessage: "Invalid pairing token. Check the token and try again.",
+      status: "authenticated",
     });
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
-      status: "requires-auth",
-      auth: LOOPBACK_AUTH,
+      status: "authenticated",
     });
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
+  });
+
+  it("upgrades an open-access desktop session with desktop bootstrap only while it lacks admin scope", async () => {
+    let currentSession = openAccessSession(DESKTOP_AUTH);
+    const testApi = await installAuthApi({
+      session: () => currentSession,
+      browserSession: () =>
+        Effect.sync(() => {
+          currentSession = administrativeSession(DESKTOP_AUTH);
+          return browserSession([...AuthAdministrativeClientScopes]);
+        }),
+    });
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [
+        {
+          id: "primary",
+          label: "Windows",
+          httpBaseUrl: "http://localhost:3773",
+          wsBaseUrl: "ws://localhost:3773",
+          bootstrapToken: "desktop-bootstrap-token",
+        },
+      ],
+    } as unknown as DesktopBridge;
+    const { __resetServerAuthBootstrapForTests, resolveInitialServerAuthGateState } =
+      await import("./environments/primary");
+    const { fetchSessionState } = await import("./environments/primary/auth");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "authenticated",
+    });
+    expect(testApi.calls.session).toBe(1);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
+    await expect(fetchSessionState()).resolves.toMatchObject({
+      authenticated: true,
+      permissions: expect.arrayContaining(["relay:configure"]),
+    });
+
+    __resetServerAuthBootstrapForTests();
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "authenticated",
+    });
+    expect(testApi.calls.session).toBe(3);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
+  });
+
+  it("falls back to the open-access session when desktop bootstrap is rejected", async () => {
+    const testApi = await installAuthApi({
+      session: () => openAccessSession(DESKTOP_AUTH),
+      browserSession: () =>
+        Effect.fail(
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            traceId: "trace-invalid-desktop-bootstrap",
+          }),
+        ),
+    });
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [
+        {
+          id: "primary",
+          label: "Local",
+          httpBaseUrl: "http://localhost:3773",
+          wsBaseUrl: "ws://localhost:3773",
+          bootstrapToken: "expired-desktop-bootstrap-token",
+        },
+      ],
+    } as unknown as DesktopBridge;
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "authenticated",
+    });
+    expect(testApi.calls.browserSession).toEqual([
+      { credential: "expired-desktop-bootstrap-token" },
+    ]);
   });
 
   const tokenArb = fc
@@ -419,59 +519,16 @@ describe("resolveInitialServerAuthGateState", () => {
       .map((segments) => `/${segments.join("/")}`),
   );
 
-  it("keeps an authenticated browser authenticated and strips any URL token", async () => {
-    const testApi = await installAuthApi({
-      session: () => authenticatedSession(LOOPBACK_AUTH),
-    });
-    const {
-      __resetServerAuthBootstrapForTests,
-      peekPairingTokenFromUrl,
-      resolveInitialServerAuthGateState,
-    } = await import("./environments/primary");
-
-    let runs = 0;
-    await fc.assert(
-      fc.asyncProperty(
-        routeArb,
-        tokenArb,
-        fc.constantFrom("hash" as const, "query" as const),
-        async (route, token, carrier) => {
-          runs += 1;
-          __resetServerAuthBootstrapForTests();
-          testApi.calls.session = 0;
-          testApi.calls.browserSession.length = 0;
-          const testWindow = installTestBrowser(pairingLocation({ route, token, carrier }));
-          expect(peekPairingTokenFromUrl()).toBe(token);
-
-          await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
-            status: "authenticated",
-          });
-
-          expect(testApi.calls.session).toBe(1);
-          expect(testApi.calls.browserSession).toEqual([]);
-          expect(peekPairingTokenFromUrl()).toBeNull();
-          expect(testWindow.location.hash).not.toContain("token=");
-          expect(testWindow.location.searchParams.get("token")).toBeNull();
-        },
-      ),
-      { numRuns: 60 },
-    );
-    expect(runs).toBe(60);
-  });
-
-  it("exchanges an unauthenticated browser's URL token once and honors the result", async () => {
-    let sessionAuthenticated = false;
+  it("upgrades an open-access browser with a URL token and falls back when the token is rejected", async () => {
+    let currentSession = openAccessSession(LOOPBACK_AUTH);
     let exchangeSucceeds = true;
     const testApi = await installAuthApi({
-      session: () =>
-        sessionAuthenticated
-          ? authenticatedSession(LOOPBACK_AUTH)
-          : unauthenticatedSession(LOOPBACK_AUTH),
+      session: () => currentSession,
       browserSession: () =>
         exchangeSucceeds
           ? Effect.sync(() => {
-              sessionAuthenticated = true;
-              return browserSession(["orchestration:read"]);
+              currentSession = administrativeSession(LOOPBACK_AUTH);
+              return browserSession([...AuthAdministrativeClientScopes]);
             })
           : Effect.fail(
               new EnvironmentAuthInvalidError({
@@ -486,6 +543,7 @@ describe("resolveInitialServerAuthGateState", () => {
       peekPairingTokenFromUrl,
       resolveInitialServerAuthGateState,
     } = await import("./environments/primary");
+    const { fetchSessionState } = await import("./environments/primary/auth");
 
     let runs = 0;
     await fc.assert(
@@ -499,30 +557,94 @@ describe("resolveInitialServerAuthGateState", () => {
           __resetServerAuthBootstrapForTests();
           testApi.calls.session = 0;
           testApi.calls.browserSession.length = 0;
-          sessionAuthenticated = false;
+          currentSession = openAccessSession(LOOPBACK_AUTH);
           exchangeSucceeds = succeeds;
           const testWindow = installTestBrowser(pairingLocation({ route, token, carrier }));
+          expect(peekPairingTokenFromUrl()).toBe(token);
 
-          const gateState = await resolveInitialServerAuthGateState();
+          await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+            status: "authenticated",
+          });
 
           expect(testApi.calls.browserSession).toEqual([{ credential: token }]);
           expect(peekPairingTokenFromUrl()).toBeNull();
           expect(testWindow.location.hash).not.toContain("token=");
           expect(testWindow.location.searchParams.get("token")).toBeNull();
+          const session = await fetchSessionState();
+          expect(session.authenticated).toBe(true);
           if (succeeds) {
-            expect(gateState).toEqual({ status: "authenticated" });
+            expect(session.permissions).toContain("relay:configure");
           } else {
-            expect(gateState).toEqual({
-              status: "requires-auth",
-              auth: LOOPBACK_AUTH,
-              errorMessage: "Invalid pairing token. Check the token and try again.",
-            });
-            expect(sessionAuthenticated).toBe(false);
+            expect(session.permissions).not.toContain("relay:configure");
           }
         },
       ),
-      { numRuns: 50 },
+      { numRuns: 250 },
     );
-    expect(runs).toBe(50);
+    expect(runs).toBe(250);
+  });
+
+  it("automatically upgrades an open-access desktop session via desktop-bootstrap", async () => {
+    let currentSession = openAccessSession(DESKTOP_AUTH);
+    let exchangeSucceeds = true;
+    const testApi = await installAuthApi({
+      session: () => currentSession,
+      browserSession: () =>
+        exchangeSucceeds
+          ? Effect.sync(() => {
+              currentSession = administrativeSession(DESKTOP_AUTH);
+              return browserSession([...AuthAdministrativeClientScopes]);
+            })
+          : Effect.fail(
+              new EnvironmentAuthInvalidError({
+                code: "auth_invalid",
+                reason: "invalid_credential",
+                traceId: "trace-invalid-desktop-property",
+              }),
+            ),
+    });
+    const { __resetServerAuthBootstrapForTests, resolveInitialServerAuthGateState } =
+      await import("./environments/primary");
+    const { fetchSessionState } = await import("./environments/primary/auth");
+
+    let runs = 0;
+    await fc.assert(
+      fc.asyncProperty(routeArb, tokenArb, fc.boolean(), async (route, desktopToken, succeeds) => {
+        runs += 1;
+        __resetServerAuthBootstrapForTests();
+        testApi.calls.session = 0;
+        testApi.calls.browserSession.length = 0;
+        currentSession = openAccessSession(DESKTOP_AUTH);
+        exchangeSucceeds = succeeds;
+        const testWindow = installTestBrowser(new URL(route, "http://localhost/").toString());
+        testWindow.desktopBridge = {
+          getLocalEnvironmentBootstraps: () => [
+            {
+              id: "primary",
+              label: "Local",
+              httpBaseUrl: "http://localhost:3773",
+              wsBaseUrl: "ws://localhost:3773",
+              bootstrapToken: desktopToken,
+            },
+          ],
+        } as unknown as DesktopBridge;
+
+        await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+          status: "authenticated",
+        });
+
+        expect(testApi.calls.session).toBe(1);
+        expect(testApi.calls.browserSession).toEqual([{ credential: desktopToken }]);
+        const session = await fetchSessionState();
+        expect(session.authenticated).toBe(true);
+        if (succeeds) {
+          expect(session.permissions).toContain("relay:configure");
+        } else {
+          expect(session.permissions).not.toContain("relay:configure");
+        }
+      }),
+      { numRuns: 250 },
+    );
+    expect(runs).toBe(250);
   });
 });
