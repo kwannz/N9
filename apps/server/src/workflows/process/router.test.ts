@@ -2,17 +2,22 @@
 // 边界：纯逻辑测试；分类器是注入的假函数，不发请求。
 // 核心不变量：枚举外的值绝不会被猜成某个流程；第二次仍非法就停下问人。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  FORCED_PROCESS_ROUTES,
   PROCESS_ROUTES,
   ROUTE_SYSTEM,
+  ROUTE_SYSTEM_FORCED,
   classifierFor,
   classifierModel,
   parseProcessCommand,
   playbookNameFor,
   readRoute,
+  routeAskHuman,
   routePrompt,
+  routeReadAttempt,
   routeTask,
 } from "./router.ts";
 
@@ -33,6 +38,7 @@ describe("explicit commands", () => {
     });
     expect(parseProcessCommand("/refactor\nsplit the parser")?.route).toBe("refactoring");
     expect(parseProcessCommand("/investigate")?.task).toBe("");
+    expect(parseProcessCommand("/greenfield build a CLI")?.route).toBe("greenfield");
   });
 
   it("does not treat a path as a command", () => {
@@ -92,6 +98,96 @@ describe("classification", () => {
     expect(classifierModel(text)).toBe("judge-a");
     expect(classifierFor(text)?.model).toBe("judge-a");
     expect(classifierModel("")).toBeUndefined();
+  });
+});
+
+describe("forced process routing", () => {
+  it("keeps direct in the enum and the default prompt, but out of the forced routes", () => {
+    expect(PROCESS_ROUTES).toContain("direct");
+    expect(PROCESS_ROUTES).toContain("greenfield");
+    expect(FORCED_PROCESS_ROUTES).toHaveLength(8);
+    expect(FORCED_PROCESS_ROUTES).not.toContain("direct");
+    expect(ROUTE_SYSTEM).toContain("direct");
+    expect(ROUTE_SYSTEM_FORCED).toContain("Never return direct");
+    for (const route of FORCED_PROCESS_ROUTES) {
+      expect(PROCESS_ROUTES).toContain(route);
+      expect(ROUTE_SYSTEM_FORCED).toContain(route);
+    }
+  });
+
+  it("switches the classifier request to the forced prompt and routes", () => {
+    const text = "judgment and prose: judge-a high";
+    expect(classifierFor(text)?.request("ship it")).toMatchObject({
+      system: ROUTE_SYSTEM,
+      routes: PROCESS_ROUTES,
+    });
+    expect(classifierFor(text, true)?.request("ship it")).toMatchObject({
+      system: ROUTE_SYSTEM_FORCED,
+      routes: FORCED_PROCESS_ROUTES,
+    });
+  });
+
+  it("rejects direct on every attempt and asks a person with the non-direct routes", () => {
+    const attempts: Array<number> = [];
+    const decision = routeTask(
+      "build a new service",
+      (attempt) => {
+        attempts.push(attempt);
+        return attempt === 1 ? "direct" : '{"route":"direct"}';
+      },
+      { disallowDirect: true },
+    );
+    expect(attempts).toEqual([1, 2]);
+    expect(decision.kind).toBe("ask-human");
+    expect(decision.kind === "ask-human" ? decision.reason : "").toContain(
+      FORCED_PROCESS_ROUTES.join(", "),
+    );
+  });
+
+  it("rejects direct from routeReadAttempt even on the final attempt", () => {
+    expect(
+      routeReadAttempt("build a new service", "direct", { disallowDirect: true }, false),
+    ).toBeUndefined();
+    expect(
+      routeReadAttempt("build a new service", '{"route":"direct"}', { disallowDirect: true }, true),
+    ).toBeUndefined();
+    expect(routeAskHuman("build a new service", { disallowDirect: true }).reason).toContain(
+      FORCED_PROCESS_ROUTES.join(", "),
+    );
+  });
+
+  it("never routes direct for arbitrary inputs when disallowed", () => {
+    const rawArbitrary = fc.oneof(
+      fc.constant("direct"),
+      fc.constant('{"route":"direct"}'),
+      fc.constant('```json\n{"route":"direct"}\n```'),
+      fc.constantFrom(...PROCESS_ROUTES),
+      fc.string(),
+      fc.jsonValue(),
+      fc.anything(),
+    );
+
+    fc.assert(
+      fc.property(rawArbitrary, fc.boolean(), (raw, finalAttempt) => {
+        const decision = routeReadAttempt(
+          "arbitrary task",
+          raw,
+          { disallowDirect: true },
+          finalAttempt,
+        );
+        const route = decision !== undefined && "route" in decision ? decision.route : undefined;
+        expect(route).not.toBe("direct");
+      }),
+    );
+
+    fc.assert(
+      fc.property(fc.string(), rawArbitrary, rawArbitrary, (task, first, second) => {
+        const decision = routeTask(task, (attempt) => (attempt === 1 ? first : second), {
+          disallowDirect: true,
+        });
+        if (decision.kind !== "ask-human") expect(decision.route).not.toBe("direct");
+      }),
+    );
   });
 });
 

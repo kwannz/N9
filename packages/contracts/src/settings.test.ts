@@ -118,6 +118,32 @@ describe("process mode settings", () => {
   });
 });
 
+describe("process role model selections", () => {
+  const keys = ["requirementsModelSelection", "builderModelSelection"] as const;
+  const selection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.6",
+  };
+
+  it("defaults both selections to null", () => {
+    const settings = decodeServerSettings({});
+    for (const key of keys) {
+      expect(settings[key]).toBeNull();
+      expect(DEFAULT_SERVER_SETTINGS[key]).toBeNull();
+    }
+  });
+
+  it("decodes patched selections and resets them with null", () => {
+    for (const key of keys) {
+      const patch = { [key]: selection };
+      expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+      expect(decodeServerSettings(patch)[key]).toEqual(selection);
+      expect(decodeServerSettingsPatch({ [key]: null })).toEqual({ [key]: null });
+      expect(decodeServerSettings({ [key]: null })[key]).toBeNull();
+    }
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

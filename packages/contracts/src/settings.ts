@@ -1610,6 +1610,14 @@ export const ServerSettings = Schema.Struct({
   ),
   /** pstack 角色模型表，每角色一行，沿用 pstack 的 `role: model` 格式。 */
   roleModels: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** 需求理解、追问与架构评估所用的模型选择。 */
+  requirementsModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** 0->1 脚手架与代码实现所用的模型选择。 */
+  builderModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2378,6 +2386,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sourceControlWriterModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuidesEnabled: Schema.optionalKey(Schema.Boolean),
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  requirementsModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  builderModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
   observability: Schema.optionalKey(

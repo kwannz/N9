@@ -1,10 +1,11 @@
 // 职责：任务到流程的路由：显式命令优先，否则一次结构化分类，非法枚举重试一次后问人。
 // 边界：纯逻辑；分类请求由调用方用 `judgment and prose` 角色模型执行，本文件不发请求。
-// 核心不变量：输出只能是固定枚举；枚举外的值绝不猜成某个流程；两次非法即停下问人。
+// 核心不变量：输出只能是固定枚举；枚举外的值绝不猜成某个流程；两次非法即停下问人；
+// disallowDirect 下任何一次 direct 都无效，绝不放行 direct。
 
 import { judgmentModel, modelIdOf, parseRoleModels, type RoleModelTable } from "./escalation.ts";
 
-export const PROCESS_ROUTES = [
+export const FORCED_PROCESS_ROUTES = [
   "investigation",
   "bug-fix",
   "feature",
@@ -12,8 +13,10 @@ export const PROCESS_ROUTES = [
   "perf-issue",
   "prototype",
   "figure-it-out",
-  "direct",
+  "greenfield",
 ] as const;
+
+export const PROCESS_ROUTES = [...FORCED_PROCESS_ROUTES, "direct"] as const;
 
 export type ProcessRoute = (typeof PROCESS_ROUTES)[number];
 
@@ -29,6 +32,7 @@ export const PROCESS_COMMANDS: ReadonlyArray<{
   { command: "/perf", route: "perf-issue" },
   { command: "/prototype", route: "prototype" },
   { command: "/figure-it-out", route: "figure-it-out" },
+  { command: "/greenfield", route: "greenfield" },
 ];
 
 export const ROUTE_SYSTEM = [
@@ -38,14 +42,24 @@ export const ROUTE_SYSTEM = [
   "Return only the word, with no punctuation or explanation.",
 ].join("\n");
 
+export const ROUTE_SYSTEM_FORCED = [
+  "You route a coding task to one development process.",
+  `You must choose exactly one of these 8 processes: ${FORCED_PROCESS_ROUTES.join(", ")}.`,
+  "Use investigation for concept exploration, troubleshooting, or research.",
+  "Use greenfield for building from 0 to 1 or cross-module construction.",
+  "Use bug-fix for fixing a known bug, feature for adding or changing a feature, refactoring for restructuring without behavior change, perf-issue for performance work, prototype for a quick prototype, and figure-it-out for exploratory implementation.",
+  "Never return direct; direct is not allowed for this task.",
+  "Return only the process word, with no punctuation or explanation.",
+].join("\n");
+
 export const routePrompt = (task: string): string => `Route this task:\n\n${task.trim()}`;
 
-const classificationRequest = (task: string, model: string) => ({
+const classificationRequest = (task: string, model: string, disallowDirect = false) => ({
   model,
-  system: ROUTE_SYSTEM,
+  system: disallowDirect ? ROUTE_SYSTEM_FORCED : ROUTE_SYSTEM,
   prompt: routePrompt(task),
   responseFormat: "one-of" as const,
-  routes: PROCESS_ROUTES,
+  routes: disallowDirect ? FORCED_PROCESS_ROUTES : PROCESS_ROUTES,
 });
 
 export interface CommandMatch {
@@ -152,9 +166,10 @@ const routeAdmitted = (
     : { ...decision, kind: "rejected", reason: admission.reason };
 };
 
-/** Ultracode 画像开启时 `avoidDirect` 为 true：实质任务不取 direct。 */
+/** Ultracode 画像开启时 `avoidDirect` 为 true：实质任务不取 direct；`disallowDirect` 下 direct 始终非法。 */
 export interface RouteOptions {
   readonly avoidDirect?: boolean;
+  readonly disallowDirect?: boolean;
   readonly tier?: ProcessModeTier;
 }
 
@@ -176,10 +191,9 @@ export const routeExplicitCommand = (
 };
 
 /**
- * 读一次分类结果：枚举外返回 undefined，表示这次尝试无效。Ultracode 下第一次取 direct
- * 也算无效，给分类器一次改选流程的机会；最后一次仍取 direct 则按合法路由放行，普通回合
- * 必须能收到人的消息，不能被“问人”吞掉。异步调用方用它与 routeAskHuman 组成与
- * routeTask 相同的重试规则。
+ * 读一次分类结果：枚举外返回 undefined。Ultracode 下第一次 direct 无效、最后一次放行；
+ * `disallowDirect` 下任何一次 direct 都无效，两次均失败就问人，绝不放行 direct。
+ * 异步调用方用它与 routeAskHuman 组成与 routeTask 相同的重试规则。
  */
 export const routeReadAttempt = (
   task: string,
@@ -190,6 +204,7 @@ export const routeReadAttempt = (
   const routeOptions = routeOptionsOf(options);
   const route = readRoute(raw);
   if (route === undefined) return undefined;
+  if (route === "direct" && routeOptions.disallowDirect === true) return undefined;
   if (routeOptions.avoidDirect === true && route === "direct" && !finalAttempt) return undefined;
   return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
 };
@@ -201,20 +216,21 @@ export const routeAskHuman = (
   task: string,
   options?: RouteOptions | ProcessModeTier,
 ): AskHumanDecision => {
-  const avoidDirect = routeOptionsOf(options).avoidDirect === true;
-  return {
-    kind: "ask-human",
-    task,
-    reason: avoidDirect
-      ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${PROCESS_ROUTES.filter((route) => route !== "direct").join(", ")}.`
-      : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`,
-  };
+  const routeOptions = routeOptionsOf(options);
+  const reason =
+    routeOptions.disallowDirect === true
+      ? `Direct routing is not allowed for this task. The task could not be routed to one of: ${FORCED_PROCESS_ROUTES.join(", ")}.`
+      : routeOptions.avoidDirect === true
+        ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${FORCED_PROCESS_ROUTES.join(", ")}.`
+        : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`;
+  return { kind: "ask-human", task, reason };
 };
 
 /**
  * 一次分类尝试返回 unknown；非法枚举或抛错都算无效，第二次仍无效就问人。
  * `tier` 是该线程当前模型的准入档位；C 档在路由到任何流程时被拒绝。
  * `avoidDirect` 下第一次 direct 算无效，重试后仍取 direct 则按普通回合放行。
+ * `disallowDirect` 下 direct 始终无效，两次都失败就问人。
  */
 export const routeTask = (
   text: string,
@@ -249,13 +265,13 @@ export const playbookNameFor = (route: ProcessRoute): string | undefined =>
   route === "direct" ? undefined : `process-${route}`;
 
 /** 让调用方能按角色表构建分类器，而不用知道解析细节。 */
-export const classifierFor = (roleModelsText: string) => {
+export const classifierFor = (roleModelsText: string, disallowDirect = false) => {
   const table: RoleModelTable = parseRoleModels(roleModelsText);
   const model = judgmentModel(table);
   return model === undefined
     ? undefined
     : {
         model: modelIdOf(model),
-        request: (task: string) => classificationRequest(task, modelIdOf(model)),
+        request: (task: string) => classificationRequest(task, modelIdOf(model), disallowDirect),
       };
 };
