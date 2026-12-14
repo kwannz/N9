@@ -1,12 +1,24 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
-import type { OrchestrationV2Subagent } from "@t4tools/contracts";
+import {
+  OrchestrationV2Subagent,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t4tools/contracts";
+import type { DynamicWorkflowRunStatus } from "@t4tools/contracts";
 import { agentSignature } from "@t4tools/dynamic-workflow/journal";
+import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 
 import { resultEnvelope, WorkflowProjector } from "./projection.ts";
 
-const projector = (writes: Array<OrchestrationV2Subagent>, now: () => number) =>
+const isSubagentCard = Schema.is(OrchestrationV2Subagent);
+
+const projector = (
+  writes: Array<OrchestrationV2Subagent>,
+  now: () => number,
+  phases: ReadonlyArray<{ readonly title: string }> = [{ title: "Find" }, { title: "Verify" }],
+) =>
   new WorkflowProjector({
     transport: { send: (subagent) => writes.push(subagent) },
     run: {
@@ -19,7 +31,7 @@ const projector = (writes: Array<OrchestrationV2Subagent>, now: () => number) =>
       providerInstanceId: ProviderInstanceId.make("claude-default"),
       createdAt: 1000,
     },
-    phases: [{ title: "Find" }, { title: "Verify" }],
+    phases,
     now,
     intervalMs: 250,
   });
@@ -271,6 +283,54 @@ it("∀ agent prompts: build() truncates a long prompt to the display limit", ()
       const written = writes.at(-1)?.workflow?.agents[0]?.prompt ?? "";
       assert.isAtMost([...written].length, 2001);
     }),
+    { numRuns: 60 },
+  );
+});
+
+it("∀ (status, phases): the first setStatus writes one valid card and a repeat writes none", () => {
+  const cardStatus: Record<DynamicWorkflowRunStatus, OrchestrationV2Subagent["status"]> = {
+    awaiting_approval: "waiting",
+    running: "running",
+    completed: "completed",
+    failed: "failed",
+    stopped: "interrupted",
+    denied: "cancelled",
+  };
+  fc.assert(
+    fc.property(
+      fc.constantFrom<DynamicWorkflowRunStatus>(
+        "awaiting_approval",
+        "running",
+        "completed",
+        "failed",
+        "stopped",
+        "denied",
+      ),
+      fc.uniqueArray(fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,11}$/), { maxLength: 4 }),
+      (status, titles) => {
+        const writes: Array<OrchestrationV2Subagent> = [];
+        const p = projector(
+          writes,
+          () => 1000,
+          titles.map((title) => ({ title })),
+        );
+        p.setStatus(status);
+        assert.strictEqual(writes.length, 1);
+        const first = writes[0];
+        if (first === undefined) return;
+        assert.isTrue(isSubagentCard(first));
+        assert.strictEqual(first.origin, "app_owned");
+        assert.strictEqual(first.threadId, "parent-1");
+        assert.strictEqual(first.status, cardStatus[status]);
+        if (status === "awaiting_approval") {
+          assert.strictEqual(first.status, "waiting");
+          assert.strictEqual(first.progress, "awaiting approval");
+        }
+        // 同状态的第二次调用是幂等的：卡片的 waiting/running 状态不能被重复推送。
+        p.setStatus(status);
+        assert.strictEqual(writes.length, 1);
+      },
+    ),
     { numRuns: 60 },
   );
 });

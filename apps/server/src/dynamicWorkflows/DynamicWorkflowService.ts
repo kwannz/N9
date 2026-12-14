@@ -34,6 +34,7 @@ import {
   MessageId,
   type OrchestrationV2ThreadShell,
   type ProjectId,
+  ProviderInstanceId,
   type RunId,
   ThreadId,
 } from "@t4tools/contracts";
@@ -707,6 +708,42 @@ const make = Effect.gen(function* () {
       ) ?? records.providerThreads.at(-1);
     return driverOrUnknown(providerThread?.driver);
   });
+
+  /**
+   * 取活跃投影器；进程重启后内存表为空，从持久化的行重建一个。
+   * 发起线程或其 provider 记录可能已被删除，读不到就退化到 unknown 驱动：控制路径不因投影缺失而失败。
+   */
+  const ensureProjectorForRow = Effect.fn("DynamicWorkflowService.ensureProjectorForRow")(
+    function* (row: DynamicWorkflowRunRow) {
+      const existing = liveProjectors.get(row.runId);
+      if (existing !== undefined) return existing;
+      const shell = yield* threads
+        .getThreadShell(row.parentThreadId as ThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      let driver = driverOrUnknown(undefined);
+      if (shell !== null) driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
+      const projector = new WorkflowProjector({
+        transport: projectionTransport,
+        run: {
+          runId: row.runId,
+          subagentId: subagentIdForRun(row.runId),
+          parentThreadId: row.parentThreadId as ThreadId,
+          name: row.name,
+          scriptPath: row.scriptPath,
+          driver,
+          providerInstanceId: shell?.providerInstanceId ?? ProviderInstanceId.make("unknown"),
+          createdAt: Date.parse(row.createdAt),
+        },
+        phases: (row.approval?.phases ?? []).map((phase) => ({
+          title: phase.title,
+          ...(phase.detail === undefined ? {} : { detail: phase.detail }),
+          ...(phase.model === undefined ? {} : { model: phase.model }),
+        })),
+      });
+      liveProjectors.set(row.runId, projector);
+      return projector;
+    },
+  );
 
   /**
    * 线程 provider 的驱动与实例配置：优先读线程 provider 实例（线程一建立就知道），
@@ -1811,27 +1848,8 @@ const make = Effect.gen(function* () {
       );
     }
     beginningApprovals.add(input.runId);
-    // 从持久化的行重建投影：进程重启后内存里的 liveProjectors 是空的，但待审批的运行
-    // 还没启动过任何东西，必须仍然可以被批准（而不是永远返回 not-found）。
-    const projector = new WorkflowProjector({
-      transport: projectionTransport,
-      run: {
-        runId: row.value.runId,
-        subagentId: subagentIdForRun(row.value.runId),
-        parentThreadId: row.value.parentThreadId as ThreadId,
-        name: row.value.name,
-        scriptPath: row.value.scriptPath,
-        driver: yield* driverOf(shell.id, shell.activeProviderThreadId),
-        providerInstanceId: shell.providerInstanceId,
-        createdAt: Date.parse(row.value.createdAt),
-      },
-      phases: (row.value.approval?.phases ?? []).map((phase) => ({
-        title: phase.title,
-        ...(phase.detail === undefined ? {} : { detail: phase.detail }),
-        ...(phase.model === undefined ? {} : { model: phase.model }),
-      })),
-    });
-    liveProjectors.set(input.runId, projector);
+    // 投影可能还活在本进程（刚启动的待审批运行），也可能随重启消失；两种都从持久化的行取。
+    const projector = yield* ensureProjectorForRow(row.value);
     yield* execute(shell, row.value, replay, projector, budgetTotal).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Dynamic workflow run ended abnormally", {
@@ -1869,11 +1887,9 @@ const make = Effect.gen(function* () {
         endedAt: isoNow(),
       }),
     );
-    const projector = liveProjectors.get(input.runId);
-    if (projector !== undefined) {
-      projector.setStatus("denied");
-      liveProjectors.delete(input.runId);
-    }
+    const projector = yield* ensureProjectorForRow(row.value);
+    projector.setStatus("denied");
+    liveProjectors.delete(input.runId);
     return { runId: input.runId, status: "denied" as const, scriptPath: row.value.scriptPath };
   });
 
@@ -1890,11 +1906,9 @@ const make = Effect.gen(function* () {
     }
     if (row.value.status === "awaiting_approval") {
       yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
-      const projector = liveProjectors.get(input.runId);
-      if (projector !== undefined) {
-        projector.setStatus("stopped");
-        liveProjectors.delete(input.runId);
-      }
+      const projector = yield* ensureProjectorForRow(row.value);
+      projector.setStatus("stopped");
+      liveProjectors.delete(input.runId);
       return { runId: input.runId, status: "stopped" as const, scriptPath: row.value.scriptPath };
     }
     const active = activeRunOf(input.runId);
@@ -1904,7 +1918,8 @@ const make = Effect.gen(function* () {
     } else {
       // A run that outlived its process has no child threads left here; stop records that.
       yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
-      liveProjectors.get(input.runId)?.setStatus("stopped");
+      const projector = yield* ensureProjectorForRow(row.value);
+      projector.setStatus("stopped");
       liveProjectors.delete(input.runId);
     }
     const after = yield* db(store.readRun(input.runId));

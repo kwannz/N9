@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import {
+  type DynamicWorkflowRunStatus,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,6 +16,7 @@ import {
 } from "@t4tools/contracts";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import { computeDefaultConcurrency } from "@t4tools/dynamic-workflow/limits";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -38,6 +40,7 @@ import {
   layer as dynamicWorkflowLayer,
 } from "./DynamicWorkflowService.ts";
 import { DynamicWorkflowProjection } from "./projection.ts";
+import { type DynamicWorkflowRunRow, makeStore } from "./runStore.ts";
 
 type AgentStartInput = Parameters<WorkflowAgents["Service"]["start"]>[0];
 type AgentTurn = Parameters<WorkflowAgents["Service"]["result"]>[0];
@@ -142,6 +145,8 @@ interface Harness {
   readonly codexHome: string;
   /** 个人级保存目录：`<personalBase>/dynamic-workflows`（D13）。 */
   readonly personalRoot: string;
+  /** 直接写一条运行行：模拟上一个进程留下的状态，本进程的 liveProjectors 从未见过它。 */
+  readonly insertRun: (row: DynamicWorkflowRunRow) => Effect.Effect<void>;
   readonly writeScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly writeOutsideScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly linkInside: (target: string, name: string) => Effect.Effect<string>;
@@ -396,6 +401,7 @@ const withHarness = <A, E>(
       state,
       enabled,
       workspaceRoot,
+      insertRun: undefined as never,
       stateDir,
       personalRoot,
       codexHome,
@@ -423,7 +429,12 @@ const withHarness = <A, E>(
       const sql = yield* SqlClient.SqlClient;
       yield* F005.pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
       const service = yield* DynamicWorkflowService;
-      const withService = { ...harness, service };
+      const store = makeStore(sql);
+      const withService: Harness = {
+        ...harness,
+        service,
+        insertRun: (row) => store.insertRun(row).pipe(Effect.orDie),
+      };
       return yield* body(withService);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped);
@@ -484,6 +495,45 @@ const awaitRunAgentStatus = (
 
 const startInline = (service: Service, source: string, threadId = "parent-1") =>
   service.start({ parentThreadId: ThreadId.make(threadId), script: source });
+
+/** 上一个进程留下的运行行：只进数据库，本进程的 liveProjectors 从未见过它。 */
+const previousProcessRun = (input: {
+  readonly runId: string;
+  readonly parentThreadId: string;
+  readonly status: DynamicWorkflowRunStatus;
+}): DynamicWorkflowRunRow => {
+  const now = DateTime.formatIso(DateTime.nowUnsafe());
+  const approvalRequired = input.status === "awaiting_approval";
+  return {
+    runId: input.runId,
+    parentThreadId: input.parentThreadId,
+    projectPath: "/tmp/dynamic-workflow-workspace",
+    name: "audit",
+    scriptPath: "/tmp/dynamic-workflow-script.js",
+    scriptDigest: "digest",
+    script: "return [];",
+    args: null,
+    status: input.status,
+    approvalRequired,
+    approval: {
+      name: "audit",
+      description: "check things",
+      projectPath: "/tmp/dynamic-workflow-workspace",
+      scriptDigest: "digest",
+      phases: [{ title: "Find" }],
+      canRemember: false,
+    },
+    approvalState: approvalRequired ? "pending" : "approved",
+    resumeOfRunId: undefined,
+    result: undefined,
+    error: undefined,
+    childThreads: [],
+    createdAt: now,
+    startedAt: approvalRequired ? undefined : now,
+    endedAt: undefined,
+    updatedAt: now,
+  };
+};
 
 const writeSavedCommand = (
   directory: string,
@@ -809,6 +859,84 @@ it.live("asks before a supervised run, refuses to start threads on deny, and run
       yield* h.service.approve({ runId: second.runId });
       yield* awaitTerminal(h, second.runId);
       assert.strictEqual(h.state.starts.length, 1);
+    }),
+  ),
+);
+
+it.live("projects the awaiting-approval card before anyone approves or denies", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      const started = yield* startInline(h.service, script(["one"]));
+      assert.strictEqual(started.status, "awaiting_approval");
+      const waiting = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === started.runId,
+      );
+      assert.strictEqual(waiting.status, "waiting");
+      assert.strictEqual(waiting.progress, "awaiting approval");
+      assert.strictEqual(waiting.origin, "app_owned");
+      assert.strictEqual(h.state.starts.length, 0);
+
+      yield* h.service.deny({ runId: started.runId });
+      const denied = yield* awaitProjection(
+        h,
+        (projection) =>
+          projection.workflow?.runHandles?.runId === started.runId &&
+          projection.status === "cancelled",
+      );
+      assert.strictEqual(denied.status, "cancelled");
+      assert.strictEqual(h.state.starts.length, 0);
+    }),
+  ),
+);
+
+it.live("projects the terminal card for deny and stop on runs left by a previous process", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-denied",
+          parentThreadId: "parent-1",
+          status: "awaiting_approval",
+        }),
+      );
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-stopped",
+          parentThreadId: "parent-1",
+          status: "running",
+        }),
+      );
+      // 发起线程也被删掉的运行：投影仍要写出，只能退化到 unknown 驱动。
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-orphan",
+          parentThreadId: "parent-deleted",
+          status: "awaiting_approval",
+        }),
+      );
+
+      assert.strictEqual((yield* h.service.deny({ runId: "run-denied" })).status, "denied");
+      const cancelled = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-denied",
+      );
+      assert.strictEqual(cancelled.status, "cancelled");
+
+      assert.strictEqual((yield* h.service.stop({ runId: "run-stopped" })).status, "stopped");
+      const interrupted = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-stopped",
+      );
+      assert.strictEqual(interrupted.status, "interrupted");
+
+      assert.strictEqual((yield* h.service.deny({ runId: "run-orphan" })).status, "denied");
+      const orphan = yield* awaitProjection(
+        h,
+        (projection) => projection.workflow?.runHandles?.runId === "run-orphan",
+      );
+      assert.strictEqual(orphan.status, "cancelled");
+      assert.strictEqual(orphan.driver, "unknown");
     }),
   ),
 );

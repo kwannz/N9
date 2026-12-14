@@ -1,8 +1,8 @@
 /**
  * 职责：把动态 workflow 的阶段、代理进度、旁白与暂停状态聚合后投影成发起线程上的一条 app_owned 子代理记录。
  * 边界：不直接写事件库；由注入的 transport 落到 EventSink，测试用替身断言写入次数。
- * 不变量：同一段 250ms 内最多一次写入；终态把阶段一次性结算完；代理按启动顺序聚合，不逐 token；
- *           单条旁白与代理提示词按字素安全截断；人触发的重跑行（external）不被运行时的结束事件匹配。
+ * 不变量：同一段 250ms 内最多一次写入（新建投影器的首次状态写入不跳过）；终态把阶段一次性结算完；
+ *           代理按启动顺序聚合、不逐 token；旁白与提示词按字素截断；人触发的重跑行不被运行时结束事件匹配。
  */
 import {
   DYNAMIC_WORKFLOW_RESULT_INLINE_BYTES,
@@ -168,7 +168,8 @@ export class WorkflowProjector {
 
   setStatus(status: DynamicWorkflowRunStatus): void {
     if (status === "running") this.paused = false;
-    if (this.status === status) return;
+    // 初始 status 就是 awaiting_approval：首次同状态调用仍须落一次卡片，否则待审批的运行在发起线程上不可见。
+    if (this.status === status && this.lastFlush !== -Infinity) return;
     const wasTerminal = this.isTerminal(this.status);
     this.status = status;
     if (status === "running" && this.startedAt === undefined) this.startedAt = this.now();
@@ -643,7 +644,8 @@ export const layer = Layer.effect(
           })
           .pipe(
             Effect.asVoid,
-            Effect.catch((cause) =>
+            // runFork 下缺陷会直接杀掉 fiber：catchCause 把失败与 defect 都落到日志，投影永不反噬运行。
+            Effect.catchCause((cause) =>
               Effect.logWarning("Could not project a dynamic workflow update", {
                 runId: subagent.workflow?.runHandles?.runId,
                 cause,
