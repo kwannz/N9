@@ -494,7 +494,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             onAddMember={() => setAddingMember(true)}
           />
           <AddMemberDialog
-            key={activeRoom.room.id}
+            key={`add-member:${activeRoom.room.id}`}
             environmentId={threadRef.environmentId}
             room={activeRoom}
             open={addingMember}

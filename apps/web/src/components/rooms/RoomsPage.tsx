@@ -225,7 +225,7 @@ export function RoomsPage() {
       )}
       {addingMemberRoom === null || environmentId === null ? null : (
         <AddMemberDialog
-          key={addingMemberRoom.room.id}
+          key={`add-member:${addingMemberRoom.room.id}`}
           environmentId={environmentId}
           room={addingMemberRoom}
           open={addingMemberTo !== null}
