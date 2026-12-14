@@ -37,7 +37,8 @@ const SUMMARY_OPEN = /^<room_summary covered="(\d+)"(?: last="([^"]*)")?>$/u;
 const OMITTED = /^<omitted>(\d+) summary items omitted<\/omitted>$/u;
 const ENVELOPE_OPEN = /^<room-data-([a-f0-9]{16,64})\b([^>]*)>$/u;
 const ENVELOPE_AUTHOR = /\bauthor="([^"]*)"/u;
-const THREAD_SUFFIX = / \(thread ([^()\s]+)\)(?=[\s:,;]|$)/u;
+const THREAD_SUFFIX_OPEN = " (thread ";
+const THREAD_SUFFIX_DELIMITER = /[\s:,;]/u;
 const UNIT_START = "- ";
 /** The server escapes only these openers, so only these are restored for display. */
 const ESCAPED_ROOM_TAG =
@@ -86,17 +87,61 @@ function pointerFromLabel(label: string): string | null {
   return null;
 }
 
+interface ThreadSuffixMatch {
+  readonly start: number;
+  readonly end: number;
+  readonly threadId: string;
+}
+
+/** Parses one balanced ` (thread <id>)` suffix beginning at `start`; delimiters follow the close. */
+function threadSuffixAt(label: string, start: number): ThreadSuffixMatch | null {
+  if (!label.startsWith(THREAD_SUFFIX_OPEN, start)) return null;
+  const contentStart = start + THREAD_SUFFIX_OPEN.length;
+  let depth = 1;
+  for (let index = contentStart; index < label.length; index += 1) {
+    const char = label[index];
+    if (char === "\n" || char === "\r") return null;
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        const next = label[index + 1];
+        if (next !== undefined && !THREAD_SUFFIX_DELIMITER.test(next)) return null;
+        const threadId = label.slice(contentStart, index);
+        return threadId.length === 0 ? null : { start, end: index + 1, threadId };
+      }
+    }
+  }
+  return null;
+}
+
+function findThreadSuffixes(label: string): ThreadSuffixMatch[] {
+  const matches: ThreadSuffixMatch[] = [];
+  let index = label.indexOf(THREAD_SUFFIX_OPEN);
+  while (index !== -1) {
+    const match = threadSuffixAt(label, index);
+    if (match === null) {
+      index = label.indexOf(THREAD_SUFFIX_OPEN, index + 1);
+      continue;
+    }
+    matches.push(match);
+    index = label.indexOf(THREAD_SUFFIX_OPEN, match.end);
+  }
+  return matches;
+}
+
 function threadFromLabel(label: string): string | null {
-  return THREAD_SUFFIX.exec(label)?.[1] ?? null;
+  return findThreadSuffixes(label)[0]?.threadId ?? null;
 }
 
 function stripThreadSuffixes(label: string): string {
-  let result = label;
-  let next = result.replace(THREAD_SUFFIX, "");
-  while (next !== result) {
-    result = next;
-    next = result.replace(THREAD_SUFFIX, "");
+  let result = "";
+  let cursor = 0;
+  for (const match of findThreadSuffixes(label)) {
+    result += label.slice(cursor, match.start);
+    cursor = match.end;
   }
+  result += label.slice(cursor);
   return result.trim();
 }
 
@@ -298,7 +343,6 @@ export function filterSummaryUnits(input: {
   const memberNames = new Set(input.members.map((member) => member.name));
   const memberIds = new Set<string>(input.members.map((member) => member.memberId));
   const memberThreads = new Set<string>(input.members.map((member) => member.threadId));
-  const liveWorkIds = new Set(input.ledger.items.map((item) => item.workId));
   const ledgerItemsByWorkId = new Map<string, RoomWorkItem[]>();
   for (const item of input.ledger.items) {
     const existing = ledgerItemsByWorkId.get(item.workId);
@@ -307,18 +351,19 @@ export function filterSummaryUnits(input: {
   }
   const keep = (section: SummarySection, unit: SummaryUnit): boolean => {
     if (section !== "questions" && section !== "members") return true;
-    // P65-a05: the pointer's own thread still names a member after a rename; a member who left
-    // takes their thread out of the room, so the unit still goes.
-    const authorByThread = unit.threadId !== null && memberThreads.has(unit.threadId);
-    if (section === "members") {
-      if (unit.pointer !== null) {
-        if (!liveWorkIds.has(unit.pointer)) return false;
-        // Renamed members keep their work when the live ledger still names two current members.
-        const items = ledgerItemsByWorkId.get(unit.pointer) ?? [];
-        return items.some(
+    // P65-a05: live work only survives while the ledger names two current members; the pointer
+    // thread can belong to the receiver, so it never stands in for the author being in the room.
+    if (unit.pointer !== null) {
+      const items = ledgerItemsByWorkId.get(unit.pointer);
+      return (
+        items !== undefined &&
+        items.some(
           (item) => memberIds.has(item.memberId) && memberIds.has(item.counterpartMemberId),
-        );
-      }
+        )
+      );
+    }
+    if (section === "members") {
+      const authorByThread = unit.threadId !== null && memberThreads.has(unit.threadId);
       if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
       // A handoff to a current member from someone who left names a member who cannot answer.
       const counterpart = WORK_COUNTERPART.exec(unit.label)?.[1]?.trim();
@@ -331,11 +376,9 @@ export function filterSummaryUnits(input: {
       }
       return true;
     }
-    if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
+    if (unit.author !== null && !memberNames.has(unit.author)) return false;
     const target = QUESTION_TARGET.exec(unit.label)?.[1]?.trim();
-    if (target !== undefined && !memberNames.has(target)) return false;
-    if (unit.pointer !== null && !liveWorkIds.has(unit.pointer)) return false;
-    return true;
+    return target === undefined || memberNames.has(target);
   };
   const units = { ...input.parsed.units };
   for (const section of Object.keys(units) as SummarySection[]) {
@@ -439,16 +482,44 @@ export function noteAddRejection(
 const OMITTED_POINTERS_LINE = /^- omitted message pointers: (.+)$/u;
 const OPTIONAL_FETCH_SUFFIX = /;\s*fetch with .*$/iu;
 
+function splitPointerEntries(raw: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let index = 0; index < raw.length; index += 1) {
+    if (depth === 0) {
+      const suffix = threadSuffixAt(raw, index);
+      if (suffix !== null) {
+        index = suffix.end - 1;
+        continue;
+      }
+    }
+    const char = raw[index];
+    if (char === "(") depth += 1;
+    else if (char === ")" && depth > 0) depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(raw.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts;
+}
+
 /** Message pointers omitted from the summary excerpt, in deterministic server order. */
 export function parseOmittedSummaryPointers(text: string): ReadonlyArray<string> {
   const pointers: string[] = [];
+  const seen = new Set<string>();
   for (const line of text.split("\n")) {
     const match = OMITTED_POINTERS_LINE.exec(line);
     if (match === null) continue;
     const raw = match[1]!.replace(OPTIONAL_FETCH_SUFFIX, "");
-    for (const part of raw.split(",")) {
+    for (const part of splitPointerEntries(raw)) {
       const pointer = stripThreadSuffixes(unescapeContextText(part));
-      if (pointer.length > 0 && !pointers.includes(pointer)) pointers.push(pointer);
+      if (pointer.length > 0 && !seen.has(pointer)) {
+        seen.add(pointer);
+        pointers.push(pointer);
+      }
     }
   }
   return pointers;

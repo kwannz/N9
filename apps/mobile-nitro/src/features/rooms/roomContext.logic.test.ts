@@ -202,6 +202,7 @@ describe("parseRoomSummary", () => {
           }
         }
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -383,6 +384,7 @@ describe("filterSummaryUnits", () => {
           }
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -527,6 +529,7 @@ describe("summaryUnitTarget", () => {
           order: 1,
         });
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -606,13 +609,79 @@ describe("groupWorkLedger", () => {
 
   it("never names a member who has left the room", () => {
     fc.assert(
-      fc.property(fc.array(fc.stringMatching(/^bot:[a-z]{1,5}$/u), { maxLength: 5 }), (ids) => {
-        const groups = groupWorkLedger(ledger, [host, red, blue]);
-        const names = new Set([host.memberId as string, red.memberId, blue.memberId]);
-        for (const group of groups) expect(names.has(group.memberId)).toBe(true);
-        expect(groups.length).toBeLessThanOrEqual(3);
-        expect(ids.length).toBeGreaterThanOrEqual(0);
-      }),
+      fc.property(
+        fc.uniqueArray(
+          fc
+            .stringMatching(/^bot:[a-z]{1,5}$/u)
+            .filter((id) => id !== "bot:red" && id !== "bot:blue"),
+          { minLength: 1, maxLength: 5 },
+        ),
+        fc.constantFrom("owe_answer", "await_answer", "received_handoff"),
+        (departedIds, kind) => {
+          const departedItems: RoomWorkLedger["items"] = departedIds.flatMap((id, index) => {
+            const memberId = RoomMemberId.make(id);
+            const workId = `room:ghost${index}`;
+            return [
+              {
+                kind,
+                memberId,
+                counterpartMemberId: RoomMemberId.make("bot:red"),
+                workId,
+                summary: "ghost to red",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              {
+                kind,
+                memberId: RoomMemberId.make("bot:blue"),
+                counterpartMemberId: memberId,
+                workId: `${workId}:counterpart`,
+                summary: "blue to ghost",
+                createdAt: "2026-01-01T00:00:01.000Z",
+              },
+              {
+                kind,
+                memberId,
+                counterpartMemberId: memberId,
+                workId: `${workId}:self`,
+                summary: "ghost to ghost",
+                createdAt: "2026-01-01T00:00:02.000Z",
+              },
+            ];
+          });
+          const liveLedger: RoomWorkLedger = { items: [...ledger.items, ...departedItems] };
+          const currentMembers = [host, red, blue];
+          const groups = groupWorkLedger(liveLedger, currentMembers);
+          const currentIds = new Set<string>([
+            host.memberId as string,
+            red.memberId,
+            blue.memberId,
+          ]);
+          const departedSet = new Set<string>(departedIds);
+          for (const group of groups) {
+            expect(currentIds.has(group.memberId)).toBe(true);
+            for (const item of group.items) {
+              expect(currentIds.has(item.memberId)).toBe(true);
+              expect(departedSet.has(item.memberId)).toBe(false);
+            }
+          }
+          const expected = currentMembers.flatMap((entry) => {
+            const owned = liveLedger.items.filter((item) => item.memberId === entry.memberId);
+            const items = [
+              ...owned.filter((item) => item.kind === "owe_answer"),
+              ...owned.filter((item) => item.kind === "await_answer"),
+              ...owned.filter((item) => item.kind === "received_handoff"),
+            ];
+            return items.length === 0
+              ? []
+              : [{ memberId: entry.memberId, name: entry.name, items }];
+          });
+          expect(groups).toEqual(expected);
+          expect(departedIds.every((id) => !groups.some((group) => group.memberId === id))).toBe(
+            true,
+          );
+        },
+      ),
+      { numRuns: 250 },
     );
   });
 

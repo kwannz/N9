@@ -25,6 +25,7 @@ import {
   resolveSummaryTarget,
   roomContextBlockMetrics,
   summaryUnitTarget,
+  type SummarySection,
 } from "./roomContext.ts";
 
 const roomId = RoomId.make("room:test");
@@ -277,7 +278,7 @@ describe("room summary parsing", () => {
           "room-data-aaaaaaaaaaaaaaaa>\n</summary_conclusions>",
         );
       }),
-      { numRuns: 120 },
+      { numRuns: 250 },
     );
   });
 
@@ -295,7 +296,106 @@ describe("room summary parsing", () => {
           expect(parseOmittedSummaryPointers(text)).toEqual(pointers);
         },
       ),
-      { numRuns: 100 },
+      { numRuns: 250 },
+    );
+  });
+
+  const threadToken = fc.oneof(
+    fc.stringMatching(/^[A-Za-z0-9:_-]{1,6}$/u),
+    fc.constant("alpha, beta"),
+    fc.constant("(v1) room"),
+    fc.constant("(nested (pair)), tail"),
+  );
+  const threadIdArbitrary = fc.oneof(
+    fc.array(threadToken, { minLength: 1, maxLength: 4 }).map((parts) => parts.join(" ").trim()),
+    fc
+      .record({
+        head: fc.stringMatching(/^[A-Za-z0-9:_-]{1,6}$/u),
+        middle: fc.constantFrom("alpha, beta", "(v1) room", "room (v2), side", "(a (b), c)"),
+        tail: fc.constantFrom("", " end", " (tail)"),
+      })
+      .map(({ head, middle, tail }) => `${head} ${middle}${tail}`.trim()),
+  );
+
+  it("∀ thread ids with spaces, commas and nested parens: labels strip cleanly and keep the thread", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        threadIdArbitrary,
+        fc.constantFrom("conclusion", "question-end", "question-at", "work", "excerpt"),
+        (suffix, threadId, shape) => {
+          const pointer = `room:${suffix}`;
+          const header =
+            shape === "conclusion"
+              ? `conclusion ${pointer} by red (thread ${threadId})`
+              : shape === "question-end"
+                ? `open question ${pointer} by blue (thread ${threadId})`
+                : shape === "question-at"
+                  ? `unanswered question to blue by red (thread ${threadId}) at ${pointer}`
+                  : shape === "work"
+                    ? `red owes an answer to blue (thread ${threadId}) at ${pointer}`
+                    : `excerpt ${pointer} (red, 2026-01-01T00:00:00.000Z) (thread ${threadId})`;
+          const expectedLabel =
+            shape === "conclusion"
+              ? `conclusion ${pointer} by red`
+              : shape === "question-end"
+                ? `open question ${pointer} by blue`
+                : shape === "question-at"
+                  ? `unanswered question to blue by red at ${pointer}`
+                  : shape === "work"
+                    ? `red owes an answer to blue at ${pointer}`
+                    : `excerpt ${pointer} (red, 2026-01-01T00:00:00.000Z)`;
+          const section: SummarySection =
+            shape === "conclusion"
+              ? "conclusions"
+              : shape === "work"
+                ? "members"
+                : shape === "excerpt"
+                  ? "excerpt"
+                  : "questions";
+          const parsed = parseRoomSummary(
+            [
+              `<summary_${section}>`,
+              `- ${header}:`,
+              '<room-data-aaaaaaaaaaaaaaaa author="red" kind="unit">',
+              "body",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              `</summary_${section}>`,
+            ].join("\n"),
+          );
+          expect(parsed.units[section]).toHaveLength(1);
+          const unit = parsed.units[section][0]!;
+          expect(unit.threadId).toBe(threadId);
+          expect(unit.label).toBe(expectedLabel);
+          expect(unit.pointer).toBe(pointer);
+          expect(unit.label).not.toContain("(thread ");
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ complex thread ids: omitted pointers stay whole, ordered and deduped", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: fc.stringMatching(/^room:[a-z0-9]{1,6}$/u),
+            thread: threadIdArbitrary,
+          }),
+          { maxLength: 8 },
+        ),
+        (entries) => {
+          const rendered = entries
+            .map((entry) => `${entry.id} (thread ${entry.thread})`)
+            .join(", ");
+          const text = `- omitted message pointers: ${rendered}; fetch with t4_thread_read.`;
+          const pointers = parseOmittedSummaryPointers(text);
+          expect(pointers).toEqual([...new Set(entries.map((entry) => entry.id))]);
+          expect(pointers.every((pointer) => /^room:[a-z0-9]{1,6}$/u.test(pointer))).toBe(true);
+        },
+      ),
+      { numRuns: 250 },
     );
   });
 
@@ -561,6 +661,141 @@ describe("room summary targets and ledger", () => {
     );
   });
 
+  it("∀ pointer questions: a receiver-thread suffix never rescues a departed member", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.constantFrom("open", "ask"),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (
+          suffix,
+          shape,
+          authorPresent,
+          targetPresent,
+          authorRenamed,
+          targetRenamed,
+          ledgerPresent,
+        ) => {
+          const workId = `room:${suffix}`;
+          const receiverThread = `thread:receiver:${suffix}`;
+          const header =
+            shape === "open"
+              ? `open question ${workId} by red (thread ${receiverThread})`
+              : `unanswered question to blue by red (thread ${receiverThread}) at ${workId}`;
+          const expectedLabel =
+            shape === "open"
+              ? `open question ${workId} by red`
+              : `unanswered question to blue by red at ${workId}`;
+          const parsed = parseRoomSummary(
+            [
+              "<summary_questions>",
+              `- ${header}:`,
+              '<room-data-aaaaaaaaaaaaaaaa author="red" kind="question">',
+              "why?",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              "</summary_questions>",
+            ].join("\n"),
+          );
+          expect(parsed.units.questions[0]).toMatchObject({
+            label: expectedLabel,
+            pointer: workId,
+            threadId: receiverThread,
+          });
+          const author = authorPresent ? { ...red, name: authorRenamed ? "crimson" : "red" } : null;
+          const target = targetPresent
+            ? {
+                ...blue,
+                name: targetRenamed ? "azure" : "blue",
+                threadId: ThreadId.make(receiverThread),
+              }
+            : null;
+          const members = [
+            host,
+            ...(author === null ? [] : [author]),
+            ...(target === null ? [] : [target]),
+          ];
+          const ledger: RoomWorkLedger = {
+            items: ledgerPresent
+              ? [
+                  {
+                    kind: shape === "open" ? "received_handoff" : "owe_answer",
+                    memberId: RoomMemberId.make("bot:red"),
+                    counterpartMemberId: RoomMemberId.make("bot:blue"),
+                    workId,
+                    summary: "why?",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ]
+              : [],
+          };
+          const filtered = filterSummaryUnits({ parsed, members, ledger });
+          expect(filtered.units.questions).toHaveLength(
+            ledgerPresent && authorPresent && targetPresent ? 1 : 0,
+          );
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ pointer-less questions: a current source thread never rescues a departed author", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (suffix, authorPresent, targetPresent, authorRenamed, targetRenamed) => {
+          const sourceThread = `thread:source:${suffix}`;
+          const parsed = parseRoomSummary(
+            [
+              "<summary_questions>",
+              `- unanswered question to blue by red (thread ${sourceThread}):`,
+              '<room-data-aaaaaaaaaaaaaaaa author="red" kind="question">',
+              "why?",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              "</summary_questions>",
+            ].join("\n"),
+          );
+          expect(parsed.units.questions[0]).toMatchObject({
+            label: "unanswered question to blue by red",
+            pointer: null,
+            threadId: sourceThread,
+          });
+          const author = authorPresent
+            ? {
+                ...red,
+                name: authorRenamed ? "crimson" : "red",
+                threadId: ThreadId.make(sourceThread),
+              }
+            : null;
+          const target = targetPresent
+            ? {
+                ...blue,
+                name: targetRenamed ? "azure" : "blue",
+                threadId: ThreadId.make(sourceThread),
+              }
+            : null;
+          const members = [
+            host,
+            ...(author === null ? [] : [author]),
+            ...(target === null ? [] : [target]),
+          ];
+          const filtered = filterSummaryUnits({ parsed, members, ledger: { items: [] } });
+          expect(filtered.units.questions).toHaveLength(
+            authorPresent && !authorRenamed && targetPresent && !targetRenamed ? 1 : 0,
+          );
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
   it("folds handoff bodies and validates note additions", () => {
     expect(handoffSummaryBody("Done\nNext step: Test")).toEqual({
       done: "Done",
@@ -623,7 +858,7 @@ describe("roomContextBlockMetrics", () => {
           }
         },
       ),
-      { numRuns: 150 },
+      { numRuns: 250 },
     );
   });
 });
