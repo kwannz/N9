@@ -43,9 +43,9 @@ const UNIT_START = "- ";
 /** The server escapes only these openers, so only these are restored for display. */
 const ESCAPED_ROOM_TAG =
   /&lt;(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|state|summary)))/giu;
-/** Server-generated work labels: the counterpart (or ask target) must still be a member. */
-const WORK_COUNTERPART =
-  / (?:owes an answer to|waits for|received a handoff from) (.+?)(?:'s answer)?(?: at \S+)?$/u;
+/** Server-generated work labels: both owner and counterpart must still be members. */
+const WORK_MEMBERS =
+  /^(.+?) (?:owes an answer to|waits for|received a handoff from) (.+?)(?:'s answer)?(?: at \S+)?$/u;
 const QUESTION_TARGET = /^unanswered question to (.+?) by /u;
 
 const POINTER_PATTERNS: ReadonlyArray<RegExp> = [
@@ -342,7 +342,6 @@ export function filterSummaryUnits(input: {
 }): ParsedRoomSummary {
   const memberNames = new Set(input.members.map((member) => member.name));
   const memberIds = new Set<string>(input.members.map((member) => member.memberId));
-  const memberThreads = new Set<string>(input.members.map((member) => member.threadId));
   const ledgerItemsByWorkId = new Map<string, RoomWorkItem[]>();
   for (const item of input.ledger.items) {
     const existing = ledgerItemsByWorkId.get(item.workId);
@@ -363,16 +362,13 @@ export function filterSummaryUnits(input: {
       );
     }
     if (section === "members") {
-      const authorByThread = unit.threadId !== null && memberThreads.has(unit.threadId);
-      if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
-      // A handoff to a current member from someone who left names a member who cannot answer.
-      const counterpart = WORK_COUNTERPART.exec(unit.label)?.[1]?.trim();
-      if (
-        counterpart !== undefined &&
-        !memberNames.has(counterpart) &&
-        !(unit.author === counterpart && authorByThread)
-      ) {
-        return false;
+      if (unit.author !== null && !memberNames.has(unit.author)) return false;
+      // A pointer-less work row names an owner and counterpart; both must still be current.
+      const match = WORK_MEMBERS.exec(unit.label);
+      if (match !== null) {
+        const owner = match[1]!.trim();
+        const counterpart = match[2]!.trim();
+        if (!memberNames.has(owner) || !memberNames.has(counterpart)) return false;
       }
       return true;
     }
