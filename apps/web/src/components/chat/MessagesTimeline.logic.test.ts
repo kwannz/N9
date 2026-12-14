@@ -260,7 +260,8 @@ describe("deriveMessagesTimelineRows", () => {
           ...last.item,
           type: "compaction" as const,
           status: "running" as const,
-          driver: null,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          summary: "Kept the decisions from the compacted turns.",
           beforeTokenCount: 899_000,
         },
       };
@@ -308,6 +309,9 @@ describe("deriveMessagesTimelineRows", () => {
         active: false,
         label: "Context compacted 899K → 19K tokens",
         tokenCounts: { before: "899K", after: "19K" },
+        summary: "Kept the decisions from the compacted turns.",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        runId: fixture.runId,
       });
       expect(completedRows.at(-1)?.kind).toBe("thinking");
 

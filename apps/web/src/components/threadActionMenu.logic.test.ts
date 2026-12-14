@@ -31,6 +31,9 @@ const baseState: ThreadActionMenuState = {
   ],
 };
 
+const deleteDetail = (items: ReadonlyArray<ContextMenuItem>): string | undefined =>
+  items.find((item) => item.id === "delete")?.detail;
+
 describe("buildThreadActionMenuItems", () => {
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
@@ -81,6 +84,77 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+});
+
+const deleteImpactCases = [
+  { name: "no impact fields", extra: {}, expected: undefined },
+  {
+    name: "worktree only",
+    extra: { hasWorktree: true },
+    expected: "Includes worktree",
+  },
+  {
+    name: "child threads flag only",
+    extra: { hasChildThreads: true },
+    expected: "Includes child threads",
+  },
+  {
+    name: "positive child thread count",
+    extra: { childThreadCount: 2 },
+    expected: "Includes child threads",
+  },
+  {
+    name: "worktree and child threads flags",
+    extra: { hasWorktree: true, hasChildThreads: true },
+    expected: "Includes worktree & child threads",
+  },
+  {
+    name: "worktree and positive child thread count",
+    extra: { hasWorktree: true, childThreadCount: 3 },
+    expected: "Includes worktree & child threads",
+  },
+  {
+    name: "worktree with explicit no child threads",
+    extra: { hasWorktree: true, hasChildThreads: false },
+    expected: "Includes worktree",
+  },
+  {
+    name: "child threads without worktree",
+    extra: { hasWorktree: false, hasChildThreads: true },
+    expected: "Includes child threads",
+  },
+  {
+    name: "explicitly neither",
+    extra: { hasWorktree: false, hasChildThreads: false },
+    expected: "This thread only",
+  },
+  {
+    name: "explicit no worktree only",
+    extra: { hasWorktree: false },
+    expected: "This thread only",
+  },
+  {
+    name: "zero child thread count only",
+    extra: { childThreadCount: 0 },
+    expected: "This thread only",
+  },
+  {
+    name: "no worktree and zero child threads",
+    extra: { hasWorktree: false, childThreadCount: 0 },
+    expected: "This thread only",
+  },
+] as const;
+
+describe("Delete impact detail", () => {
+  it.each(deleteImpactCases)("thread menu: $name", ({ extra, expected }) => {
+    expect(deleteDetail(buildThreadActionMenuItems({ ...baseState, ...extra }))).toBe(expected);
+  });
+
+  it.each(deleteImpactCases)("sidebar menu: $name", ({ extra, expected }) => {
+    expect(
+      deleteDetail(buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: false, ...extra })),
+    ).toBe(expected);
   });
 });
 

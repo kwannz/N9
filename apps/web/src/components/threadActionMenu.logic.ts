@@ -1,3 +1,6 @@
+// 职责：线程/侧栏/草稿菜单的纯构建逻辑：标签解析、权限禁用、快捷键与删除影响范围预标。
+// 边界：只处理菜单状态与消息解析器；不执行菜单动作、不读全局状态、不依赖 React。
+// 不变量：Delete 仅在传入 worktree/子线程线索时预标范围；两者全缺省保持 detail 为空。
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t4tools/contracts";
 import type { SnoozePreset } from "@t4tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
@@ -142,6 +145,12 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
+  /** Delete impact hint: the thread owns a worktree checkout. */
+  readonly hasWorktree?: boolean;
+  /** Delete impact hint: the thread has subagent/child threads. */
+  readonly hasChildThreads?: boolean;
+  /** Delete impact hint when only a count is known; 0 means none. */
+  readonly childThreadCount?: number;
 }
 
 /**
@@ -197,6 +206,29 @@ export function isThreadTriageAction(action: string): boolean {
     action === "unsnooze" ||
     action.startsWith("snooze:")
   );
+}
+
+/**
+ * Delete's impact hint: worktree / child threads when supplied. Missing fields stay unknown so a
+ * caller that predates them never gets a misleading "This thread only".
+ */
+function threadDeleteImpactDetail(
+  state: Pick<ThreadActionMenuState, "hasWorktree" | "hasChildThreads" | "childThreadCount">,
+  resolve: MessageResolver = m,
+): string | undefined {
+  const provided =
+    state.hasWorktree !== undefined ||
+    state.hasChildThreads !== undefined ||
+    state.childThreadCount !== undefined;
+  if (!provided) return undefined;
+  const hasWorktree = state.hasWorktree === true;
+  const hasChildThreads =
+    state.hasChildThreads ??
+    (state.childThreadCount !== undefined ? state.childThreadCount > 0 : false);
+  if (hasWorktree && hasChildThreads) return resolve(msg("Includes worktree & child threads"));
+  if (hasWorktree) return resolve(msg("Includes worktree"));
+  if (hasChildThreads) return resolve(msg("Includes child threads"));
+  return resolve(msg("This thread only"));
 }
 
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
@@ -372,6 +404,7 @@ export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const deleteDetail = threadDeleteImpactDetail(state, resolve);
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.supports.pinning
       ? [
@@ -523,6 +556,7 @@ export function buildSidebarThreadMenuItems(
         label: state.confirmsDelete
           ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
           : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        ...(deleteDetail === undefined ? {} : { detail: deleteDetail }),
         destructive: true,
       },
     ],
@@ -535,6 +569,7 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const deleteDetail = threadDeleteImpactDetail(state, resolve);
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     // The way back leads a popped-out thread's menu.
     ...(state.canPopout && state.isPoppedOut
@@ -696,6 +731,7 @@ export function buildThreadActionMenuItems(
     {
       id: "delete",
       label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
+      ...(deleteDetail === undefined ? {} : { detail: deleteDetail }),
       destructive: true,
       icon: "trash",
     },

@@ -2648,6 +2648,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ORDER BY last_rotation_at DESC, member_id
     `.pipe(Effect.mapError(toRoomError("read room session rotations")));
     const memberIds = new Set(loaded.members.map((member) => member.memberId));
+    const { contextBlockBytes, droppedItems } = yield* contextBlockMetrics(roomId);
     return {
       summary,
       pins,
@@ -2664,6 +2665,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               },
             ],
       ),
+      contextBlockBytes,
+      droppedItems,
     } satisfies RoomContextOverview;
   });
 

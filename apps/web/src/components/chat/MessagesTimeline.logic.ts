@@ -64,6 +64,7 @@ import {
   isOrchestrationV2WorkActive,
   type MessageId,
   type OrchestrationV2IdleCompaction,
+  type ProviderDriverKind,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -666,6 +667,10 @@ type MessagesTimelineRowContent =
       failed?: true;
       /** The provider's reason, when a failed compaction gave one. */
       failure?: string;
+      /** Completed compaction summary shown only after the row is expanded. */
+      summary?: string;
+      driver?: ProviderDriverKind | null;
+      runId?: RunId | null;
     }
   | {
       kind: "message";
@@ -2304,6 +2309,8 @@ export function deriveMessagesTimelineRows(
       const reason = compactionRunId == null ? undefined : compactionRuns.get(compactionRunId);
       const failed = compaction?.type === "compaction" && compaction.status === "failed";
       const failure = failed ? compaction.summary?.trim() || undefined : undefined;
+      const summary =
+        compaction?.type === "compaction" ? compaction.summary?.trim() || undefined : undefined;
       const compacted =
         !(active && reason) &&
         compaction?.type === "compaction" &&
@@ -2319,6 +2326,10 @@ export function deriveMessagesTimelineRows(
         ...(compacted ? { compacted: true } : {}),
         ...(failed ? { failed: true } : {}),
         ...(failure ? { failure } : {}),
+        ...(summary ? { summary } : {}),
+        ...(compaction?.type === "compaction"
+          ? { driver: compaction.driver, runId: compaction.runId }
+          : {}),
         createdAt: timelineEntry.createdAt,
         label:
           active && reason ? resolve(IDLE_COMPACTING_LABELS[reason]) : timelineEntry.entry.label,
@@ -3150,7 +3161,12 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.active === bc.active &&
         a.title === bc.title &&
         a.failed === bc.failed &&
-        a.failure === bc.failure
+        a.failure === bc.failure &&
+        a.summary === bc.summary &&
+        a.driver === bc.driver &&
+        a.runId === bc.runId &&
+        a.tokenCounts?.before === bc.tokenCounts?.before &&
+        a.tokenCounts?.after === bc.tokenCounts?.after
       );
     }
 

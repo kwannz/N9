@@ -1,6 +1,6 @@
-// 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、bot 记事编辑器与会话轮换提示。
-// 边界：只读 rooms.context / rooms.botNotes 两个读模型与置顶、记事命令；摘要解析结果只来自服务端预算内的文本。
-// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转。
+// 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、bot 记事编辑器、上下文块统计与会话轮换/摘要重建操作。
+// 边界：只读 rooms.context / rooms.botNotes 两个读模型与置顶、记事、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
+// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作必须经 canEdit 门控。
 import type {
   EnvironmentId,
   RoomBot,
@@ -19,8 +19,10 @@ import {
   filterSummaryUnits,
   handoffSummaryBody,
   parseRoomSummary,
+  roomContextBlockMetrics,
   summaryUnitTarget,
   type ParsedRoomSummary,
+  type RoomContextBlockMetrics,
   type SummarySection,
   type SummaryUnit,
 } from "./roomContext.logic";
@@ -61,6 +63,11 @@ export function RoomContextPanel(props: {
   readonly onOpenThread: (threadId: string) => void;
 }) {
   const m = useMessages();
+  const rebuildSummary = useAtomCommand(roomContextEnvironment.rebuildSummary, {
+    reportFailure: false,
+  });
+  const [rebuildBusy, setRebuildBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
     input: { roomId: props.roomId },
@@ -73,6 +80,22 @@ export function RoomContextPanel(props: {
   const botById = new Map(bots.map((bot) => [bot.id, bot]));
   const overview = contextQuery.data;
   const status = panelStatus({ hasData: overview !== null, error: contextQuery.error });
+  const blockMetrics = roomContextBlockMetrics({
+    contextBlockBytes: overview?.contextBlockBytes,
+    droppedItems: overview?.droppedItems,
+  });
+  const rebuild = async () => {
+    if (!props.canEdit || rebuildBusy) return;
+    setRebuildBusy(true);
+    setActionError(null);
+    const result = await rebuildSummary({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId },
+    });
+    setRebuildBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) setActionError(failure);
+  };
 
   // No timer: a new room delivery (the tail key) and the window coming back are the events that
   // can change this panel. The stored summary row is bounded, so each read stays cheap.
@@ -141,6 +164,11 @@ export function RoomContextPanel(props: {
           {contextQuery.error}
         </p>
       )}
+      {actionError === null ? null : (
+        <p role="alert" className="px-4 py-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      )}
       {rotation === null || rotationName === null ? null : (
         <p className="border-b border-border/60 bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
           {m(msg`${{ name: rotationName }} started a new session`)}{" "}
@@ -154,6 +182,10 @@ export function RoomContextPanel(props: {
         parsed={visible}
         status={status}
         hasSummary={overview !== null && overview.summary !== null}
+        blockMetrics={blockMetrics}
+        canEdit={props.canEdit}
+        rebuilding={rebuildBusy}
+        onRebuild={() => void rebuild()}
         jump={jump}
         jumpableUnitIds={jumpableUnitIds}
       />
@@ -186,6 +218,7 @@ export function RoomContextPanel(props: {
             >
               <BotPersonaEditor
                 environmentId={props.environmentId}
+                roomId={props.roomId}
                 member={member}
                 bot={member.botId === null ? null : (botById.get(member.botId) ?? null)}
                 loaded={botsQuery.data !== null}
@@ -212,6 +245,7 @@ export function RoomContextPanel(props: {
 
 function BotPersonaEditor(props: {
   readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
   readonly member: RoomMember;
   readonly bot: RoomBot | null;
   readonly loaded: boolean;
@@ -222,7 +256,24 @@ function BotPersonaEditor(props: {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rotateBusy, setRotateBusy] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
   const updateBot = useAtomCommand(roomEnvironment.updateBot, { reportFailure: false });
+  const rotateMemberSession = useAtomCommand(roomContextEnvironment.rotateMemberSession, {
+    reportFailure: false,
+  });
+  const rotate = async () => {
+    if (!props.canEdit || rotateBusy) return;
+    setRotateBusy(true);
+    setRotateError(null);
+    const result = await rotateMemberSession({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId, memberId: props.member.memberId },
+    });
+    setRotateBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) setRotateError(failure);
+  };
   const botId = props.bot?.id ?? null;
   const savedPersona = props.bot?.persona ?? "";
   const value = draft ?? savedPersona;
@@ -249,12 +300,27 @@ function BotPersonaEditor(props: {
         <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
           <T>SOUL.md · Persona</T>
         </p>
-        {props.bot?.agentHint === undefined ? null : (
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-            {props.bot.agentHint}
-          </span>
-        )}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {props.bot?.agentHint === undefined ? null : (
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+              {props.bot.agentHint}
+            </span>
+          )}
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!props.canEdit || rotateBusy}
+            onClick={() => void rotate()}
+          >
+            {rotateBusy ? <T>Rotating…</T> : <T>Rotate session</T>}
+          </Button>
+        </div>
       </div>
+      {rotateError === null ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {rotateError}
+        </p>
+      )}
       {props.loaded ? null : (
         <p
           role={props.loadError === null ? "status" : "alert"}
@@ -322,6 +388,10 @@ function SummaryPanel(props: {
   readonly parsed: ParsedRoomSummary;
   readonly status: PanelStatus;
   readonly hasSummary: boolean;
+  readonly blockMetrics: RoomContextBlockMetrics;
+  readonly canEdit: boolean;
+  readonly rebuilding: boolean;
+  readonly onRebuild: () => void;
   readonly jump: (unit: SummaryUnit) => void;
   readonly jumpableUnitIds: ReadonlySet<string>;
 }) {
@@ -329,16 +399,40 @@ function SummaryPanel(props: {
   const { parsed } = props;
   return (
     <section className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium text-sm">
           <T>Rolling summary</T>
         </h3>
-        {parsed.covered === null ? null : (
-          <span className="text-xs text-muted-foreground">
-            {m(msg`Covered through message ${{ count: parsed.covered }}`)}
-          </span>
-        )}
+        <div className="flex min-w-0 items-center gap-2">
+          {parsed.covered === null ? null : (
+            <span className="text-xs text-muted-foreground">
+              {m(msg`Covered through message ${{ count: parsed.covered }}`)}
+            </span>
+          )}
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!props.canEdit || props.rebuilding || props.status === "loading"}
+            onClick={props.onRebuild}
+          >
+            {props.rebuilding ? <T>Rebuilding…</T> : <T>Rebuild summary</T>}
+          </Button>
+        </div>
       </div>
+      {props.blockMetrics.contextBlockBytes === null &&
+      props.blockMetrics.droppedItems === null ? null : (
+        <p className="text-xs text-muted-foreground" data-room-context-block-metrics>
+          {props.blockMetrics.contextBlockBytes === null
+            ? null
+            : m(msg`Context block: ${{ bytes: props.blockMetrics.contextBlockBytes }} bytes`)}
+          {props.blockMetrics.contextBlockBytes !== null && props.blockMetrics.droppedItems !== null
+            ? " · "
+            : null}
+          {props.blockMetrics.droppedItems === null
+            ? null
+            : m(msg`${{ count: props.blockMetrics.droppedItems }} items dropped`)}
+        </p>
+      )}
       {props.status === "loading" ? (
         <p className="text-xs text-muted-foreground" role="status">
           <T>Loading the room context…</T>

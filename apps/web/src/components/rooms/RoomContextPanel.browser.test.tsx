@@ -1,0 +1,209 @@
+// 职责：验证房间上下文面板的块统计、摘要重建/成员轮换按钮门控与出处跳转。
+// 边界：以最小原子/命令替身隔离 WebSocket 运行时，只渲染面板组件。
+// 不变量：canEdit 关闭时写按钮禁用；写命令携带 environmentId/roomId/memberId；出处按钮仍触发跳转。
+import {
+  BotId,
+  EnvironmentId,
+  MessageId,
+  RoomId,
+  RoomMemberId,
+  ThreadId,
+  type RoomBot,
+  type RoomContextOverview,
+  type RoomMember,
+  type RoomTimelineItem,
+} from "@t4tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+// oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
+import { expect, it, vi } from "vite-plus/test";
+
+import { render } from "../../../test/render";
+
+const state = vi.hoisted(() => ({
+  overview: null as RoomContextOverview | null,
+  calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+}));
+
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((atom: { readonly __key?: string }) => {
+    const data =
+      atom?.__key === "context"
+        ? state.overview
+        : atom?.__key === "bots"
+          ? { bots: [] as ReadonlyArray<RoomBot> }
+          : atom?.__key === "botNotes"
+            ? { notes: [] }
+            : null;
+    return {
+      data,
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: data !== null,
+      refresh: () => {},
+    };
+  }) as never,
+}));
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: ((command: { readonly __key: string }) =>
+    (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
+      state.calls.push({ command: command.__key, value });
+      return Promise.resolve(AsyncResult.success(undefined));
+    }) as never,
+}));
+vi.mock(
+  import("./roomContextAtoms"),
+  () =>
+    ({
+      roomContextEnvironment: {
+        context: () => ({ __key: "context" }),
+        botNotes: () => ({ __key: "botNotes" }),
+        rebuildSummary: { __key: "rebuildSummary" },
+        rotateMemberSession: { __key: "rotateMemberSession" },
+        addPin: { __key: "addPin" },
+        removePin: { __key: "removePin" },
+        addBotNote: { __key: "addBotNote" },
+        updateBotNote: { __key: "updateBotNote" },
+        removeBotNote: { __key: "removeBotNote" },
+      },
+    }) as never,
+);
+vi.mock(
+  import("./roomAtoms"),
+  () =>
+    ({
+      roomEnvironment: {
+        bots: () => ({ __key: "bots" }),
+        updateBot: { __key: "updateBot" },
+      },
+    }) as never,
+);
+vi.mock(import("../../hooks/useRoomSnapshotRefresh"), () => ({
+  useRoomSnapshotRefresh: () => {},
+}));
+vi.mock(import("./BotNotesEditor"), () => ({ BotNotesEditor: () => null }) as never);
+vi.mock(import("./RoomPinsEditor"), () => ({ RoomPinsEditor: () => null }) as never);
+vi.mock(import("./RoomWorkLedgerSection"), () => ({ RoomWorkLedgerSection: () => null }) as never);
+
+import { RoomContextPanel } from "./RoomContextPanel";
+
+const environmentId = EnvironmentId.make("environment");
+const roomId = RoomId.make("room-1");
+const hostThreadId = ThreadId.make("thread-host");
+const botThreadId = ThreadId.make("thread-bot");
+const host: RoomMember = {
+  roomId,
+  memberId: RoomMemberId.make("human:host"),
+  kind: "human",
+  botId: null,
+  threadId: hostThreadId,
+  name: "You",
+  joinedAt: "2026-01-01T00:00:00.000Z",
+};
+const bot: RoomMember = {
+  roomId,
+  memberId: RoomMemberId.make("bot:red"),
+  kind: "bot",
+  botId: BotId.make("bot-red"),
+  threadId: botThreadId,
+  name: "red",
+  joinedAt: "2026-01-01T00:00:00.000Z",
+};
+const message: RoomTimelineItem = {
+  type: "message",
+  order: 1,
+  eventSequence: 1,
+  messageId: MessageId.make("room:1"),
+  threadId: botThreadId,
+  role: "assistant",
+  author: { kind: "bot", botId: BotId.make("bot-red"), name: "red" },
+  text: "source text",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+const summaryText = [
+  '<room_summary covered="1" last="room:1">',
+  "<summary_conclusions>",
+  "- conclusion room:1 by red:",
+  '<room-data-1111111111111111 author="red" kind="conclusion">',
+  "Did the thing",
+  "Next step: test",
+  "</room-data-1111111111111111>",
+  "</summary_conclusions>",
+  "</room_summary>",
+].join("\n");
+
+function overview(): RoomContextOverview {
+  return {
+    summary: {
+      roomId,
+      text: summaryText,
+      bytes: summaryText.length,
+      coveredMessageBytes: 20,
+      watermark: { messageCount: 1, lastMessageId: "room:1" },
+      pointers: ["room:1"],
+      generatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    pins: { pins: [], limits: { maxCount: 10, maxTextBytes: 2_000, maxBytes: 20_000 } },
+    ledger: { items: [] },
+    rotations: [],
+    contextBlockBytes: 2_048,
+    droppedItems: 2,
+  } as RoomContextOverview;
+}
+
+it("shows block metrics, runs summary rebuild and member rotation, and keeps source jumps", async () => {
+  state.overview = overview();
+  state.calls = [];
+  const onJump = vi.fn();
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      members={[host, bot]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={onJump}
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText(/Context block: 2048 bytes/)).toBeVisible();
+  await expect.element(screen.getByText(/2 items dropped/)).toBeVisible();
+
+  await screen.getByRole("button", { name: "Rebuild summary" }).click();
+  await expect
+    .poll(() => state.calls.find((call) => call.command === "rebuildSummary")?.value)
+    .toEqual({ environmentId, input: { roomId } });
+
+  await screen.getByRole("button", { name: "Rotate session" }).click();
+  await expect
+    .poll(() => state.calls.find((call) => call.command === "rotateMemberSession")?.value)
+    .toEqual({
+      environmentId,
+      input: { roomId, memberId: bot.memberId },
+    });
+
+  await screen.getByRole("button", { name: "Open source message" }).click();
+  expect(onJump).toHaveBeenCalledWith("room:1");
+});
+
+it("disables summary rebuild and member rotation without edit permission", async () => {
+  state.overview = overview();
+  state.calls = [];
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      members={[host, bot]}
+      items={[message]}
+      canEdit={false}
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Rebuild summary" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Rotate session" })).toBeDisabled();
+});

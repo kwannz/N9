@@ -126,6 +126,7 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t4tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+import { providerClients } from "@t4tools/client-runtime/provider-clients";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -2288,6 +2289,7 @@ function ContextCompactionTimelineRow({
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
   const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
   const label =
     row.title && row.compacted
       ? row.tokenCounts
@@ -2328,24 +2330,84 @@ function ContextCompactionTimelineRow({
       ) : null}
     </span>
   );
+  const sourceLabel =
+    row.driver === null || row.driver === undefined
+      ? null
+      : (providerClients.get(row.driver)?.label ?? row.driver);
+  const runId = row.runId ?? null;
+  const expandable = row.summary !== undefined || sourceLabel !== null || runId !== null;
+  const separatorLineClass = cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70");
   return (
     <div
-      role="separator"
-      aria-label={row.failure ? `${label}: ${row.failure}` : label}
       className={cn(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs",
+        "mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1 py-1 text-xs",
         row.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
-      <span
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
+      <div
+        role="separator"
+        aria-label={row.failure ? `${label}: ${row.failure}` : label}
+        className="flex w-full items-center gap-3"
       >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
-      </span>
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
+        <span className={separatorLineClass} />
+        {expandable ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((current) => !current)}
+            className="flex min-w-0 cursor-pointer items-center gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          >
+            <span
+              ref={row.active ? observeVisibleAnimation : undefined}
+              className="relative min-w-0 overflow-hidden"
+            >
+              {content}
+              {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
+            </span>
+            {expanded ? (
+              <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0" />
+            ) : (
+              <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            )}
+          </button>
+        ) : (
+          <span
+            ref={row.active ? observeVisibleAnimation : undefined}
+            className="relative min-w-0 overflow-hidden"
+          >
+            {content}
+            {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
+          </span>
+        )}
+        <span className={separatorLineClass} />
+      </div>
+      {expanded && expandable ? (
+        <div
+          data-compaction-details
+          className="flex flex-col gap-1 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-muted-foreground"
+        >
+          {sourceLabel === null && runId === null ? null : (
+            <p className="text-2xs">
+              {sourceLabel === null ? null : (
+                <>
+                  <T>Source</T>: {sourceLabel}
+                </>
+              )}
+              {sourceLabel !== null && runId !== null ? " · " : null}
+              {runId === null ? null : (
+                <span>
+                  <T>Run</T> <code>{runId}</code>
+                </span>
+              )}
+            </p>
+          )}
+          {row.summary === undefined ? null : (
+            <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">
+              {row.summary}
+            </p>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

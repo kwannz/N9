@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { AuthOrchestrationOperateScope, clientRpcRequiredScopes } from "./index.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -68,6 +69,25 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("registers the thin room summary and member session controls behind orchestration operate", () => {
+    expect(WsRpcGroup.requests.has(WS_METHODS.roomsRebuildSummary)).toBe(true);
+    expect(WsRpcGroup.requests.has(WS_METHODS.roomsRotateMemberSession)).toBe(true);
+    expect(clientRpcRequiredScopes(WS_METHODS.roomsRebuildSummary, {})).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.roomsRotateMemberSession, {})).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    const rebuild = WsRpcGroup.requests.get(WS_METHODS.roomsRebuildSummary);
+    const rotate = WsRpcGroup.requests.get(WS_METHODS.roomsRotateMemberSession);
+    if (rebuild === undefined || rotate === undefined) throw new Error("room RPCs missing");
+    const decodeRebuild = Schema.decodeUnknownExit(rebuild.payloadSchema);
+    const decodeRotate = Schema.decodeUnknownExit(rotate.payloadSchema);
+    expect(Exit.isSuccess(decodeRebuild({ roomId: "room-1" }))).toBe(true);
+    expect(Exit.isSuccess(decodeRotate({ roomId: "room-1", memberId: "bot-1" }))).toBe(true);
+    expect(Exit.isFailure(decodeRotate({ roomId: "room-1" }))).toBe(true);
   });
 
   it("lets the server pick a new worktree's folder", () => {

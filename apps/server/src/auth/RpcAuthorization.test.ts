@@ -109,6 +109,12 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("keeps room summary rebuilds and member session rotations behind operate scope", () => {
+    for (const method of [WS_METHODS.roomsRebuildSummary, WS_METHODS.roomsRotateMemberSession]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });

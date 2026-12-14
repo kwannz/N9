@@ -1,4 +1,4 @@
-// 职责：把房间上下文面板的读模型（摘要/置顶/账本/轮换）与记事、置顶命令接到网页的 atom runtime。
+// 职责：把房间上下文面板的读模型（摘要/置顶/账本/轮换）与记事、置顶、摘要重建、成员轮换命令接到网页的 atom runtime。
 // 边界：只通过 WebSocket RPC 契约读写；服务端持有摘要与上限逻辑，客户端不复制。
 // 不变量：读查询按 roomId/botId 分键；任何写成功后刷新对应读模型；命令串行按环境执行。
 import {
@@ -52,6 +52,22 @@ export const roomContextEnvironment = {
   removePin: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:rooms:remove-pin",
     tag: WS_METHODS.roomsRemovePin,
+    scheduler: commandScheduler,
+    concurrency: serialPerEnvironment,
+    onSettled: (target, registry) =>
+      Effect.sync(() => refreshContext(registry, target.environmentId, target.input.roomId)),
+  }),
+  rebuildSummary: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:rooms:rebuild-summary",
+    tag: WS_METHODS.roomsRebuildSummary,
+    scheduler: commandScheduler,
+    concurrency: serialPerEnvironment,
+    onSettled: (target, registry) =>
+      Effect.sync(() => refreshContext(registry, target.environmentId, target.input.roomId)),
+  }),
+  rotateMemberSession: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:rooms:rotate-member-session",
+    tag: WS_METHODS.roomsRotateMemberSession,
     scheduler: commandScheduler,
     concurrency: serialPerEnvironment,
     onSettled: (target, registry) =>

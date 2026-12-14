@@ -2,7 +2,7 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
@@ -29,6 +29,21 @@ import {
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
+import {
+  deriveLatestContextWindowSnapshot,
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
+} from "@t4tools/client-runtime/state/context-window";
+import { usePrimarySettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { vcsEnvironment } from "../../state/vcs";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import {
+  composerContextScent,
+  composerGitScent,
+  isHighPrivilegeMode,
+} from "./ComposerControlsBar.logic";
+import { runtimeModeConfig } from "./runtimeModeConfig";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
@@ -153,6 +168,51 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
+  const settings = usePrimarySettings();
+  const threadRefForProjection = routeKind === "server" ? routeThreadRef : null;
+  const threadShell = useQuietThreadShell(threadRefForProjection);
+  const vcsStatus = useEnvironmentQuery(
+    props.workspaceCwd === null
+      ? null
+      : vcsEnvironment.status({
+          environmentId,
+          input: { cwd: props.workspaceCwd },
+        }),
+  ).data;
+  const gitScent = composerGitScent({
+    branch:
+      props.workspaceCwd === null ? null : (vcsStatus?.refName ?? threadShell?.branch ?? null),
+    status: vcsStatus,
+  });
+  const threadProjection = useQuietThreadProjection(threadRefForProjection)?.projection ?? null;
+  const activeProviderThread =
+    threadProjection?.providerThreads.find(
+      (candidate) => candidate.id === threadProjection.thread.activeProviderThreadId,
+    ) ?? null;
+  const liveTokenUsage = latestProviderTurnTokenUsage(
+    threadProjection === null ? [] : keptProviderTurns(threadProjection),
+    threadProjection ?? undefined,
+    activeProviderThread,
+  );
+  const contextWindow = deriveLatestContextWindowSnapshot(
+    threadProjection?.visibleTurnItems ?? [],
+    liveTokenUsage,
+    activeProviderThread,
+    {
+      providerInstanceId: selectedInstanceId,
+      model: selectedModel,
+      settings,
+    },
+  );
+  const contextScent = composerContextScent(contextWindow?.usedPercentage ?? null);
+  const highPrivilege = isHighPrivilegeMode(compatibleRuntimeMode);
+  const scentBranch = gitScent.branch;
+  const scentChangedFiles = gitScent.changedFiles;
+  const showScent =
+    scentBranch !== null ||
+    (scentChangedFiles !== null && scentChangedFiles > 0) ||
+    contextScent !== "normal" ||
+    highPrivilege;
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -273,6 +333,43 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+
+      {showScent ? (
+        <div
+          data-composer-scent
+          className="flex min-w-0 max-w-44 shrink items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground"
+        >
+          {scentBranch === null ? null : (
+            <span data-composer-git-branch className="min-w-0 truncate">
+              {scentBranch}
+            </span>
+          )}
+          {scentChangedFiles === null || scentChangedFiles === 0 ? null : (
+            <span data-composer-git-changes className="shrink-0 whitespace-nowrap tabular-nums">
+              {m(msg`${{ count: scentChangedFiles }} changed`)}
+            </span>
+          )}
+          {contextScent === "normal" ? null : (
+            <span
+              data-composer-context-level={contextScent}
+              className={cn(
+                "shrink-0 whitespace-nowrap font-medium tabular-nums",
+                contextScent === "critical" ? "text-error-foreground" : "text-warning-foreground",
+              )}
+            >
+              {m(msg`Context ${{ percent: Math.round(contextWindow?.usedPercentage ?? 0) }}%`)}
+            </span>
+          )}
+          {highPrivilege ? (
+            <span
+              data-composer-high-privilege
+              className="shrink-0 whitespace-nowrap font-medium text-warning-foreground"
+            >
+              {m(runtimeModeConfig["full-access"].label)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

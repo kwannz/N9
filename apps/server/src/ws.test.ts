@@ -37,6 +37,8 @@ import {
   MessageId,
   mcpClientScopes,
   ProjectId,
+  RoomId,
+  RoomMemberId,
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
@@ -1632,7 +1634,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 );
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
-const layerUnusedConfigRpcServices = Layer.mergeAll(
+const layerUnusedConfigRpcServicesWithoutRooms = Layer.mergeAll(
   Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
@@ -1693,7 +1695,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(IssueService.IssueService)({}),
-  Layer.mock(RoomService.RoomService)({}),
   Layer.mock(ThreadIssueService.ThreadIssueService)({}),
   Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
@@ -1742,6 +1743,11 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
   FeatureFlags.layerTest(),
+);
+
+const layerUnusedConfigRpcServices = Layer.merge(
+  layerUnusedConfigRpcServicesWithoutRooms,
+  Layer.mock(RoomService.RoomService)({}),
 );
 
 const layerConfigSources = Layer.mergeAll(
@@ -6146,6 +6152,158 @@ it.effect("workflows.start runs the shipped process-bug-fix playbook for its thr
     assert.equal(detail.run.workflow, "process-bug-fix");
     assert.equal(detail.run.version, 1);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, layerWorkflowRpcTest)), Effect.scoped),
+);
+
+const roomTags = [WS_METHODS.roomsRebuildSummary, WS_METHODS.roomsRotateMemberSession] as const;
+const roomRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof roomTags)[number]
+    > => !(roomTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const roomStoredSummary = {
+  roomId: "room-1",
+  text: '<room_summary covered="0"></room_summary>',
+  bytes: 39,
+  watermark: { messageCount: 0, lastMessageId: null },
+  timelineFingerprint: {
+    messageCount: 0,
+    maxSequence: 0,
+    humanCount: 0,
+    lastHumanMessageId: null,
+  },
+  coveredMessageBytes: 0,
+  coveredFirstMessageId: null,
+  coveredMessageIdsHash: "0000000000000000",
+  pointers: [],
+  openAskIds: [],
+  openTellIds: [],
+  pinIds: [],
+  summaryInputsHash: "0000000000000000",
+  generatedAt: "2026-01-01T00:00:00.000Z",
+} as const;
+const layerRoomRpcTest = Layer.mergeAll(
+  Layer.fresh(layerConfigSources),
+  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+  Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+const roomRpcServices = (calls: Array<unknown>) =>
+  Layer.mergeAll(
+    layerUnusedConfigRpcServicesWithoutRooms,
+    Layer.mock(RoomService.RoomService)({
+      rebuildSummary: (roomId) =>
+        Effect.sync(() => {
+          calls.push({ operation: "rebuildSummary", roomId });
+          return roomStoredSummary;
+        }),
+      rotateMemberSession: (input, maybeMemberId) =>
+        Effect.sync(() => {
+          const roomId = typeof input === "string" ? input : input.roomId;
+          const memberId = typeof input === "string" ? maybeMemberId : input.memberId;
+          calls.push({ operation: "rotateMemberSession", roomId, memberId });
+          return {
+            wakesSinceRotation: 0,
+            deliveredBytesSinceRotation: 0,
+            rotationCount: 1,
+            lastRotationAt: "2026-01-01T00:00:00.000Z",
+          };
+        }),
+    }),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+  );
+const withRoomClient = Effect.fn("test.withRoomClient")(function* <A, E>(
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+  use: Effect.Effect<
+    A,
+    E,
+    | Rpc.ToHandler<RpcGroup.Rpcs<typeof roomRpcs>>
+    | Rpc.Middleware<RpcGroup.Rpcs<typeof roomRpcs>>
+    | Rpc.MiddlewareClient<RpcGroup.Rpcs<typeof roomRpcs>>
+    | Scope.Scope
+  >,
+) {
+  return yield* use.pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make("room-test"),
+          subject: "room-test",
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(roomRpcServices(calls)), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+  );
+});
+const makeRoomClient = Effect.fn("test.makeRoomClient")(function* (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+) {
+  return yield* withRoomClient(scopes, calls, RpcTest.makeClient(roomRpcs));
+});
+
+it.effect("routes rooms.rebuildSummary and rooms.rotateMemberSession behind operate scope", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const roomId = RoomId.make("room-1");
+    const memberId = RoomMemberId.make("bot:red");
+    const readClient = yield* makeRoomClient([AuthOrchestrationReadScope], calls);
+    const refused = yield* Effect.all([
+      readClient[WS_METHODS.roomsRebuildSummary]({ roomId }).pipe(Effect.flip),
+      readClient[WS_METHODS.roomsRotateMemberSession]({ roomId, memberId }).pipe(Effect.flip),
+    ]);
+    for (const error of refused) {
+      assert.strictEqual(error._tag, "EnvironmentAuthorizationError");
+      if (error._tag === "EnvironmentAuthorizationError") {
+        assert.strictEqual(error.requiredPermission, AuthOrchestrationOperateScope);
+      }
+    }
+    assert.deepEqual(calls, []);
+
+    const operateClient = yield* makeRoomClient([AuthOrchestrationOperateScope], calls);
+    const rebuilt = yield* operateClient[WS_METHODS.roomsRebuildSummary]({ roomId });
+    assert.deepEqual(rebuilt, {
+      roomId,
+      text: roomStoredSummary.text,
+      bytes: roomStoredSummary.bytes,
+      coveredMessageBytes: roomStoredSummary.coveredMessageBytes,
+      watermark: roomStoredSummary.watermark,
+      pointers: roomStoredSummary.pointers,
+      generatedAt: roomStoredSummary.generatedAt,
+    });
+    const rotated = yield* operateClient[WS_METHODS.roomsRotateMemberSession]({
+      roomId,
+      memberId,
+    });
+    assert.deepEqual(rotated, {
+      memberId,
+      wakesSinceRotation: 0,
+      deliveredBytesSinceRotation: 0,
+      rotationCount: 1,
+      lastRotationAt: "2026-01-01T00:00:00.000Z",
+    });
+    assert.deepEqual(calls, [
+      { operation: "rebuildSummary", roomId },
+      { operation: "rotateMemberSession", roomId, memberId },
+    ]);
+  }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
 );
 
 const omittableShellTags = [

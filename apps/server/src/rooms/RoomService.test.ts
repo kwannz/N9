@@ -3706,11 +3706,15 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
         assert.isAtLeast(metrics.droppedItems, 0);
         const overview = yield* harness.rooms.context(roomId);
         assert.deepStrictEqual(Object.keys(overview).toSorted(), [
+          "contextBlockBytes",
+          "droppedItems",
           "ledger",
           "pins",
           "rotations",
           "summary",
         ]);
+        assert.strictEqual(overview.contextBlockBytes, metrics.contextBlockBytes);
+        assert.strictEqual(overview.droppedItems, metrics.droppedItems);
 
         const memberId = RoomMemberId.make(`bot:${red.id}`);
         const rotated = yield* harness.rooms.rotateMemberSession({ roomId, memberId });

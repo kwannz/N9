@@ -204,6 +204,8 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.roomsAddBotNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateBotNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemoveBotNote]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRebuildSummary]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRotateMemberSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.issueTrackersList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,

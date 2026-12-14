@@ -221,6 +221,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.roomsAcceptPending]: "rooms",
   [WS_METHODS.roomsTimeline]: "rooms",
   [WS_METHODS.roomsContext]: "rooms",
+  [WS_METHODS.roomsRebuildSummary]: "rooms",
+  [WS_METHODS.roomsRotateMemberSession]: "rooms",
   [WS_METHODS.roomsBotNotes]: "rooms",
   [WS_METHODS.roomsAddPin]: "rooms",
   [WS_METHODS.roomsRemovePin]: "rooms",

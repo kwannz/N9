@@ -19,8 +19,10 @@ import {
   groupWorkLedger,
   handoffSummaryBody,
   noteAddRejection,
+  parseOmittedSummaryPointers,
   parseRoomSummary,
   resolveSummaryTarget,
+  roomContextBlockMetrics,
   summaryUnitTarget,
 } from "./roomContext.logic";
 
@@ -632,5 +634,21 @@ describe("noteAddRejection", () => {
 
   it("accepts a new note", () => {
     expect(noteAddRejection(notes, "Prefers vitest.")).toBeNull();
+  });
+});
+
+describe("re-exported client-runtime parsing helpers", () => {
+  it("surfaces context block metrics and omitted pointers without duplicating parsing", () => {
+    expect(roomContextBlockMetrics({ contextBlockBytes: 2048, droppedItems: 2 })).toEqual({
+      contextBlockBytes: 2048,
+      droppedItems: 2,
+      state: "trimmed",
+      hasDroppedItems: true,
+    });
+    expect(
+      parseOmittedSummaryPointers(
+        "- omitted message pointers: room:1, room:2; fetch with t4_thread_read",
+      ),
+    ).toEqual(["room:1", "room:2"]);
   });
 });

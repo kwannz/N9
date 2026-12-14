@@ -846,6 +846,8 @@ export const WS_METHODS = {
   roomsAcceptPending: "rooms.acceptPending",
   roomsTimeline: "rooms.timeline",
   roomsContext: "rooms.context",
+  roomsRebuildSummary: "rooms.rebuildSummary",
+  roomsRotateMemberSession: "rooms.rotateMemberSession",
   roomsBotNotes: "rooms.botNotes",
   roomsAddPin: "rooms.addPin",
   roomsRemovePin: "rooms.removePin",
@@ -1895,6 +1897,27 @@ export const RoomContextOverview = Schema.Struct({
 });
 export type RoomContextOverview = typeof RoomContextOverview.Type;
 
+export const RoomRebuildSummaryInput = RoomContextInput;
+export type RoomRebuildSummaryInput = typeof RoomRebuildSummaryInput.Type;
+
+export const RoomRebuildSummaryResult = Schema.NullOr(RoomStoredSummary);
+export type RoomRebuildSummaryResult = typeof RoomRebuildSummaryResult.Type;
+
+export const RoomRotateMemberSessionInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+});
+export type RoomRotateMemberSessionInput = typeof RoomRotateMemberSessionInput.Type;
+
+export const RoomMemberSessionRotation = Schema.Struct({
+  memberId: RoomMemberId,
+  wakesSinceRotation: NonNegativeInt,
+  deliveredBytesSinceRotation: NonNegativeInt,
+  rotationCount: NonNegativeInt,
+  lastRotationAt: Schema.NullOr(IsoDateTime),
+});
+export type RoomMemberSessionRotation = typeof RoomMemberSessionRotation.Type;
+
 export const RoomPinAddInput = Schema.Struct({ roomId: RoomId, text: Schema.String });
 export type RoomPinAddInput = typeof RoomPinAddInput.Type;
 
@@ -1929,6 +1952,18 @@ export type RoomBotNoteRemoveInput = typeof RoomBotNoteRemoveInput.Type;
 const WsRoomsContextRpc = Rpc.make(WS_METHODS.roomsContext, {
   payload: RoomContextInput,
   success: RoomContextOverview,
+  error: RoomError,
+});
+
+const WsRoomsRebuildSummaryRpc = Rpc.make(WS_METHODS.roomsRebuildSummary, {
+  payload: RoomRebuildSummaryInput,
+  success: RoomRebuildSummaryResult,
+  error: RoomError,
+});
+
+const WsRoomsRotateMemberSessionRpc = Rpc.make(WS_METHODS.roomsRotateMemberSession, {
+  payload: RoomRotateMemberSessionInput,
+  success: RoomMemberSessionRotation,
   error: RoomError,
 });
 
@@ -3151,6 +3186,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsAcceptPendingRpc,
   WsRoomsTimelineRpc,
   WsRoomsContextRpc,
+  WsRoomsRebuildSummaryRpc,
+  WsRoomsRotateMemberSessionRpc,
   WsRoomsBotNotesRpc,
   WsRoomsAddPinRpc,
   WsRoomsRemovePinRpc,

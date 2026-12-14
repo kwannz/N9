@@ -75,6 +75,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsAddBotNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateBotNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemoveBotNote]: AuthOrchestrationOperateScope,
+  // A summary rebuild and a member session rotation change what every member reads next.
+  [WS_METHODS.roomsRebuildSummary]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRotateMemberSession]: AuthOrchestrationOperateScope,
   // A tracker credential and a project's binding are settings, saved under the same grant.
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,

@@ -1,6 +1,7 @@
 import {
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
+  type ProviderRequestKind,
   type RuntimeRequestId,
 } from "@t4tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
@@ -11,6 +12,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
+import { approvalScopeCaption } from "./ComposerPendingApprovalActions.logic";
 
 interface ComposerPendingApprovalActionsProps {
   requestId: RuntimeRequestId;
@@ -18,6 +20,7 @@ interface ComposerPendingApprovalActionsProps {
   canRespond: boolean;
   disabled?: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  requestKind?: ProviderRequestKind | undefined;
   onRespondToApproval: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -46,6 +49,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   canRespond,
   disabled = false,
   options: providerOptions,
+  requestKind,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
@@ -60,9 +64,18 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const moreOptions = options.filter(
     (option) => option.decision !== "decline" && option.decision !== "accept",
   );
+  const scopeCaption = approvalScopeCaption(options, m, requestKind);
 
   return (
     <>
+      {scopeCaption === null ? null : (
+        <span
+          data-approval-scope
+          className="self-center text-2xs text-muted-foreground whitespace-nowrap"
+        >
+          {scopeCaption}
+        </span>
+      )}
       {primaryOptions.map((option) => {
         const buttonProps = {
           disabled: disabled || isResponding || !canRespond,

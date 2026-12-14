@@ -1,5 +1,6 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t4tools/contracts";
-import { T, useGT } from "gt-react";
+import { customModelContextWindow } from "@t4tools/client-runtime/state/context-window";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
@@ -11,6 +12,8 @@ import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { usePrimarySettings } from "../../hooks/useSettings";
+import { formatContextWindow } from "../settings/customModelEditor.logic";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -33,9 +36,16 @@ export const ModelListRow = memo(function ModelListRow(props: {
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
+  /** Explicit window for rows whose catalog already carries one; otherwise settings are read. */
+  contextWindow?: number | undefined;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const configuredContextWindow = usePrimarySettings((settings) =>
+    customModelContextWindow(settings, props.instanceId, props.slug),
+  );
+  const contextWindow = props.contextWindow ?? configuredContextWindow;
   const model = {
     slug: props.slug,
     name: props.name,
@@ -93,6 +103,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
             aria-label={gt`New model`}
           >
             {gt({ context: "badge on a newly added model" })`New`}
+          </span>
+        ) : null}
+        {contextWindow === null || contextWindow === undefined ? null : (
+          <span
+            data-model-context-window
+            className="shrink-0 text-3xs text-muted-foreground/75 tabular-nums"
+          >
+            {m(msg`${{ window: formatContextWindow(contextWindow) }} context window`)}
+          </span>
+        )}
+        {!props.isSelected && !props.unavailable ? (
+          <span data-model-handoff-hint className="shrink-0 text-3xs text-muted-foreground/65">
+            <T>Context handoff</T>
           </span>
         ) : null}
         {props.unavailable ? (

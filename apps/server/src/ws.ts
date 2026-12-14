@@ -151,6 +151,7 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
+  RoomId,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -3045,6 +3046,29 @@ export const layerWsRpc = (
         [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
         [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
         [WS_METHODS.roomsContext]: (input) => rooms.context(input.roomId),
+        [WS_METHODS.roomsRebuildSummary]: (input) =>
+          rooms.rebuildSummary(input.roomId).pipe(
+            Effect.map((stored) =>
+              stored === null
+                ? null
+                : {
+                    roomId: RoomId.make(stored.roomId),
+                    text: stored.text,
+                    bytes: stored.bytes,
+                    coveredMessageBytes: stored.coveredMessageBytes,
+                    watermark: stored.watermark,
+                    pointers: stored.pointers,
+                    generatedAt: stored.generatedAt,
+                  },
+            ),
+          ),
+        [WS_METHODS.roomsRotateMemberSession]: (input) =>
+          rooms.rotateMemberSession({ roomId: input.roomId, memberId: input.memberId }).pipe(
+            Effect.map((rotated) => ({
+              memberId: input.memberId,
+              ...rotated,
+            })),
+          ),
         [WS_METHODS.roomsBotNotes]: (input) =>
           rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
         [WS_METHODS.roomsAddPin]: (input) => rooms.addPin(input),

@@ -334,6 +334,37 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
 });
 
+it("expands a compaction row on demand to show its summary and source", async () => {
+  setup();
+  const compaction = v2Item("compaction", {
+    id: "compaction-entry",
+    runId: RunId.make("run-compaction"),
+    status: "completed",
+    driver: ProviderDriverKind.make("claudeAgent"),
+    summary: "Earlier decisions stay in the compacted summary.",
+    beforeTokenCount: 12_000,
+    afterTokenCount: 3_000,
+    updatedAt: DateTime.makeUnsafe(CREATED_AT),
+  });
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [compaction],
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(entries);
+  const row = screen.container.querySelector('[data-timeline-row-kind="context-compaction"]');
+  expect(row).not.toBeNull();
+  expect(row!.textContent).not.toContain("Earlier decisions stay");
+  const button = row!.querySelector<HTMLButtonElement>("button[aria-expanded]");
+  expect(button).not.toBeNull();
+  expect(button!.getAttribute("aria-expanded")).toBe("false");
+  await click(button!);
+  expect(button!.getAttribute("aria-expanded")).toBe("true");
+  await expect
+    .element(page.getByText("Earlier decisions stay in the compacted summary."))
+    .toBeVisible();
+  await expect.element(page.getByText(/Source: Claude/)).toBeVisible();
+});
+
 describe("MessagesTimeline work rows", () => {
   it.each([
     { targetEnvironment: ENVIRONMENT_ID, href: `/${ENVIRONMENT_ID}/older-thread`, refresh: true },
