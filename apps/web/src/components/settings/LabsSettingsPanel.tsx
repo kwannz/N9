@@ -8,7 +8,9 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type DynamicWorkflowScaleSuggestion,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type ModelSelection,
 } from "@t4tools/contracts";
+import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -18,15 +20,27 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { toastManager } from "../ui/toast";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
+import {
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+} from "../../providerInstances";
+import { useEnvironmentProviders } from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -48,6 +62,7 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T4 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
+        <ProcessModelRows />
         <DynamicWorkflowKeywordRow />
         <DynamicWorkflowScaleRow />
         <WorkflowSkippedRunsRow />
@@ -242,6 +257,176 @@ function GuestLinksRow() {
           onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
           aria-label={gt`Guest links`}
         />
+      }
+    />
+  );
+}
+
+function ProcessModelRows() {
+  const settings = useScopedSettings();
+  if (!settings.workflowsEnabled) return null;
+  return (
+    <>
+      <ProcessModelRow kind="requirements" />
+      <ProcessModelRow kind="builder" />
+    </>
+  );
+}
+
+function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }) {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const { environment, connectedEnvironments, target } = useSettingsScope();
+  const providersByEnvironment = useEnvironmentProviders();
+  const settingKey =
+    kind === "requirements" ? "requirementsModelSelection" : "builderModelSelection";
+  const mixed = useScopedSettingsMixed([settingKey]);
+  const environmentId = environment?.environmentId ?? null;
+  const hasServerTargets = connectedEnvironments.length > 0;
+  const serverProviders =
+    (environment?.serverConfig
+      ? providersByEnvironment.get(environment.environmentId)
+      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(serverProviders, settings, target?.projectId ?? null);
+  const selectable = entries.some((entry) => entry.enabled && entry.isAvailable);
+  const seedSelection = resolveProjectDefaultProviderModelSelection(
+    serverProviders,
+    settings,
+    target?.projectId ?? null,
+  );
+  const stored = settings[settingKey];
+  const usesModel = stored !== null;
+  const activeSelection = stored ?? seedSelection;
+  const modelOptionsByInstance = getCustomModelOptionsByInstance(
+    settings,
+    serverProviders,
+    activeSelection?.instanceId,
+    activeSelection?.model,
+  );
+  const activeEntry = activeSelection
+    ? entries.find((entry) => entry.instanceId === activeSelection.instanceId)
+    : undefined;
+  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const searchId = kind === "requirements" ? "process-requirements-model" : "process-builder-model";
+  const description =
+    kind === "requirements"
+      ? gt`Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.`
+      : gt`Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.`;
+  const ariaLabel =
+    kind === "requirements"
+      ? gt`Requirements and architecture model`
+      : gt`0→1 and code implementation model`;
+  const connectMessage =
+    kind === "requirements"
+      ? gt`Connect an environment to choose its requirements and architecture model.`
+      : gt`Connect an environment to choose its 0→1 and code implementation model.`;
+  const savedErrorTitle =
+    kind === "requirements" ? gt`Requirements model not saved` : gt`Builder model not saved`;
+  const writeSelection = (next: ModelSelection | null) => {
+    updateSettings(
+      settingKey === "requirementsModelSelection"
+        ? { requirementsModelSelection: next }
+        : { builderModelSelection: next },
+    );
+  };
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting(searchId)}
+      settingKeys={[settingKey]}
+      description={description}
+      control={
+        !hasServerTargets ? (
+          <span className="text-sm text-muted-foreground">{connectMessage}</span>
+        ) : (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {!selectable ? (
+              <span className="text-sm text-muted-foreground">
+                <T>No providers available.</T>
+              </span>
+            ) : null}
+            {(usesModel || mixed) && activeSelection !== null && selectable ? (
+              <ProviderModelPicker
+                environmentId={environmentId}
+                activeInstanceId={activeSelection.instanceId}
+                model={activeSelection.model}
+                lockedProvider={null}
+                instanceEntries={entries}
+                modelOptionsByInstance={modelOptionsByInstance}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                triggerAriaLabel={ariaLabel}
+                {...(mixed ? { triggerLabel: gt`Mixed` } : {})}
+                getModelDisabledReason={modelDisabledReason}
+                onInstanceModelChange={(instanceId, model) => {
+                  const reason = modelDisabledReason(instanceId, model);
+                  if (reason) {
+                    toastManager.add({
+                      type: "error",
+                      title: savedErrorTitle,
+                      description: reason,
+                    });
+                    return;
+                  }
+                  writeSelection(
+                    pickModelSelection(mixed ? null : activeSelection, instanceId, model),
+                  );
+                }}
+              />
+            ) : null}
+            {usesModel && activeSelection !== null && activeEntry !== undefined && !mixed ? (
+              <TraitsPicker
+                hideUltracode={false}
+                provider={activeEntry.driverKind}
+                models={activeEntry.models}
+                model={activeSelection.model}
+                modelOptions={activeSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                includePlanAgent={selectsPlanAgent(activeSelection.options)}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  writeSelection(
+                    createModelSelection(
+                      activeSelection.instanceId,
+                      activeSelection.model,
+                      options,
+                    ),
+                  )
+                }
+              />
+            ) : null}
+            <Switch
+              mixed={mixed}
+              checked={mixed ? false : usesModel}
+              disabled={!usesModel && (!selectable || seedSelection === null)}
+              onCheckedChange={(checked) => {
+                if (!checked) {
+                  writeSelection(null);
+                  return;
+                }
+                if (seedSelection === null) return;
+                const reason = modelDisabledReason(seedSelection.instanceId, seedSelection.model);
+                if (reason) {
+                  toastManager.add({
+                    type: "error",
+                    title: savedErrorTitle,
+                    description: reason,
+                  });
+                  return;
+                }
+                writeSelection(
+                  createModelSelection(
+                    seedSelection.instanceId,
+                    seedSelection.model,
+                    seedSelection.options,
+                  ),
+                );
+              }}
+              aria-label={ariaLabel}
+            />
+          </div>
+        )
       }
     />
   );

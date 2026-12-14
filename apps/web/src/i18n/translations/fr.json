@@ -10537,11 +10537,11 @@
   ],
   "d951cb8c12ccd52e": "Ouvrir dans…",
   "88c91fd12cf0f7d7": "Choisir un éditeur",
+  "6ff400e4e7680062": ["Afficher/masquer la discussion annexe T4 Bots (", ["count"], " actifs)"],
+  "43d23af6d916aaf4": "Afficher/masquer la discussion annexe T4 Bots",
   "cdda050d769e26c1": "Afficher/masquer le panneau des détails du fil",
   "635f510f4af6bde9": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
-  "6ff400e4e7680062": ["Afficher/masquer la discussion annexe T4 Bots (", ["count"], " actifs)"],
-  "43d23af6d916aaf4": "Afficher/masquer la discussion annexe T4 Bots",
   "767a05d136c8f38e": ["Afficher/masquer le tiroir du terminal (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Afficher/masquer le tiroir du terminal",
   "69605e01d600b453": "Le tiroir du terminal est indisponible",
@@ -10559,6 +10559,36 @@
   "688280f8a1e75025": "Désactiver",
   "54fd01d491274bad": "Les messages de ce fil peuvent démarrer un processus automatiquement.",
   "5478d57ebbbf32af": "Les messages de ce fil passent par la discussion normale.",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -10570,6 +10600,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -10744,6 +10782,7 @@
   "1c6364f171ad0ff0": "Ajoute cette discussion annexe au prochain message du fil principal.",
   "45c215da3febd92d": "Supprimer la discussion annexe",
   "62f78eb2a68beddf": "Fermer la discussion annexe",
+  "f05d33376a1600ca": "Retour à T4 Bots",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
   "a5e57fdfde50aade": "Ajouter à la discussion",
@@ -11308,15 +11347,31 @@
   "c64ab020a8d1c210": "Modèle",
   "136013e7423f1927": "Salon T4 Bots",
   "724d4e01f9b025ec": "Ouvrir la page complète T4 Bots",
+  "966e075896d2c994": "T4 Bots est désactivé",
+  "8dbbee6edcf0335e": "Activez T4 Bots dans Labs pour utiliser le chat latéral T4 Bots.",
   "6bfff6aae236cca4": "Nouvelle discussion de groupe",
   "eaf52f7b04cabd81": "Page complète",
+  "0cdb7018313c76d7": "Chargement des salons T4 Bots…",
   "ccf468daa08966cd": "Démarrer une discussion de groupe T4 Bots",
   "c291f7705e9b381b": "Choisissez des T4 Bots dans le dossier t4-bots. Chacun obtient son propre fil dédié dans ce salon, plafonné par le mode d'exécution de ce fil.",
   "ec591eb115571d72": "Chargement des T4 Bots…",
   "898828f3d2941e18": "Aucun T4 Bot trouvé pour l'instant dans le dossier t4-bots de ce serveur.",
   "7481bab825c1bee5": "Aucun modèle disponible",
   "8f85d03dd3e62bfe": "Nom de la discussion de groupe",
+  "cbcf6e42299b26da": "Activez au moins un modèle disponible dans Paramètres avant de démarrer un chat de groupe.",
   "a1d40750878fc84d": "Démarrer la discussion de groupe T4 Bots",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["Arrêt de ", ["name"], ". Annuler le maintient en marche."],
   "6496ef2730dbfca6": "Impossible d'enregistrer la commande de workflow",
   "f0b0fa50a67f6fba": ["Enregistré /", ["name"], " dans ce projet"],
@@ -16174,13 +16229,11 @@
   "b07191acfe62eb29": "Chargement du travail en cours…",
   "5ec3c9caf8c94d48": "Le travail en cours n'a pas pu être chargé.",
   "d89b971a822105a2": "Tout le monde est à jour.",
-  "966e075896d2c994": "T4 Bots est désactivé",
   "cf0010ca2b9f99f1": "Activez T4 Bots dans Labs pour ouvrir T4 Bots depuis la palette de commandes.",
   "96a93da2b0cbb58c": "Ouvrir Labs",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "Connectez un environnement pour utiliser T4 Bots.",
   "099f7e25532a4d8d": "Cet environnement n'est pas connecté.",
-  "0cdb7018313c76d7": "Chargement des salons T4 Bots…",
   "5253b2ebd6c9e64b": "Aucun salon T4 Bots pour l'instant.",
   "b64caa335fca6053": "mentions",
   "c0850b88b708db27": "tous",
@@ -16385,8 +16438,9 @@
   "6d514bae93eaa6c6": "Sélectionnez un ACP ou configurez-en un manuellement.",
   "41f5ded3b43327ed": "Commande ACP locale",
   "f2c54a3cbb70d886": "ACP local",
-  "4d4bae0235d33bf5": "Impossible d’ajouter l’instance du fournisseur",
+  "b845e7c4b60b98a0": "Impossible d’activer T4 Harness",
   "bdd4f321d5e8a584": "La mise à jour des paramètres a échoué.",
+  "4d4bae0235d33bf5": "Impossible d’ajouter l’instance du fournisseur",
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "2d287723ff1c491a": ["L’instance ", ["provider"], " '", ["instanceId"], "' a été ajoutée."],
   "c269e209043238c5": "Afficher plus",
@@ -18190,6 +18244,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Liens invités",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "Mixte",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",
   "5c60c66007e91321": "Salles",
@@ -18197,7 +18260,6 @@
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
-  "bb45f1f3e73b1a88": "Mixte",
   "422e363ab481f5f5": "Un ultracode: isolé dans un message que vous saisissez autorise l’agent à planifier un workflow dynamique pour cette tâche. Entre backticks ou dans un bloc de code, ce n’est que du texte. L’agent demande toujours une approbation selon le mode d’exécution du fil.",
   "04fd2d6964a523ac": "Mot-clé de workflow dynamique",
   "1385dbf1d12edecf": "Moyen",
@@ -18224,6 +18286,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -18800,6 +18863,8 @@
   "d4928279c839faef": "Remplacé pour ce projet. Afficher l’origine de cette valeur",
   "6354a335c8a432c8": "Activé",
   "90fc5f40ed8b2f39": "Désactivé",
+  "5a6566c6fd40da9c": "Vous n’avez pas l’autorisation de gérer les fournisseurs dans cet environnement.",
+  "fd6b31e6fc7463f7": "Clé API enregistrée conservée",
   "fd903fa1e8831d23": ["Point de connexion : ", ["url"]],
   "111014a2aebc3a13": "Clé API temporaire facultative",
   "9c879fc1e77251e8": "Désactivé",
@@ -18830,9 +18895,22 @@
   "245c4473a9c5c88f": "Modèles",
   "e141c49816ed7a1f": "Remplacé pour ce projet",
   "8f720dbf8548f490": "Synchroniser depuis /v1/models",
+  "e159f9ebab9e8bdd": "La clé API enregistrée sera supprimée lors de l’enregistrement.",
+  "e7bfb59665bf087a": "Laissez la clé API vide pour conserver celle qui est enregistrée.",
+  "32fe8f15072fda2e": "Conserver la clé API enregistrée",
+  "ca4fadb0f9c2acc1": "Effacer la clé API enregistrée",
+  "dc3a2eb989107c35": "Enregistrer l’endpoint",
   "63073a9884e1b852": "Aucune URL de point de connexion n'est encore enregistrée sur cette instance.",
   "f359b98e08101146": "Clé API temporaire",
   "f60668b2d2684b11": "Utilisée uniquement pour cette récupération et non enregistrée. Laissez vide pour utiliser la clé API enregistrée de l'instance.",
+  "0c37dd12f362d349": [
+    "Appliquer les modèles sélectionnés (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     "Authentifié en tant que",
     " ",
@@ -18965,11 +19043,20 @@
   "6714322d2cc16303": "URL de base du point de terminaison API, par exemple https://api.deepseek.com.",
   "90f2431a57a9cb4f": "Protocole",
   "b1024eb645d00883": "Protocole de communication utilisé par le point de terminaison. Seuls les protocoles enregistrés sont proposés.",
+  "e9ba43b1eaa7a2aa": "URL de l’endpoint du relais",
+  "a804f735ce175f83": "URL de base du relais ou du point de terminaison API personnalisé, par exemple https://api.deepseek.com/v1. La découverte des modèles en déduit son adresse /models.",
+  "125ba26d36785dc1": "Protocole de communication utilisé par le relais. Choisissez celui indiqué dans sa documentation ; seuls les protocoles enregistrés sont proposés.",
+  "67b9b59156e43acc": "Clé API du relais",
+  "a60a202a4710d2a4": "Stockée séparément sur l’hôte et envoyée uniquement à l’URL du point de terminaison pour laquelle elle a été enregistrée. Laissez vide pour un relais sans clé.",
+  "b6ce617f35ed7173": "Chemin du binaire Pi",
+  "d4fa301372f05a80": "Chemin du binaire Pi qui exécute ce point de terminaison. Laissez vide pour utiliser le pi du PATH du serveur.",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "Chemin du binaire de l’agent de code Pi qui exécute ce point de terminaison.",
   "1fa8c8fbcc35fbcb": "Stocké séparément sur l’hôte et envoyé uniquement à l’URL du point de terminaison pour laquelle il a été enregistré.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "Exécutable",
   "b3cc9547be2143e3": "Nom ou chemin de l’exécutable dans cet environnement.",
   "179f379d4573d10f": "ex. dsh",
@@ -19290,11 +19377,27 @@
   "4f113bb0bc732b3d": "Effacer",
   "ef16bd68eb5cf82b": "Ce point de connexion n'a renvoyé aucun modèle.",
   "62811d4c5a139b6c": "Aucun modèle ne correspond à ce filtre.",
+  "2906c89526960caa": [
+    "Affichage de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "modèles"
+  ],
+  "8abd87fbb8f38cd3": "Afficher plus (+100)",
   "23d7e7d3a66b539f": "Ajouter des modèles manuellement",
   "e8602b7eefd24cb0": "Séparez les ID de modèle par des virgules, des points-virgules ou des sauts de ligne.",
   "bff287aee71a6b69": "Ajouter des modèles",
   "047c75a7f7a9521c": "Modèles sélectionnés",
   "973a8fda8936c1d5": "Aucun modèle sélectionné pour l'instant.",
+  "ace3070cbeb32e31": "Afficher moins",
   "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "Nom de la machine",
@@ -22025,6 +22128,10 @@
   "9d08774ad0daeffe": "ultracode mot-clé workflow dynamique autorisation agents",
   "30425abe2d1a942d": "workflow dynamique échelle agents petit moyen grand sans restriction",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -23822,49 +23929,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "f05d33376a1600ca": "Retour à T4 Bots",
-  "8dbbee6edcf0335e": "Activez T4 Bots dans Labs pour utiliser le chat latéral T4 Bots.",
-  "cbcf6e42299b26da": "Activez au moins un modèle disponible dans Paramètres avant de démarrer un chat de groupe.",
-  "b845e7c4b60b98a0": "Impossible d’activer T4 Harness",
-  "5a6566c6fd40da9c": "Vous n’avez pas l’autorisation de gérer les fournisseurs dans cet environnement.",
-  "fd6b31e6fc7463f7": "Clé API enregistrée conservée",
-  "e159f9ebab9e8bdd": "La clé API enregistrée sera supprimée lors de l’enregistrement.",
-  "e7bfb59665bf087a": "Laissez la clé API vide pour conserver celle qui est enregistrée.",
-  "32fe8f15072fda2e": "Conserver la clé API enregistrée",
-  "ca4fadb0f9c2acc1": "Effacer la clé API enregistrée",
-  "dc3a2eb989107c35": "Enregistrer l’endpoint",
-  "0c37dd12f362d349": [
-    "Appliquer les modèles sélectionnés (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "URL de l’endpoint du relais",
-  "a804f735ce175f83": "URL de base du relais ou du point de terminaison API personnalisé, par exemple https://api.deepseek.com/v1. La découverte des modèles en déduit son adresse /models.",
-  "125ba26d36785dc1": "Protocole de communication utilisé par le relais. Choisissez celui indiqué dans sa documentation ; seuls les protocoles enregistrés sont proposés.",
-  "67b9b59156e43acc": "Clé API du relais",
-  "a60a202a4710d2a4": "Stockée séparément sur l’hôte et envoyée uniquement à l’URL du point de terminaison pour laquelle elle a été enregistrée. Laissez vide pour un relais sans clé.",
-  "b6ce617f35ed7173": "Chemin du binaire Pi",
-  "d4fa301372f05a80": "Chemin du binaire Pi qui exécute ce point de terminaison. Laissez vide pour utiliser le pi du PATH du serveur.",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "Affichage de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "modèles"
-  ],
-  "8abd87fbb8f38cd3": "Afficher plus (+100)",
-  "ace3070cbeb32e31": "Afficher moins"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

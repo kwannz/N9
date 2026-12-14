@@ -9678,11 +9678,11 @@
   ],
   "d951cb8c12ccd52e": "打开方式…",
   "88c91fd12cf0f7d7": "选择编辑器",
+  "6ff400e4e7680062": ["切换 T4 Bots 侧聊天框（", ["count"], " 个活跃）"],
+  "43d23af6d916aaf4": "切换 T4 Bots 侧聊天框",
   "cdda050d769e26c1": "切换会话详情面板",
   "635f510f4af6bde9": ["切换会话详情 (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "切换会话详情",
-  "6ff400e4e7680062": ["切换 T4 Bots 侧聊天框（", ["count"], " 个活跃）"],
-  "43d23af6d916aaf4": "切换 T4 Bots 侧聊天框",
   "767a05d136c8f38e": ["切换终端抽屉 (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "切换终端抽屉",
   "69605e01d600b453": "终端抽屉不可用",
@@ -9700,6 +9700,36 @@
   "688280f8a1e75025": "关闭",
   "54fd01d491274bad": "此线程中的消息可能会自动启动流程。",
   "5478d57ebbbf32af": "此线程中的消息将进入普通聊天。",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -9711,6 +9741,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -9872,6 +9910,7 @@
   "1c6364f171ad0ff0": "把这段侧聊附加到主会话的下一条消息中。",
   "45c215da3febd92d": "删除侧聊",
   "62f78eb2a68beddf": "关闭侧聊",
+  "f05d33376a1600ca": "返回 T4 Bots",
   "8d085c9ed0273724": "停止整个工作流",
   "e7f34f4a3a1ad8ad": "停止子智能体",
   "a5e57fdfde50aade": "添加到聊天",
@@ -10406,15 +10445,31 @@
   "c64ab020a8d1c210": "模型",
   "136013e7423f1927": "T4 Bots 房间",
   "724d4e01f9b025ec": "打开完整 T4 Bots 页面",
+  "966e075896d2c994": "T4 Bots 已关闭",
+  "8dbbee6edcf0335e": "在 Labs 中开启 T4 Bots 即可使用 T4 Bots 侧聊。",
   "6bfff6aae236cca4": "新建群聊",
   "eaf52f7b04cabd81": "全屏视图",
+  "0cdb7018313c76d7": "正在加载 T4 Bots 房间…",
   "ccf468daa08966cd": "发起 T4 Bots 协同群聊",
   "c291f7705e9b381b": "从 t4-bots 目录选择 T4 Bots。每个 Bot 会在本房间获得专属工作线程，并受当前线程运行时模式封顶。",
   "ec591eb115571d72": "正在加载 T4 Bots…",
   "898828f3d2941e18": "该服务器的 t4-bots 目录中还没有同步到 T4 Bots。",
   "7481bab825c1bee5": "暂无可用模型",
   "8f85d03dd3e62bfe": "群聊名称",
+  "cbcf6e42299b26da": "发起群聊前，请先在设置中启用至少一个可用模型。",
   "a1d40750878fc84d": "一键发起 T4 Bots 协同群聊",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["正在停止 ", ["name"], "。撤回可让它继续运行。"],
   "6496ef2730dbfca6": "无法保存工作流命令",
   "f0b0fa50a67f6fba": ["已将 /", ["name"], " 保存到此项目"],
@@ -15012,13 +15067,11 @@
   "b07191acfe62eb29": "正在加载未完成事项…",
   "5ec3c9caf8c94d48": "未完成事项加载失败。",
   "d89b971a822105a2": "大家都已追平。",
-  "966e075896d2c994": "T4 Bots 已关闭",
   "cf0010ca2b9f99f1": "请在 Labs 中开启 T4 Bots，即可从命令面板打开 T4 Bots。",
   "96a93da2b0cbb58c": "打开实验功能",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "连接一个环境后即可使用 T4 Bots。",
   "099f7e25532a4d8d": "此环境未连接。",
-  "0cdb7018313c76d7": "正在加载 T4 Bots 房间…",
   "5253b2ebd6c9e64b": "还没有 T4 Bots 房间。",
   "b64caa335fca6053": "仅提及",
   "c0850b88b708db27": "全部",
@@ -15185,8 +15238,9 @@
   "6d514bae93eaa6c6": "选择一个 ACP，或手动配置。",
   "41f5ded3b43327ed": "本地 ACP 命令",
   "f2c54a3cbb70d886": "本地 ACP",
-  "4d4bae0235d33bf5": "无法添加提供方实例",
+  "b845e7c4b60b98a0": "无法启用 T4 Harness",
   "bdd4f321d5e8a584": "设置更新失败。",
+  "4d4bae0235d33bf5": "无法添加提供方实例",
   "6b2748dff14da0f2": "已添加提供方实例",
   "2d287723ff1c491a": ["已添加 ", ["provider"], " 实例 '", ["instanceId"], "'。"],
   "c269e209043238c5": "显示更多",
@@ -16914,6 +16968,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "访客链接",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "各不相同",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "工作流",
   "5c60c66007e91321": "房间",
@@ -16921,7 +16984,6 @@
   "1740c3938dd7faa9": "每个工作流在历史中保留的已跳过运行数量。较早的已跳过运行会被删除；执行过操作的运行始终保留。",
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
-  "bb45f1f3e73b1a88": "各不相同",
   "422e363ab481f5f5": "在你输入的消息中单独出现 ultracode: 会允许 agent 为该任务规划动态 workflow；放在反引号或代码块里只是普通文字。agent 仍会按线程的运行模式请求审批。",
   "04fd2d6964a523ac": "动态 workflow 关键词",
   "1385dbf1d12edecf": "中等",
@@ -16948,6 +17010,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -17507,6 +17570,8 @@
   "d4928279c839faef": "此项目已覆盖设置。查看此值的来源",
   "6354a335c8a432c8": "开启",
   "90fc5f40ed8b2f39": "关闭",
+  "5a6566c6fd40da9c": "你没有权限管理此环境中的提供方。",
+  "fd6b31e6fc7463f7": "已保留已保存的 API 密钥",
   "fd903fa1e8831d23": ["端点：", ["url"]],
   "111014a2aebc3a13": "可选的临时 API 密钥",
   "9c879fc1e77251e8": "已停用",
@@ -17537,9 +17602,22 @@
   "245c4473a9c5c88f": "模型",
   "e141c49816ed7a1f": "已为此项目覆盖",
   "8f720dbf8548f490": "从 /v1/models 同步",
+  "e159f9ebab9e8bdd": "保存时，已保存的 API 密钥将被移除。",
+  "e7bfb59665bf087a": "留空 API 密钥即可保留已保存的密钥。",
+  "32fe8f15072fda2e": "保留已保存的 API 密钥",
+  "ca4fadb0f9c2acc1": "清除已保存的 API 密钥",
+  "dc3a2eb989107c35": "保存端点",
   "63073a9884e1b852": "该实例尚未保存端点 URL。",
   "f359b98e08101146": "临时 API 密钥",
   "f60668b2d2684b11": "仅用于本次拉取且不会保存。留空可复用该实例已保存的 API 密钥。",
+  "0c37dd12f362d349": [
+    "应用所选模型 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     "已认证身份：",
     " ",
@@ -17666,11 +17744,20 @@
   "6714322d2cc16303": "API 端点的 Base URL，例如 https://api.deepseek.com。",
   "90f2431a57a9cb4f": "协议",
   "b1024eb645d00883": "端点使用的通信协议。仅提供已记录的协议。",
+  "e9ba43b1eaa7a2aa": "中转站端点 URL",
+  "a804f735ce175f83": "中转站或自定义 API 端点的 Base URL，例如 https://api.deepseek.com/v1。模型发现会据此推导 /models 地址。",
+  "125ba26d36785dc1": "中转站使用的通信协议。请选择其文档列出的协议；仅提供已记录的协议。",
+  "67b9b59156e43acc": "中转站 API 密钥",
+  "a60a202a4710d2a4": "单独保存在主机上，并且只会发送到保存它时所对应的端点 URL。无需密钥的中转站请留空。",
+  "b6ce617f35ed7173": "Pi 可执行文件路径",
+  "d4fa301372f05a80": "运行此端点的 Pi 可执行文件路径。留空则使用服务器 PATH 中的 pi。",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "运行此端点的 Pi 编码智能体可执行文件路径。",
   "1fa8c8fbcc35fbcb": "单独存储在主机上，并且只发送到保存它时所对应的端点 URL。",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "可执行文件",
   "b3cc9547be2143e3": "此环境中的可执行文件名称或路径。",
   "179f379d4573d10f": "例如：dsh",
@@ -17967,11 +18054,27 @@
   "4f113bb0bc732b3d": "清空",
   "ef16bd68eb5cf82b": "该端点未返回任何模型。",
   "62811d4c5a139b6c": "没有匹配该筛选条件的模型。",
+  "2906c89526960caa": [
+    "正在显示 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "个模型"
+  ],
+  "8abd87fbb8f38cd3": "显示更多 (+100)",
   "23d7e7d3a66b539f": "手动添加模型",
   "e8602b7eefd24cb0": "使用逗号、分号或换行分隔模型 ID。",
   "bff287aee71a6b69": "添加模型",
   "047c75a7f7a9521c": "已选模型",
   "973a8fda8936c1d5": "尚未选择模型。",
+  "ace3070cbeb32e31": "收起",
   "add9fe899cdbb545": "连接到此环境后才能重命名它。",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "机器名称",
@@ -20577,6 +20680,10 @@
   "9d08774ad0daeffe": "ultracode 关键词 动态 workflow 许可 代理",
   "30425abe2d1a942d": "动态 workflow 规模 代理 小 中 大 不限制",
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "测试版 压缩 上下文 上下文窗口 摘要 停顿 compact codex claude pi opencode",
   "68cb5aca87d53d1d": "测试版 mcp 服务器 网关 gateway 登录 oauth 令牌 claude codex 连接器 代理",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -22209,49 +22316,5 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览",
-  "f05d33376a1600ca": "返回 T4 Bots",
-  "8dbbee6edcf0335e": "在 Labs 中开启 T4 Bots 即可使用 T4 Bots 侧聊。",
-  "cbcf6e42299b26da": "发起群聊前，请先在设置中启用至少一个可用模型。",
-  "b845e7c4b60b98a0": "无法启用 T4 Harness",
-  "5a6566c6fd40da9c": "你没有权限管理此环境中的提供方。",
-  "fd6b31e6fc7463f7": "已保留已保存的 API 密钥",
-  "e159f9ebab9e8bdd": "保存时，已保存的 API 密钥将被移除。",
-  "e7bfb59665bf087a": "留空 API 密钥即可保留已保存的密钥。",
-  "32fe8f15072fda2e": "保留已保存的 API 密钥",
-  "ca4fadb0f9c2acc1": "清除已保存的 API 密钥",
-  "dc3a2eb989107c35": "保存端点",
-  "0c37dd12f362d349": [
-    "应用所选模型 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "中转站端点 URL",
-  "a804f735ce175f83": "中转站或自定义 API 端点的 Base URL，例如 https://api.deepseek.com/v1。模型发现会据此推导 /models 地址。",
-  "125ba26d36785dc1": "中转站使用的通信协议。请选择其文档列出的协议；仅提供已记录的协议。",
-  "67b9b59156e43acc": "中转站 API 密钥",
-  "a60a202a4710d2a4": "单独保存在主机上，并且只会发送到保存它时所对应的端点 URL。无需密钥的中转站请留空。",
-  "b6ce617f35ed7173": "Pi 可执行文件路径",
-  "d4fa301372f05a80": "运行此端点的 Pi 可执行文件路径。留空则使用服务器 PATH 中的 pi。",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "正在显示 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " / ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "个模型"
-  ],
-  "8abd87fbb8f38cd3": "显示更多 (+100)",
-  "ace3070cbeb32e31": "收起"
+  "f105ebba00bd4f07": "无法开始生成审查导览"
 }

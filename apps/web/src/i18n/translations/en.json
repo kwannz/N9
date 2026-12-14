@@ -10327,11 +10327,11 @@
   ],
   "d951cb8c12ccd52e": "Open in…",
   "88c91fd12cf0f7d7": "Choose editor",
+  "6ff400e4e7680062": ["Toggle T4 Bots side chat (", ["count"], " active)"],
+  "43d23af6d916aaf4": "Toggle T4 Bots side chat",
   "cdda050d769e26c1": "Toggle thread details panel",
   "635f510f4af6bde9": ["Toggle thread details (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Toggle thread details",
-  "6ff400e4e7680062": ["Toggle T4 Bots side chat (", ["count"], " active)"],
-  "43d23af6d916aaf4": "Toggle T4 Bots side chat",
   "767a05d136c8f38e": ["Toggle terminal drawer (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Toggle terminal drawer",
   "69605e01d600b453": "Terminal drawer is unavailable",
@@ -10349,6 +10349,36 @@
   "688280f8a1e75025": "Turn off",
   "54fd01d491274bad": "Messages in this thread may start a process automatically.",
   "5478d57ebbbf32af": "Messages in this thread go to ordinary chat.",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -10360,6 +10390,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -10524,6 +10562,7 @@
   "1c6364f171ad0ff0": "Adds this side chat to the main thread's next message.",
   "45c215da3febd92d": "Delete side chat",
   "62f78eb2a68beddf": "Close side chat",
+  "f05d33376a1600ca": "Back to T4 Bots",
   "8d085c9ed0273724": "Stop entire workflow",
   "e7f34f4a3a1ad8ad": "Stop subagent",
   "a5e57fdfde50aade": "Add to chat",
@@ -11084,15 +11123,31 @@
   "c64ab020a8d1c210": "Model",
   "136013e7423f1927": "T4 Bots room",
   "724d4e01f9b025ec": "Open full T4 Bots page",
+  "966e075896d2c994": "T4 Bots are off",
+  "8dbbee6edcf0335e": "Turn on T4 Bots in Labs to use the T4 Bots side chat.",
   "6bfff6aae236cca4": "New group chat",
   "eaf52f7b04cabd81": "Full page",
+  "0cdb7018313c76d7": "Loading T4 Bots rooms…",
   "ccf468daa08966cd": "Start a T4 Bots group chat",
   "c291f7705e9b381b": "Pick T4 Bots from the t4-bots folder. Each one gets its own dedicated thread in this room, capped by this thread's runtime mode.",
   "ec591eb115571d72": "Loading T4 Bots…",
   "898828f3d2941e18": "No T4 Bots found in this server's t4-bots folder yet.",
   "7481bab825c1bee5": "No model available",
   "8f85d03dd3e62bfe": "Group chat name",
+  "cbcf6e42299b26da": "Enable at least one available model in Settings before starting a group chat.",
   "a1d40750878fc84d": "Start T4 Bots group chat",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["Stopping ", ["name"], ". Undo keeps it running."],
   "6496ef2730dbfca6": "Could not save workflow command",
   "f0b0fa50a67f6fba": ["Saved /", ["name"], " to this project"],
@@ -15916,13 +15971,11 @@
   "b07191acfe62eb29": "Loading unfinished work…",
   "5ec3c9caf8c94d48": "Unfinished work could not be loaded.",
   "d89b971a822105a2": "Everyone is caught up.",
-  "966e075896d2c994": "T4 Bots are off",
   "cf0010ca2b9f99f1": "Turn on T4 Bots in Labs to open T4 Bots from the command palette.",
   "96a93da2b0cbb58c": "Open Labs",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "Connect an environment to use T4 Bots.",
   "099f7e25532a4d8d": "This environment is not connected.",
-  "0cdb7018313c76d7": "Loading T4 Bots rooms…",
   "5253b2ebd6c9e64b": "No T4 Bots rooms yet.",
   "b64caa335fca6053": "mentions",
   "c0850b88b708db27": "all",
@@ -16125,8 +16178,9 @@
   "6d514bae93eaa6c6": "Select an ACP or configure one manually.",
   "41f5ded3b43327ed": "Local ACP command",
   "f2c54a3cbb70d886": "Local ACP",
-  "4d4bae0235d33bf5": "Could not add provider instance",
+  "b845e7c4b60b98a0": "Could not enable T4 Harness",
   "bdd4f321d5e8a584": "The settings update failed.",
+  "4d4bae0235d33bf5": "Could not add provider instance",
   "6b2748dff14da0f2": "Provider instance added",
   "2d287723ff1c491a": [["provider"], " instance '", ["instanceId"], "' was added."],
   "c269e209043238c5": "Show more",
@@ -17909,6 +17963,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "Mixed",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",
   "5c60c66007e91321": "Rooms",
@@ -17916,7 +17979,6 @@
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
-  "bb45f1f3e73b1a88": "Mixed",
   "422e363ab481f5f5": "A standalone ultracode: in a message you type allows the agent to plan a dynamic workflow for that task. Inside backticks or a code block it is ordinary text. The agent still asks for approval according to the thread's runtime mode.",
   "04fd2d6964a523ac": "Dynamic workflow keyword",
   "1385dbf1d12edecf": "Medium",
@@ -17943,6 +18005,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -18509,6 +18572,8 @@
   "d4928279c839faef": "Overridden for this project. Show where this value comes from",
   "6354a335c8a432c8": "On",
   "90fc5f40ed8b2f39": "Off",
+  "5a6566c6fd40da9c": "You do not have permission to manage providers on this environment.",
+  "fd6b31e6fc7463f7": "Saved API key kept",
   "fd903fa1e8831d23": ["Endpoint: ", ["url"]],
   "111014a2aebc3a13": "Optional temporary API key",
   "9c879fc1e77251e8": "Disabled",
@@ -18539,9 +18604,22 @@
   "245c4473a9c5c88f": "Models",
   "e141c49816ed7a1f": "Overridden for this project",
   "8f720dbf8548f490": "Sync from /v1/models",
+  "e159f9ebab9e8bdd": "The saved API key will be removed when you save.",
+  "e7bfb59665bf087a": "Leave the API key empty to keep the saved one.",
+  "32fe8f15072fda2e": "Keep saved API key",
+  "ca4fadb0f9c2acc1": "Clear saved API key",
+  "dc3a2eb989107c35": "Save endpoint",
   "63073a9884e1b852": "No endpoint URL is saved on this instance yet.",
   "f359b98e08101146": "Temporary API key",
   "f60668b2d2684b11": "Used only for this fetch and not saved. Leave empty to use the instance's saved API key.",
+  "0c37dd12f362d349": [
+    "Apply selected models (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     "Authenticated as",
     " ",
@@ -18669,11 +18747,20 @@
   "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
   "90f2431a57a9cb4f": "Protocol",
   "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+  "e9ba43b1eaa7a2aa": "Relay endpoint URL",
+  "a804f735ce175f83": "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
+  "125ba26d36785dc1": "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
+  "67b9b59156e43acc": "Relay API key",
+  "a60a202a4710d2a4": "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
+  "b6ce617f35ed7173": "Pi binary path",
+  "d4fa301372f05a80": "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
   "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "Executable",
   "b3cc9547be2143e3": "Executable name or path on this environment.",
   "179f379d4573d10f": "e.g. dsh",
@@ -18986,11 +19073,27 @@
   "4f113bb0bc732b3d": "Clear",
   "ef16bd68eb5cf82b": "No models were returned by this endpoint.",
   "62811d4c5a139b6c": "No models match this filter.",
+  "2906c89526960caa": [
+    "Showing ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "models"
+  ],
+  "8abd87fbb8f38cd3": "Show more (+100)",
   "23d7e7d3a66b539f": "Add models manually",
   "e8602b7eefd24cb0": "Separate model IDs with commas, semicolons, or new lines.",
   "bff287aee71a6b69": "Add models",
   "047c75a7f7a9521c": "Selected models",
   "973a8fda8936c1d5": "No models selected yet.",
+  "ace3070cbeb32e31": "Show fewer",
   "add9fe899cdbb545": "Connect to this environment to rename it.",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "Machine name",
@@ -21668,6 +21771,10 @@
   "9d08774ad0daeffe": "ultracode keyword dynamic workflow permission allow agents",
   "30425abe2d1a942d": "dynamic workflow size agents small medium large unrestricted",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -23432,49 +23539,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "f05d33376a1600ca": "Back to T4 Bots",
-  "8dbbee6edcf0335e": "Turn on T4 Bots in Labs to use the T4 Bots side chat.",
-  "cbcf6e42299b26da": "Enable at least one available model in Settings before starting a group chat.",
-  "b845e7c4b60b98a0": "Could not enable T4 Harness",
-  "5a6566c6fd40da9c": "You do not have permission to manage providers on this environment.",
-  "fd6b31e6fc7463f7": "Saved API key kept",
-  "e159f9ebab9e8bdd": "The saved API key will be removed when you save.",
-  "e7bfb59665bf087a": "Leave the API key empty to keep the saved one.",
-  "32fe8f15072fda2e": "Keep saved API key",
-  "ca4fadb0f9c2acc1": "Clear saved API key",
-  "dc3a2eb989107c35": "Save endpoint",
-  "0c37dd12f362d349": [
-    "Apply selected models (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "Relay endpoint URL",
-  "a804f735ce175f83": "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
-  "125ba26d36785dc1": "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
-  "67b9b59156e43acc": "Relay API key",
-  "a60a202a4710d2a4": "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
-  "b6ce617f35ed7173": "Pi binary path",
-  "d4fa301372f05a80": "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "Showing ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "models"
-  ],
-  "8abd87fbb8f38cd3": "Show more (+100)",
-  "ace3070cbeb32e31": "Show fewer"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

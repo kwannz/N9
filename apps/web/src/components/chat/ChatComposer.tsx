@@ -70,7 +70,10 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t4tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t4tools/client-runtime/connection";
-import { composerProcessStartPlan } from "@t4tools/client-runtime/workflows";
+import {
+  composerProcessStartPlan,
+  selectThreadWorkflowQuestions,
+} from "@t4tools/client-runtime/workflows";
 import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -273,6 +276,7 @@ import {
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { ThreadWorkflowQuestionPanel } from "./ThreadWorkflowQuestionPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -817,6 +821,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         })
       : null,
   );
+  const workflowsLive = useEnvironmentQuery(
+    workflowsEnabled && activeThreadId !== null
+      ? serverEnvironment.workflowsLive({ environmentId, input: {} })
+      : null,
+  );
+  const threadWorkflowQuestions = selectThreadWorkflowQuestions({
+    liveSnapshot: workflowsLive.data,
+    aboutRuns: workflowRunsAbout.data?.runs,
+    threadId: activeThreadId,
+  });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -1525,7 +1539,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const hasThreadWorkflowQuestions = threadWorkflowQuestions.length > 0;
+  const showComposerTopDrawer = pendingUserInputs.length > 0 || hasThreadWorkflowQuestions;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -4659,6 +4674,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleOption={onSelectActivePendingUserInputOption}
                     onAdvance={onAdvanceActivePendingUserInput}
                     onDismiss={onDismissActivePendingUserInput}
+                  />
+                ) : workflowsEnabled && activeThreadId !== null ? (
+                  <ThreadWorkflowQuestionPanel
+                    environmentId={environmentId}
+                    threadId={activeThreadId}
                   />
                 ) : null}
               </ComposerBanner.Root>

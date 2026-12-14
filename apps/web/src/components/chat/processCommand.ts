@@ -19,6 +19,7 @@ export const PROCESS_COMMAND_ENTRIES: ReadonlyArray<{
   { command: "/perf", route: "perf-issue" },
   { command: "/prototype", route: "prototype" },
   { command: "/figure-it-out", route: "figure-it-out" },
+  { command: "/greenfield", route: "greenfield" },
 ];
 
 export const readProcessCommandEntry = (prompt: string): ProcessCommandEntry | undefined => {
