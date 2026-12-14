@@ -3,7 +3,7 @@
 // 不变量：审计只认确定性规则（章节齐全、标识符逐字出现）；同一批消息两次生成逐字节相同。
 
 import { containsDataEnvelope, truncateKeepingEnvelopes } from "./envelopes.ts";
-import { safeJson } from "./estimate.ts";
+import { safeHeadEnd, safeJson, safeTailStart } from "./estimate.ts";
 import {
   type AgentMessageLike,
   messageText,
@@ -36,10 +36,10 @@ const MIN_INHERITED_ENTRIES = 8;
 const MAX_CONSTRAINTS = 50;
 const BACKTICK_PATTERN = /`([^`\n]{2,120})`/g;
 const PATH_PATTERN =
-  /(?:^|[\s("'`])((?:[\w.@-]+\/)+[\w.@-]+|[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s)"'`,.;:])/g;
+  /(?:^|[\s("'`])((?:[A-Za-z]:[\\/])?(?:(?:[\w.@-]+[\\/])+[\w.@-]+|(?:[A-Za-z]:[\\/])?[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,7}))(?=$|[\s)"'`,.;:])/gu;
 const WRITE_TOOL_PATTERN = /(?:write|edit|patch|apply)/i;
 const CONSTRAINT_PATTERN =
-  /\b(?:must(?:\s+not)?|never|do not|don't|should(?:\s+not)?|only|always|required?|keep|avoid)\b/i;
+  /(?:必须|严禁|禁止|不得|务必|不要|确保|请勿|不可|只能|一律)|\b(?:must(?:\s+not)?|never|do\s+not|don't|should(?:\s+not)?|only|always|required?|keep|avoid|ensure|shall|cannot|forbidden)\b/iu;
 
 function validIdentifier(value: string): boolean {
   const trimmed = value.trim();
@@ -52,8 +52,20 @@ function validIdentifier(value: string): boolean {
   );
 }
 
+/** 反引号里的普通叙述不是必须逐字保留的标识符；只锁定路径、符号名与错误码。 */
+function backtickIdentifier(value: string): boolean {
+  const trimmed = value.trim();
+  if (!validIdentifier(trimmed) || /\s/u.test(trimmed)) return false;
+  if (trimmed.includes("/") || trimmed.includes("\\")) return true;
+  if (/^[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,7}$/u.test(trimmed)) return true;
+  // 符号与错误码至少带有大小写/下划线/连字符/括号等代码特征，避免普通小写单词误伤。
+  return (
+    /^[A-Za-z0-9_$./\\:<>-]+(?:\(\))?$/u.test(trimmed) && /[A-Z0-9_$./\\:<>()-]/u.test(trimmed)
+  );
+}
+
 function pathLike(value: string): boolean {
-  return value.includes("/") || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(value);
+  return value.includes("/") || value.includes("\\") || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(value);
 }
 
 /**
@@ -76,7 +88,10 @@ export function extractKeyIdentifiers(
 
   for (const message of messages) {
     if (message.role !== "user") continue;
-    for (const match of messageText(message).matchAll(BACKTICK_PATTERN)) push(match[1]);
+    for (const match of messageText(message).matchAll(BACKTICK_PATTERN)) {
+      const candidate = match[1];
+      if (candidate !== undefined && backtickIdentifier(candidate)) push(candidate);
+    }
   }
   for (const message of messages) {
     if (message.role !== "user") continue;
@@ -104,9 +119,9 @@ export function extractUserConstraints(
   for (const message of messages) {
     if (message.role !== "user") continue;
     const text = messageText(message);
-    for (const line of text.split(/\r?\n|(?<=[.!?])\s+/)) {
+    for (const line of text.split(/\r?\n|(?<=[。！？；])|(?<=[.!?])(?=\s)/u)) {
       const trimmed = line.trim();
-      if (trimmed.length < 8 || trimmed.length > 240) continue;
+      if (trimmed.length < 4 || trimmed.length > 240) continue;
       if (!CONSTRAINT_PATTERN.test(trimmed) || seen.has(trimmed)) continue;
       seen.add(trimmed);
       constraints.push(trimmed);
@@ -135,10 +150,11 @@ export interface SummaryAudit {
   readonly problems: ReadonlyArray<string>;
 }
 
-/** 确定性审计：空摘要、缺章节、丢失任一必需标识符都判不通过。 */
+/** 确定性审计：空摘要、缺章节、丢失任一必需标识符或用户约束都判不通过。 */
 export function auditSummary(input: {
   readonly summary: string;
   readonly requiredIdentifiers: ReadonlyArray<string>;
+  readonly requiredConstraints?: ReadonlyArray<string>;
   readonly requiredSections?: ReadonlyArray<string>;
 }): SummaryAudit {
   const problems: Array<string> = [];
@@ -149,6 +165,9 @@ export function auditSummary(input: {
   }
   for (const identifier of input.requiredIdentifiers) {
     if (!summary.includes(identifier)) problems.push(`missing identifier: ${identifier}`);
+  }
+  for (const constraint of input.requiredConstraints ?? []) {
+    if (!summary.includes(constraint)) problems.push(`missing constraint: ${constraint}`);
   }
   return { ok: problems.length === 0, problems };
 }
@@ -182,10 +201,12 @@ function truncateMiddle(text: string, maxChars: number): string {
   if (containsDataEnvelope(text)) {
     return truncateKeepingEnvelopes(text, maxChars, maxChars > 20 ? marker : "");
   }
-  if (maxChars <= 20) return text.slice(0, Math.max(0, maxChars));
+  if (maxChars <= 20) return text.slice(0, safeHeadEnd(text, Math.max(0, maxChars)));
   const available = maxChars - marker.length;
   const head = Math.floor(available * 0.7);
-  return text.slice(0, head) + marker + text.slice(text.length - (available - head));
+  const headEnd = safeHeadEnd(text, head);
+  const tailStart = safeTailStart(text, text.length - (available - head));
+  return text.slice(0, headEnd) + marker + text.slice(tailStart);
 }
 
 /** 从新到旧装配对话文本；超出预算的更早消息被省略并计数。 */

@@ -1,8 +1,10 @@
-// 职责：T4 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，追加到系统提示。
+// 职责：T4 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，去重后渲染成数据信封。
 // 边界：只在 Pi 进程内运行；文件读取由调用方注入，缺失或损坏时静默跳过，不影响回合。
-// 不变量：每轮都全量追加条目（Pi 每轮重建系统提示，不保留上一轮内容）；房间身份条目单独返回，供静态前缀冻结。
+// 不变量：每轮只返回自上次交付后新增或变化的条目；reset 后全量重发；信封复用压缩模块的统一转义。
 
 import { fnv1a64 } from "@t4tools/harness-core/context";
+
+import { wrapEnvelope } from "../../../harness-core/src/compaction/envelopes.ts";
 
 export interface T4AppContextEntry {
   readonly key: string;
@@ -53,13 +55,20 @@ export function parseAppContextFile(raw: string | undefined): ParsedAppContextFi
   };
 }
 
-/** 追加到系统提示的 appContext 总量上限；超出时按条目边界截断，绝不切断信封。 */
+/** 追加到上下文提醒的 appContext 总量上限；超出时按条目边界截断，绝不切断信封。 */
 export const APP_CONTEXT_RENDER_LIMIT = 64 * 1024;
 const APP_CONTEXT_TRUNCATION_MARKER = "... [appContext truncated]";
 
-/** Injected or stray closing tags must stay inert inside the data envelope. */
-function escapeAppContextBody(text: string): string {
-  return text.replace(/<(\/?)(external_[A-Za-z0-9_-]*)/gu, "&lt;$1$2");
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function entryTag(entry: T4AppContextEntry): string {
+  return fnv1a64(`${entry.key}\u0000${entry.text}`).slice(0, 16);
 }
 
 export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry>): string {
@@ -68,12 +77,12 @@ export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry
   let length = 0;
   let truncated = false;
   for (const entry of entries) {
-    const tag = fnv1a64(`${entry.key}\u0000${entry.text}`).slice(0, 16);
-    const block = [
-      `<external_t4_app_context_${tag} key="${escapeAppContextBody(entry.key)}">`,
-      escapeAppContextBody(entry.text),
+    const tag = entryTag(entry);
+    const block = wrapEnvelope(
+      `<external_t4_app_context_${tag} key="${escapeAttribute(entry.key)}">`,
       `</external_t4_app_context_${tag}>`,
-    ].join("\n");
+      entry.text,
+    );
     const cost = blocks.length === 0 ? block.length : block.length + "\n\n".length;
     if (length + cost > APP_CONTEXT_RENDER_LIMIT) {
       truncated = true;
@@ -86,17 +95,25 @@ export function renderAppContextEntries(entries: ReadonlyArray<T4AppContextEntry
   return blocks.join("\n\n");
 }
 
+export interface T4AppContextDelta {
+  readonly entries: ReadonlyArray<T4AppContextEntry>;
+  readonly body: string;
+  /** 只有正文真正写入上下文提醒后才把条目标记为已交付。 */
+  commit(): void;
+}
+
 export interface T4AppContextBindingOptions {
   /** Reads the current turn's appContext file; returns undefined when none was written. */
   readonly read: () => string | undefined;
 }
 
 /**
- * Pi replaces the system prompt on every run, so the note has to ride along each turn. Cross-turn
- * digest dedupe would drop an unchanged note the provider no longer holds.
+ * Tracks which appContext entries the conversation already holds. `reset` is called on a new
+ * native session and after compaction, when the provider no longer holds the earlier note.
  */
 export class T4AppContextBinding {
   private readonly read: () => string | undefined;
+  private seen = new Map<string, string>();
   private identity: string | null = null;
   private identityRead = false;
 
@@ -109,17 +126,44 @@ export class T4AppContextBinding {
     return this.identity;
   }
 
-  /** Lifecycle hook kept for the extension; every turn resends the full block, so nothing to clear. */
-  reset(): void {}
+  /** 新会话或压缩后清空已交付记录，使当前条目在下一条提醒里全量重发。 */
+  reset(): void {
+    this.seen = new Map();
+  }
 
-  /** The text to append to the system prompt this turn, or "" when the thread has no entries. */
-  takeAppend(): string {
+  /** 返回尚未交付的新增/变更条目；不修改状态，调用方在提醒追加成功后再 commit。 */
+  pendingReminder(): T4AppContextDelta | undefined {
     const parsed = parseAppContextFile(this.read());
     if (!this.identityRead) {
       this.identityRead = true;
       this.identity = parsed.identity;
     }
-    return renderAppContextEntries(parsed.entries);
+    const candidates = parsed.entries.filter(
+      (entry) => this.seen.get(entry.key) !== fnv1a64(entry.text),
+    );
+    const body = renderAppContextEntries(candidates);
+    if (body === "") return undefined;
+    const fresh = candidates.filter((entry) =>
+      body.includes(`<external_t4_app_context_${entryTag(entry)} key=`),
+    );
+    let committed = false;
+    return {
+      entries: fresh,
+      body,
+      commit: () => {
+        if (committed) return;
+        committed = true;
+        for (const entry of fresh) this.seen.set(entry.key, fnv1a64(entry.text));
+      },
+    };
+  }
+
+  /** 兼容直接消费方：取出待交付正文并立即记为已交付；重复调用在 reset 前返回 ""。 */
+  takeAppend(): string {
+    const delta = this.pendingReminder();
+    if (delta === undefined) return "";
+    delta.commit();
+    return delta.body;
   }
 
   private loadIdentity(): void {

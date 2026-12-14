@@ -6,6 +6,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { InstructionReader, PathGatedRuleSource } from "@t4tools/harness-core/context";
@@ -260,5 +261,99 @@ describe("Claude rule source discovery", () => {
       detail: "empty paths list",
     });
     expect(stripRuleFrontmatter('---\npaths: ["src/**"]\n---\nRule body')).toBe("Rule body");
+  });
+});
+
+describe("rule delivery reset and concurrent noteRead (S3)", () => {
+  it("delivers one rule once even when concurrent tool_results match it", async () => {
+    const reader = new MapReader();
+    reader.files.set("/ws/rules/src.md", "prefer the helper");
+    const binding = makeBinding(reader);
+    await Promise.all([
+      binding.noteRead("/ws/src/a.ts"),
+      binding.noteRead("/ws/src/b.ts"),
+      binding.noteRead("/ws/src/a.ts"),
+    ]);
+    const delivered = binding.onContext({
+      messages: [{ role: "user", content: "question" }],
+    });
+    const content = String(delivered?.messages[0]?.content ?? "");
+    expect(content.match(/<rule id="src-rule">/gu) ?? []).toHaveLength(1);
+    expect(reader.reads).toEqual(["/ws/rules/src.md"]);
+  });
+
+  it("holds single delivery under arbitrary concurrent read counts", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 8 }), async (count) => {
+        const reader = new MapReader();
+        reader.files.set("/ws/rules/src.md", "prefer the helper");
+        const binding = makeBinding(reader);
+        await Promise.all(
+          Array.from({ length: count }, (_, index) => binding.noteRead(`/ws/src/file-${index}.ts`)),
+        );
+        const delivered = binding.onContext({
+          messages: [{ role: "user", content: "question" }],
+        });
+        expect(
+          String(delivered?.messages[0]?.content ?? "").match(/<path_gated_rules>/gu) ?? [],
+        ).toHaveLength(1);
+      }),
+      { numRuns: 30 },
+    );
+  });
+
+  it("restores deliveredRuleIds and pendingSources after reset", async () => {
+    const reader = new MapReader();
+    reader.files.set("/ws/rules/src.md", "prefer the helper");
+    const binding = makeBinding(reader);
+    await binding.noteRead("/ws/src/app.ts");
+    expect(
+      binding.onContext({ messages: [{ role: "user", content: "first" }] })?.messages[0]?.content,
+    ).toContain("<path_gated_rules>");
+    await binding.noteRead("/ws/src/app.ts");
+    expect(binding.onContext({ messages: [{ role: "user", content: "second" }] })).toBeUndefined();
+    binding.reset();
+    await binding.noteRead("/ws/src/app.ts");
+    expect(
+      binding.onContext({ messages: [{ role: "user", content: "third" }] })?.messages[0]?.content,
+    ).toContain("<path_gated_rules>");
+  });
+
+  it("does not mutate rule state when no message can carry the reminder", async () => {
+    const reader = new MapReader();
+    reader.files.set("/ws/rules/src.md", "prefer the helper");
+    const binding = makeBinding(reader);
+    await binding.noteRead("/ws/src/app.ts");
+    const assistantOnly = [{ role: "assistant", content: "done" }];
+    expect(binding.onContext({ messages: assistantOnly })).toBeUndefined();
+    const delivered = binding.onContext({
+      messages: [...assistantOnly, { role: "user", content: "continue" }],
+    });
+    expect(delivered?.messages[1]?.content).toContain("<path_gated_rules>");
+  });
+});
+
+describe("S3 reset property", () => {
+  it("re-delivers the rule exactly once per reset cycle", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 4 }), async (cycles) => {
+        const reader = new MapReader();
+        reader.files.set("/ws/rules/src.md", "prefer the helper");
+        const binding = makeBinding(reader);
+        for (let cycle = 0; cycle < cycles; cycle += 1) {
+          await binding.noteRead("/ws/src/app.ts");
+          const delivered = binding.onContext({
+            messages: [{ role: "user", content: `cycle ${cycle}` }],
+          });
+          const content = String(delivered?.messages[0]?.content ?? "");
+          expect(content.match(/<rule id="src-rule">/gu) ?? []).toHaveLength(1);
+          expect(
+            binding.onContext({ messages: [{ role: "user", content: "same cycle" }] }),
+          ).toBeUndefined();
+          binding.reset();
+        }
+      }),
+      { numRuns: 16 },
+    );
   });
 });

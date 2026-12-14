@@ -364,3 +364,75 @@ describe("summary request", () => {
     expect(serialized.indexOf("message 19")).toBeGreaterThan(serialized.indexOf("message 18"));
   });
 });
+
+describe("constraint audit and identifier quality", () => {
+  it("extracts Chinese and English strong constraints verbatim", () => {
+    const constraints = extractUserConstraints([
+      user(
+        "必须保留 src/a.ts 的公开导出。严禁删除旧配置。务必确保兼容。Do not change the API! Never drop Retry-After.",
+      ),
+    ]);
+    expect(constraints).toContain("必须保留 src/a.ts 的公开导出。");
+    expect(constraints).toContain("严禁删除旧配置。");
+    expect(constraints).toContain("务必确保兼容。");
+    expect(constraints.some((line) => line.includes("Do not change the API!"))).toBe(true);
+    expect(constraints.some((line) => line.includes("Never drop Retry-After."))).toBe(true);
+  });
+
+  it("includes required constraints in auditSummary", () => {
+    const summary = validSummary();
+    expect(
+      auditSummary({
+        summary,
+        requiredIdentifiers: [],
+        requiredConstraints: ["必须保留 src/a.ts。"],
+      }).ok,
+    ).toBe(false);
+    expect(
+      auditSummary({
+        summary: `${summary}\n- 必须保留 src/a.ts。`,
+        requiredIdentifiers: [],
+        requiredConstraints: ["必须保留 src/a.ts。"],
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("does not treat ordinary prose backticks as required identifiers", () => {
+    const identifiers = extractKeyIdentifiers([
+      user("Explain `the retry path` and keep `requestWithRetry` plus `C:\\repo\\src\\a.ts`."),
+    ]);
+    expect(identifiers).not.toContain("the retry path");
+    expect(identifiers).toContain("requestWithRetry");
+    expect(identifiers).toContain("C:\\repo\\src\\a.ts");
+    expect(extractKeyIdentifiers([user("Read src\\a.ts now.")])).toContain("src\\a.ts");
+  });
+
+  it("never leaves lone UTF-16 surrogates when truncating serialized messages", () => {
+    const textArb = fc.string({
+      unit: fc.constantFrom("a", " ", "中", "🙂", "\n"),
+      maxLength: 200,
+    });
+    fc.assert(
+      fc.property(textArb, fc.integer({ min: 1, max: 120 }), (text, maxChars) => {
+        const serialized = serializeMessagesForSummary([user(text)], maxChars);
+        expect(serialized.length).toBeLessThanOrEqual(maxChars + 80);
+        expect(hasLoneSurrogate(serialized)).toBe(false);
+      }),
+      { numRuns: 60 },
+    );
+  });
+});
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}

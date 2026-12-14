@@ -71,8 +71,8 @@ function validSummary(): string {
     "- src/http/client.ts",
     "",
     "## Constraints",
-    "- The public API of requestWithRetry must not change.",
-    "- The Retry-After header must keep working.",
+    "- Do not change the public API of `requestWithRetry`; the `Retry-After` header must keep working.",
+    "- The `Retry-After` header must keep working.",
     "",
     "## Next steps",
     "Run the tests.",
@@ -543,5 +543,65 @@ describe("P22: structural overhead and long compaction chains", () => {
     const tail = summaryTokens.slice(4);
     expect(new Set(tail).size, summaryTokens.join(",")).toBe(1);
     expect(previousSummary).toContain("Retry-After");
+  });
+});
+
+describe("kept tail result trimming", () => {
+  it("does not fail base-over-threshold when the last kept tool result is huge", async () => {
+    const huge = toolResult("c1", "x".repeat(40_000));
+    const branch: ReadonlyArray<BranchEntryLike> = [
+      entry("u0", user("Fix the parser. Do not change the public API.")),
+      entry(
+        "a0",
+        assistant("Reading.", [{ id: "c1", name: "read", arguments: { path: "src/parser.ts" } }]),
+      ),
+      entry("r0", huge),
+    ];
+    const outcome = await runCompactionPipeline({
+      contextWindow: 1_000,
+      reserveTokens: 200,
+      tokensBefore: 900,
+      firstKeptEntryId: "r0",
+      branchEntries: branch,
+      messagesToSummarize: [
+        branch[0]!.message as AgentMessageLike,
+        branch[1]!.message as AgentMessageLike,
+      ],
+      turnPrefixMessages: [],
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+  });
+
+  it("holds for arbitrary oversized tail tool outputs", async () => {
+    const textArb = fc.integer({ min: 8_000, max: 40_000 }).map((length) => "y".repeat(length));
+    await fc.assert(
+      fc.asyncProperty(textArb, fc.constantFrom(0, 1), async (text, branch) => {
+        const huge = toolResult("c1", text);
+        const branchEntries: ReadonlyArray<BranchEntryLike> = [
+          entry("u0", user("Do not change the public API.")),
+          entry(
+            "a0",
+            assistant("Reading.", [{ id: "c1", name: "read", arguments: { path: "src/a.ts" } }]),
+          ),
+          entry("r0", huge),
+        ];
+        const outcome = await runCompactionPipeline(
+          {
+            contextWindow: 1_000,
+            reserveTokens: 200,
+            tokensBefore: 900,
+            firstKeptEntryId: branch === 0 ? "r0" : "a0",
+            branchEntries,
+            messagesToSummarize: [branchEntries[0]!.message as AgentMessageLike],
+            turnPrefixMessages: [],
+          },
+          branch === 0 ? undefined : async () => ({ text: validSummary() }),
+        );
+        expect(outcome.ok || outcome.reason !== "base-over-threshold").toBe(true);
+      }),
+      { numRuns: 40 },
+    );
   });
 });

@@ -51,3 +51,56 @@ export const budgetTotalForMessages = (
 // 运行时把 budget.total 改成 null 时会经 onLog 送出这句，服务端据此去重末尾提示。
 export const budgetNotAppliedNote = (total: number): string =>
   `The provider did not report token usage, so the +${total} token budget from the prompt does not apply to this run.`;
+
+const UNSETTLED_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+export type BudgetScanMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "role" | "text" | "createdBy"
+> & {
+  readonly runId?: string | null | undefined;
+};
+
+export type BudgetScanRun = {
+  readonly id: string;
+  readonly status: string;
+};
+
+/**
+ * Scans the newest unsettled group of human user messages for a valid `+N` declaration.
+ * A terminal (or missing, once runs are loaded) run marks the settled boundary and stops the
+ * scan so an old request's budget never leaks into a later turn.
+ */
+export const budgetTotalForUnsettledMessages = (
+  messages: ReadonlyArray<BudgetScanMessage>,
+  runs?: ReadonlyArray<BudgetScanRun>,
+): number | null => {
+  const statusById =
+    runs === undefined || runs.length === 0
+      ? undefined
+      : new Map(runs.map((run) => [run.id, run.status]));
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message === undefined) continue;
+    if (message.role !== "user") {
+      if (statusById === undefined && (message.role === "assistant" || message.role === "system")) {
+        return null;
+      }
+      continue;
+    }
+    if (message.createdBy !== "user") continue;
+    if (statusById !== undefined && message.runId !== undefined && message.runId !== null) {
+      const status = statusById.get(message.runId);
+      if (status === undefined || !UNSETTLED_RUN_STATUSES.has(status)) return null;
+    }
+    const total = parseBudgetInstruction(message.text);
+    if (total !== null) return total;
+  }
+  return null;
+};

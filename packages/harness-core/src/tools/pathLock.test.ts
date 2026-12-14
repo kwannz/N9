@@ -1,13 +1,19 @@
 // 职责：守住跨进程路径锁：共享锁根、同一路径串行、活着的持有者不被接管、超时拒绝、只释放自己的锁。
 // 边界：内存锁 IO 与手动/逻辑时钟，不启动 Pi 进程，也不使用真实定时器。
-// 不变量：第二把锁只在第一把释放后到手；活着的持有者永不被过期接管；revalidate 同时校验 token 与目标指纹。
+// 不变量：第二把锁只在第一把释放后到手；活着的持有者永不被过期接管；revalidate 同时校验 token 与目标指纹；
+// 同一路径的大小写/分隔符变体在 Windows/macOS 语义下落到同一锁文件。
 
+import * as fc from "fast-check";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 跨平台路径分隔符断言
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   SHARED_PATH_LOCK_ROOT,
   acquirePathLock,
+  normalizeLockTarget,
   pathLockFile,
+  sharedPathLockRoot,
   type PathLockClock,
   type PathLockIo,
   type TargetFingerprint,
@@ -283,7 +289,7 @@ describe("acquirePathLock", () => {
 
   it("derives the lock file from the root and the canonical target only", () => {
     const file = pathLockFile(SHARED_PATH_LOCK_ROOT, TARGET);
-    expect(file.startsWith(`${SHARED_PATH_LOCK_ROOT}/`)).toBe(true);
+    expect(NodePath.dirname(file)).toBe(SHARED_PATH_LOCK_ROOT);
     expect(file.endsWith(".lock")).toBe(true);
     // 目标路径本身（含分隔符）不进入文件名，只留摘要。
     expect(file).not.toContain("app.ts");
@@ -381,5 +387,52 @@ describe("revalidate before resuming a write", () => {
       }),
     ).rejects.toThrow("EACCES");
     expect(io.files.size).toBe(0);
+  });
+});
+
+describe("cross-platform lock identity", () => {
+  it("folds Windows/macOS case and separator variants to one lock file", () => {
+    const root = "/shared/state/path-locks";
+    expect(pathLockFile(root, "C:\\Repo\\Src\\app.ts")).toBe(
+      pathLockFile(root, "c:/repo/src/APP.ts"),
+    );
+    expect(pathLockFile(root, "C:\\Repo\\Src\\").startsWith(root)).toBe(true);
+  });
+
+  it("prefers T4CODE_HOME for the shared lock root and falls back to ~/.t4", () => {
+    expect(sharedPathLockRoot({ T4CODE_HOME: "/custom/t4" })).toBe(
+      NodePath.join("/custom/t4", "path-locks"),
+    );
+    expect(
+      sharedPathLockRoot({ T4CODE_HOME: "  " }).endsWith(NodePath.join(".t4", "path-locks")),
+    ).toBe(true);
+  });
+
+  it("holds lock identity over generated drive and UNC variants", () => {
+    const segment = fc.stringMatching(/^[A-Za-z0-9_-]{1,8}$/u);
+    const variant = fc.oneof(
+      fc.tuple(segment, segment).map(([a, b]) => ({
+        upper: `C:\\${a.toUpperCase()}\\${b.toUpperCase()}\\File.TS`,
+        lower: `c:/${a.toLowerCase()}/${b.toLowerCase()}/file.ts`,
+      })),
+      fc.tuple(segment, segment).map(([a, b]) => ({
+        upper: `\\\\SERVER\\Share\\${a.toUpperCase()}\\${b.toUpperCase()}\\File.TS`,
+        lower: `//server/share/${a.toLowerCase()}/${b.toLowerCase()}/file.ts`,
+      })),
+    );
+    fc.assert(
+      fc.property(variant, ({ upper, lower }) => {
+        expect(pathLockFile(SHARED_PATH_LOCK_ROOT, upper)).toBe(
+          pathLockFile(SHARED_PATH_LOCK_ROOT, lower),
+        );
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it("normalizes trailing separators without collapsing filesystem roots", () => {
+    expect(normalizeLockTarget("/ws/dir/")).toBe(normalizeLockTarget("/ws/dir"));
+    expect(normalizeLockTarget("/")).toBe("/");
+    expect(normalizeLockTarget("C:\\")).toMatch(/^[a-z]:\/$/u);
   });
 });

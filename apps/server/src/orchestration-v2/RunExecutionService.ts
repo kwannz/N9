@@ -1,4 +1,9 @@
+// 职责：执行一次根运行从启动到终结的事件路由、失败恢复与终态写入。
+// 边界：只经 ProviderAdapter 会话与 EventSink 交互；不渲染 UI，也不直接读取 provider 实现细节。
+// 不变量：驱动不原生消费 appContext 时，MCP 与 workflow 条目必须经信封转义内联到当轮输入，绝不静默丢弃；
+//           原生驱动保持 appContext 通道，roomAppContext 语义不变；resumeTurn 同样不得丢失上下文。
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { escapeEnvelopeBody, wrapEnvelope } from "@t4tools/harness-core/compaction";
 import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -726,6 +731,124 @@ export interface RunExecutionServiceV2Shape {
    */
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
 }
+
+type TurnAppContextEntry = NonNullable<
+  ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
+>[number];
+
+/** Drivers known to consume the thread-level appContext channel natively. */
+export const NATIVE_APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "acp",
+  "acpRegistry",
+  "t4",
+]);
+
+type AppContextCapabilitySource = {
+  readonly driver?: string | undefined;
+  readonly acceptsAppContext?: unknown;
+  readonly capabilities?: unknown;
+  readonly providerSession?: unknown;
+};
+
+const capabilityOf = (source: unknown): boolean | undefined => {
+  if (typeof source !== "object" || source === null) return undefined;
+  const record = source as Record<string, unknown>;
+  return typeof record["acceptsAppContext"] === "boolean" ? record["acceptsAppContext"] : undefined;
+};
+
+/** Prefer an explicit capability declaration over the legacy driver allow-list. */
+export const acceptsAppContext = (source: AppContextCapabilitySource): boolean => {
+  const providerSession =
+    typeof source.providerSession === "object" && source.providerSession !== null
+      ? (source.providerSession as Record<string, unknown>)
+      : undefined;
+  const declared = [
+    capabilityOf(source),
+    capabilityOf(source.capabilities),
+    capabilityOf(providerSession),
+    capabilityOf(providerSession?.["capabilities"]),
+  ].find((value): value is boolean => value !== undefined);
+  if (declared !== undefined) return declared;
+  return source.driver !== undefined && NATIVE_APP_CONTEXT_DRIVERS.has(source.driver);
+};
+
+export interface AppContextDelivery {
+  readonly appContext?: ReadonlyArray<TurnAppContextEntry> | undefined;
+  readonly inlineText?: string | undefined;
+}
+
+const escapeAttribute = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
+const renderInlineAppContext = (entries: ReadonlyArray<TurnAppContextEntry>): string =>
+  entries
+    .map((entry) => {
+      const key = entry.key.replace(/[^\w.-]/gu, "_") || "context";
+      const updatedAt =
+        entry.updatedAt === undefined ? "" : ` updated_at="${escapeAttribute(entry.updatedAt)}"`;
+      return wrapEnvelope(
+        `<external_${key}${updatedAt}>`,
+        `</external_${key}>`,
+        escapeEnvelopeBody(entry.text),
+      );
+    })
+    .join("\n");
+
+const dedupeByKey = (entries: ReadonlyArray<TurnAppContextEntry>) => {
+  const byKey = new Map<string, TurnAppContextEntry>();
+  for (const entry of entries) {
+    byKey.delete(entry.key);
+    byKey.set(entry.key, entry);
+  }
+  return [...byKey.values()];
+};
+
+/**
+ * Native drivers receive all sources on the appContext channel. Every other driver gets MCP and
+ * workflow notes escaped and inlined into the turn prompt, while roomAppContext keeps its channel.
+ */
+export const planAppContextDelivery = (input: {
+  readonly native: boolean;
+  readonly mcpAppContext?: ReadonlyArray<TurnAppContextEntry> | undefined;
+  readonly workflowAppContext?: ReadonlyArray<TurnAppContextEntry> | undefined;
+  readonly roomAppContext?: ReadonlyArray<TurnAppContextEntry> | undefined;
+}): AppContextDelivery => {
+  const room = input.roomAppContext ?? [];
+  if (input.native) {
+    const appContext = [
+      ...(input.mcpAppContext ?? []),
+      ...(input.workflowAppContext ?? []),
+      ...room,
+    ];
+    return appContext.length === 0 ? {} : { appContext };
+  }
+  const inlineEntries = dedupeByKey([
+    ...(input.mcpAppContext ?? []),
+    ...(input.workflowAppContext ?? []),
+  ]);
+  const inlineText = inlineEntries.length === 0 ? undefined : renderInlineAppContext(inlineEntries);
+  return {
+    ...(room.length === 0 ? {} : { appContext: room }),
+    ...(inlineText === undefined ? {} : { inlineText }),
+  };
+};
+
+const withInlineAppContext = (
+  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+  inlineText: string | undefined,
+): ProviderAdapter.ProviderAdapterV2TurnMessage => {
+  if (inlineText === undefined) return message;
+  return {
+    ...message,
+    text: message.text === "" ? inlineText : `${inlineText}\n\nUser message:\n${message.text}`,
+  };
+};
 
 export class RunExecutionServiceV2 extends Context.Service<
   RunExecutionServiceV2,
@@ -2338,11 +2461,12 @@ export const layer: Layer.Layer<
         );
         // The room block and the dynamic workflow permission note are further appContext sources;
         // deterministic text and keys mean a driver only resends one when it changed.
-        const appContext = [
-          ...mcpAppContext,
-          ...(input.workflowAppContext ?? []),
-          ...(input.roomAppContext ?? []),
-        ];
+        const delivery = planAppContextDelivery({
+          native: acceptsAppContext(input.session),
+          mcpAppContext,
+          workflowAppContext: input.workflowAppContext,
+          roomAppContext: input.roomAppContext,
+        });
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2360,10 +2484,10 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: input.message,
+          message: withInlineAppContext(input.message, delivery.inlineText),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...(appContext.length === 0 ? {} : { appContext }),
+          ...(delivery.appContext === undefined ? {} : { appContext: delivery.appContext }),
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
@@ -2385,19 +2509,24 @@ export const layer: Layer.Layer<
         const { message: _message, ...resumeInput } = turnInput;
         const startTurn =
           input.resume === true
-            ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: input.session.driver,
-                  threadId: input.run.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.run.id,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+            ? delivery.inlineText !== undefined
+              ? input.session.startTurn({ ...turnInput, resume: true })
+              : (input.session.resumeTurn?.({
+                  ...resumeInput,
+                  messageId: input.message.messageId,
+                }) ??
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: input.session.driver,
+                    threadId: input.run.threadId,
                     providerThreadId: input.providerThread.id,
+                    runId: input.run.id,
+                    cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+                      driver: input.session.driver,
+                      providerThreadId: input.providerThread.id,
+                    }),
                   }),
-                }),
-              ))
+                ))
             : compact
               ? (input.session.compactThread?.(turnInput) ??
                 Effect.fail(

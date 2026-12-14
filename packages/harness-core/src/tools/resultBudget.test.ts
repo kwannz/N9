@@ -130,3 +130,48 @@ describe("applyToolResultBudget", () => {
     }
   });
 });
+
+describe("budget token conversion and tiny limits", () => {
+  it("converts context window tokens to a conservative byte budget", () => {
+    expect(toolResultBudgetBytes(60_000)).toBe(Math.floor(60_000 * 0.3 * 2));
+    expect(toolResultBudgetBytes(128_000)).toBe(64 * 1024);
+    expect(toolResultBudgetBytes(8_192)).toBe(8 * 1024);
+  });
+
+  it("keeps a truncation notice for every positive maxBytes and stays within budget", async () => {
+    const text = "x".repeat(400);
+    for (const maxBytes of [1, 4, 8, 12, 20, 40, 80, 160]) {
+      const output = await applyToolResultBudget({
+        text,
+        maxBytes,
+        stateDir: undefined,
+        fileStem: "call",
+      });
+      expect(Buffer.byteLength(output.text, "utf8"), `maxBytes=${maxBytes}`).toBeLessThanOrEqual(
+        maxBytes,
+      );
+      expect(output.truncated).toBe(true);
+      if (maxBytes >= 12) {
+        expect(output.text.toLowerCase(), `maxBytes=${maxBytes}`).toContain("truncat");
+      }
+    }
+  });
+
+  it("respects UTF-8 bytes for CJK text at random limits", async () => {
+    const random = seededRandom(41);
+    const pieces = ["中", "文", "🙂", "a", "\n", "→"];
+    for (let run = 0; run < 20; run += 1) {
+      let text = "";
+      while (text.length < 1_500) text += pick(random, pieces);
+      const maxBytes = 128 + Math.floor(random() * 4_000);
+      const output = await applyToolResultBudget({
+        text,
+        maxBytes,
+        stateDir: undefined,
+        fileStem: "c",
+      });
+      expect(Buffer.byteLength(output.text, "utf8")).toBeLessThanOrEqual(maxBytes);
+      expect(output.text.includes("\uFFFD")).toBe(false);
+    }
+  });
+});

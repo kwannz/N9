@@ -168,6 +168,15 @@ function bearerTokenFromAuthorizationHeader(header: string): string {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
 }
 
+export const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "t4-harness-compaction.mjs";
+
+export function isShortLivedCompactionExtension(extensionPath: string): boolean {
+  const normalized = extensionPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  return (
+    normalized.slice(normalized.lastIndexOf("/") + 1) === SHORT_LIVED_COMPACTION_EXTENSION_FILENAME
+  );
+}
+
 function normalizedPiPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
@@ -258,6 +267,8 @@ export function buildPiRpcLaunch(input: {
   readonly extensionPath: string | undefined;
   // Flavor extensions (T4 Harness); loaded after T4's bridge and never in short-lived helpers.
   readonly extraExtensions?: ReadonlyArray<string> | undefined;
+  // Explicit extensions still loaded while auto-discovery is disabled (compaction copy only).
+  readonly shortLivedExtensions?: ReadonlyArray<string> | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
   // T4 stops these processes as soon as they answer. They run --offline because Pi's startup
@@ -304,6 +315,18 @@ export function buildPiRpcLaunch(input: {
       if (!hasExplicitExtension(args, extensionPath)) {
         args.push("--extension", extensionPath);
       }
+    }
+  }
+  // `--no-extensions` disables directory discovery only; Pi still honors explicit `--extension`.
+  const shortLivedCandidates = [
+    ...(input.shortLivedExtensions ?? []),
+    ...(input.disableExtensions === true
+      ? (input.extraExtensions ?? []).filter(isShortLivedCompactionExtension)
+      : []),
+  ];
+  for (const extensionPath of shortLivedCandidates) {
+    if (!hasExplicitExtension(args, extensionPath)) {
+      args.push("--extension", extensionPath);
     }
   }
   const environment = { ...input.environment };

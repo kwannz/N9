@@ -11,7 +11,12 @@ import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAda
 
 import { appContextFileName } from "../extension/appContextPath.ts";
 import { appContextFilePath } from "../extension/contextEntry.ts";
-import { appContextDirectory, withAppContextAdapter } from "./appContextFiles.ts";
+import {
+  appContextDirectory,
+  withAppContextAdapter,
+  withAppContextFiles,
+} from "./appContextFiles.ts";
+import { withT4HarnessLabsGate } from "./driver.ts";
 
 interface FakeTurnInput {
   readonly threadId: string;
@@ -92,5 +97,68 @@ it.effect("degrades to a lost context when the file cannot be written", () =>
       .pipe(Effect.ensuring(fs.chmod(directory, 0o700).pipe(Effect.ignore)));
 
     assert.strictEqual(turns.length, 1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("writes distinct temp files for concurrent turns and leaves no temp residue", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const agentDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-appctx-concurrent-" });
+    const directory = appContextDirectory(agentDir, path);
+    const session = {
+      startTurn: () => Effect.void,
+      resumeTurn: () => Effect.void,
+      steerTurn: () => Effect.void,
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const wrapped = withAppContextFiles(session, directory);
+    const threadId = "thread-concurrent";
+    yield* Effect.all([
+      wrapped.startTurn({ threadId, appContext: [{ key: "a", text: "first" }] } as never),
+      wrapped.startTurn({ threadId, appContext: [{ key: "b", text: "second" }] } as never),
+    ]);
+    const target = appContextFilePath(directory, threadId) as string;
+    const parsed = JSON.parse(yield* fs.readFileString(target)) as {
+      entries: ReadonlyArray<{ key: string }>;
+    };
+    assert.isAbove(parsed.entries.length, 0);
+    const entries = yield* fs.readDirectory(directory);
+    assert.deepStrictEqual(
+      entries.filter((name) => name.endsWith(".tmp")),
+      [],
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not write appContext when the Labs gate rejects the turn", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const agentDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-appctx-gate-" });
+    const directory = appContextDirectory(agentDir, path);
+    const session = {
+      providerSessionId: "provider-session",
+      startTurn: () => Effect.void,
+      ensureThread: () => Effect.succeed({} as never),
+      resumeThread: () => Effect.succeed({} as never),
+      forkThread: () => Effect.succeed({} as never),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const gated = withT4HarnessLabsGate(
+      withAppContextFiles(session, directory),
+      Effect.succeed(false),
+    );
+    const failure = yield* Effect.flip(
+      gated.startTurn({
+        threadId: "thread",
+        providerThread: { id: "pt" },
+        runId: "run",
+        appContext: [{ key: "a", text: "must not write" }],
+      } as never),
+    );
+    assert.isDefined(failure);
+    assert.deepStrictEqual(
+      yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => [])),
+      [],
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

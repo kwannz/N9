@@ -1,3 +1,7 @@
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- 测试夹具拼接本机临时路径
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   OrchestrationV2Subagent,
@@ -13,6 +17,7 @@ import * as fc from "fast-check";
 import { resultEnvelope, WorkflowProjector } from "./projection.ts";
 
 const isSubagentCard = Schema.is(OrchestrationV2Subagent);
+const SCRIPT_PATH = NodePath.join(NodeOS.tmpdir(), "script.js");
 
 const projector = (
   writes: Array<OrchestrationV2Subagent>,
@@ -26,7 +31,7 @@ const projector = (
       subagentId: "dynamic-workflow:run-1" as never,
       parentThreadId: ThreadId.make("parent-1"),
       name: "audit",
-      scriptPath: "/tmp/script.js",
+      scriptPath: SCRIPT_PATH,
       driver: ProviderDriverKind.make("claude"),
       providerInstanceId: ProviderInstanceId.make("claude-default"),
       createdAt: 1000,
@@ -89,7 +94,7 @@ it("coalesces a burst of failed agents into one trailing write", () => {
       subagentId: "dynamic-workflow:run-1" as never,
       parentThreadId: ThreadId.make("parent-1"),
       name: "audit",
-      scriptPath: "/tmp/script.js",
+      scriptPath: SCRIPT_PATH,
       driver: ProviderDriverKind.make("claude"),
       providerInstanceId: ProviderInstanceId.make("claude-default"),
       createdAt: 1000,
@@ -172,10 +177,10 @@ it("keeps the projected record app-owned and attached to the initiating thread",
   assert.strictEqual(record?.threadId, "parent-1");
   assert.strictEqual(record?.status, "waiting");
   assert.strictEqual(record?.workflow?.runHandles?.runId, "run-1");
-  assert.strictEqual(record?.workflow?.runHandles?.scriptPath, "/tmp/script.js");
+  assert.strictEqual(record?.workflow?.runHandles?.scriptPath, SCRIPT_PATH);
 });
 
-it("inlines a small result and points at the fetch RPC for a large one", () => {
+it("inlines a small result and points at t4_dynamic_workflow(getRunId) for a large one", () => {
   const small = resultEnvelope({
     runId: "run-1",
     name: "audit",
@@ -193,8 +198,78 @@ it("inlines a small result and points at the fetch RPC for a large one", () => {
   });
   assert.isFalse(large.inline);
   assert.include(large.text, '"resultOmitted":true');
-  assert.include(large.text, '"rpc":"dynamicWorkflow.get"');
+  assert.include(large.text, '"tool":"t4_dynamic_workflow"');
+  assert.include(large.text, '"getRunId":"run-1"');
+  assert.notInclude(large.text, "dynamicWorkflow.get");
   assert.notInclude(large.text, "xxxxxxxxxxxxxxxxxxxxxxxx");
+});
+
+it("∀ large payloads: the fetch pointer names the real tool and omits the body", () => {
+  fc.assert(
+    fc.property(
+      fc.string({ unit: "binary", minLength: 0, maxLength: 80 }),
+      fc.string({ unit: "binary", minLength: 16001, maxLength: 19000 }),
+      (runId, payload) => {
+        const result = resultEnvelope({
+          runId: `run:${runId}`,
+          name: "audit",
+          status: "completed",
+          result: payload,
+        });
+        assert.isFalse(result.inline);
+        const parsed = JSON.parse(result.text) as {
+          readonly resultOmitted?: boolean;
+          readonly fetch?: {
+            readonly tool?: string;
+            readonly arguments?: { readonly getRunId?: string };
+          };
+        };
+        assert.isTrue(parsed.resultOmitted);
+        assert.strictEqual(parsed.fetch?.tool, "t4_dynamic_workflow");
+        assert.strictEqual(parsed.fetch?.arguments?.getRunId, `run:${runId}`);
+        assert.notInclude(result.text, payload.slice(0, 64));
+      },
+    ),
+    { numRuns: 50 },
+  );
+});
+
+it("∀ emoji and surrogate-heavy results: summarize keeps well-formed text within the limit", () => {
+  const pieces = fc.constantFrom("a", "中", "é", "😀", "👨‍👩‍👧‍👦", "🇺🇸", "✋🏽", "\n", "\u200d");
+  const valueArb = fc
+    .tuple(
+      fc.boolean(),
+      fc.integer({ min: 1, max: 1900 }),
+      fc.integer({ min: 2001, max: 2200 }),
+      fc.array(pieces, { minLength: 2300, maxLength: 2300 }),
+    )
+    .map(([truncate, shortLength, longLength, parts]) => {
+      const characters = [...parts.join("")];
+      return characters.slice(0, truncate ? longLength : shortLength).join("");
+    });
+  fc.assert(
+    fc.property(valueArb, (value) => {
+      const writes: Array<OrchestrationV2Subagent> = [];
+      const p = projector(writes, () => 1000);
+      p.setStatus("running");
+      p.agentStart({ prompt: "a", options: { label: "a" }, line: 1 });
+      p.agentEnd({
+        prompt: "a",
+        options: { label: "a" },
+        line: 1,
+        outcome: { status: "ok", value, usage: { inputTokens: 1, outputTokens: 1 } },
+      });
+      p.setStatus("completed");
+      const result = writes.at(-1)?.workflow?.agents[0]?.result ?? "";
+      assert.isTrue(result.isWellFormed());
+      assert.isAtMost([...result].length, 2000);
+      if ([...value].length > 2000) {
+        assert.isTrue(result.endsWith("…"));
+        assert.isTrue(value.startsWith(result.slice(0, -1)));
+      }
+    }),
+    { numRuns: 30 },
+  );
 });
 
 it("settles every phase on a terminal status and then refuses to move again", () => {

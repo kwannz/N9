@@ -20,6 +20,8 @@ export const DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES = {
     "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows, and a T4 Harness model that passed the C11 admission test.",
   resumeFromAnotherThread:
     "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
+  resultFromAnotherThread:
+    "A result can only be read from the thread that started the run; pass `thread` for that thread.",
   missingArguments:
     "Give `script`, `scriptPath`, a saved `name`, or `resumeFromRunId`; call with `guide: true` to read the authoring guide.",
 } as const;
@@ -69,10 +71,28 @@ const targetThread = (input: { readonly thread?: ThreadId | undefined }, calling
 
 const handlers = {
   t4_dynamic_workflow: McpToolAccess.either(
-    // The guide is a read: read-only clients and plan mode may fetch it.
-    (input) => input.guide === true,
-    McpToolAccess.readsAsCaller(() =>
-      requireAdmission().pipe(Effect.as({ guide: DYNAMIC_WORKFLOW_GUIDE })),
+    // The guide and result reads keep read-only clients and plan mode working.
+    (input) => input.guide === true || input.getRunId !== undefined,
+    McpToolAccess.readsAsCaller((input) =>
+      Effect.gen(function* () {
+        const scope = yield* requireAdmission();
+        if (input.guide === true) return { guide: DYNAMIC_WORKFLOW_GUIDE };
+        const service = yield* DynamicWorkflowService.DynamicWorkflowService;
+        const calling = scope.thread.threadId;
+        const target = targetThread(input, calling);
+        const detail = yield* service
+          .get({ runId: input.getRunId as string })
+          .pipe(Effect.mapError(toFailure));
+        if (detail.run.parentThreadId !== target) {
+          return yield* invalid(DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES.resultFromAnotherThread);
+        }
+        return {
+          runId: detail.run.runId,
+          status: detail.run.status,
+          ...(detail.run.result === undefined ? {} : { result: detail.run.result }),
+          ...(detail.run.error === undefined ? {} : { error: detail.run.error }),
+        };
+      }),
     ),
     McpToolAccess.writesThreads(
       (input) => [input.thread],

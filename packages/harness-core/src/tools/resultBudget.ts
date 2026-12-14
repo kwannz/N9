@@ -1,11 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- harness-core tools run inside the Pi process, where Effect is not available.
-// 职责：工具结果预算：模型可见文本按字节限流，超长原文只落到状态目录并按行号指回。
-// 边界：不读取 Pi 模型信息；预算值由绑定层按上下文窗口传给本模块。
-// 不变量：返回文本的 UTF-8 字节数不超过 maxBytes；溢出文件内容与原文逐字节相等；绝不写系统临时目录。
+// 职责：工具结果预算：按共享 token 估算把上下文窗口换成字节预算，超长原文只落到状态目录。
+// 边界：不读取 Pi 模型信息；预算值由绑定层按上下文窗口传给本模块；绝不写系统临时目录。
+// 不变量：返回文本 UTF-8 字节数不超过 maxBytes 且极小预算仍保留截断提示；溢出文件与原文逐字节相等。
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+
+import { utf8ByteLength } from "../../../shared/src/tokenEstimate.ts";
 
 /** 模型窗口未知时的单条结果预算，与 Pi 默认的 50KB 截断对齐。 */
 export const DEFAULT_TOOL_RESULT_BUDGET_BYTES = 50 * 1024;
@@ -13,18 +15,22 @@ export const DEFAULT_TOOL_RESULT_BUDGET_BYTES = 50 * 1024;
 const MIN_RESULT_BUDGET_BYTES = 8 * 1024;
 const MAX_RESULT_BUDGET_BYTES = 64 * 1024;
 const WINDOW_SHARE = 0.3;
+/** 共享估算器对非 ASCII 按 2 字节/token 计保守权重；字节预算按此上限换算，保证 CJK 不越 token 预算。 */
+const BYTES_PER_TOKEN = 2;
 const T4_TOOL_RESULT_SPILL_DIRECTORY = "tool-results";
 
-/** 单条工具结果的预算：窗口的 30%，钳在 8–64 KiB；窗口未知时用默认值。 */
+/** 单条工具结果的预算：窗口 token 的 30% 按共享估算换算成字节，钳在 8–64 KiB；窗口未知时用默认值。 */
 export function toolResultBudgetBytes(contextWindow: number | undefined): number {
   if (contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) {
     return DEFAULT_TOOL_RESULT_BUDGET_BYTES;
   }
   return Math.min(
     MAX_RESULT_BUDGET_BYTES,
-    Math.max(MIN_RESULT_BUDGET_BYTES, Math.floor(contextWindow * WINDOW_SHARE)),
+    Math.max(MIN_RESULT_BUDGET_BYTES, Math.floor(contextWindow * WINDOW_SHARE * BYTES_PER_TOKEN)),
   );
 }
+
+const byteLength = (text: string): number => Number(utf8ByteLength(text));
 
 export interface ToolResultSpillIo {
   makeDirectory(path: string): Promise<void>;
@@ -93,7 +99,7 @@ export function toolResultOverflowNotice(input: OverflowNoticeInput): string {
 export async function applyToolResultBudget(
   input: ToolResultBudgetInput,
 ): Promise<ToolResultBudgetOutput> {
-  if (Buffer.byteLength(input.text, "utf8") <= input.maxBytes) {
+  if (byteLength(input.text) <= input.maxBytes) {
     return { text: input.text, truncated: false };
   }
 
@@ -122,30 +128,54 @@ export async function applyToolResultBudget(
   };
 }
 
+const MINIMAL_OVERFLOW_NOTICE = "[truncated]";
+
+function compactOverflowNotice(totalLines: number, spillPath: string | undefined): string {
+  return spillPath === undefined
+    ? `[truncated: ${totalLines} lines]`
+    : `[truncated: ${totalLines} lines; ${spillPath}]`;
+}
+
+function noticeWithBody(text: string, maxBytes: number, notice: string): string | undefined {
+  const noticeBytes = byteLength(notice);
+  if (noticeBytes > maxBytes) return undefined;
+  const bodyBudget = maxBytes - noticeBytes - (maxBytes > noticeBytes ? 1 : 0);
+  if (bodyBudget <= 0) return notice;
+  const head = truncateUtf8(text, bodyBudget);
+  return head.length === 0 ? notice : `${head}\n${notice}`;
+}
+
 function truncateWithNotice(
   text: string,
   maxBytes: number,
   totalLines: number,
   spillPath: string | undefined,
 ): string {
+  const minimalNotice = truncateUtf8(MINIMAL_OVERFLOW_NOTICE, Math.max(0, maxBytes));
+  if (byteLength(minimalNotice) < MINIMAL_OVERFLOW_NOTICE.length) return minimalNotice;
   const placeholder = toolResultOverflowNotice({
     totalLines,
     headLines: totalLines,
     spillPath,
   });
-  const noticeBudget = Buffer.byteLength(placeholder, "utf8") + 2;
-  if (maxBytes <= noticeBudget) return truncateUtf8(text, Math.max(0, maxBytes));
+  const noticeBudget = byteLength(placeholder) + 2;
+  if (maxBytes <= noticeBudget) {
+    const compact = compactOverflowNotice(totalLines, spillPath);
+    const fitted =
+      noticeWithBody(text, maxBytes, compact) ??
+      noticeWithBody(text, maxBytes, MINIMAL_OVERFLOW_NOTICE) ??
+      minimalNotice;
+    return fitted;
+  }
 
   let bodyBudget = maxBytes - noticeBudget;
   for (let attempt = 0; attempt < 3; attempt++) {
     const head = truncateUtf8(text, Math.floor(bodyBudget * 0.7));
-    const tail = truncateUtf8FromEnd(text, bodyBudget - Buffer.byteLength(head, "utf8"));
+    const tail = truncateUtf8FromEnd(text, bodyBudget - byteLength(head));
     const headLines = countLines(head);
     const tailLines = countLines(tail);
     // 头尾重叠时只保留头部，避免同一段内容出现两次。
-    const overlaps =
-      Buffer.byteLength(head, "utf8") + Buffer.byteLength(tail, "utf8") >=
-      Buffer.byteLength(text, "utf8");
+    const overlaps = byteLength(head) + byteLength(tail) >= byteLength(text);
     const keepTail = !overlaps && tail.length > 0;
     const notice = toolResultOverflowNotice({
       totalLines,
@@ -155,11 +185,16 @@ function truncateWithNotice(
     });
     const headPart = head.length === 0 ? "" : `${head}\n`;
     const visible = keepTail ? `${headPart}${notice}\n${tail}` : `${headPart}${notice}`;
-    const overflow = Buffer.byteLength(visible, "utf8") - maxBytes;
+    const overflow = byteLength(visible) - maxBytes;
     if (overflow <= 0) return visible;
     bodyBudget = Math.max(0, bodyBudget - overflow);
   }
-  return truncateUtf8(text, Math.floor(maxBytes * 0.8));
+  return (
+    noticeWithBody(text, maxBytes, placeholder) ??
+    noticeWithBody(text, maxBytes, compactOverflowNotice(totalLines, spillPath)) ??
+    noticeWithBody(text, maxBytes, MINIMAL_OVERFLOW_NOTICE) ??
+    minimalNotice
+  );
 }
 
 function countLines(text: string): number {
@@ -173,7 +208,7 @@ function countLines(text: string): number {
 
 function truncateUtf8(text: string, maxBytes: number): string {
   const bytes = Buffer.from(text, "utf8");
-  if (bytes.byteLength <= maxBytes) return text;
+  if (byteLength(text) <= maxBytes) return text;
   let end = Math.max(0, Math.floor(maxBytes));
   while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
   return bytes.subarray(0, end).toString("utf8");
@@ -181,7 +216,7 @@ function truncateUtf8(text: string, maxBytes: number): string {
 
 function truncateUtf8FromEnd(text: string, maxBytes: number): string {
   const bytes = Buffer.from(text, "utf8");
-  if (bytes.byteLength <= maxBytes) return text;
+  if (byteLength(text) <= maxBytes) return text;
   let start = bytes.byteLength - Math.max(0, Math.floor(maxBytes));
   while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start += 1;
   return bytes.subarray(start).toString("utf8");

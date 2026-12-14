@@ -3,7 +3,6 @@
 // 不变量：任何折叠或截断都保留 toolCallId，因此 assistant tool_use 与 tool_result 的配对数量不变。
 
 import {
-  CHARS_PER_TOKEN,
   IMAGE_TOKEN_ESTIMATE,
   MESSAGE_OVERHEAD_TOKENS,
   MESSAGE_STRUCTURAL_TOKENS,
@@ -12,6 +11,9 @@ import {
   estimateTokens,
   isRecord,
   safeJson,
+  takePrefixByTokenWeight,
+  takeSuffixByTokenWeight,
+  tokenWeight,
 } from "./estimate.ts";
 
 export interface AgentMessageLike {
@@ -132,15 +134,28 @@ export interface ResultBudgetOutcome {
 
 function truncateToolResult(message: AgentMessageLike, budgetTokens: number): AgentMessageLike {
   const text = messageText(message);
-  const budgetChars = budgetTokens * CHARS_PER_TOKEN - MESSAGE_OVERHEAD_TOKENS * CHARS_PER_TOKEN;
   const marker = `\n\n[... ${text.length} chars elided by T4 result budget ...]\n\n`;
-  const available = Math.max(0, budgetChars - marker.length);
-  const head = Math.floor(available * 0.7);
-  const tail = available - head;
-  const truncated =
-    available <= 0
-      ? "[T4 result budget: content elided]"
-      : text.slice(0, head) + marker + text.slice(Math.max(head, text.length - tail));
+  const availableWeight = (budgetTokens - MESSAGE_OVERHEAD_TOKENS) * 4;
+  const markerWeight = tokenWeight(marker);
+  let truncated: string;
+  if (availableWeight <= 0) {
+    truncated = "";
+  } else if (markerWeight >= availableWeight) {
+    const fallback = "[T4 result budget: content elided]";
+    truncated =
+      tokenWeight(fallback) <= availableWeight
+        ? fallback
+        : takePrefixByTokenWeight(fallback, availableWeight);
+  } else {
+    const bodyWeight = availableWeight - markerWeight;
+    const head = takePrefixByTokenWeight(text, Math.floor(bodyWeight * 0.7));
+    const headWeight = tokenWeight(head);
+    const tail = takeSuffixByTokenWeight(text, Math.max(0, bodyWeight - headWeight));
+    const overlaps =
+      head.length + tail.length >= text.length ||
+      tokenWeight(head) + tokenWeight(tail) >= tokenWeight(text);
+    truncated = overlaps ? head + marker : head + marker + tail;
+  }
   // 图片按固定高值计费且无法截断；摘要输入不需要像素，超预算时整体换成文本标记。
   return {
     ...message,

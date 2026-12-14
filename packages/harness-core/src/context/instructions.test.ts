@@ -12,10 +12,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import {
   type InstructionReader,
   type PathGatedRuleSource,
+  isAbsolutePath,
   isPathInside,
   loadActivePathRules,
   loadInstructionTree,
   matchesPathPattern,
+  normalizePath,
   parseAtPaths,
 } from "./instructions.ts";
 
@@ -449,5 +451,65 @@ describe("real filesystem symlink policy", () => {
     expect(loaded.sections.map((section) => section.content)).toEqual(["root\n@rules/linked.md\n"]);
     expect(loaded.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["outside-root"]);
     expect(reads.some((read) => read.endsWith("secret.md"))).toBe(false);
+  });
+});
+
+describe("Windows path compatibility", () => {
+  it("keeps UNC roots, drive anchors and case-insensitive containment", () => {
+    expect(normalizePath("\\\\server\\share\\dir\\file.md")).toBe("//server/share/dir/file.md");
+    expect(isPathInside("\\\\Server\\Share", "//server/share/src/a.ts")).toBe(true);
+    expect(isPathInside("//server/share", "//server/share2/a.ts")).toBe(false);
+    expect(isPathInside("C:\\Repo", "c:\\repo\\src\\app.ts")).toBe(true);
+    expect(isPathInside("C:\\Repo", "C:\\Repo-other\\app.ts")).toBe(false);
+    expect(isAbsolutePath("C:/repo/a.ts")).toBe(true);
+    expect(isAbsolutePath("C:foo")).toBe(false);
+    expect(isAbsolutePath("C:")).toBe(false);
+  });
+
+  it("matches globs case-insensitively and activates Windows rules with backslash reads", async () => {
+    expect(matchesPathPattern("SRC/**", "src/app.ts")).toBe(true);
+    const reader = new VirtualReader();
+    reader.files.set("C:/WS/.claude/rules/src.md", "use helper");
+    const loaded = await loadActivePathRules(
+      reader,
+      { workspaceRoot: "C:\\WS" },
+      [{ id: "src", paths: ["SRC/**"], file: "C:\\WS\\.claude\\rules\\src.md" }],
+      ["c:\\ws\\SRC\\app.ts"],
+    );
+    expect(loaded.active.map((rule) => rule.id)).toEqual(["src"]);
+    expect(loaded.diagnostics).toEqual([]);
+  });
+
+  it("holds containment invariants over generated drive/UNC/POSIX roots", () => {
+    const segment = fc.stringMatching(/^[A-Za-z0-9_-]{1,8}$/u);
+    const rootArb = fc.oneof(
+      {
+        weight: 4,
+        arbitrary: fc
+          .tuple(fc.constantFrom("C:", "c:", "D:"), segment, segment)
+          .map(([drive, a, b]) => `${drive}\\${a}\\${b}`),
+      },
+      { weight: 3, arbitrary: fc.tuple(segment, segment).map(([a, b]) => `\\\\${a}\\${b}`) },
+      { weight: 3, arbitrary: fc.tuple(segment, segment).map(([a, b]) => `/${a}/${b}`) },
+    );
+    fc.assert(
+      fc.property(
+        rootArb,
+        segment,
+        fc.oneof(fc.constant(true), fc.constant(false)),
+        (root, leaf, upper) => {
+          const normalized = normalizePath(root);
+          const windowsStyle = /^(?:[A-Za-z]:\/|\/\/)/u.test(normalized);
+          const child = `${normalized}/${upper ? leaf.toUpperCase() : leaf.toLowerCase()}`;
+          expect(isPathInside(root, root)).toBe(true);
+          expect(isPathInside(root, child)).toBe(true);
+          expect(isPathInside(root, `${normalized}-other/${leaf}`)).toBe(false);
+          if (windowsStyle) {
+            expect(isPathInside(root.toLowerCase(), child.toUpperCase())).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 120 },
+    );
   });
 });

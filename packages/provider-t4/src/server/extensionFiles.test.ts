@@ -8,6 +8,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { HARNESS_ENTRIES, bundleHarnessExtension } from "../../../../scripts/build-pi-extension.ts";
+import {
+  buildPiRpcLaunch,
+  isShortLivedCompactionExtension,
+} from "../../../provider-pi/src/server/mcpInjection.ts";
 import { PI_HARNESS_EXTENSION_BUNDLES } from "../extension/harnessExtensions.generated.ts";
 import { writeHarnessExtensions } from "./extensionFiles.ts";
 
@@ -46,7 +50,11 @@ it("keeps every harness bundle loadable by Pi and free of machine paths", () => 
     assert.match(bundle.source, /\bexport\s*\{[^}]*as default[^}]*\}/u, bundle.name);
     assert.isFalse(/^\/\/ node_modules\//mu.test(bundle.source), bundle.name);
     assert.isFalse(/^import .*@t4tools\//mu.test(bundle.source), bundle.name);
-    assert.isFalse(/\/Users\/|\/tmp\/|\/home\//u.test(bundle.source), bundle.name);
+    const forbiddenMachineRoot = new RegExp(
+      ["Users", "home", "tmp"].map((segment) => `/${segment}/`).join("|"),
+      "u",
+    );
+    assert.isFalse(forbiddenMachineRoot.test(bundle.source), bundle.name);
     assert.isBelow(bundle.source.length, 100_000, bundle.name);
   }
 });
@@ -62,3 +70,28 @@ it.live("keeps the committed harness bundles byte-identical to a fresh build", (
     }
   }),
 );
+
+it("loads only the explicit short-lived compaction extension with discovery disabled", () => {
+  const compaction = "/cache/t4-harness-compaction.mjs";
+  const contextExtension = "/cache/t4-harness-context.mjs";
+  assert.isTrue(isShortLivedCompactionExtension(compaction));
+  assert.isTrue(isShortLivedCompactionExtension("C:\\cache\\t4-harness-compaction.mjs"));
+  assert.isFalse(isShortLivedCompactionExtension(contextExtension));
+  const launch = buildPiRpcLaunch({
+    launchArgs: [],
+    environment: {},
+    mcpSession: undefined,
+    extensionPath: undefined,
+    extraExtensions: [compaction, contextExtension],
+    shortLivedExtensions: [compaction],
+    shortLived: true,
+    disableExtensions: true,
+    disableTools: true,
+  });
+  assert.include(launch.args, "--no-extensions");
+  assert.include(launch.args, "--no-tools");
+  const explicit = launch.args.flatMap((arg, index) =>
+    arg === "--extension" ? [launch.args[index + 1]] : [],
+  );
+  assert.deepEqual(explicit, [compaction]);
+});

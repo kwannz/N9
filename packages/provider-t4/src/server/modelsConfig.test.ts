@@ -2,6 +2,7 @@
 // 边界：不启动 Pi；端点级回放在 replay.live.test.ts，真实密钥永不进入本文件。
 // 不变量：下拉协议集合等于磁盘夹具集合；密钥只出现在 provider.apiKey 一个位置。
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t4tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -399,9 +400,8 @@ describe("T4 Harness models config", () => {
       Effect.sync(() => {
         const trimmed = (value: string) => value.trim();
         const nonEmptyString = fc
-          .string({ minLength: 1 })
-          .map(trimmed)
-          .filter((value) => value.length > 0);
+          .tuple(fc.constantFrom("a", "中", "model", "name"), fc.string())
+          .map(([head, tail]) => trimmed(`${head}${tail}`));
 
         fc.assert(
           fc.property(nonEmptyString, nonEmptyString, (slug, name) => {
@@ -435,6 +435,7 @@ describe("T4 Harness models config", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const platform = yield* HostProcess.Platform;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-models-mode-" });
       yield* fs.chmod(directory, 0o755);
       const file = path.join(directory, "models.json");
@@ -443,8 +444,34 @@ describe("T4 Harness models config", () => {
 
       yield* writeT4HarnessModelsConfig(directory, makeSettings({}));
 
-      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
-      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+      if (platform !== "win32") {
+        assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
+        assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+      } else {
+        assert.equal(
+          JSON.parse(yield* fs.readFileString(file)).providers["t4-harness"].name,
+          "T4 Harness",
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("writes models.json on win32 without calling POSIX chmod", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-models-win-" });
+
+      yield* writeT4HarnessModelsConfig(directory, makeSettings({}));
+
+      const file = path.join(directory, "models.json");
+      const parsed = JSON.parse(yield* fs.readFileString(file)) as {
+        providers: Record<string, { name: string }>;
+      };
+      assert.equal(parsed.providers["t4-harness"]?.name, "T4 Harness");
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 });

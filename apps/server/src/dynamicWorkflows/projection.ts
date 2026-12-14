@@ -36,7 +36,7 @@ const NARRATION_LINE_LIMIT = 500;
 const PROMPT_LIMIT = 2000;
 
 /** 按字素截断，超长时补省略号；返回的前缀不会劈开代理项对、emoji 或组合字符。 */
-const cutGraphemes = (text: string, limit: number): string => {
+export const cutGraphemes = (text: string, limit: number): string => {
   const characters = [...text];
   if (characters.length <= limit) return text;
   const end = graphemeCutIndex(characters, limit);
@@ -576,7 +576,7 @@ export class WorkflowProjector {
 
 const summarize = (value: unknown): string => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  return text === undefined ? "" : text.length > 2000 ? `${text.slice(0, 1997)}...` : text;
+  return text === undefined ? "" : cutGraphemes(text, 1999);
 };
 
 /**
@@ -609,7 +609,7 @@ export const resultEnvelope = (input: {
       status: input.status,
       resultOmitted: true,
       bytes,
-      fetch: { rpc: "dynamicWorkflow.get", runId: input.runId },
+      fetch: { tool: "t4_dynamic_workflow", arguments: { getRunId: input.runId } },
       ...(input.error === undefined ? {} : { error: input.error }),
     }),
     inline: false,

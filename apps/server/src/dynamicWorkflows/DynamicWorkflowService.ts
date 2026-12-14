@@ -88,7 +88,7 @@ import {
   type AgentTypeDefinition,
   type StartedTurn,
 } from "./agentPort.ts";
-import { budgetNotAppliedNote, budgetTotalForMessages } from "./budget.ts";
+import { budgetNotAppliedNote, budgetTotalForUnsettledMessages } from "./budget.ts";
 import { scriptDigest } from "./consent.ts";
 import {
   claudePersonalWorkflowDirectory,
@@ -103,9 +103,10 @@ import {
   SavedWorkflowError,
   type SavedWorkflowLocation,
 } from "./savedWorkflows.ts";
-import { driverSupportsPromptCache, StaggerGate } from "./stagger.ts";
+import { driverSupportsPromptCache, readPromptCacheDeclaration, StaggerGate } from "./stagger.ts";
 import { releaseUsageLimitPause, UsageLimitGate, type UsageLimitFailure } from "./usageLimit.ts";
 import {
+  cutGraphemes,
   DynamicWorkflowProjection,
   driverOrUnknown,
   resultEnvelope,
@@ -401,7 +402,7 @@ const tokensOfUsage = (usage: unknown): number | undefined => {
 const summarizeValue = (value: unknown): string | undefined => {
   if (value === undefined) return undefined;
   const text = typeof value === "string" ? value : encodeJson(value);
-  return text.length > 2000 ? `${text.slice(0, 1997)}...` : text;
+  return text.length > 2000 ? cutGraphemes(text, 1999) : text;
 };
 
 const agentsFromJournal = (
@@ -1153,8 +1154,25 @@ const make = Effect.gen(function* () {
       yield* db(store.updateRun({ runId: row.runId, startedAt: isoNow() }));
     }
     projector.setStatus("running");
-    const driver = yield* driverOf(shell.id, shell.activeProviderThreadId);
-    const stagger = new StaggerGate({ enabled: driverSupportsPromptCache(driver) });
+    const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const configured = currentSettings?.providerInstances?.[shell.providerInstanceId];
+    const declaredByInstance = readPromptCacheDeclaration(configured);
+    let promptCacheDeclaration = declaredByInstance;
+    if (promptCacheDeclaration === undefined) {
+      const catalog = yield* providers.getProviders.pipe(
+        Effect.orElseSucceed(() => [] as ReadonlyArray<unknown>),
+      );
+      const provider = catalog.find(
+        (candidate) =>
+          typeof candidate === "object" &&
+          candidate !== null &&
+          (candidate as { readonly instanceId?: unknown }).instanceId === shell.providerInstanceId,
+      );
+      promptCacheDeclaration = readPromptCacheDeclaration(provider);
+    }
+    const stagger = new StaggerGate({
+      enabled: driverSupportsPromptCache(promptCacheDeclaration),
+    });
     let usagePaused = false;
     const usageLimitGate = new UsageLimitGate({
       onWait: (resetAtMs) => {
@@ -1738,17 +1756,18 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * 启动消息里的 +N 预算。只读最新一条人类消息；调用方在续跑/批准时优先复用行里
-   * 持久化的 budgetTotal，因为续跑指令本身通常不再带 +N。
+   * 启动消息里的 +N 预算：从最新往前扫描最近一组未结算人类用户消息，遇到已结算边界即停；
+   * 调用方在续跑/批准时优先复用行里持久化的 budgetTotal。
    */
   const budgetForThread = (threadId: string) =>
     threads
-      .getThreadRecords(ThreadId.make(threadId), ["messages"], {
+      .getThreadRecords(ThreadId.make(threadId), ["messages", "runs"], {
         messageRoles: ["user"],
-        recentMessageLimit: 1,
       })
       .pipe(
-        Effect.map((records) => budgetTotalForMessages(records.messages ?? [])),
+        Effect.map((records) =>
+          budgetTotalForUnsettledMessages(records.messages ?? [], records.runs ?? []),
+        ),
         Effect.orElseSucceed(() => null),
       );
 

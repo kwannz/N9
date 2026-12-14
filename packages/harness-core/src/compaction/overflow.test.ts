@@ -2,6 +2,7 @@
 // 边界：纯错误对象测试，不发请求。
 // 不变量：两类信号都返回非空类别并进入同一条泄洪路径；限流、鉴权与普通 400 不误判。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { classifyOverflowError } from "./overflow.ts";
@@ -67,5 +68,72 @@ describe("overflow classification", () => {
     expect(
       classifyOverflowError({ status: 400, code: "context_length_exceeded" }),
     ).not.toBeUndefined();
+  });
+});
+
+describe("L1 vendor overflow messages", () => {
+  it("classifies Anthropic, Gemini and OpenAI/DeepSeek overflow wording", () => {
+    const cases: ReadonlyArray<unknown> = [
+      {
+        status: 400,
+        error: {
+          type: "invalid_request_error",
+          message: "prompt is too long: 208112 tokens > 200000 maximum",
+        },
+      },
+      new Error("Anthropic 400: prompt is too long"),
+      {
+        status: 400,
+        message:
+          "The input token count (1050000) exceeds the maximum number of tokens allowed (1048576).",
+      },
+      new Error("Gemini error: input token count exceeds the maximum"),
+      { status: 400, error: { message: "This model's maximum context length is 65536 tokens." } },
+      new Error("400 Bad Request: maximum context length exceeded"),
+      { status: 400, message: "too many tokens in request" },
+      { message: "too many tokens" },
+    ];
+    for (const error of cases) {
+      expect(classifyOverflowError(error), JSON.stringify(error)).toBe("context-length-exceeded");
+    }
+  });
+
+  it("keeps unrelated errors outside the overflow categories", () => {
+    for (const error of [
+      { status: 400, message: "maximum output length is 4096" },
+      { status: 429, message: "too many tokens per minute; rate limited" },
+      new Error("maximum tool calls reached"),
+    ]) {
+      expect(classifyOverflowError(error), JSON.stringify(error)).not.toBe("http-413");
+    }
+    expect(
+      classifyOverflowError({ status: 429, message: "too many tokens per minute" }),
+    ).toBeUndefined();
+  });
+});
+
+describe("L1 vendor overflow property", () => {
+  it("classifies arbitrary vendor wording wrappers with and without HTTP status", () => {
+    const vendorMessage = fc.oneof(
+      fc.string({ maxLength: 20 }).map((suffix) => `prompt is too long: ${suffix}`),
+      fc
+        .string({ maxLength: 20 })
+        .map((suffix) => `The input token count (${suffix.length}) exceeds the maximum allowed`),
+      fc
+        .string({ maxLength: 20 })
+        .map((suffix) => `This model's maximum context length is ${suffix}`),
+      fc.string({ maxLength: 20 }).map((suffix) => `too many tokens: ${suffix}`),
+    );
+    fc.assert(
+      fc.property(
+        vendorMessage,
+        fc.oneof(fc.constant(400), fc.constant(undefined)),
+        (message, status) => {
+          const error = status === undefined ? new Error(message) : { status, message };
+          expect(classifyOverflowError(error), message).toBe("context-length-exceeded");
+        },
+      ),
+      { numRuns: 100 },
+    );
   });
 });

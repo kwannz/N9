@@ -3,6 +3,7 @@
 // 不变量：不做真实等待；第 6 次停滞报 exhausted；工具调用期间不计窗口；第三次用量上限判失败；
 //          超过 24 小时的重置不等待。
 import { assert, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,11 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
-import { parseBudgetInstruction, budgetTotalForMessages } from "./budget.ts";
+import {
+  budgetTotalForMessages,
+  budgetTotalForUnsettledMessages,
+  parseBudgetInstruction,
+} from "./budget.ts";
 import {
   MAX_STALL_RESTARTS,
   STALL_FAILURE_REASONS,
@@ -240,9 +245,14 @@ it("parses +500k style budget instructions from the latest human message only", 
   );
 });
 
-it("staggers only same-prefix agents, at most five seconds each", () => {
-  assert.isTrue(driverSupportsPromptCache("claudeAgent"));
-  assert.isFalse(driverSupportsPromptCache("codex"));
+it("staggers only same-prefix agents when the provider declares prompt-cache support", () => {
+  assert.isTrue(driverSupportsPromptCache({ supportsPromptCache: true }));
+  assert.isTrue(driverSupportsPromptCache({ config: { supportsPromptCache: true } }));
+  assert.isFalse(driverSupportsPromptCache({ supportsPromptCache: false }));
+  assert.isFalse(driverSupportsPromptCache({}));
+  assert.isFalse(driverSupportsPromptCache(undefined));
+  assert.isFalse(driverSupportsPromptCache("claudeAgent" as never));
+  assert.isFalse(driverSupportsPromptCache("codex" as never));
   assert.strictEqual(staggerKey("same prefix"), "same prefix");
   const gate = new StaggerGate({ enabled: true, stepMs: 1_000, maxDelayMs: 5_000 });
   const delays = [0, 1, 2, 3, 4, 5, 6, 7].map(() => gate.schedule("same prefix", 1_000));
@@ -250,4 +260,67 @@ it("staggers only same-prefix agents, at most five seconds each", () => {
   assert.strictEqual(gate.schedule("other prefix", 1_000), 0);
   const disabled = new StaggerGate({ enabled: false });
   assert.strictEqual(disabled.schedule("same prefix", 0), 0);
+});
+it("∀ message/run sequences: budget scans only the latest unsettled group and stops at a settled boundary", () => {
+  const human = fc.record({
+    hasBudget: fc.boolean(),
+    amount: fc.constantFrom("+10 tokens", "+500k tokens", "+2m", "+10000"),
+  });
+  fc.assert(
+    fc.property(
+      fc.array(human, { maxLength: 6 }),
+      fc.array(human, { maxLength: 6 }),
+      fc.array(
+        fc.record({ state: fc.constantFrom("queued", "running", "waiting"), noise: fc.boolean() }),
+        { maxLength: 4 },
+      ),
+      fc.boolean(),
+      (settledPrefix, unsettledSuffix, activeNoise, runAware) => {
+        const messages: Array<{
+          role: "user";
+          text: string;
+          createdBy: "user" | "agent";
+          runId?: string | null;
+        }> = [];
+        const runs: Array<{ id: string; status: string }> = [];
+        let lastAnyBudget: number | null = null;
+        settledPrefix.forEach((entry, index) => {
+          const id = `run:settled:${index}`;
+          runs.push({ id, status: index % 2 === 0 ? "completed" : "failed" });
+          const text = entry.hasBudget ? entry.amount : "old request";
+          if (entry.hasBudget) lastAnyBudget = parseBudgetInstruction(text);
+          messages.push({
+            role: "user",
+            text,
+            createdBy: "user",
+            runId: id,
+          });
+        });
+        let lastUnsettledBudget: number | null = null;
+        unsettledSuffix.forEach((entry, index) => {
+          const id = `run:active:${index}`;
+          runs.push({ id, status: activeNoise[index]?.state ?? "running" });
+          const text = entry.hasBudget ? entry.amount : "follow-up";
+          if (entry.hasBudget) {
+            lastUnsettledBudget = parseBudgetInstruction(text);
+            lastAnyBudget = lastUnsettledBudget;
+          }
+          messages.push({ role: "user", text, createdBy: "user", runId: id });
+        });
+        if (activeNoise.length > 0) {
+          messages.push({
+            role: "user",
+            text: "+9m tokens from an agent notification",
+            createdBy: "agent",
+            runId: "run:active:0",
+          });
+        }
+        assert.strictEqual(
+          budgetTotalForUnsettledMessages(messages, runAware ? runs : undefined),
+          runAware ? lastUnsettledBudget : lastAnyBudget,
+        );
+      },
+    ),
+    { numRuns: 200 },
+  );
 });

@@ -37,11 +37,16 @@ export const dynamicWorkflowToolVisible = (): boolean => {
 
 const DynamicWorkflowTool = Tool.make("t4_dynamic_workflow", {
   description:
-    "Run a JavaScript orchestration script that fans work out to subagents in the background. Call with `guide: true` first to get the authoring guide; the guide is returned by this same tool and is not part of the standing tool list. Start with `script` (inline JS), `scriptPath` (an absolute .js file), `name` (a saved command such as `triage-issues`, looked up in the project's .claude/workflows and then the user's personal workflows), or `resumeFromRunId`; `scriptPath` wins over `script` and `name`. When the user writes `/name ...`, call this tool with that `name` and put what follows into structured `args`. `args` reaches the script unchanged; `thread` defaults to this thread. Returns the run id and the saved script path immediately; the result returns to this thread when the run finishes.",
+    "Run a JavaScript workflow that fans work out to subagents in the background. Call `guide: true` first for the authoring guide (returned here, not listed). Start with `script`, `scriptPath` (absolute .js), `name` (saved command in project .claude/workflows or personal workflows), or `resumeFromRunId`; `scriptPath` wins over `script`/`name`. Put `/name` arguments in `args`; `thread` defaults here. Returns runId and scriptPath; the result returns when the run finishes. Use `getRunId` to read a run's full result.",
   parameters: Schema.Struct({
     guide: Schema.optional(
       Schema.Boolean.annotate({
         description: "Return the authoring guide instead of starting a run.",
+      }),
+    ),
+    getRunId: Schema.optional(
+      Schema.String.annotate({
+        description: "Read this run's full result instead of starting a run.",
       }),
     ),
     script: Schema.optional(
@@ -66,6 +71,8 @@ const DynamicWorkflowTool = Tool.make("t4_dynamic_workflow", {
     scriptPath: Schema.optional(Schema.String),
     status: Schema.optional(DynamicWorkflowRunStatus),
     approval: Schema.optional(DynamicWorkflowApproval),
+    result: Schema.optional(Schema.Json),
+    error: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",

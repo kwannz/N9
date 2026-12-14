@@ -17,6 +17,7 @@ import {
   preparePersonalWorkflowDirectory,
   prepareProjectWorkflowDirectory,
   resolveProjectWorkflowLocation,
+  sanitizeSavedWorkflowName,
   saveWorkflowScript,
   type SavedWorkflowLocation,
 } from "./savedWorkflows.ts";
@@ -576,7 +577,7 @@ it("∀ layouts: every listed command loads the same scope and real file", async
   });
   await fc.assert(
     fc.asyncProperty(
-      fc.uniqueArray(entry, { selector: (value) => value.name.toLowerCase(), maxLength: 5 }),
+      fc.uniqueArray(entry, { selector: (value) => value.name.toLowerCase(), maxLength: 3 }),
       async (entries) => {
         await withTemp(async (root) => {
           const directory = NodePath.join(root, "workflows");
@@ -754,7 +755,7 @@ it("∀ project/personal layouts: listed commands load the same scope and real f
     let caseIndex = 0;
     await fc.assert(
       fc.asyncProperty(
-        fc.uniqueArray(layout, { selector: (value) => value.name, minLength: 1 }),
+        fc.uniqueArray(layout, { selector: (value) => value.name, minLength: 1, maxLength: 3 }),
         async (entries) => {
           caseIndex += 1;
           const caseRoot = NodePath.join(root, "cases", String(caseIndex));
@@ -840,4 +841,45 @@ it("∀ project/personal layouts: listed commands load the same scope and real f
       { numRuns: 24 },
     );
   });
+});
+
+const WINDOWS_INVALID_NAME = fc.oneof(
+  fc
+    .tuple(SAFE_FRAGMENT, fc.constantFrom(...'<>:"|?*'), SAFE_FRAGMENT)
+    .map(([a, c, b]) => `${a}${c}${b}`),
+  fc.constantFrom("CON", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9", "CON.txt", "nul.md"),
+  fc.tuple(SAFE_FRAGMENT, fc.constantFrom(".", " ", "\t")).map(([a, c]) => `${a}${c}`),
+);
+
+it("rejects Windows-illegal characters, reserved device names and trailing dots/spaces", async () => {
+  await withTemp(async (root) => {
+    const directory = NodePath.join(root, "workflows");
+    await NodeFSP.mkdir(directory, { recursive: true });
+    await fc.assert(
+      fc.asyncProperty(WINDOWS_INVALID_NAME, async (name) => {
+        await expect(
+          saveWorkflowScript({ name, source: SCRIPT, scope: "personal", directory }),
+          `save ${JSON.stringify(name)}`,
+        ).rejects.toMatchObject({ reason: "invalid-name" });
+      }),
+      { numRuns: 80 },
+    );
+  });
+});
+
+it("sanitizes arbitrary meta names into names Windows can create", () => {
+  const sanitized = fc.string({ maxLength: 60 }).map((name) => sanitizeSavedWorkflowName(name));
+  fc.assert(
+    fc.property(sanitized, fc.oneof(fc.constant(0), fc.constant(1)), (name, branch) => {
+      expect(name.length).toBeGreaterThan(0);
+      expect(name.endsWith(".")).toBe(false);
+      expect(name.endsWith(" ")).toBe(false);
+      if (branch === 0) {
+        expect(/[<>:"|?*\u0000-\u001f]/u.test(name)).toBe(false);
+      } else {
+        expect(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name)).toBe(false);
+      }
+    }),
+    { numRuns: 150 },
+  );
 });

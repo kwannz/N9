@@ -77,6 +77,7 @@ import {
 } from "./rpc.ts";
 import {
   buildPiRpcLaunch,
+  isShortLivedCompactionExtension,
   materializePiT4McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
@@ -3375,6 +3376,9 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           }
           let handed = false;
           const compactionsAtCopy = nativeCompactions;
+          const shortLivedExtensions = (options.extensions ?? []).filter(
+            isShortLivedCompactionExtension,
+          );
           const helper = Effect.gen(function* () {
             const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
@@ -3397,6 +3401,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               mcpSession: undefined,
               extensionPath: undefined,
               extraExtensions: options.extensions,
+              shortLivedExtensions,
               shortLived: true,
               disableExtensions: true,
               disableTools: true,

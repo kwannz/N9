@@ -1,20 +1,19 @@
 // oxlint-disable effecttsgo/node-builtin-import -- runs inside the Pi process, which has no Effect runtime.
-// 职责：T4 Harness 的上下文扩展入口：静态前缀（含房间身份）、分层指令、.claude/rules 规则与 appContext 追加。
-// 边界：只在 Pi 进程内运行；文件读取用 Node，工作区根取 Pi 启动目录，appContext 文件由驱动按线程写入。
-// 不变量：前缀首回合冻结一次；appContext 每轮全量重发且身份不进历史；单段读取失败不得丢掉其余段。
+// 职责：T4 Harness 上下文扩展入口：静态前缀（含房间身份）、分层指令、.claude/rules 与动态 appContext。
+// 边界：只在 Pi 进程内运行；工作区根统一取事件 ctx.cwd，appContext 文件由驱动按线程写入。
+// 不变量：systemPrompt 只含逐字节冻结的前缀与静态指令树；动态 appContext 只经 context 事件交付并按条去重；
+// 压缩/新会话重置规则交付与 appContext 已交付记录；非成功读文件工具不激活规则。
+
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import type { PiMessageLike, TurnCacheUsage } from "@t4tools/harness-core/context";
+
 import { createT4AppContextBinding } from "./appContext.ts";
 import { appContextFileName } from "./appContextPath.ts";
-import { createT4ContextBinding, type T4ContextBinding } from "./context.ts";
+import { createT4ContextBinding, type T4ContextBinding, type T4ContextResult } from "./context.ts";
 import { discoverClaudeRuleSources, isRuleFilePath, stripRuleFrontmatter } from "./ruleSources.ts";
-
-interface PiMessageLike {
-  readonly role: string;
-  readonly content?: unknown;
-}
 
 interface PiContextEvent {
   readonly messages: ReadonlyArray<PiMessageLike>;
@@ -26,27 +25,69 @@ interface T4HarnessContextUi {
     | undefined;
 }
 
+interface T4HarnessContextCtx extends T4HarnessContextUi {
+  readonly cwd?: string | undefined;
+}
+
+interface PiTurnEndUsage {
+  readonly cacheRead?: unknown;
+  readonly cacheWrite?: unknown;
+  readonly cacheReadTokens?: unknown;
+  readonly cacheWriteTokens?: unknown;
+}
+
+export interface PiTurnEndEvent {
+  readonly message?: { readonly usage?: PiTurnEndUsage } | undefined;
+  readonly usage?: PiTurnEndUsage | undefined;
+}
+
 interface T4HarnessContextPi {
   on(
     event: "before_agent_start",
-    handler: (event: { systemPrompt?: string }, ctx?: T4HarnessContextUi) => unknown,
+    handler: (event: { systemPrompt?: string }, ctx?: T4HarnessContextCtx) => unknown,
   ): void;
   on(
     event: "tool_result",
-    handler: (event: {
-      readonly filePath?: string;
-      readonly toolName?: string;
-      readonly input?: unknown;
-    }) => Promise<void> | void,
+    handler: (
+      event: {
+        readonly filePath?: string;
+        readonly toolName?: string;
+        readonly input?: unknown;
+        readonly isError?: boolean;
+      },
+      ctx?: T4HarnessContextCtx,
+    ) => Promise<void> | void,
   ): void;
-  on(event: "context", handler: (event: PiContextEvent) => unknown): void;
-  on(event: "session_start", handler: () => void): void;
-  on(event: "session_compact", handler: () => void): void;
-  on(event: "turn_end", handler: (event: { usage?: never }) => void): void;
+  on(event: "context", handler: (event: PiContextEvent) => T4ContextResult | undefined): void;
+  on(event: "session_start", handler: (event?: unknown, ctx?: T4HarnessContextCtx) => void): void;
+  on(event: "session_compact", handler: (event?: unknown, ctx?: T4HarnessContextCtx) => void): void;
+  on(event: "turn_end", handler: (event: PiTurnEndEvent) => void): void;
 }
 
 const APP_CONTEXT_DIR_ENV = "T4_HARNESS_APP_CONTEXT_DIR";
 const THREAD_ID_ENV = "T4CODE_THREAD_ID";
+
+/** 与 Pi 的 context-file 候选顺序一致：每个目录只取第一个存在的入口指令文件。 */
+export const ENTRY_INSTRUCTION_FILENAMES = [
+  "AGENTS.override.md",
+  "AGENTS.md",
+  "AGENTS.MD",
+  "CLAUDE.md",
+  "CLAUDE.MD",
+] as const;
+
+/** 发现工作区根的入口指令文件；其 @path 引用由 harness-core 的指令树递归展开。 */
+export function discoverEntryInstructionPaths(workspaceRoot: string): readonly string[] {
+  for (const name of ENTRY_INSTRUCTION_FILENAMES) {
+    const candidate = NodePath.join(workspaceRoot, name);
+    try {
+      if (NodeFS.statSync(candidate).isFile()) return [candidate];
+    } catch {
+      // 入口指令文件不存在或不可读时继续尝试下一个候选。
+    }
+  }
+  return [];
+}
 
 /** One file per thread; concurrent threads on one provider instance never share appContext. */
 export function appContextFilePath(
@@ -74,6 +115,39 @@ export function toolResultFilePath(event: {
   return undefined;
 }
 
+/** 只有成功的读文件工具结果才算模型读过该路径；写入、命令与错误结果都不能激活规则。 */
+export function shouldRecordRuleRead(event: {
+  readonly toolName?: string;
+  readonly isError?: boolean;
+}): boolean {
+  if (event.isError === true) return false;
+  return event.toolName === undefined || event.toolName === "read";
+}
+
+function tokenNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** Pi turn_end 把 usage 放在 message.usage（cacheRead/cacheWrite）；兼容旧事件顶层的 usage。 */
+export function turnCacheUsageFromEvent(event: PiTurnEndEvent): TurnCacheUsage {
+  const messageUsage = event.message?.usage;
+  const legacyUsage = event.usage;
+  const cacheReadTokens =
+    tokenNumber(messageUsage?.cacheRead) ??
+    tokenNumber(legacyUsage?.cacheRead) ??
+    tokenNumber(messageUsage?.cacheReadTokens) ??
+    tokenNumber(legacyUsage?.cacheReadTokens);
+  const cacheWriteTokens =
+    tokenNumber(messageUsage?.cacheWrite) ??
+    tokenNumber(legacyUsage?.cacheWrite) ??
+    tokenNumber(messageUsage?.cacheWriteTokens) ??
+    tokenNumber(legacyUsage?.cacheWriteTokens);
+  return {
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+  };
+}
+
 function readAppContextFile(path: string | undefined): string | undefined {
   if (path === undefined) return undefined;
   try {
@@ -83,12 +157,11 @@ function readAppContextFile(path: string | undefined): string | undefined {
   }
 }
 
-/** 逐段拼装系统提示：任一段读取抛错都只丢该段，identity 与 appContext 必须继续交付。 */
+/** 逐段拼装系统提示：只放静态前缀与指令树；任何一段读取失败都只丢该段。 */
 export function assembleSystemPrompt(parts: {
   readonly systemPrompt?: string | undefined;
   readonly prefix?: (() => string) | undefined;
   readonly instructions?: (() => string) | undefined;
-  readonly appContext?: (() => string) | undefined;
 }): string {
   const out: string[] = [];
   const append = (read: (() => string | undefined) | undefined): void => {
@@ -103,7 +176,6 @@ export function assembleSystemPrompt(parts: {
   append(() => parts.systemPrompt);
   append(parts.prefix);
   append(parts.instructions);
-  append(parts.appContext);
   return out.join("\n\n");
 }
 
@@ -116,28 +188,46 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
     read: () => readAppContextFile(appContextPath),
   });
   let binding: T4ContextBinding | undefined;
+  let bindingRoot: string | undefined;
   let instructionsLoaded = false;
+
+  const currentCwd = (ctx?: T4HarnessContextCtx): string => {
+    const cwd = ctx?.cwd;
+    return typeof cwd === "string" && cwd.trim() !== "" ? NodePath.resolve(cwd) : process.cwd();
+  };
 
   // The driver writes the identity slice just before the first prompt, so the prefix is frozen on
   // first use rather than at process start. It stays frozen for the rest of the session.
-  const ensureBinding = async (): Promise<T4ContextBinding> => {
+  const ensureBinding = async (cwd: string): Promise<T4ContextBinding> => {
+    if (binding !== undefined && bindingRoot !== cwd) {
+      binding = undefined;
+      bindingRoot = undefined;
+      instructionsLoaded = false;
+    }
     if (binding === undefined) {
+      bindingRoot = cwd;
       const identity = appContext.identityText;
       // Rules are an enhancement: a broken workspace must never fail the turn.
-      const ruleSources = await discoverClaudeRuleSources(process.cwd()).catch(() => ({
+      const ruleSources = await discoverClaudeRuleSources(cwd).catch(() => ({
         sources: [],
         diagnostics: [],
       }));
       binding = createT4ContextBinding({
-        workspaceRoot: process.cwd(),
+        workspaceRoot: cwd,
         ...(identity === null ? {} : { staticPrefix: { identity } }),
+        entryInstructionPaths: discoverEntryInstructionPaths(cwd),
         ...(ruleSources.sources.length === 0 ? {} : { ruleSources: ruleSources.sources }),
         reader: {
           readFile: async (absolutePath) => {
             const content = await NodeFSP.readFile(absolutePath, "utf8");
             return isRuleFilePath(absolutePath) ? stripRuleFrontmatter(content) : content;
           },
-          realPath: (absolutePath) => NodeFSP.realpath(absolutePath),
+          realPath: (absolutePath) => {
+            const resolved = NodePath.isAbsolute(absolutePath)
+              ? absolutePath
+              : NodePath.resolve(cwd, absolutePath);
+            return NodeFSP.realpath(resolved);
+          },
         },
       });
     }
@@ -151,6 +241,7 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
 
   let warnedMissingAppContext = false;
   pi.on("before_agent_start", async (event, ctx) => {
+    const cwd = currentCwd(ctx);
     // 驱动每轮必写文件；两个环境变量都在却没有文件只能是缺陷，每进程提示一次。
     if (appContextPath !== undefined && !warnedMissingAppContext) {
       warnedMissingAppContext = true;
@@ -163,7 +254,7 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
     }
     let current: T4ContextBinding | undefined;
     try {
-      current = await ensureBinding();
+      current = await ensureBinding(cwd);
     } catch {
       current = undefined;
     }
@@ -172,21 +263,40 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
       systemPrompt: event.systemPrompt,
       prefix: included === undefined ? undefined : () => included.prefix.text,
       instructions: included === undefined ? undefined : () => included.systemPromptAppend,
-      appContext: () => appContext.takeAppend(),
     });
     return systemPrompt === "" ? undefined : { systemPrompt };
   });
-  pi.on("tool_result", async (event) => {
+  pi.on("tool_result", async (event, ctx) => {
+    if (!shouldRecordRuleRead(event)) return;
     const filePath = toolResultFilePath(event);
     if (filePath === undefined) return;
-    const current = await ensureBinding();
-    await current.noteRead(filePath);
+    const cwd = currentCwd(ctx);
+    const absolutePath = NodePath.isAbsolute(filePath) ? filePath : NodePath.resolve(cwd, filePath);
+    try {
+      const current = await ensureBinding(cwd);
+      await current.noteRead(absolutePath);
+    } catch {
+      // 规则是增强能力，读取失败不得打断工具结果处理。
+    }
   });
-  pi.on("context", (event) => binding?.onContext(event as never));
-  pi.on("session_start", () => appContext.reset());
-  // A compaction may drop the note from the provider's view; resend the full block next turn.
-  pi.on("session_compact", () => appContext.reset());
+  pi.on("context", (event) => {
+    if (binding === undefined) return undefined;
+    const delta = appContext.pendingReminder();
+    return binding.onContext(
+      event,
+      delta === undefined ? [] : [{ body: delta.body, commit: delta.commit }],
+    );
+  });
+  pi.on("session_start", () => {
+    appContext.reset();
+    binding?.reset();
+  });
+  // A compaction may drop the note from the provider's view; the next context event resends it.
+  pi.on("session_compact", () => {
+    appContext.reset();
+    binding?.reset();
+  });
   pi.on("turn_end", (event) => {
-    binding?.observeUsage((event.usage ?? {}) as never);
+    binding?.observeUsage(turnCacheUsageFromEvent(event));
   });
 }

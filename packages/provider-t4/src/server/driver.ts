@@ -49,7 +49,7 @@ import {
   T4HarnessSettings,
   t4HarnessAgentDirName,
 } from "../settings.ts";
-import { appContextDirectory, withAppContextAdapter } from "./appContextFiles.ts";
+import { appContextDirectory, withAppContextFiles } from "./appContextFiles.ts";
 import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
 import { readT4HarnessAdmittedModels } from "./conformance.ts";
 import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
@@ -233,13 +233,15 @@ function endpointOrigin(baseUrl: string): string | undefined {
 }
 
 /**
- * Wraps a session so every prompt re-reads the Labs switch. A turn asked for while T4 Harness
- * is off must fail before the provider process is given anything.
+ * Wraps a session so every prompt/provider action re-reads the Labs switch. A turn or
+ * compaction asked for while T4 Harness is off must fail before the provider gets a request.
  */
 export function withT4HarnessLabsGate(
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   labsEnabled: Effect.Effect<boolean>,
 ): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  const disabledMessage = "T4 Harness is disabled in Settings → Labs.";
+  const disabledCause = () => new Error(disabledMessage);
   const disabled = (
     input: Pick<
       ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -251,12 +253,83 @@ export function withT4HarnessLabsGate(
       threadId: input.threadId,
       providerThreadId: input.providerThread.id,
       runId: input.runId,
-      cause: new Error("T4 Harness is disabled in Settings → Labs."),
+      cause: disabledCause(),
+    });
+  const protocolDisabled = () =>
+    new ProviderAdapter.ProviderAdapterProtocolError({
+      driver: DRIVER_KIND,
+      detail: disabledMessage,
+      cause: disabledCause(),
     });
   const resumeTurn = session.resumeTurn;
   const compactThread = session.compactThread;
+  const prepareCompaction = session.prepareCompaction;
+  const applyPreparedCompaction = session.applyPreparedCompaction;
+  const discardPreparedCompaction = session.discardPreparedCompaction;
+  const ensureThread = session.ensureThread;
+  const resumeThread = session.resumeThread;
+  const forkThread = session.forkThread;
   return {
     ...session,
+    ensureThread: Effect.fn("T4HarnessDriver.ensureThread")(function* (input) {
+      if (!(yield* labsEnabled)) {
+        return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
+          driver: DRIVER_KIND,
+          threadId: input.threadId,
+          cause: disabledCause(),
+        });
+      }
+      return yield* ensureThread(input);
+    }),
+    resumeThread: Effect.fn("T4HarnessDriver.resumeThread")(function* (input) {
+      if (!(yield* labsEnabled)) {
+        return yield* new ProviderAdapter.ProviderAdapterResumeThreadError({
+          driver: DRIVER_KIND,
+          providerSessionId: session.providerSessionId,
+          providerThreadId: input.providerThread.id,
+          cause: disabledCause(),
+        });
+      }
+      return yield* resumeThread(input);
+    }),
+    forkThread: Effect.fn("T4HarnessDriver.forkThread")(function* (input) {
+      if (!(yield* labsEnabled)) {
+        return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
+          driver: DRIVER_KIND,
+          providerThreadId: input.sourceProviderThread.id,
+          cause: disabledCause(),
+        });
+      }
+      return yield* forkThread(input);
+    }),
+    ...(prepareCompaction === undefined
+      ? {}
+      : {
+          prepareCompaction: Effect.fn("T4HarnessDriver.prepareCompaction")(function* (input) {
+            if (!(yield* labsEnabled)) return yield* protocolDisabled();
+            return yield* prepareCompaction(input);
+          }),
+        }),
+    ...(applyPreparedCompaction === undefined
+      ? {}
+      : {
+          applyPreparedCompaction: Effect.fn("T4HarnessDriver.applyPreparedCompaction")(
+            function* (input) {
+              if (!(yield* labsEnabled)) return yield* protocolDisabled();
+              return yield* applyPreparedCompaction(input);
+            },
+          ),
+        }),
+    ...(discardPreparedCompaction === undefined
+      ? {}
+      : {
+          discardPreparedCompaction: Effect.fn("T4HarnessDriver.discardPreparedCompaction")(
+            function* (input: Parameters<typeof discardPreparedCompaction>[0]) {
+              if (!(yield* labsEnabled)) return;
+              yield* discardPreparedCompaction(input);
+            },
+          ),
+        }),
     startTurn: Effect.fn("T4HarnessDriver.startTurn")(function* (
       input: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
@@ -524,25 +597,23 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
     );
 
     // The Pi flavor keeps Pi's event vocabulary; the registry still needs this driver's kind.
-    // The wrapper writes each turn's appContext for the in-process extension to consume.
+    // appContext writes sit inside the Labs gate: a disabled session rejects before touching disk.
     const orchestrationAdapter = withT4HarnessPiModelSelection(
-      withAppContextAdapter(
-        ProviderAdapter.ProviderAdapterV2.of({
-          ...piAdapter,
-          driver: DRIVER_KIND,
-          openSession: Effect.fn("T4HarnessDriver.openSession")(function* (input) {
-            if (!(yield* labsEnabledNow)) {
-              return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: DRIVER_KIND,
-                providerSessionId: input.providerSessionId,
-                cause: new Error("T4 Harness is disabled in Settings → Labs."),
-              });
-            }
-            return withT4HarnessLabsGate(yield* piAdapter.openSession(input), labsEnabledNow);
-          }),
+      ProviderAdapter.ProviderAdapterV2.of({
+        ...piAdapter,
+        driver: DRIVER_KIND,
+        openSession: Effect.fn("T4HarnessDriver.openSession")(function* (input) {
+          if (!(yield* labsEnabledNow)) {
+            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: DRIVER_KIND,
+              providerSessionId: input.providerSessionId,
+              cause: new Error("T4 Harness is disabled in Settings → Labs."),
+            });
+          }
+          const opened = yield* piAdapter.openSession(input);
+          return withT4HarnessLabsGate(withAppContextFiles(opened, appContextDir), labsEnabledNow);
         }),
-        appContextDir,
-      ),
+      }),
     );
 
     const checkedAt = DateTime.formatIso(yield* DateTime.now);

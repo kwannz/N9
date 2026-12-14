@@ -9,9 +9,28 @@ const STAGGER_PREFIX_CHARS = 128;
 
 export const staggerKey = (prompt: string): string => prompt.slice(0, STAGGER_PREFIX_CHARS);
 
-/** 3.7 对齐表：错峰只对声明支持缓存的端点生效；目前已声明的是 Claude 驱动。 */
-export const driverSupportsPromptCache = (driver: string): boolean =>
-  driver === "claudeAgent" || driver === "claude";
+export interface PromptCacheDeclaration {
+  readonly supportsPromptCache?: boolean | undefined;
+  readonly config?: unknown;
+}
+
+/** Reads an explicit `supportsPromptCache` declaration from a provider row or instance config. */
+export const readPromptCacheDeclaration = (source: unknown): boolean | undefined => {
+  if (typeof source === "boolean") return source;
+  if (typeof source !== "object" || source === null) return undefined;
+  const record = source as Record<string, unknown>;
+  if (typeof record["supportsPromptCache"] === "boolean") return record["supportsPromptCache"];
+  const config = record["config"];
+  if (typeof config === "object" && config !== null) {
+    const value = (config as Record<string, unknown>)["supportsPromptCache"];
+    if (typeof value === "boolean") return value;
+  }
+  return undefined;
+};
+
+/** Prompt-cache staggering is opt-in: without a declaration it stays off for every driver. */
+export const driverSupportsPromptCache = (declaration: unknown): boolean =>
+  readPromptCacheDeclaration(declaration) === true;
 
 /**
  * 每个运行一个实例。schedule() 返回调用方应等待的毫秒数，并推进该前缀的排班：

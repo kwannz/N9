@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- harness-core tools run inside the Pi process, where Effect is not available.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, t4code/no-global-process-runtime -- harness-core tools run inside the Pi process, where Effect is not available.
 // 职责：按规范路径跨 Pi 进程互斥写工具：从 admit 之前一直持有到 tool_result 重新快照之后。
 // 边界：只管理共享锁根下的锁文件；不解析业务路径，也不认识 Pi 事件。
 // 不变量：同一规范路径至多一个持有者；活着的持有者永不因过期被接管；释放只删除自己 token 的文件；
@@ -11,9 +11,18 @@ import * as NodePath from "node:path";
 
 /**
  * 锁根必须与实例状态目录无关：每个 Pi 实例的 agentDir 不同，用它会让两个实例对同一文件各持一把锁。
- * 放在用户主目录而不是 os.tmpdir()，因为 macOS/Electron 的 TMPDIR 按进程族不同。
+ * 优先使用 T4CODE_HOME；否则放在用户主目录而不是 os.tmpdir()，因为 macOS/Electron 的 TMPDIR 按进程族不同。
  */
-export const SHARED_PATH_LOCK_ROOT = NodePath.join(NodeOS.homedir(), ".t4", "path-locks");
+export function sharedPathLockRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.T4CODE_HOME?.trim();
+  const base =
+    configured !== undefined && configured.length > 0
+      ? NodePath.resolve(configured)
+      : NodePath.join(NodeOS.homedir(), ".t4");
+  return NodePath.join(base, "path-locks");
+}
+
+export const SHARED_PATH_LOCK_ROOT = sharedPathLockRoot();
 
 /** 等待另一进程释放太久的写调用由调用方拒绝，让模型稍后重试而不是并发写。 */
 const PATH_LOCK_TIMEOUT_MS = 10_000;
@@ -123,10 +132,16 @@ const nodePathLockIo: PathLockIo = {
     }
   },
   remove: async (path) => {
-    try {
-      await NodeFSP.unlink(path);
-    } catch (error) {
-      if (!isErrno(error, "ENOENT")) throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await NodeFSP.unlink(path);
+        return;
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) return;
+        const retryable = isErrno(error, "EPERM") || isErrno(error, "EBUSY");
+        if (!retryable || attempt >= 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     }
   },
   fingerprint: async (path) => {
@@ -155,9 +170,31 @@ const nodePathLockClock: PathLockClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-/** 锁文件名用目标路径的摘要，避免长路径与文件名分隔符进入锁目录。 */
+const WINDOWS_STYLE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/u;
+
+/** 规范化并折叠锁身份：同一 Windows/macOS 文件的不同大小写或分隔符写法必须落到同一把锁。 */
+export function normalizeLockTarget(targetPath: string): string {
+  const windowsStyle = WINDOWS_STYLE_PATH.test(targetPath);
+  const pathApi = windowsStyle ? NodePath.win32 : NodePath;
+  let normalized = pathApi.normalize(targetPath);
+  if (windowsStyle) normalized = normalized.replaceAll("\\", "/");
+  const platform = NodeOS.platform();
+  const caseInsensitive = windowsStyle || platform === "win32" || platform === "darwin";
+  if (caseInsensitive) normalized = normalized.toLowerCase();
+  while (
+    normalized.length > 1 &&
+    normalized.endsWith("/") &&
+    !/^[a-z]:\/$/u.test(normalized) &&
+    normalized !== "//"
+  ) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+/** 锁文件名用规范化目标路径的摘要，避免长路径与文件名分隔符进入锁目录。 */
 export function pathLockFile(lockRoot: string, targetPath: string): string {
-  const digest = contentDigest(Buffer.from(targetPath, "utf8"));
+  const digest = contentDigest(Buffer.from(normalizeLockTarget(targetPath), "utf8"));
   return NodePath.join(lockRoot, `${digest.slice(0, 40)}.lock`);
 }
 
@@ -199,7 +236,7 @@ export async function acquirePathLock(
   const timeoutMs = options.timeoutMs ?? PATH_LOCK_TIMEOUT_MS;
   const retryMs = options.retryMs ?? PATH_LOCK_RETRY_MS;
   const staleMs = options.staleMs ?? PATH_LOCK_STALE_MS;
-  const lockPath = pathLockFile(options.lockRoot ?? SHARED_PATH_LOCK_ROOT, options.targetPath);
+  const lockPath = pathLockFile(options.lockRoot ?? sharedPathLockRoot(), options.targetPath);
   const token = `${process.pid}-${clock.now()}-${NodeCrypto.randomUUID()}`;
   const contents = JSON.stringify({ pid: process.pid, createdAt: clock.now(), token });
   await io.makeDirectory(NodePath.dirname(lockPath));

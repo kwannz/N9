@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -46,7 +47,13 @@ interface StartInput {
 
 const started: Array<StartInput> = [];
 const resumed: Array<DynamicWorkflowResumeInput> = [];
-let getRun: (runId: string) => { parentThreadId: string } = () => ({
+let getRun: (runId: string) => {
+  parentThreadId: string;
+  runId?: string;
+  status?: string;
+  result?: unknown;
+  error?: string;
+} = () => ({
   parentThreadId: threadId,
 });
 
@@ -70,10 +77,17 @@ const service = DynamicWorkflowService.DynamicWorkflowService.of({
       };
     }),
   get: (input) =>
-    Effect.sync(() => ({
-      run: getRun(input.runId) as never,
-      journal: [],
-    })),
+    Effect.sync(() => {
+      const run = getRun(input.runId);
+      return {
+        run: {
+          runId: input.runId,
+          status: "completed",
+          ...run,
+        } as never,
+        journal: [],
+      };
+    }),
   approve: () => Effect.die("unused"),
   deny: () => Effect.die("unused"),
   stop: () => Effect.die("unused"),
@@ -240,5 +254,53 @@ it.effect("refuses to resume another thread's run", () =>
     );
     expect(result).toMatchObject({ code: "invalid_request" });
     expect(resumed).toEqual([]);
+  }),
+);
+
+it.effect("returns a full oversized result through getRunId without starting or resuming", () =>
+  Effect.gen(function* () {
+    started.length = 0;
+    resumed.length = 0;
+    const samples = fc.sample(
+      fc.record({
+        runId: fc.stringMatching(/^[A-Za-z0-9:_-]{1,24}$/),
+        payload: fc.string({ unit: "binary", minLength: 16001, maxLength: 17000 }),
+      }),
+      6,
+    );
+    for (const sample of samples) {
+      getRun = () => ({
+        parentThreadId: threadId,
+        runId: sample.runId,
+        status: "completed",
+        result: sample.payload,
+      });
+      const result = yield* call({ getRunId: sample.runId }).pipe(Effect.provide(handlersWith()));
+      expect(result).toMatchObject({
+        runId: sample.runId,
+        status: "completed",
+        result: sample.payload,
+      });
+    }
+    expect(started).toEqual([]);
+    expect(resumed).toEqual([]);
+  }),
+);
+
+it.effect("keeps getRunId behind admission and thread isolation", () =>
+  Effect.gen(function* () {
+    getRun = () => ({ parentThreadId: ThreadId.make("someone-else"), result: { ok: true } });
+    const denied = yield* call({ getRunId: "run:dyn-1" }).pipe(
+      Effect.provide(handlersWith({ dynamicWorkflows: false })),
+    );
+    expect(denied).toMatchObject({ code: "capability_denied" });
+    const isolated = yield* call({ getRunId: "run:dyn-1" }).pipe(Effect.provide(handlersWith()));
+    expect(isolated).toMatchObject({ code: "invalid_request" });
+    expect(JSON.stringify(isolated)).toContain("thread that started the run");
+    const other = ThreadId.make("someone-else");
+    const allowed = yield* call({ getRunId: "run:dyn-1", thread: other }).pipe(
+      Effect.provide(handlersWith()),
+    );
+    expect(allowed).toMatchObject({ runId: "run:dyn-1", result: { ok: true } });
   }),
 );

@@ -2,7 +2,7 @@
   "claudeSystemAppendBytes": 6252,
   "codexAdditionalContextBytes": 8036,
   "mcpToolListJsonBytes": 64830,
-  "mcpToolListWithDynamicWorkflowJsonBytes": 66145,
+  "mcpToolListWithDynamicWorkflowJsonBytes": 65962,
   "t4HarnessStaticPrefixBytes": 180,
   "roomContextBlockFixedBytes": 2048,
   "roomContextBlockIncrementalBytes": 4096,

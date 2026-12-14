@@ -2,6 +2,7 @@
 // 边界：纯消息对象测试，不涉及 Pi 进程或网络。
 // 不变量（I15）：合法转录在任意预算与保留量下都保持零配对违规。
 
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -139,3 +140,41 @@ describe("message estimation", () => {
     expect(estimateMessagesTokens(messages)).toBe(estimateMessagesTokens(messages));
   });
 });
+
+describe("CJK and UTF-16 safe result budget", () => {
+  it("keeps any truncated tool result within its token budget without lone surrogates", () => {
+    const textArb = fc.string({
+      unit: fc.constantFrom("a", " ", "\n", "中", "文", "🙂", "é"),
+      maxLength: 2_000,
+    });
+    fc.assert(
+      fc.property(textArb, fc.integer({ min: 20, max: 300 }), (text, budget) => {
+        const outcome = applyResultBudget([toolResult("c1", text)], budget);
+        const message = outcome.messages[0]!;
+        expect(estimateMessageTokens(message)).toBeLessThanOrEqual(budget);
+        expect(hasLoneSurrogate(messageText(message))).toBe(false);
+      }),
+      { numRuns: 80 },
+    );
+  });
+
+  it("counts CJK tokens conservatively compared with ASCII characters", () => {
+    expect(estimateMessageTokens(toolResult("c1", "中文内容"))).toBeGreaterThan(
+      estimateMessageTokens(toolResult("c1", "abcd")),
+    );
+  });
+});
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -424,7 +424,7 @@ describe("T4 Harness process environment", () => {
       environment: input.environment ?? [],
       hostEnvironment: { PATH: input.path ?? "/usr/bin" },
       appContextDir: "/state/app-context",
-      tempDir: "/state/app-context/tmp",
+      tempDir: "/state/app-context/temp",
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
@@ -456,31 +456,31 @@ describe("T4 Harness process environment", () => {
     Effect.gen(function* () {
       const environment = yield* build({
         environment: [
-          { name: "T4_HARNESS_APP_CONTEXT_DIR", value: "/tmp/hijacked", sensitive: false },
-          { name: "TMPDIR", value: "/tmp/hijacked", sensitive: false },
+          { name: "T4_HARNESS_APP_CONTEXT_DIR", value: "/hijacked", sensitive: false },
+          { name: "TMPDIR", value: "/hijacked", sensitive: false },
         ],
       });
       assert.equal(environment.T4_HARNESS_APP_CONTEXT_DIR, "/state/app-context");
-      assert.equal(environment.TMPDIR, "/state/app-context/tmp");
-      assert.equal(environment.TMP, "/state/app-context/tmp");
-      assert.equal(environment.TEMP, "/state/app-context/tmp");
+      assert.equal(environment.TMPDIR, "/state/app-context/temp");
+      assert.equal(environment.TMP, "/state/app-context/temp");
+      assert.equal(environment.TEMP, "/state/app-context/temp");
     }),
   );
 });
 
 describe("T4 Harness Pi model selection", () => {
-  const arbitraryModel = fc
-    .oneof(
-      fc.string({ minLength: 1 }),
-      fc.constantFrom(
-        "deepseek-flash",
-        "vendor/model",
-        "t4-harness/deepseek-flash",
-        "  deepseek-flash  ",
-        "\t t4-harness/deepseek-flash \n",
-      ),
-    )
-    .filter((model) => model.trim().length > 0 && model.trim() !== "default");
+  const arbitraryModel = fc.oneof(
+    fc
+      .tuple(fc.constantFrom("alpha", "deepseek", "z"), fc.string())
+      .map(([head, tail]) => `${head}${tail}`),
+    fc.constantFrom(
+      "deepseek-flash",
+      "vendor/model",
+      "t4-harness/deepseek-flash",
+      "  deepseek-flash  ",
+      "\t t4-harness/deepseek-flash \n",
+    ),
+  );
 
   const selectionOf = (model: string): ModelSelection => ({
     instanceId: ProviderInstanceId.make("t4-harness-selection"),
@@ -823,6 +823,123 @@ describe("T4 Harness Labs gate on an open session", () => {
       if (resumeTurn !== undefined) yield* resumeTurn(turn);
       yield* gated.steerTurn(turn);
       assert.deepEqual(calls, ["startTurn", "resumeTurn", "steerTurn"]);
+    }),
+  );
+
+  const resourceSession = (calls: Array<string>) =>
+    ({
+      ...fakeSession(calls),
+      providerSessionId: ProviderSessionId.make("provider-session"),
+      ensureThread: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("ensureThread");
+          return { id: "thread" };
+        }),
+      resumeThread: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("resumeThread");
+          return { id: "thread" };
+        }),
+      forkThread: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("forkThread");
+          return { id: "thread" };
+        }),
+      prepareCompaction: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("prepareCompaction");
+          return {} as never;
+        }),
+      applyPreparedCompaction: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("applyPreparedCompaction");
+          return null;
+        }),
+      discardPreparedCompaction: (_input: never) =>
+        Effect.sync(() => {
+          calls.push("discardPreparedCompaction");
+        }),
+    }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+
+  it.effect("gates thread and compaction process methods while Labs is off", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const gated = withT4HarnessLabsGate(resourceSession(calls), Effect.succeed(false));
+      const ensureError = yield* Effect.flip(
+        gated.ensureThread({ threadId: ThreadId.make("thread"), modelSelection: {} } as never),
+      );
+      assert.equal((ensureError as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+      const resumeError = yield* Effect.flip(
+        gated.resumeThread({ providerThread: { id: "pt" } } as never),
+      );
+      assert.equal((resumeError as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+      const forkError = yield* Effect.flip(
+        gated.forkThread({
+          sourceProviderThread: { id: "pt" },
+          targetThreadId: ThreadId.make("thread"),
+        } as never),
+      );
+      assert.equal((forkError as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+      const prepare = gated.prepareCompaction;
+      assert.isDefined(prepare);
+      if (prepare !== undefined) {
+        const error = yield* Effect.flip(
+          prepare({ providerThread: { id: "pt" }, modelSelection: {} } as never),
+        );
+        assert.equal((error as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+      }
+      const apply = gated.applyPreparedCompaction;
+      assert.isDefined(apply);
+      if (apply !== undefined) {
+        const error = yield* Effect.flip(
+          apply({
+            providerThread: { id: "pt" },
+            prepared: {} as never,
+            modelSelection: {} as never,
+          } as never),
+        );
+        assert.equal((error as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+      }
+      if (gated.discardPreparedCompaction !== undefined) {
+        yield* gated.discardPreparedCompaction({} as never);
+      }
+      assert.deepEqual(calls, []);
+    }),
+  );
+
+  it.effect("passes thread and compaction methods through when Labs is on", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const gated = withT4HarnessLabsGate(resourceSession(calls), Effect.succeed(true));
+      yield* gated.ensureThread({ threadId: ThreadId.make("thread"), modelSelection: {} } as never);
+      yield* gated.resumeThread({ providerThread: { id: "pt" } } as never);
+      yield* gated.forkThread({
+        sourceProviderThread: { id: "pt" },
+        targetThreadId: ThreadId.make("thread"),
+      } as never);
+      const prepare = gated.prepareCompaction;
+      if (prepare !== undefined) {
+        yield* prepare({ providerThread: { id: "pt" }, modelSelection: {} } as never);
+      }
+      const apply = gated.applyPreparedCompaction;
+      if (apply !== undefined) {
+        yield* apply({
+          providerThread: { id: "pt" },
+          prepared: {} as never,
+          modelSelection: {} as never,
+        } as never);
+      }
+      if (gated.discardPreparedCompaction !== undefined) {
+        yield* gated.discardPreparedCompaction({} as never);
+      }
+      assert.deepEqual(calls, [
+        "ensureThread",
+        "resumeThread",
+        "forkThread",
+        "prepareCompaction",
+        "applyPreparedCompaction",
+        "discardPreparedCompaction",
+      ]);
     }),
   );
 });

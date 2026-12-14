@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tests create temp workspaces and symlinks
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tests join the temp paths they made
 import * as NodePath from "node:path";
 
@@ -53,7 +54,9 @@ type AgentTurn = Parameters<WorkflowAgents["Service"]["result"]>[0];
 type AgentTarget = Parameters<WorkflowAgents["Service"]["interrupt"]>[0];
 type Service = DynamicWorkflowService["Service"];
 
-const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
+const TMP_ROOT = NodeOS.tmpdir();
+const FIXTURE_WORKSPACE = NodePath.join(TMP_ROOT, "dynamic-workflow-workspace");
+const FIXTURE_SCRIPT = NodePath.join(TMP_ROOT, "dynamic-workflow-script.js");
 
 interface AgentState {
   readonly starts: Array<AgentStartInput>;
@@ -84,7 +87,14 @@ interface AgentState {
   /** How many schema-bearing first attempts return a result that does not validate. */
   schemaFailures: number;
   /** The parent thread's user messages, read for a `+N` token budget instruction. */
-  readonly userMessages: Array<{ role: "user"; text: string; createdBy: "user" }>;
+  readonly userMessages: Array<{
+    role: "user";
+    text: string;
+    createdBy: "user";
+    runId?: string | null;
+  }>;
+  /** Optional run statuses used to prove the unsettled budget boundary. */
+  readonly runs: Array<{ id: string; status: string }>;
   readonly held: Deferred.Deferred<void>;
 }
 
@@ -233,6 +243,7 @@ const withHarness = <A, E>(
       resultMode: "immediate",
       schemaFailures: 0,
       userMessages: [],
+      runs: [],
       held,
     };
     const shell = shellOf({
@@ -349,7 +360,14 @@ const withHarness = <A, E>(
             ThreadManagement.ThreadManagementService.of({
               getThreadShell: (threadId: ThreadId) =>
                 Effect.succeed(threadId === shell.id ? shell : null),
-              getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
+              getThreadRecords: (
+                _threadId: ThreadId,
+                fields: ReadonlyArray<string>,
+                filter?: {
+                  readonly messageRoles?: ReadonlyArray<string>;
+                  readonly recentMessageLimit?: number;
+                },
+              ) =>
                 Effect.succeed({
                   providerThreads: [
                     {
@@ -358,7 +376,19 @@ const withHarness = <A, E>(
                       appThreadId: shell.id,
                     },
                   ],
-                  ...(fields.includes("messages") ? { messages: [...state.userMessages] } : {}),
+                  ...(fields.includes("messages")
+                    ? {
+                        messages: (filter?.messageRoles === undefined
+                          ? [...state.userMessages]
+                          : state.userMessages.filter((message) =>
+                              filter.messageRoles?.includes(message.role),
+                            )
+                        ).slice(
+                          filter?.recentMessageLimit === undefined ? 0 : -filter.recentMessageLimit,
+                        ),
+                      }
+                    : {}),
+                  ...(fields.includes("runs") ? { runs: [...state.runs] } : {}),
                   ...(fields.includes("turnItems") ? { turnItems: [] } : {}),
                 } as never),
               sendToThread: (input: ThreadManagement.ThreadManagementSendInput) => {
@@ -520,9 +550,9 @@ const previousProcessRun = (input: {
   return {
     runId: input.runId,
     parentThreadId: input.parentThreadId,
-    projectPath: "/tmp/dynamic-workflow-workspace",
+    projectPath: FIXTURE_WORKSPACE,
     name: "audit",
-    scriptPath: "/tmp/dynamic-workflow-script.js",
+    scriptPath: FIXTURE_SCRIPT,
     scriptDigest: "digest",
     script: "return [];",
     args: null,
@@ -531,7 +561,7 @@ const previousProcessRun = (input: {
     approval: {
       name: "audit",
       description: "check things",
-      projectPath: "/tmp/dynamic-workflow-workspace",
+      projectPath: FIXTURE_WORKSPACE,
       scriptDigest: "digest",
       phases: [{ title: "Find" }],
       canRemember: false,
@@ -1333,7 +1363,8 @@ it.live("sends an oversized result as a fetch pointer instead of inline", () =>
       yield* awaitTerminal(h, started.runId);
       const text = h.state.sends.at(-1)?.text ?? "";
       assert.include(text, '"resultOmitted":true');
-      assert.include(text, '"rpc":"dynamicWorkflow.get"');
+      assert.include(text, '"tool":"t4_dynamic_workflow"');
+      assert.include(text, '"getRunId"');
       const detail = yield* h.service.get({ runId: started.runId });
       assert.include(detail.resultText ?? "", '"resultOmitted":true');
     }),
@@ -1389,6 +1420,56 @@ it.live("takes a +N token budget from the thread's last human message and stops 
       assert.match(detail.run.error ?? "", /budget exhausted: spent 10 of 10/);
       assert.strictEqual(detail.run.approval?.budgetTotal, 10);
       assert.strictEqual(h.state.starts.length, 2);
+    }),
+  ),
+);
+
+it.live("scans back through the latest unsettled user-message group for a budget", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.runs.push({ id: "run:active", status: "running" });
+      h.state.runs.push({ id: "run:queued", status: "queued" });
+      h.state.userMessages.push({
+        role: "user",
+        text: "Audit the repo and keep it within +10 tokens.",
+        createdBy: "user",
+        runId: "run:active",
+      });
+      h.state.userMessages.push({
+        role: "user",
+        text: "Also check the routes.",
+        createdBy: "user",
+        runId: "run:queued",
+      });
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.strictEqual(detail.run.approval?.budgetTotal, 10);
+    }),
+  ),
+);
+
+it.live("stops at a settled run boundary instead of inheriting an old budget", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      h.state.runs.push({ id: "run:settled", status: "completed" });
+      h.state.runs.push({ id: "run:active", status: "running" });
+      h.state.userMessages.push({
+        role: "user",
+        text: "Keep it within +500k tokens.",
+        createdBy: "user",
+        runId: "run:settled",
+      });
+      h.state.userMessages.push({
+        role: "user",
+        text: "Now audit the routes.",
+        createdBy: "user",
+        runId: "run:active",
+      });
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* awaitTerminal(h, started.runId);
+      const detail = yield* h.service.get({ runId: started.runId });
+      assert.isUndefined(detail.run.approval?.budgetTotal);
     }),
   ),
 );

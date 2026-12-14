@@ -4,6 +4,7 @@
  * 不变量：名称不含分隔符或 `..`；项目级拒绝写穿符号链接；加载路径不越出所在目录与 containRoot；
  *           同名命令不被静默覆盖；坏文件不进列表，按名加载时跳过它继续找下一个位置。
  */
+// oxlint-disable t4code/no-global-process-runtime -- 跨平台大小写折叠按宿主平台决定
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要 realpath/lstat 与路径操作
 import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 同上
@@ -79,32 +80,60 @@ export interface ProjectWorkflowLocation {
 const explain = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const isWithin = (root: string, target: string): boolean =>
-  target === root || target.startsWith(`${root}${NodePath.sep}`);
+const WINDOWS_ILLEGAL_NAME_CHARS = /[<>:"|?*\u0000-\u001f]/u;
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
+const WINDOWS_STYLE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/u;
+
+const hasWindowsReservedBase = (name: string): boolean => {
+  if (WINDOWS_RESERVED_NAME.test(name)) return true;
+  const base = name.split(".")[0] ?? "";
+  return WINDOWS_RESERVED_NAME.test(base);
+};
+
+/** 用 path.relative + 大小写折叠判断包含关系，兼容 Windows/macOS 的大小写不敏感文件系统。 */
+const isWithin = (root: string, target: string): boolean => {
+  const windowsStyle = WINDOWS_STYLE_PATH.test(root) || WINDOWS_STYLE_PATH.test(target);
+  const pathApi = windowsStyle ? NodePath.win32 : NodePath;
+  const caseInsensitive = windowsStyle || NodePath.sep === "\\" || process.platform === "darwin";
+  const fold = (value: string): string => {
+    const normalized = pathApi.normalize(value);
+    return caseInsensitive ? normalized.toLowerCase() : normalized;
+  };
+  const relative = pathApi.relative(fold(root), fold(target));
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(relative))
+  );
+};
 
 /**
- * 名称既是文件名也是 `/名称` 与工具 `name` 入参：拒绝路径分隔符、`..`、空白、隐藏文件与空名。
- * 允许 Unicode（中文命令名也是合法文件名）。
+ * 名称既是文件名也是 `/名称` 与工具 `name` 入参：拒绝路径分隔符、`..`、空白、隐藏文件、
+ * Windows 非法字符/保留设备名/尾随点与空名。允许 Unicode（中文命令名也是合法文件名）。
  */
 const isValidSavedWorkflowName = (name: string): boolean => {
   if (name.length === 0 || name.trim() !== name) return false;
   if (name === "." || name.startsWith(".") || name.includes("..")) return false;
-  return !/[/\\\0\s]/u.test(name);
+  if (name.endsWith(".") || name.endsWith(" ")) return false;
+  if (/[/\\\0\s]/u.test(name)) return false;
+  if (WINDOWS_ILLEGAL_NAME_CHARS.test(name)) return false;
+  if (hasWindowsReservedBase(name)) return false;
+  return true;
 };
 
 /**
  * Turn a run's `meta.name` into a legal command name for the default save path.
- * Whitespace and separators become `-`; a name with nothing usable left falls back to
- * `workflow` instead of failing the save with no way to rename in the dialog.
+ * Whitespace, separators and Windows-illegal characters become `-`; a name with nothing usable
+ * left falls back to `workflow` instead of failing the save with no way to rename in the dialog.
  */
 export function sanitizeSavedWorkflowName(name: string): string {
   const cleaned = name
     .trim()
-    .replace(/[\s/\\\0]+/gu, "-")
+    .replace(/[\s/\\\0<>:"|?*\u0000-\u001f]+/gu, "-")
     .replace(/\.{2,}/gu, "-")
     .replace(/^[.-]+/u, "")
     .replace(/[.-]+$/u, "");
-  return cleaned.length > 0 ? cleaned : "workflow";
+  if (cleaned.length === 0) return "workflow";
+  return hasWindowsReservedBase(cleaned) ? `workflow-${cleaned}` : cleaned;
 }
 
 const assertSavedWorkflowName = (name: string): void => {
@@ -248,12 +277,11 @@ async function writeNoFollow(target: string, source: string): Promise<void> {
   }
   let handle: NodeFSP.FileHandle | undefined;
   try {
+    // Windows 不提供 O_NOFOLLOW；显式回退为 0，由上面的 lstat 检查保护该平台。
+    const noFollow = NodeFS.constants.O_NOFOLLOW ?? 0;
     handle = await NodeFSP.open(
       target,
-      NodeFS.constants.O_WRONLY |
-        NodeFS.constants.O_CREAT |
-        NodeFS.constants.O_TRUNC |
-        NodeFS.constants.O_NOFOLLOW,
+      NodeFS.constants.O_WRONLY | NodeFS.constants.O_CREAT | NodeFS.constants.O_TRUNC | noFollow,
       0o644,
     );
     await handle.writeFile(source, "utf8");

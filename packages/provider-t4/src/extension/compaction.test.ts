@@ -189,6 +189,7 @@ describe("Pi compaction binding", () => {
       "- src/http/client.ts",
       "## Constraints",
       "- Do not change `requestWithRetry`; the `Retry-After` header must keep working.",
+      "- The `Retry-After` header must keep working.",
       "## Next steps",
       "Run the tests.",
     ].join("\n");

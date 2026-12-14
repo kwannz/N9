@@ -3,6 +3,7 @@
 // 不变量：表头里的 web_search 不算关闭；launchArgs 最后一次赋值覆盖 config.toml；未知驱动永不出现。
 // oxlint-disable effecttsgo/node-builtin-import -- 测试写临时 CODEX_HOME 的 config.toml
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 测试拼接临时路径
 import * as NodePath from "node:path";
 
@@ -18,7 +19,7 @@ import {
   readCodexConfigToml,
 } from "./builtin.ts";
 
-const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
+const TMP_ROOT = NodeOS.tmpdir();
 
 const assignment = fc.record({
   key: fc.constantFrom("web_search", "web_search_modes", "features.web_search", "model"),

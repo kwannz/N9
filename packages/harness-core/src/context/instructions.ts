@@ -1,6 +1,8 @@
+// oxlint-disable t4code/no-global-process-runtime -- pure path helpers run in Node/Pi and fold Windows/macOS paths.
 // 职责：加载分层指令与路径门控规则，递归展开 @path，并守住 I6 的真实路径边界。
 // 边界：文件读写通过 InstructionReader 注入；本模块只做路径、包含关系与确定性排序。
-// 不变量：只读取 realPath 落在工作区根或用户指令根内的文件；循环只访问一次，深度上限 4 跳。
+// 不变量：只读取 realPath 落在工作区根或用户指令根内的文件；循环只访问一次，深度上限 4 跳；
+// Windows/macOS 路径保留 UNC/盘符语义且比较大小写不敏感。
 
 export interface InstructionReader {
   /** 读取 UTF-8 文本。实现方必须把路径当作已解析的真实路径。 */
@@ -55,14 +57,17 @@ export interface LoadedPathRules {
 
 const MAX_INSTRUCTION_DEPTH = 4;
 
-const DRIVE_PREFIX = /^[A-Za-z]:/;
+const DRIVE_PREFIX = /^[A-Za-z]:$/u;
+const DRIVE_ABSOLUTE = /^[A-Za-z]:\//u;
 
-/** 统一分隔符并折叠 `.`/`..`；绝对路径保持绝对，相对路径保持相对。 */
-function normalizePath(value: string): string {
+/** 统一分隔符并折叠 `.`/`..`；保留 UNC `//` 与盘符语义，`C:foo` 仍是相对路径。 */
+export function normalizePath(value: string): string {
   const slashed = value.replaceAll("\\", "/");
-  const driveMatch = /^([A-Za-z]:)(?:\/|$)/.exec(slashed);
+  const unc = slashed.startsWith("//") && !slashed.startsWith("///");
+  const body = unc ? slashed.slice(2) : slashed;
+  const driveMatch = /^([A-Za-z]:)\//.exec(body);
   const drive = driveMatch?.[1] ?? "";
-  const rest = drive === "" ? slashed : slashed.slice(drive.length);
+  const rest = drive === "" ? body : body.slice(drive.length);
   const absolute = rest.startsWith("/") || drive !== "";
   const segments: string[] = [];
   for (const segment of rest.split("/")) {
@@ -78,29 +83,43 @@ function normalizePath(value: string): string {
     segments.push(segment);
   }
   const joined = segments.join("/");
+  if (unc) return joined === "" ? "//" : `//${joined}`;
   if (drive !== "") return joined === "" ? `${drive}/` : `${drive}/${joined}`;
   return absolute ? `/${joined}` : joined === "" ? "." : joined;
 }
 
-function isAbsolutePath(value: string): boolean {
-  const normalized = value.replaceAll("\\", "/");
-  return normalized.startsWith("/") || DRIVE_PREFIX.test(normalized);
+export function isAbsolutePath(value: string): boolean {
+  const normalized = normalizePath(value);
+  return normalized === "//" || normalized.startsWith("/") || DRIVE_ABSOLUTE.test(normalized);
 }
 
-/** 按路径段比较，避免 /repo 误判为包含 /repo-other。 */
+const isWindowsStylePath = (normalized: string): boolean =>
+  DRIVE_ABSOLUTE.test(normalized) || normalized.startsWith("//");
+
+const hostCaseInsensitive = (): boolean =>
+  process.platform === "win32" || process.platform === "darwin";
+
+const shouldFoldPath = (...values: ReadonlyArray<string>): boolean =>
+  hostCaseInsensitive() || values.some((value) => isWindowsStylePath(value));
+
+const foldPath = (value: string, caseInsensitive: boolean): string =>
+  caseInsensitive ? value.toLowerCase() : value;
+
+/** 按路径段比较，避免 /repo 误判为包含 /repo-other；Windows/UNC 路径大小写不敏感。 */
 export function isPathInside(root: string, candidate: string): boolean {
   const normalizedRoot = normalizePath(root);
   const normalizedCandidate = normalizePath(candidate);
   if (!isAbsolutePath(normalizedCandidate)) return false;
-  if (normalizedRoot === "/" || /^[A-Za-z]:\/$/.test(normalizedRoot)) {
-    return normalizedCandidate.startsWith(normalizedRoot);
+  const caseInsensitive = shouldFoldPath(normalizedRoot, normalizedCandidate);
+  const foldedRoot = foldPath(normalizedRoot, caseInsensitive);
+  const foldedCandidate = foldPath(normalizedCandidate, caseInsensitive);
+  if (foldedRoot === "/" || /^[a-z]:\/$/iu.test(foldedRoot)) {
+    return foldedCandidate.startsWith(foldedRoot);
   }
-  return (
-    normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}/`)
-  );
+  return foldedCandidate === foldedRoot || foldedCandidate.startsWith(`${foldedRoot}/`);
 }
 
-function dirnamePath(value: string): string {
+export function dirnamePath(value: string): string {
   const normalized = normalizePath(value);
   const index = normalized.lastIndexOf("/");
   if (index < 0) return ".";
@@ -300,10 +319,19 @@ function matchSegments(pattern: readonly string[], path: readonly string[]): boo
   return match(0, 0);
 }
 
-/** 相对路径 glob：`*`/`?` 不跨目录，`**` 跨任意多段，大小写敏感。 */
-export function matchesPathPattern(pattern: string, relativePath: string): boolean {
-  const normalizedPattern = normalizePath(pattern);
-  const normalizedPath = normalizePath(relativePath);
+/** 相对路径 glob：`*`/`?` 不跨目录，`**` 跨任意多段；默认大小写不敏感（Windows 兼容）。 */
+export function matchesPathPattern(
+  pattern: string,
+  relativePath: string,
+  options: { readonly caseInsensitive?: boolean } = {},
+): boolean {
+  const caseInsensitive = options.caseInsensitive !== false;
+  let normalizedPattern = normalizePath(pattern);
+  let normalizedPath = normalizePath(relativePath);
+  if (caseInsensitive) {
+    normalizedPattern = normalizedPattern.toLowerCase();
+    normalizedPath = normalizedPath.toLowerCase();
+  }
   if (normalizedPattern === "." || normalizedPath === ".") return false;
   const patternSegments = normalizedPattern.split("/").filter((segment) => segment.length > 0);
   const pathSegments = normalizedPath.split("/").filter((segment) => segment.length > 0);
@@ -312,9 +340,17 @@ export function matchesPathPattern(pattern: string, relativePath: string): boole
 }
 
 function relativeToRoot(root: string, candidate: string): string | undefined {
-  if (!isPathInside(root, candidate)) return undefined;
-  if (candidate === root) return "";
-  return normalizePath(candidate.slice(root.length + (root.endsWith("/") ? 0 : 1)));
+  const normalizedRoot = normalizePath(root);
+  const normalizedCandidate = normalizePath(candidate);
+  if (!isPathInside(normalizedRoot, normalizedCandidate)) return undefined;
+  const caseInsensitive = shouldFoldPath(normalizedRoot, normalizedCandidate);
+  if (
+    foldPath(normalizedCandidate, caseInsensitive) === foldPath(normalizedRoot, caseInsensitive)
+  ) {
+    return "";
+  }
+  const offset = normalizedRoot.endsWith("/") ? normalizedRoot.length : normalizedRoot.length + 1;
+  return normalizePath(normalizedCandidate.slice(offset));
 }
 
 async function readAllowedFile(

@@ -1,6 +1,7 @@
 // 职责：把 harness-core 的上下文纯函数绑定到 Pi 的 context 事件：冻结前缀、懒加载规则、追加提醒。
 // 边界：本文件只持有回合状态并做事件适配；文件读取、Pi 注册与协议发送由调用方注入和接线。
-// 不变量：前缀在构造时冻结一次；提醒只追加到最新用户消息或工具结果；未命中规则永不读取。
+// 不变量：前缀在构造时冻结一次；提醒只追加到最新用户消息或工具结果；未命中规则永不读取；
+// 并发 noteRead 串行生效，session_compact 后规则交付状态与待激活来源一起重置。
 
 import {
   appendSystemReminder,
@@ -44,21 +45,30 @@ export interface T4ContextResult {
   readonly messages: ReadonlyArray<PiMessageLike>;
 }
 
+/** 附加到同一条 <system-reminder> 的动态正文；只有成功写入消息后才调用 commit。 */
+export interface T4ContextReminder {
+  readonly body: string;
+  commit(): void;
+}
+
 /**
- * Pi context 事件的绑定对象。`loadInstructions` 与 `noteRead` 可在工具结果到达时异步调用，
- * `onContext` 保持同步，只把已经加载好的规则渲染成一条提醒。
+ * Pi context 事件的绑定对象。`noteRead` 可在工具结果到达时异步调用，`onContext` 保持同步，
+ * 只把已经加载好的规则与调用方传入的动态提醒渲染成一条提醒。
  */
 export class T4ContextBinding {
   readonly prefix: FrozenStaticPrefix;
   private readonly roots: InstructionRoots;
   private readonly reader: InstructionReader;
   private readonly entryInstructionPaths: readonly string[];
+  private readonly initialRuleSources: readonly PathGatedRuleSource[];
   private pendingSources: PathGatedRuleSource[];
   private instructionSections: readonly InstructionSection[] = [];
   private undeliveredRules: readonly PathGatedRule[] = [];
   private readonly deliveredRuleIds = new Set<string>();
   private readonly diagnostics: InstructionDiagnostic[] = [];
   private readonly cache: CacheObservationLog = createCacheObservationLog();
+  private ruleGeneration = 0;
+  private noteReadChain: Promise<void> = Promise.resolve();
 
   constructor(options: T4ContextBindingOptions) {
     this.prefix = freezeStaticPrefix(options.staticPrefix ?? {});
@@ -70,7 +80,12 @@ export class T4ContextBinding {
     };
     this.reader = options.reader;
     this.entryInstructionPaths = options.entryInstructionPaths ?? [];
-    this.pendingSources = [...(options.ruleSources ?? [])];
+    this.initialRuleSources = [...(options.ruleSources ?? [])];
+    this.pendingSources = [...this.initialRuleSources];
+  }
+
+  get workspaceRoot(): string {
+    return this.roots.workspaceRoot;
   }
 
   get instructionDiagnostics(): readonly InstructionDiagnostic[] {
@@ -97,33 +112,74 @@ export class T4ContextBinding {
     return loaded.diagnostics;
   }
 
+  /** 压缩或新会话后重新允许交付规则，并恢复全部待激活来源。 */
+  reset(): void {
+    this.ruleGeneration += 1;
+    this.deliveredRuleIds.clear();
+    this.pendingSources = [...this.initialRuleSources];
+    this.undeliveredRules = [];
+  }
+
   /**
-   * 工具结果到达后调用。只有命中某条规则时才读取该规则文件，读取失败的诊断保留给调用方。
+   * 工具结果到达后调用。只有命中某条规则时才读取该规则文件；并发调用按到达顺序串行执行，
+   * 避免同一规则被两次同时激活并重复交付。
    */
-  async noteRead(absolutePath: string): Promise<void> {
+  noteRead(absolutePath: string): Promise<void> {
+    const next = this.noteReadChain.then(() => this.processNoteRead(absolutePath));
+    this.noteReadChain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async processNoteRead(absolutePath: string): Promise<void> {
+    const generation = this.ruleGeneration;
     if (this.pendingSources.length === 0) return;
     const loaded = await loadActivePathRules(this.reader, this.roots, this.pendingSources, [
       absolutePath,
     ]);
+    if (generation !== this.ruleGeneration) return;
     this.diagnostics.push(...loaded.diagnostics);
     if (loaded.active.length === 0) return;
 
-    const activated = loaded.active.filter((rule) => !this.deliveredRuleIds.has(rule.id));
-    const activatedIds = new Set(loaded.active.map((rule) => rule.id));
-    this.pendingSources = this.pendingSources.filter((source) => !activatedIds.has(source.id));
+    const queuedIds = new Set(this.undeliveredRules.map((rule) => rule.id));
+    const activated = loaded.active.filter(
+      (rule) => !this.deliveredRuleIds.has(rule.id) && !queuedIds.has(rule.id),
+    );
+    const matchedIds = new Set(loaded.active.map((rule) => rule.id));
+    this.pendingSources = this.pendingSources.filter((source) => !matchedIds.has(source.id));
     if (activated.length > 0) {
       this.undeliveredRules = [...this.undeliveredRules, ...activated];
     }
   }
 
-  /** 下一条用户消息或工具结果能承载时，把待交付规则渲染成 <system-reminder>。 */
-  onContext(event: T4ContextEvent): T4ContextResult | undefined {
-    if (this.undeliveredRules.length === 0) return undefined;
-    const reminder = renderSystemReminder(renderPathRulesReminder(this.undeliveredRules));
+  /**
+   * 下一条用户消息或工具结果能承载时，把待交付规则与调用方动态提醒渲染成一条
+   * <system-reminder>。没有可追加目标时保持全部状态不变，等待下一次上下文事件。
+   */
+  onContext(
+    event: T4ContextEvent,
+    extras: ReadonlyArray<T4ContextReminder> = [],
+  ): T4ContextResult | undefined {
+    const parts: string[] = [];
+    const commits: Array<() => void> = [];
+    if (this.undeliveredRules.length > 0) {
+      const rules = this.undeliveredRules;
+      parts.push(renderPathRulesReminder(rules));
+      commits.push(() => {
+        const delivered = new Set(rules.map((rule) => rule.id));
+        for (const rule of rules) this.deliveredRuleIds.add(rule.id);
+        this.undeliveredRules = this.undeliveredRules.filter((rule) => !delivered.has(rule.id));
+      });
+    }
+    for (const extra of extras) {
+      if (extra.body.trim() === "") continue;
+      parts.push(extra.body);
+      commits.push(extra.commit);
+    }
+    if (parts.length === 0) return undefined;
+    const reminder = renderSystemReminder(parts.join("\n\n"));
     const messages = appendSystemReminder(event.messages, reminder);
     if (messages === undefined) return undefined;
-    for (const rule of this.undeliveredRules) this.deliveredRuleIds.add(rule.id);
-    this.undeliveredRules = [];
+    for (const commit of commits) commit();
     return { messages };
   }
 

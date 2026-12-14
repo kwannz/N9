@@ -25,6 +25,7 @@ import {
   buildSummaryRequest,
   deterministicSummary,
   extractKeyIdentifiers,
+  extractUserConstraints,
   inheritedEntryQuota,
 } from "./summary.ts";
 import { type CompactionThresholds, thresholdsForWindow } from "./thresholds.ts";
@@ -116,6 +117,42 @@ function attemptScale(attempt: number): number {
 }
 
 /**
+ * 保留区尾部的超大工具输出是底座卡死的来源：先按结果预算裁剪，再对较旧结果做微压缩。
+ * 只在副本上执行，条目 id 与顺序不变，供底座与裁剪估算使用。
+ */
+function compactKeptTailEntries(
+  entries: ReadonlyArray<BranchEntryLike>,
+  firstKeptIndex: number,
+  thresholds: { readonly resultBudgetTokens: number; readonly microcompactKeepTokens: number },
+): ReadonlyArray<BranchEntryLike> {
+  const messages: Array<AgentMessageLike> = [];
+  const positions: Array<number> = [];
+  for (let index = firstKeptIndex; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry === undefined) continue;
+    const message = entryMessage(entry);
+    if (message === undefined) continue;
+    positions.push(index);
+    messages.push(message);
+  }
+  if (messages.length === 0) return entries;
+  const budgeted = applyResultBudget(messages, thresholds.resultBudgetTokens).messages;
+  const compacted = microcompactMessages(budgeted, thresholds.microcompactKeepTokens).messages;
+  let changed = false;
+  const next = [...entries];
+  for (let position = 0; position < positions.length; position += 1) {
+    const index = positions[position]!;
+    const entry = entries[index]!;
+    const before = messages[position];
+    const after = compacted[position];
+    if (after === undefined || before === undefined || after === before) continue;
+    next[index] = { ...entry, message: after };
+    changed = true;
+  }
+  return changed ? next : entries;
+}
+
+/**
  * 依次执行四个阶段，必要时重试至多 3 次。
  * 模型摘要缺失、抛超限错误或审计不通过时，默认退到确定性摘要（泄洪路径）；
  * 任何一次重试的估算值没有严格下降，立即以 `no-progress` 失败。
@@ -140,27 +177,28 @@ export async function runCompactionPipeline(
     return { ok: false, reason: "cut-not-found", attempts: [], thresholds };
   }
 
-  // 底座 = 不可压缩的系统与工具开销（tokensBefore 减去投影中的消息估算）+ 最后一条消息。
-  // tokensBefore 来自 Pi 的压缩感知投影：更早的已摘要原文条目不在其中，而 branchEntries
-  // 仍是完整 raw 分支；按 raw 求和会让钳位吞掉真实开销。原切点之后的内容可以继续向前裁剪
-  // 并纳入摘要，不算底座；投影里的旧摘要消息会被新摘要替换，也不计入。
-  const keptEntryTokens = estimateEntriesTokens(input.branchEntries.slice(originalIndex));
+  // 底座 = 系统/工具开销 + 最后一条消息；投影差值按原始保留区算，避免尾部裁剪反推成更大开销。
+  // 保留区尾部超大工具输出先在估算副本上裁剪/微压缩，防止单条输出把底座卡死在 base-over-threshold。
+  const estimationEntries = compactKeptTailEntries(input.branchEntries, originalIndex, thresholds);
+  // 投影差值按原始保留区估算：尾部裁剪只是降低 base 与 after 估算，
+  // 不能把被裁掉的原始令牌反推成更大的系统开销。
+  const rawKeptEntryTokens = estimateEntriesTokens(input.branchEntries.slice(originalIndex));
   const previousSummaryTokens =
     input.previousSummary === undefined ? 0 : estimateTokens(input.previousSummary);
   const projectedMessageTokens =
     estimateMessagesTokens(input.messagesToSummarize) +
     estimateMessagesTokens(input.turnPrefixMessages) +
-    keptEntryTokens +
+    rawKeptEntryTokens +
     previousSummaryTokens;
   const nonEntryOverhead = Math.max(
     // 估算本身偏保守时相减会钳到 0，连真实结构开销一起丢掉；用结构下限兜住它。
     estimateMessagesStructureTokens([...input.messagesToSummarize, ...input.turnPrefixMessages]) +
-      estimateEntriesStructureTokens(input.branchEntries.slice(originalIndex)),
+      estimateEntriesStructureTokens(estimationEntries.slice(originalIndex)),
     input.tokensBefore - projectedMessageTokens,
   );
   let lastMessageIndex = -1;
-  for (let index = input.branchEntries.length - 1; index >= 0; index -= 1) {
-    if (entryMessage(input.branchEntries[index] as BranchEntryLike) !== undefined) {
+  for (let index = estimationEntries.length - 1; index >= 0; index -= 1) {
+    if (entryMessage(estimationEntries[index] as BranchEntryLike) !== undefined) {
       lastMessageIndex = index;
       break;
     }
@@ -168,7 +206,7 @@ export async function runCompactionPipeline(
   const lastMessageTokens =
     lastMessageIndex === -1
       ? 0
-      : entryTokens(input.branchEntries[lastMessageIndex] as BranchEntryLike);
+      : entryTokens(estimationEntries[lastMessageIndex] as BranchEntryLike);
   const baseTokens = nonEntryOverhead + lastMessageTokens;
   if (baseTokens > thresholds.baseLimitTokens) {
     return {
@@ -191,7 +229,7 @@ export async function runCompactionPipeline(
     const summaryMax = Math.max(1, Math.floor(thresholds.summaryMaxTokens * scale));
     const keptTarget = Math.max(0, Math.floor(thresholds.pruneTargetTokens * scale) - summaryMax);
     const cut = selectPrunedCut({
-      entries: input.branchEntries,
+      entries: estimationEntries,
       firstKeptEntryId: input.firstKeptEntryId,
       targetTokens: keptTarget,
     });
@@ -239,6 +277,7 @@ export async function runCompactionPipeline(
       budgeted.messages,
       Math.max(1, Math.floor(thresholds.microcompactKeepTokens * scale)),
     );
+    const requiredConstraints = extractUserConstraints(micro.messages);
     const request = buildSummaryRequest({
       messages: micro.messages,
       requiredIdentifiers,
@@ -254,7 +293,11 @@ export async function runCompactionPipeline(
     if (summarize !== undefined) {
       try {
         const result = await summarize(request, input.signal);
-        const audit = auditSummary({ summary: result.text, requiredIdentifiers });
+        const audit = auditSummary({
+          summary: result.text,
+          requiredIdentifiers,
+          requiredConstraints,
+        });
         candidate = {
           text: result.text,
           usage: result.usage,
@@ -288,7 +331,7 @@ export async function runCompactionPipeline(
           ? {}
           : { customInstructions: input.customInstructions }),
       });
-      const audit = auditSummary({ summary: text, requiredIdentifiers });
+      const audit = auditSummary({ summary: text, requiredIdentifiers, requiredConstraints });
       candidate = {
         text,
         source: "deterministic",

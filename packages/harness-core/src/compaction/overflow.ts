@@ -1,11 +1,16 @@
-// 职责：把超限错误按错误码归类：HTTP 413 与 400 `context_length_exceeded` 都算上下文泄洪信号。
+// 职责：把超限错误按错误码与厂商文案归类：413 与上下文超限消息都算上下文泄洪信号。
 // 边界：只看错误对象/字符串里的状态码、错误码与消息；不发请求、不读环境。
-// 不变量：两类信号都映射到同一个 overflow 类别集合，调用方据此进入泄洪路径；限流与鉴权错误不算。
+// 不变量：两类信号都映射到同一 overflow 类别集合；限流、鉴权与普通 400 不算。
 
 /** 两类超限错误各有一个稳定的内部类别名。 */
 export type OverflowErrorClass = "http-413" | "context-length-exceeded";
 
-const CONTEXT_LENGTH_PATTERN = /context[_ ]?length[_ ]?exceeded/i;
+/**
+ * L1：覆盖 Anthropic（prompt is too long）、Gemini（input token count exceeds the maximum）
+ * 与 OpenAI/DeepSeek（maximum context length / too many tokens）的稳定超限文案。
+ */
+const CONTEXT_LENGTH_PATTERN =
+  /context[_ ]?length[_ ]?exceeded|\bprompt is too long\b|\binput token count\b[^\n]{0,80}\bexceeds\s+(?:the\s+)?maximum\b|\bmaximum context length\b|\btoo many tokens\b/i;
 const STATUS_413_PATTERN = /(?:^|[^\d])413(?:[^\d]|$)/;
 
 interface ErrorFacts {
