@@ -9,7 +9,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t4tools/client-runtime/state/runtime";
-import { processStartPlan } from "@t4tools/client-runtime/workflows";
+import { processStartPlan, selectThreadWorkflowQuestions } from "@t4tools/client-runtime/workflows";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon, WorkflowIcon } from "lucide-react";
@@ -52,6 +52,9 @@ export function ProcessIndicator({
         })
       : null,
   );
+  const live = useEnvironmentQuery(
+    enabled ? serverEnvironment.workflowsLive({ environmentId, input: {} }) : null,
+  );
   const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
   const cancelWorkflow = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
     reportFailure: false,
@@ -79,6 +82,12 @@ export function ProcessIndicator({
           workflow: run.workflow,
           step: run.progress?.step?.name ?? run.status,
         };
+  const waitingQuestion = selectThreadWorkflowQuestions({
+    liveSnapshot: live.data,
+    aboutRuns: about.data?.runs,
+    threadId,
+  })[0];
+  const waitingForPerson = waitingQuestion !== undefined || run?.status === "waiting";
   const runId = run?.runId;
   const reportFailure = (result: Awaited<ReturnType<typeof startWorkflow>>) => {
     if (result._tag !== "Failure") return;
@@ -152,19 +161,34 @@ export function ProcessIndicator({
             )
           }
           label={
-            <>
+            waitingQuestion !== undefined ? (
+              <T>
+                Process <Var>{shown.workflow}</Var> is waiting for your answer to{" "}
+                <Var>{waitingQuestion.view.title}</Var> at step <Var>{shown.step}</Var>
+              </T>
+            ) : run?.status === "waiting" ? (
+              <T>
+                Process <Var>{shown.workflow}</Var> is waiting at step <Var>{shown.step}</Var>
+              </T>
+            ) : (
               <T>
                 Process <Var>{shown.workflow}</Var>, step <Var>{shown.step}</Var>
               </T>
-            </>
+            )
           }
         >
           <Badge variant="info" size="sm">
             <span className="inline-flex items-center gap-1">
               <WorkflowIcon aria-hidden className="size-3" />
-              <T>
-                Process: <Var>{shown.workflow}</Var>
-              </T>
+              {waitingForPerson ? (
+                <T>
+                  Process: <Var>{shown.workflow}</Var> · waiting for you
+                </T>
+              ) : (
+                <T>
+                  Process: <Var>{shown.workflow}</Var>
+                </T>
+              )}
             </span>
           </Badge>
         </SharedTooltipTrigger>

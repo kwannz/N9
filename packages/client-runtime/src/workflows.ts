@@ -91,6 +91,83 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   };
 }
 
+export interface ThreadWorkflowQuestionItem {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly question: WorkflowQuestion;
+  readonly view: WorkflowQuestionView;
+}
+
+/**
+ * The open questions of this thread's live process runs, in the order they were asked. An active
+ * `process-*` run for the thread roots the tree; any unfinished run it invoked, however deep,
+ * belongs to it too. Runs from `aboutRuns` fill in what the live list has left out, while the
+ * live list's copy of a run wins.
+ */
+export function selectThreadWorkflowQuestions(input: {
+  readonly liveSnapshot: WorkflowRunsSnapshot | null | undefined;
+  readonly aboutRuns: ReadonlyArray<WorkflowRun> | null | undefined;
+  readonly threadId: string | null | undefined;
+}): ReadonlyArray<ThreadWorkflowQuestionItem> {
+  const { liveSnapshot, aboutRuns, threadId } = input;
+  if (threadId === null || threadId === undefined) return [];
+  const runs = new Map<string, WorkflowRun>();
+  for (const run of aboutRuns ?? []) runs.set(run.runId, run);
+  for (const run of liveSnapshot?.runs ?? []) runs.set(run.runId, run);
+  const children = new Map<string, Array<WorkflowRun>>();
+  for (const run of runs.values()) {
+    if (run.parentRunId === null) continue;
+    const siblings = children.get(run.parentRunId);
+    if (siblings === undefined) children.set(run.parentRunId, [run]);
+    else siblings.push(run);
+  }
+  const active = new Map<string, WorkflowRun>();
+  const pending: Array<WorkflowRun> = [];
+  for (const run of runs.values()) {
+    if (
+      run.workflow.startsWith("process-") &&
+      run.endedAt === null &&
+      run.subject?.kind === "thread" &&
+      run.subject.key === threadId
+    ) {
+      active.set(run.runId, run);
+      pending.push(run);
+    }
+  }
+  const visited = new Set(pending.map((run) => run.runId));
+  for (let index = 0; index < pending.length; index += 1) {
+    const parent = pending[index]!;
+    for (const child of children.get(parent.runId) ?? []) {
+      if (visited.has(child.runId)) continue;
+      visited.add(child.runId);
+      pending.push(child);
+      if (child.endedAt === null) active.set(child.runId, child);
+    }
+  }
+  const byText = (left: string, right: string) => (left === right ? 0 : left < right ? -1 : 1);
+  return (liveSnapshot?.questions ?? [])
+    .flatMap((question): ReadonlyArray<ThreadWorkflowQuestionItem> => {
+      const run = active.get(question.runId);
+      return run === undefined
+        ? []
+        : [
+            {
+              runId: question.runId,
+              workflow: run.workflow,
+              question,
+              view: readWorkflowQuestion(question),
+            },
+          ];
+    })
+    .slice()
+    .sort(
+      (left, right) =>
+        byText(left.question.askedAt, right.question.askedAt) ||
+        byText(left.runId, right.runId) ||
+        byText(left.question.name, right.question.name),
+    );
+}
+
 /**
  * What a run's detail is read again on, out of the live list: the run's last change once it has
  * ended. Steps do not move a run's `updatedAt`, so one under way is read again on any change.

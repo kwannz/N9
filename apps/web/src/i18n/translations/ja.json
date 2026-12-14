@@ -9964,11 +9964,11 @@
   ],
   "d951cb8c12ccd52e": "プログラムから開く…",
   "88c91fd12cf0f7d7": "エディターを選択",
+  "6ff400e4e7680062": ["T4 Bots サイドチャットを切り替え（", ["count"], " 件アクティブ）"],
+  "43d23af6d916aaf4": "T4 Bots サイドチャットを切り替え",
   "cdda050d769e26c1": "スレッドの詳細パネルの切り替え",
   "635f510f4af6bde9": ["スレッドの詳細の切り替え (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "スレッドの詳細の切り替え",
-  "6ff400e4e7680062": ["T4 Bots サイドチャットを切り替え（", ["count"], " 件アクティブ）"],
-  "43d23af6d916aaf4": "T4 Bots サイドチャットを切り替え",
   "767a05d136c8f38e": ["ターミナルドロワーの切り替え (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "ターミナルドロワーの切り替え",
   "69605e01d600b453": "ターミナルドロワーを利用できません",
@@ -9986,6 +9986,36 @@
   "688280f8a1e75025": "オフにする",
   "54fd01d491274bad": "このスレッドのメッセージは自動的にプロセスを開始することがあります。",
   "5478d57ebbbf32af": "このスレッドのメッセージは通常のチャットになります。",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -9997,6 +10027,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -10159,6 +10197,7 @@
   "1c6364f171ad0ff0": "このサイドチャットをメインスレッドの次のメッセージに追加します。",
   "45c215da3febd92d": "サイドチャットを削除",
   "62f78eb2a68beddf": "サイドチャットを閉じる",
+  "f05d33376a1600ca": "T4 Bots に戻る",
   "8d085c9ed0273724": "ワークフロー全体を停止",
   "e7f34f4a3a1ad8ad": "サブエージェントを停止",
   "a5e57fdfde50aade": "チャットに追加",
@@ -10720,15 +10759,31 @@
   "c64ab020a8d1c210": "モデル",
   "136013e7423f1927": "T4 Bots ルーム",
   "724d4e01f9b025ec": "T4 Bots の全画面ページを開く",
+  "966e075896d2c994": "T4 Bots はオフです",
+  "8dbbee6edcf0335e": "T4 Bots のサイドチャットを使うには、Labs で T4 Bots を有効にしてください。",
   "6bfff6aae236cca4": "新しいグループチャット",
   "eaf52f7b04cabd81": "全画面",
+  "0cdb7018313c76d7": "T4 Bots ルームを読み込み中…",
   "ccf468daa08966cd": "T4 Bots グループチャットを開始",
   "c291f7705e9b381b": "t4-bots フォルダーから T4 Bots を選択します。各ボットはこのスレッドの実行モード上限内で、このルームに専用スレッドを持ちます。",
   "ec591eb115571d72": "T4 Bots を読み込み中…",
   "898828f3d2941e18": "このサーバーの t4-bots フォルダーにはまだ T4 Bots がありません。",
   "7481bab825c1bee5": "利用可能なモデルはありません",
   "8f85d03dd3e62bfe": "グループチャット名",
+  "cbcf6e42299b26da": "グループチャットを開始する前に、設定で利用可能なモデルを少なくとも 1 つ有効にしてください。",
   "a1d40750878fc84d": "T4 Bots グループチャットを開始",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["", ["name"], " を停止しています。元に戻すと動き続けます。"],
   "6496ef2730dbfca6": "ワークフローコマンドを保存できませんでした",
   "f0b0fa50a67f6fba": ["/", ["name"], " をこのプロジェクトに保存しました"],
@@ -15321,13 +15376,11 @@
   "b07191acfe62eb29": "未完了の作業を読み込み中…",
   "5ec3c9caf8c94d48": "未完了の作業を読み込めませんでした。",
   "d89b971a822105a2": "全員追いついています。",
-  "966e075896d2c994": "T4 Bots はオフです",
   "cf0010ca2b9f99f1": "Labs で T4 Bots を有効にすると、コマンドパレットから T4 Bots を開けます。",
   "96a93da2b0cbb58c": "試験的機能を開く",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "T4 Bots を使うには環境に接続してください。",
   "099f7e25532a4d8d": "この環境は接続されていません。",
-  "0cdb7018313c76d7": "T4 Bots ルームを読み込み中…",
   "5253b2ebd6c9e64b": "T4 Bots ルームはまだありません。",
   "b64caa335fca6053": "メンション",
   "c0850b88b708db27": "全員",
@@ -15499,8 +15552,9 @@
   "6d514bae93eaa6c6": "ACP を選択するか、手動で構成してください。",
   "41f5ded3b43327ed": "ローカルの ACP コマンド",
   "f2c54a3cbb70d886": "ローカル ACP",
-  "4d4bae0235d33bf5": "プロバイダーのインスタンスを追加できませんでした",
+  "b845e7c4b60b98a0": "T4 Harness を有効にできませんでした",
   "bdd4f321d5e8a584": "設定の更新に失敗しました。",
+  "4d4bae0235d33bf5": "プロバイダーのインスタンスを追加できませんでした",
   "6b2748dff14da0f2": "プロバイダーのインスタンスを追加しました",
   "2d287723ff1c491a": [["provider"], " のインスタンス '", ["instanceId"], "' を追加しました。"],
   "c269e209043238c5": "さらに表示",
@@ -17261,6 +17315,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "ゲストリンク",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "混在",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "ワークフロー",
   "5c60c66007e91321": "ルーム",
@@ -17268,7 +17331,6 @@
   "1740c3938dd7faa9": "各ワークフローが履歴に残すスキップされた実行の数です。古いスキップされた実行は削除されます。何かを行った実行は常に残ります。",
   "a8db80235fa5f820": "保持するスキップされた実行をデフォルトに戻す",
   "b02798098387a77e": "保持するスキップされた実行",
-  "bb45f1f3e73b1a88": "混在",
   "422e363ab481f5f5": "入力したメッセージに単独の ultracode: があると、エージェントはそのタスク用の動的ワークフローを計画できます。バッククォートやコードブロック内では通常のテキストです。承認はスレッドの実行モードに従って引き続き求められます。",
   "04fd2d6964a523ac": "動的ワークフローのキーワード",
   "1385dbf1d12edecf": "中",
@@ -17295,6 +17357,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -17858,6 +17921,8 @@
   "d4928279c839faef": "このプロジェクトで上書きされています。値の取得元を表示",
   "6354a335c8a432c8": "オン",
   "90fc5f40ed8b2f39": "オフ",
+  "5a6566c6fd40da9c": "この環境でプロバイダーを管理する権限がありません。",
+  "fd6b31e6fc7463f7": "保存済み API キーを維持しました",
   "fd903fa1e8831d23": ["エンドポイント: ", ["url"]],
   "111014a2aebc3a13": "任意の一時 API キー",
   "9c879fc1e77251e8": "無効",
@@ -17888,9 +17953,22 @@
   "245c4473a9c5c88f": "モデル",
   "e141c49816ed7a1f": "このプロジェクトで上書きされています",
   "8f720dbf8548f490": "/v1/models から同期",
+  "e159f9ebab9e8bdd": "保存すると、保存済みの API キーは削除されます。",
+  "e7bfb59665bf087a": "保存済みのキーを維持するには、API キーを空のままにしてください。",
+  "32fe8f15072fda2e": "保存済み API キーを維持",
+  "ca4fadb0f9c2acc1": "保存済み API キーをクリア",
+  "dc3a2eb989107c35": "エンドポイントを保存",
   "63073a9884e1b852": "このインスタンスにはまだエンドポイント URL が保存されていません。",
   "f359b98e08101146": "一時 API キー",
   "f60668b2d2684b11": "この取得にのみ使用され、保存されません。空にするとインスタンスに保存された API キーを使用します。",
+  "0c37dd12f362d349": [
+    "選択したモデルを適用 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     {
       "i": 1,
@@ -18017,11 +18095,20 @@
   "6714322d2cc16303": "API エンドポイントのベース URL（例: https://api.deepseek.com）。",
   "90f2431a57a9cb4f": "プロトコル",
   "b1024eb645d00883": "エンドポイントが話すワイヤプロトコル。記録済みのプロトコルのみ提供されます。",
+  "e9ba43b1eaa7a2aa": "リレーのエンドポイント URL",
+  "a804f735ce175f83": "リレーまたはカスタム API エンドポイントのベース URL（例: https://api.deepseek.com/v1）。モデル検出はここから /models アドレスを導出します。",
+  "125ba26d36785dc1": "リレーが話すワイヤプロトコル。ドキュメントに記載されているものを選択してください。記録済みのプロトコルのみ提供されます。",
+  "67b9b59156e43acc": "リレーの API キー",
+  "a60a202a4710d2a4": "ホスト上で個別に保存され、保存先のエンドポイント URL にのみ送信されます。キーが不要なリレーでは空のままにしてください。",
+  "b6ce617f35ed7173": "Pi バイナリのパス",
+  "d4fa301372f05a80": "このエンドポイントを実行する Pi バイナリのパス。空のままにすると、サーバーの PATH 上の pi を使用します。",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "このエンドポイントを実行する Pi コーディングエージェントのバイナリのパスです。",
   "1fa8c8fbcc35fbcb": "ホストに別途保存され、保存先のエンドポイント URL にのみ送信されます。",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "実行ファイル",
   "b3cc9547be2143e3": "この環境での実行ファイル名またはパス。",
   "179f379d4573d10f": "例: dsh",
@@ -18329,11 +18416,27 @@
   "4f113bb0bc732b3d": "クリア",
   "ef16bd68eb5cf82b": "このエンドポイントからモデルが返されませんでした。",
   "62811d4c5a139b6c": "このフィルターに一致するモデルはありません。",
+  "2906c89526960caa": [
+    "表示中 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "モデル"
+  ],
+  "8abd87fbb8f38cd3": "さらに表示 (+100)",
   "23d7e7d3a66b539f": "モデルを手動で追加",
   "e8602b7eefd24cb0": "モデル ID はカンマ、セミコロン、または改行で区切ってください。",
   "bff287aee71a6b69": "モデルを追加",
   "047c75a7f7a9521c": "選択したモデル",
   "973a8fda8936c1d5": "まだモデルが選択されていません。",
+  "ace3070cbeb32e31": "表示を減らす",
   "add9fe899cdbb545": "名前を変更するには、この環境に接続してください。",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "マシン名",
@@ -21009,6 +21112,10 @@
   "9d08774ad0daeffe": "ultracode キーワード 動的ワークフロー 許可 エージェント",
   "30425abe2d1a942d": "動的ワークフロー 規模 エージェント 小 中 大 無制限",
   "ad9c3407cab83d7a": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "ベータ 圧縮 コンテキスト コンテキストウィンドウ 要約 停止 compact Codex Claude Pi OpenCode",
   "68cb5aca87d53d1d": "ベータ mcp サーバー ゲートウェイ サインイン oauth トークン claude codex コネクタ プロキシ",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -22699,49 +22806,5 @@
   "8a7fde7c3ead39fc": "レビューガイドの準備ができました",
   "6d7f7e9d1c304fbf": "レビューガイドの作成に失敗しました",
   "3c0251c48f1b09b1": "ガイドを開く",
-  "f105ebba00bd4f07": "レビューガイドを開始できませんでした",
-  "f05d33376a1600ca": "T4 Bots に戻る",
-  "8dbbee6edcf0335e": "T4 Bots のサイドチャットを使うには、Labs で T4 Bots を有効にしてください。",
-  "cbcf6e42299b26da": "グループチャットを開始する前に、設定で利用可能なモデルを少なくとも 1 つ有効にしてください。",
-  "b845e7c4b60b98a0": "T4 Harness を有効にできませんでした",
-  "5a6566c6fd40da9c": "この環境でプロバイダーを管理する権限がありません。",
-  "fd6b31e6fc7463f7": "保存済み API キーを維持しました",
-  "e159f9ebab9e8bdd": "保存すると、保存済みの API キーは削除されます。",
-  "e7bfb59665bf087a": "保存済みのキーを維持するには、API キーを空のままにしてください。",
-  "32fe8f15072fda2e": "保存済み API キーを維持",
-  "ca4fadb0f9c2acc1": "保存済み API キーをクリア",
-  "dc3a2eb989107c35": "エンドポイントを保存",
-  "0c37dd12f362d349": [
-    "選択したモデルを適用 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "リレーのエンドポイント URL",
-  "a804f735ce175f83": "リレーまたはカスタム API エンドポイントのベース URL（例: https://api.deepseek.com/v1）。モデル検出はここから /models アドレスを導出します。",
-  "125ba26d36785dc1": "リレーが話すワイヤプロトコル。ドキュメントに記載されているものを選択してください。記録済みのプロトコルのみ提供されます。",
-  "67b9b59156e43acc": "リレーの API キー",
-  "a60a202a4710d2a4": "ホスト上で個別に保存され、保存先のエンドポイント URL にのみ送信されます。キーが不要なリレーでは空のままにしてください。",
-  "b6ce617f35ed7173": "Pi バイナリのパス",
-  "d4fa301372f05a80": "このエンドポイントを実行する Pi バイナリのパス。空のままにすると、サーバーの PATH 上の pi を使用します。",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "表示中 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " / ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "モデル"
-  ],
-  "8abd87fbb8f38cd3": "さらに表示 (+100)",
-  "ace3070cbeb32e31": "表示を減らす"
+  "f105ebba00bd4f07": "レビューガイドを開始できませんでした"
 }

@@ -11452,11 +11452,11 @@
   ],
   "d951cb8c12ccd52e": "Otwórz w…",
   "88c91fd12cf0f7d7": "Wybierz edytor",
+  "6ff400e4e7680062": ["Przełącz czat boczny T4 Bots (", ["count"], " aktywne)"],
+  "43d23af6d916aaf4": "Przełącz czat boczny T4 Bots",
   "cdda050d769e26c1": "Przełącz panel szczegółów wątku",
   "635f510f4af6bde9": ["Przełącz szczegóły wątku (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Przełącz szczegóły wątku",
-  "6ff400e4e7680062": ["Przełącz czat boczny T4 Bots (", ["count"], " aktywne)"],
-  "43d23af6d916aaf4": "Przełącz czat boczny T4 Bots",
   "767a05d136c8f38e": ["Przełącz panel terminala (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Przełącz panel terminala",
   "69605e01d600b453": "Panel terminala jest niedostępny",
@@ -11474,6 +11474,36 @@
   "688280f8a1e75025": "Wyłącz",
   "54fd01d491274bad": "Wiadomości w tym wątku mogą automatycznie uruchomić proces.",
   "5478d57ebbbf32af": "Wiadomości w tym wątku trafiają do zwykłego czatu.",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -11485,6 +11515,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -11659,6 +11697,7 @@
   "1c6364f171ad0ff0": "Dodaje ten czat boczny do następnej wiadomości głównego wątku.",
   "45c215da3febd92d": "Usuń czat boczny",
   "62f78eb2a68beddf": "Zamknij czat boczny",
+  "f05d33376a1600ca": "Wróć do T4 Bots",
   "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
   "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
   "a5e57fdfde50aade": "Dodaj do czatu",
@@ -12233,15 +12272,31 @@
   "c64ab020a8d1c210": "Model",
   "136013e7423f1927": "Pokój T4 Bots",
   "724d4e01f9b025ec": "Otwórz pełną stronę T4 Bots",
+  "966e075896d2c994": "T4 Bots są wyłączone",
+  "8dbbee6edcf0335e": "Włącz T4 Bots w Labs, aby korzystać z czatu bocznego T4 Bots.",
   "6bfff6aae236cca4": "Nowy czat grupowy",
   "eaf52f7b04cabd81": "Pełna strona",
+  "0cdb7018313c76d7": "Wczytywanie pokojów T4 Bots…",
   "ccf468daa08966cd": "Rozpocznij czat grupowy T4 Bots",
   "c291f7705e9b381b": "Wybierz T4 Bots z folderu t4-bots. Każdy otrzyma własny dedykowany wątek w tym pokoju, ograniczony trybem działania tego wątku.",
   "ec591eb115571d72": "Wczytywanie T4 Bots…",
   "898828f3d2941e18": "Nie znaleziono jeszcze T4 Bots w folderze t4-bots tego serwera.",
   "7481bab825c1bee5": "Brak dostępnego modelu",
   "8f85d03dd3e62bfe": "Nazwa czatu grupowego",
+  "cbcf6e42299b26da": "Przed rozpoczęciem czatu grupowego włącz co najmniej jeden dostępny model w Ustawieniach.",
   "a1d40750878fc84d": "Rozpocznij czat grupowy T4 Bots",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["Zatrzymywanie ", ["name"], ". Cofnięcie pozwoli mu działać dalej."],
   "6496ef2730dbfca6": "Nie udało się zapisać polecenia workflow",
   "f0b0fa50a67f6fba": ["Zapisano /", ["name"], " w tym projekcie"],
@@ -17426,13 +17481,11 @@
   "b07191acfe62eb29": "Wczytywanie niezakończonej pracy…",
   "5ec3c9caf8c94d48": "Nie udało się wczytać niezakończonej pracy.",
   "d89b971a822105a2": "Wszyscy nadrobili zaległości.",
-  "966e075896d2c994": "T4 Bots są wyłączone",
   "cf0010ca2b9f99f1": "Włącz T4 Bots w Labs, aby otwierać T4 Bots z palety poleceń.",
   "96a93da2b0cbb58c": "Otwórz Laboratorium",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "Połącz środowisko, aby korzystać z T4 Bots.",
   "099f7e25532a4d8d": "To środowisko nie jest połączone.",
-  "0cdb7018313c76d7": "Wczytywanie pokojów T4 Bots…",
   "5253b2ebd6c9e64b": "Nie ma jeszcze pokojów T4 Bots.",
   "b64caa335fca6053": "wzmianki",
   "c0850b88b708db27": "wszyscy",
@@ -17650,8 +17703,9 @@
   "6d514bae93eaa6c6": "Wybierz ACP albo skonfiguruj go ręcznie.",
   "41f5ded3b43327ed": "Lokalne polecenie ACP",
   "f2c54a3cbb70d886": "Lokalne ACP",
-  "4d4bae0235d33bf5": "Nie udało się dodać instancji dostawcy",
+  "b845e7c4b60b98a0": "Nie udało się włączyć T4 Harness",
   "bdd4f321d5e8a584": "Aktualizacja ustawień nie powiodła się.",
+  "4d4bae0235d33bf5": "Nie udało się dodać instancji dostawcy",
   "6b2748dff14da0f2": "Dodano instancję dostawcy",
   "2d287723ff1c491a": ["Dodano instancję ", ["provider"], " '", ["instanceId"], "'."],
   "c269e209043238c5": "Pokaż więcej",
@@ -19519,6 +19573,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Linki dla gości",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "Mieszane",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Przepływy pracy",
   "5c60c66007e91321": "Pokoje",
@@ -19526,7 +19589,6 @@
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
-  "bb45f1f3e73b1a88": "Mieszane",
   "422e363ab481f5f5": "Samodzielne ultracode: w napisanej wiadomości pozwala agentowi zaplanować dynamiczny workflow dla tego zadania. W backtickach lub bloku kodu to zwykły tekst. Agent nadal prosi o zatwierdzenie zgodnie z trybem działania wątku.",
   "04fd2d6964a523ac": "Słowo kluczowe dynamicznego workflow",
   "1385dbf1d12edecf": "Średni",
@@ -19553,6 +19615,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -20135,6 +20198,8 @@
   "d4928279c839faef": "Nadpisane dla tego projektu. Pokaż, skąd pochodzi ta wartość",
   "6354a335c8a432c8": "Wł.",
   "90fc5f40ed8b2f39": "Wył.",
+  "5a6566c6fd40da9c": "Nie masz uprawnień do zarządzania dostawcami w tym środowisku.",
+  "fd6b31e6fc7463f7": "Zachowano zapisany klucz API",
   "fd903fa1e8831d23": ["Punkt końcowy: ", ["url"]],
   "111014a2aebc3a13": "Opcjonalny tymczasowy klucz API",
   "9c879fc1e77251e8": "Wyłączone",
@@ -20165,9 +20230,22 @@
   "245c4473a9c5c88f": "Modele",
   "e141c49816ed7a1f": "Nadpisane dla tego projektu",
   "8f720dbf8548f490": "Synchronizuj z /v1/models",
+  "e159f9ebab9e8bdd": "Zapisany klucz API zostanie usunięty po zapisaniu.",
+  "e7bfb59665bf087a": "Pozostaw klucz API pusty, aby zachować zapisany.",
+  "32fe8f15072fda2e": "Zachowaj zapisany klucz API",
+  "ca4fadb0f9c2acc1": "Wyczyść zapisany klucz API",
+  "dc3a2eb989107c35": "Zapisz punkt końcowy",
   "63073a9884e1b852": "Na tej instancji nie zapisano jeszcze adresu URL punktu końcowego.",
   "f359b98e08101146": "Tymczasowy klucz API",
   "f60668b2d2684b11": "Używany tylko do tego pobierania i nie jest zapisywany. Pozostaw puste, aby użyć zapisanego klucza API instancji.",
+  "0c37dd12f362d349": [
+    "Zastosuj wybrane modele (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     "Uwierzytelniono jako",
     " ",
@@ -20299,11 +20377,20 @@
   "6714322d2cc16303": "Bazowy adres URL punktu końcowego API, na przykład https://api.deepseek.com.",
   "90f2431a57a9cb4f": "Protokół",
   "b1024eb645d00883": "Protokół transmisji używany przez punkt końcowy. Oferowane są tylko zarejestrowane protokoły.",
+  "e9ba43b1eaa7a2aa": "Adres URL punktu końcowego przekaźnika",
+  "a804f735ce175f83": "Bazowy adres URL przekaźnika lub niestandardowego punktu końcowego API, na przykład https://api.deepseek.com/v1. Wykrywanie modeli wyprowadza z niego adres /models.",
+  "125ba26d36785dc1": "Protokół transmisji używany przez przekaźnik. Wybierz ten wymieniony w jego dokumentacji; oferowane są tylko zarejestrowane protokoły.",
+  "67b9b59156e43acc": "Klucz API przekaźnika",
+  "a60a202a4710d2a4": "Przechowywany osobno na hoście i wysyłany tylko do adresu URL punktu końcowego, dla którego go zapisano. Pozostaw pusty dla przekaźnika, który nie wymaga klucza.",
+  "b6ce617f35ed7173": "Ścieżka do pliku binarnego Pi",
+  "d4fa301372f05a80": "Ścieżka do pliku binarnego Pi, który uruchamia ten punkt końcowy. Pozostaw pustą, aby użyć pi z PATH serwera.",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "Ścieżka do pliku binarnego agenta kodującego Pi, który uruchamia ten punkt końcowy.",
   "1fa8c8fbcc35fbcb": "Przechowywane osobno na hoście i wysyłane tylko do adresu URL punktu końcowego, dla którego je zapisano.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "Plik wykonywalny",
   "b3cc9547be2143e3": "Nazwa lub ścieżka pliku wykonywalnego na tym środowisku.",
   "179f379d4573d10f": "np. dsh",
@@ -20614,11 +20701,27 @@
   "4f113bb0bc732b3d": "Wyczyść",
   "ef16bd68eb5cf82b": "Ten punkt końcowy nie zwrócił żadnych modeli.",
   "62811d4c5a139b6c": "Żaden model nie pasuje do tego filtra.",
+  "2906c89526960caa": [
+    "Wyświetlanie ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "modeli"
+  ],
+  "8abd87fbb8f38cd3": "Pokaż więcej (+100)",
   "23d7e7d3a66b539f": "Dodaj modele ręcznie",
   "e8602b7eefd24cb0": "Oddziel identyfikatory modeli przecinkami, średnikami lub znakami nowej linii.",
   "bff287aee71a6b69": "Dodaj modele",
   "047c75a7f7a9521c": "Wybrane modele",
   "973a8fda8936c1d5": "Nie wybrano jeszcze żadnych modeli.",
+  "ace3070cbeb32e31": "Pokaż mniej",
   "add9fe899cdbb545": "Połącz się z tym środowiskiem, aby zmienić jego nazwę.",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "Nazwa komputera",
@@ -23413,6 +23516,10 @@
   "9d08774ad0daeffe": "ultracode słowo kluczowe dynamiczny workflow pozwolenie agenci",
   "30425abe2d1a942d": "dynamiczny workflow skala agenci mały średni duży bez ograniczeń",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -25356,49 +25463,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "f05d33376a1600ca": "Wróć do T4 Bots",
-  "8dbbee6edcf0335e": "Włącz T4 Bots w Labs, aby korzystać z czatu bocznego T4 Bots.",
-  "cbcf6e42299b26da": "Przed rozpoczęciem czatu grupowego włącz co najmniej jeden dostępny model w Ustawieniach.",
-  "b845e7c4b60b98a0": "Nie udało się włączyć T4 Harness",
-  "5a6566c6fd40da9c": "Nie masz uprawnień do zarządzania dostawcami w tym środowisku.",
-  "fd6b31e6fc7463f7": "Zachowano zapisany klucz API",
-  "e159f9ebab9e8bdd": "Zapisany klucz API zostanie usunięty po zapisaniu.",
-  "e7bfb59665bf087a": "Pozostaw klucz API pusty, aby zachować zapisany.",
-  "32fe8f15072fda2e": "Zachowaj zapisany klucz API",
-  "ca4fadb0f9c2acc1": "Wyczyść zapisany klucz API",
-  "dc3a2eb989107c35": "Zapisz punkt końcowy",
-  "0c37dd12f362d349": [
-    "Zastosuj wybrane modele (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "Adres URL punktu końcowego przekaźnika",
-  "a804f735ce175f83": "Bazowy adres URL przekaźnika lub niestandardowego punktu końcowego API, na przykład https://api.deepseek.com/v1. Wykrywanie modeli wyprowadza z niego adres /models.",
-  "125ba26d36785dc1": "Protokół transmisji używany przez przekaźnik. Wybierz ten wymieniony w jego dokumentacji; oferowane są tylko zarejestrowane protokoły.",
-  "67b9b59156e43acc": "Klucz API przekaźnika",
-  "a60a202a4710d2a4": "Przechowywany osobno na hoście i wysyłany tylko do adresu URL punktu końcowego, dla którego go zapisano. Pozostaw pusty dla przekaźnika, który nie wymaga klucza.",
-  "b6ce617f35ed7173": "Ścieżka do pliku binarnego Pi",
-  "d4fa301372f05a80": "Ścieżka do pliku binarnego Pi, który uruchamia ten punkt końcowy. Pozostaw pustą, aby użyć pi z PATH serwera.",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "Wyświetlanie ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "modeli"
-  ],
-  "8abd87fbb8f38cd3": "Pokaż więcej (+100)",
-  "ace3070cbeb32e31": "Pokaż mniej"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

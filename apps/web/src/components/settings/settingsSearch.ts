@@ -653,6 +653,22 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "process-requirements-model",
+    title: msg("Requirements & architecture model"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "environment-defaults",
+    searchTerms: [msg("process requirements architecture model clarification questions review")],
+  },
+  {
+    id: "process-builder-model",
+    title: msg("0→1 & implementation model"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "environment-defaults",
+    searchTerms: [msg("process builder implementation model greenfield scaffolding code")],
+  },
+  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "/settings/labs",

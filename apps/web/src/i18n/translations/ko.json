@@ -9873,11 +9873,11 @@
   ],
   "d951cb8c12ccd52e": "다음에서 열기…",
   "88c91fd12cf0f7d7": "편집기 선택",
+  "6ff400e4e7680062": ["T4 Bots 사이드 채팅 전환 (", ["count"], "개 활성)"],
+  "43d23af6d916aaf4": "T4 Bots 사이드 채팅 전환",
   "cdda050d769e26c1": "스레드 세부 정보 패널 전환",
   "635f510f4af6bde9": ["스레드 세부 정보 전환(", ["shortcut"], ")"],
   "5dbd0ec36daececc": "스레드 세부 정보 전환",
-  "6ff400e4e7680062": ["T4 Bots 사이드 채팅 전환 (", ["count"], "개 활성)"],
-  "43d23af6d916aaf4": "T4 Bots 사이드 채팅 전환",
   "767a05d136c8f38e": ["터미널 서랍 전환(", ["shortcut"], ")"],
   "9d058a18b3bf4322": "터미널 서랍 전환",
   "69605e01d600b453": "터미널 서랍을 사용할 수 없습니다",
@@ -9895,6 +9895,36 @@
   "688280f8a1e75025": "끄기",
   "54fd01d491274bad": "이 스레드의 메시지가 프로세스를 자동으로 시작할 수 있습니다.",
   "5478d57ebbbf32af": "이 스레드의 메시지는 일반 채팅으로 전달됩니다.",
+  "2df124e1a1707993": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting for your answer to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " at step ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "7e42422314332372": [
+    "Process ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is waiting at step ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "6dd77f6f5d3c51f6": [
     "Process ",
     {
@@ -9906,6 +9936,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "96f148cab6c082bd": [
+    "Process: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · waiting for you"
   ],
   "fb7fd213f1d9f1cf": [
     "Process: ",
@@ -10064,6 +10102,7 @@
   "1c6364f171ad0ff0": "이 사이드 채팅을 기본 스레드의 다음 메시지에 추가합니다.",
   "45c215da3febd92d": "사이드 채팅 삭제",
   "62f78eb2a68beddf": "사이드 채팅 닫기",
+  "f05d33376a1600ca": "T4 Bots로 돌아가기",
   "8d085c9ed0273724": "전체 워크플로 중지",
   "e7f34f4a3a1ad8ad": "서브에이전트 중지",
   "a5e57fdfde50aade": "채팅에 추가",
@@ -10599,15 +10638,31 @@
   "c64ab020a8d1c210": "모델",
   "136013e7423f1927": "T4 Bots 룸",
   "724d4e01f9b025ec": "전체 T4 Bots 페이지 열기",
+  "966e075896d2c994": "T4 Bots가 꺼져 있습니다",
+  "8dbbee6edcf0335e": "T4 Bots 사이드 채팅을 사용하려면 Labs에서 T4 Bots를 켜세요.",
   "6bfff6aae236cca4": "새 그룹 채팅",
   "eaf52f7b04cabd81": "전체 페이지",
+  "0cdb7018313c76d7": "T4 Bots 룸 불러오는 중…",
   "ccf468daa08966cd": "T4 Bots 그룹 채팅 시작",
   "c291f7705e9b381b": "t4-bots 폴더에서 T4 Bots를 선택하세요. 각 봇은 이 스레드의 런타임 모드 제한 내에서 이 룸에 전용 스레드를 갖습니다.",
   "ec591eb115571d72": "T4 Bots 불러오는 중…",
   "898828f3d2941e18": "이 서버의 t4-bots 폴더에서 아직 T4 Bots를 찾을 수 없습니다.",
   "7481bab825c1bee5": "사용 가능한 모델이 없습니다",
   "8f85d03dd3e62bfe": "그룹 채팅 이름",
+  "cbcf6e42299b26da": "그룹 채팅을 시작하기 전에 설정에서 사용 가능한 모델을 하나 이상 활성화하세요.",
   "a1d40750878fc84d": "T4 Bots 그룹 채팅 시작",
+  "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
+  "3da9c122a9234cc4": "Explain what should change, in a sentence.",
+  "70d708f684a36350": "Needs you",
+  "0b2896dde022507e": [
+    "Reason for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "32917488b4c8bdef": "Enter a reason before submitting.",
+  "72e7894896456738": "Submit",
   "dbc795b064a4a799": ["", ["name"], " 중지 중입니다. 되돌리면 계속 실행됩니다."],
   "6496ef2730dbfca6": "워크플로 명령을 저장하지 못했습니다",
   "f0b0fa50a67f6fba": ["/", ["name"], "을(를) 이 프로젝트에 저장했습니다"],
@@ -15261,13 +15316,11 @@
   "b07191acfe62eb29": "미완료 작업을 불러오는 중…",
   "5ec3c9caf8c94d48": "미완료 작업을 불러오지 못했습니다.",
   "d89b971a822105a2": "모두 최신 상태입니다.",
-  "966e075896d2c994": "T4 Bots가 꺼져 있습니다",
   "cf0010ca2b9f99f1": "Labs에서 T4 Bots를 켜면 명령 팔레트에서 T4 Bots를 열 수 있습니다.",
   "96a93da2b0cbb58c": "실험 기능 열기",
   "22ee915294ecb575": "T4 Bots",
   "ca0909561499c416": "T4 Bots를 사용하려면 환경을 연결하세요.",
   "099f7e25532a4d8d": "이 환경은 연결되어 있지 않습니다.",
-  "0cdb7018313c76d7": "T4 Bots 룸 불러오는 중…",
   "5253b2ebd6c9e64b": "아직 T4 Bots 룸이 없습니다.",
   "b64caa335fca6053": "멘션",
   "c0850b88b708db27": "전체",
@@ -15440,8 +15493,9 @@
   "6d514bae93eaa6c6": "ACP를 선택하거나 직접 구성하세요.",
   "41f5ded3b43327ed": "로컬 ACP 명령",
   "f2c54a3cbb70d886": "로컬 ACP",
-  "4d4bae0235d33bf5": "제공자 인스턴스를 추가할 수 없습니다",
+  "b845e7c4b60b98a0": "T4 Harness를 활성화할 수 없습니다",
   "bdd4f321d5e8a584": "설정 업데이트에 실패했습니다.",
+  "4d4bae0235d33bf5": "제공자 인스턴스를 추가할 수 없습니다",
   "6b2748dff14da0f2": "제공자 인스턴스 추가됨",
   "2d287723ff1c491a": [["provider"], " 인스턴스 '", ["instanceId"], "'이(가) 추가되었습니다."],
   "c269e209043238c5": "더 보기",
@@ -17179,6 +17233,15 @@
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "게스트 링크",
+  "4259844b2741fb97": "Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.",
+  "d7779aa8a17a8f37": "Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.",
+  "8fa210d721fbffad": "Requirements and architecture model",
+  "f5db1c749063703f": "0→1 and code implementation model",
+  "5ad2243c5d06de5e": "Connect an environment to choose its requirements and architecture model.",
+  "c984cdfaf5a4cbb7": "Connect an environment to choose its 0→1 and code implementation model.",
+  "6b4bc429f4bedf0f": "Requirements model not saved",
+  "76327b64000c4709": "Builder model not saved",
+  "bb45f1f3e73b1a88": "혼합",
   "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "워크플로",
   "5c60c66007e91321": "방",
@@ -17186,7 +17249,6 @@
   "1740c3938dd7faa9": "각 워크플로가 기록에 보관하는 건너뛴 실행 수입니다. 오래된 건너뛴 실행은 삭제되며, 무언가를 수행한 실행은 항상 보관됩니다.",
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
-  "bb45f1f3e73b1a88": "혼합",
   "422e363ab481f5f5": "입력한 메시지에 단독 ultracode: 가 있으면 에이전트가 해당 작업의 동적 워크플로를 계획할 수 있습니다. 백틱이나 코드 블록 안에서는 일반 텍스트입니다. 승인은 스레드의 실행 모드에 따라 계속 요청됩니다.",
   "04fd2d6964a523ac": "동적 워크플로 키워드",
   "1385dbf1d12edecf": "보통",
@@ -17213,6 +17275,7 @@
     },
     ". Turning it off stops every guest link."
   ],
+  "406daf0c62f87b56": "No providers available.",
   "9191453934ca4ff1": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -17775,6 +17838,8 @@
   "d4928279c839faef": "이 프로젝트에서 재정의됨. 이 값의 출처 표시",
   "6354a335c8a432c8": "켬",
   "90fc5f40ed8b2f39": "끔",
+  "5a6566c6fd40da9c": "이 환경에서 공급자를 관리할 권한이 없습니다.",
+  "fd6b31e6fc7463f7": "저장된 API 키 유지됨",
   "fd903fa1e8831d23": ["엔드포인트: ", ["url"]],
   "111014a2aebc3a13": "선택적 임시 API 키",
   "9c879fc1e77251e8": "비활성화됨",
@@ -17805,9 +17870,22 @@
   "245c4473a9c5c88f": "모델",
   "e141c49816ed7a1f": "이 프로젝트에서 재정의됨",
   "8f720dbf8548f490": "/v1/models에서 동기화",
+  "e159f9ebab9e8bdd": "저장하면 저장된 API 키가 제거됩니다.",
+  "e7bfb59665bf087a": "저장된 키를 유지하려면 API 키를 비워 두세요.",
+  "32fe8f15072fda2e": "저장된 API 키 유지",
+  "ca4fadb0f9c2acc1": "저장된 API 키 지우기",
+  "dc3a2eb989107c35": "엔드포인트 저장",
   "63073a9884e1b852": "이 인스턴스에 저장된 엔드포인트 URL이 아직 없습니다.",
   "f359b98e08101146": "임시 API 키",
   "f60668b2d2684b11": "이번 가져오기에만 사용되며 저장되지 않습니다. 비워 두면 인스턴스에 저장된 API 키를 사용합니다.",
+  "0c37dd12f362d349": [
+    "선택한 모델 적용 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "efdd729d1ffcfa07": [
     {
       "i": 1,
@@ -17934,11 +18012,20 @@
   "6714322d2cc16303": "API 엔드포인트의 기본 URL(예: https://api.deepseek.com).",
   "90f2431a57a9cb4f": "프로토콜",
   "b1024eb645d00883": "엔드포인트가 사용하는 유선 프로토콜입니다. 기록된 프로토콜만 제공됩니다.",
+  "e9ba43b1eaa7a2aa": "릴레이 엔드포인트 URL",
+  "a804f735ce175f83": "릴레이 또는 사용자 지정 API 엔드포인트의 기본 URL(예: https://api.deepseek.com/v1). 모델 검색은 이 주소에서 /models 주소를 파생합니다.",
+  "125ba26d36785dc1": "릴레이가 사용하는 유선 프로토콜입니다. 문서에 나열된 것을 선택하세요. 기록된 프로토콜만 제공됩니다.",
+  "67b9b59156e43acc": "릴레이 API 키",
+  "a60a202a4710d2a4": "호스트에 별도로 저장되며 저장된 엔드포인트 URL로만 전송됩니다. 키가 필요 없는 릴레이는 비워 두세요.",
+  "b6ce617f35ed7173": "Pi 바이너리 경로",
+  "d4fa301372f05a80": "이 엔드포인트를 실행하는 Pi 바이너리의 경로입니다. 비워 두면 서버의 PATH에 있는 pi를 사용합니다.",
+  "bf81a5123776ec69": "pi",
   "c0d72f25bfddee42": "이 엔드포인트를 실행하는 Pi 코딩 에이전트 바이너리의 경로입니다.",
   "1fa8c8fbcc35fbcb": "호스트에 따로 저장되며 저장된 엔드포인트 URL로만 전송됩니다.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
+  "879f8ca8c7b0618b": "Google Generative AI",
   "f22bc7b2110bce2c": "실행 파일",
   "b3cc9547be2143e3": "이 환경의 실행 파일 이름 또는 경로입니다.",
   "179f379d4573d10f": "예: dsh",
@@ -18240,11 +18327,27 @@
   "4f113bb0bc732b3d": "지우기",
   "ef16bd68eb5cf82b": "이 엔드포인트에서 반환된 모델이 없습니다.",
   "62811d4c5a139b6c": "이 필터와 일치하는 모델이 없습니다.",
+  "2906c89526960caa": [
+    "표시 중 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "모델"
+  ],
+  "8abd87fbb8f38cd3": "더 보기 (+100)",
   "23d7e7d3a66b539f": "모델 수동 추가",
   "e8602b7eefd24cb0": "모델 ID는 쉼표, 세미콜론 또는 줄바꿈으로 구분하세요.",
   "bff287aee71a6b69": "모델 추가",
   "047c75a7f7a9521c": "선택한 모델",
   "973a8fda8936c1d5": "아직 선택된 모델이 없습니다.",
+  "ace3070cbeb32e31": "간략히 보기",
   "add9fe899cdbb545": "이름을 바꾸려면 이 환경에 연결하세요.",
   "6cac5e273024edc6": "Update T4 on this environment to rename it.",
   "d9b307729a2ddeaf": "기기 이름",
@@ -20893,6 +20996,10 @@
   "9d08774ad0daeffe": "ultracode 키워드 동적 워크플로 허용 에이전트",
   "30425abe2d1a942d": "동적 워크플로 규모 에이전트 작음 보통 큼 제한 없음",
   "ad9c3407cab83d7a": "워크플로 기록 보관 삭제 오래된 건너뛴 실행 webhook workflow history retention skipped runs",
+  "b55a08e1471233dc": "Requirements & architecture model",
+  "7bbafbb5ab2ce3b3": "process requirements architecture model clarification questions review",
+  "014179a6294ea8a4": "0→1 & implementation model",
+  "a149f16ce94ab3fb": "process builder implementation model greenfield scaffolding code",
   "ab8f35e31aabf233": "베타 압축 컨텍스트 컨텍스트 창 요약 멈춤 Codex Claude Pi OpenCode",
   "68cb5aca87d53d1d": "베타 mcp 서버 게이트웨이 로그인 oauth 토큰 claude codex 커넥터 프록시",
   "632355022a1676f4": "beta endpoint custom api key openai anthropic compatible pi provider base url",
@@ -22563,49 +22670,5 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
-  "f05d33376a1600ca": "T4 Bots로 돌아가기",
-  "8dbbee6edcf0335e": "T4 Bots 사이드 채팅을 사용하려면 Labs에서 T4 Bots를 켜세요.",
-  "cbcf6e42299b26da": "그룹 채팅을 시작하기 전에 설정에서 사용 가능한 모델을 하나 이상 활성화하세요.",
-  "b845e7c4b60b98a0": "T4 Harness를 활성화할 수 없습니다",
-  "5a6566c6fd40da9c": "이 환경에서 공급자를 관리할 권한이 없습니다.",
-  "fd6b31e6fc7463f7": "저장된 API 키 유지됨",
-  "e159f9ebab9e8bdd": "저장하면 저장된 API 키가 제거됩니다.",
-  "e7bfb59665bf087a": "저장된 키를 유지하려면 API 키를 비워 두세요.",
-  "32fe8f15072fda2e": "저장된 API 키 유지",
-  "ca4fadb0f9c2acc1": "저장된 API 키 지우기",
-  "dc3a2eb989107c35": "엔드포인트 저장",
-  "0c37dd12f362d349": [
-    "선택한 모델 적용 (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "e9ba43b1eaa7a2aa": "릴레이 엔드포인트 URL",
-  "a804f735ce175f83": "릴레이 또는 사용자 지정 API 엔드포인트의 기본 URL(예: https://api.deepseek.com/v1). 모델 검색은 이 주소에서 /models 주소를 파생합니다.",
-  "125ba26d36785dc1": "릴레이가 사용하는 유선 프로토콜입니다. 문서에 나열된 것을 선택하세요. 기록된 프로토콜만 제공됩니다.",
-  "67b9b59156e43acc": "릴레이 API 키",
-  "a60a202a4710d2a4": "호스트에 별도로 저장되며 저장된 엔드포인트 URL로만 전송됩니다. 키가 필요 없는 릴레이는 비워 두세요.",
-  "b6ce617f35ed7173": "Pi 바이너리 경로",
-  "d4fa301372f05a80": "이 엔드포인트를 실행하는 Pi 바이너리의 경로입니다. 비워 두면 서버의 PATH에 있는 pi를 사용합니다.",
-  "bf81a5123776ec69": "pi",
-  "879f8ca8c7b0618b": "Google Generative AI",
-  "2906c89526960caa": [
-    "표시 중 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " / ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "모델"
-  ],
-  "8abd87fbb8f38cd3": "더 보기 (+100)",
-  "ace3070cbeb32e31": "간략히 보기"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
 }
