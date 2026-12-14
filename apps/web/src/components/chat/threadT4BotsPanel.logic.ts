@@ -1,7 +1,7 @@
 // 职责：T4 Bots 右侧侧聊天框与成员对话框共用的纯逻辑：模型优选、宿主房间匹配、房间活动汇总与默认 Bot 勾选。
-// 边界：只依赖 @t4tools/contracts 与 client-runtime 的纯读模型；不发 RPC、不读时钟、不依赖 React。
-// 不变量：selectPreferredBotModel 只返回启用且可用的模型，空列表返回 null；pickHostThreadRoom 永远优先宿主编织的 Room；
-//         活动计数非负且 total 等于 activeBots + openHandoffs + pendingProposals。
+// 边界：只依赖 @t4tools/contracts 与 client-runtime 的纯读模型；不发 RPC、不读时钟、不依赖 React；模块级 Map 只记当前会话的切房偏好。
+// 不变量：selectPreferredBotModel 只返回启用且可用的完整模型项，空列表返回 null；pickHostThreadRoom 绝不回退无关房间；
+//         活动计数非负且 total 等于 activeBots + openHandoffs + pendingProposals，只有当前 epoch 的 proposal 计入待批。
 import {
   ProviderInstanceId,
   type ModelSelection,
@@ -10,9 +10,12 @@ import {
   type Room,
   type RoomBot,
   type RoomMember,
+  type RoomPendingDelivery,
   type RoomSummary,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
 import { roomMemberThreadState } from "@t4tools/client-runtime/state/rooms";
 
 export interface BotModelChoice {
@@ -20,6 +23,7 @@ export interface BotModelChoice {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly model: string;
+  readonly aliases?: ReadonlyArray<string> | undefined;
   readonly label: string;
   readonly enabled: boolean;
   readonly isAvailable: boolean;
@@ -28,6 +32,7 @@ export interface BotModelChoice {
 export interface BotModelProviderModel {
   readonly slug: string;
   readonly name: string;
+  readonly aliases?: ReadonlyArray<string> | undefined;
   readonly supportsTextGeneration?: boolean | undefined;
 }
 
@@ -50,11 +55,15 @@ export function botModelChoices(
       if (model.supportsTextGeneration === false) continue;
       const slug = model.slug.trim();
       if (slug.length === 0) continue;
+      const aliases = model.aliases
+        ?.map((alias) => alias.trim())
+        .filter((alias) => alias.length > 0);
       choices.push({
         key: `${entry.instanceId}:${slug}`,
         instanceId: entry.instanceId,
         driverKind: entry.driverKind,
         model: slug,
+        ...(aliases && aliases.length > 0 ? { aliases } : {}),
         label: `${entry.displayName} · ${model.name}`,
         enabled: entry.enabled,
         isAvailable: entry.isAvailable,
@@ -69,44 +78,66 @@ export interface BotModelHint {
   readonly defaultModel?: ModelSelection | undefined;
 }
 
-const HINT_DRIVER_KINDS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  pi: ["t4", "pi"],
-  claude: ["claudeAgent", "claude"],
-  codex: ["codex"],
-  antigravity: ["antigravity"],
-};
-
-const HINT_INSTANCE_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  pi: ["t4", "pi"],
+const HINT_MATCHES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  pi: ["t4", "pi", "t4-harness"],
   claude: ["claudeAgent", "claude"],
   codex: ["codex"],
   antigravity: ["antigravity"],
 };
 
 function choiceMatchesAgentHint(choice: BotModelChoice, hint: string): boolean {
-  const drivers = HINT_DRIVER_KINDS[hint] ?? [hint];
-  const instances = HINT_INSTANCE_IDS[hint] ?? [hint];
-  return drivers.includes(choice.driverKind) || instances.includes(choice.instanceId);
+  const aliases = HINT_MATCHES[hint] ?? [hint];
+  return aliases.includes(choice.driverKind) || aliases.includes(choice.instanceId);
 }
 
-function selectionOf(choice: BotModelChoice): ModelSelection {
-  return { instanceId: choice.instanceId, model: choice.model };
+const T4_HARNESS_MODEL_PREFIX = "t4-harness/";
+
+function expandModelNames(model: string, aliases: ReadonlyArray<string> = []): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return;
+    names.add(trimmed);
+    const prefixed = trimmed.startsWith(T4_HARNESS_MODEL_PREFIX);
+    const bare = prefixed ? trimmed.slice(T4_HARNESS_MODEL_PREFIX.length) : trimmed;
+    if (bare.length === 0) return;
+    if (prefixed) names.add(bare);
+    else names.add(`${T4_HARNESS_MODEL_PREFIX}${bare}`);
+  };
+  add(model);
+  for (const alias of aliases) add(alias);
+  return names;
+}
+
+function choiceMatchesModel(choice: BotModelChoice, model: string): boolean {
+  const target = model.trim();
+  if (target.length === 0) return false;
+  if (choice.model === target) return true;
+  const choiceNames = expandModelNames(choice.model, choice.aliases);
+  for (const variant of expandModelNames(target)) {
+    if (choiceNames.has(variant)) return true;
+  }
+  return false;
+}
+
+function findChoiceForSelection(
+  choices: ReadonlyArray<BotModelChoice>,
+  selection: ModelSelection | null | undefined,
+): BotModelChoice | null {
+  if (selection === null || selection === undefined) return null;
+  const exact = choices.find(
+    (choice) =>
+      choice.instanceId === selection.instanceId && choiceMatchesModel(choice, selection.model),
+  );
+  if (exact !== undefined) return exact;
+  return choices.find((choice) => choiceMatchesModel(choice, selection.model)) ?? null;
 }
 
 function pickModelFromGroup(
   group: ReadonlyArray<BotModelChoice>,
   defaultModel: ModelSelection | undefined,
 ): BotModelChoice {
-  if (defaultModel !== undefined) {
-    const exact = group.find(
-      (choice) =>
-        choice.instanceId === defaultModel.instanceId && choice.model === defaultModel.model,
-    );
-    if (exact !== undefined) return exact;
-    const sameModel = group.find((choice) => choice.model === defaultModel.model);
-    if (sameModel !== undefined) return sameModel;
-  }
-  return group[0]!;
+  return findChoiceForSelection(group, defaultModel) ?? group[0]!;
 }
 
 /**
@@ -117,7 +148,7 @@ export function selectPreferredBotModel(
   bot: BotModelHint | null | undefined,
   modelChoices: ReadonlyArray<BotModelChoice>,
   fallbackSelection: ModelSelection | null | undefined,
-): ModelSelection | null {
+): BotModelChoice | null {
   const usable = modelChoices.filter(
     (choice) => choice.enabled && choice.isAvailable && choice.model.trim().length > 0,
   );
@@ -126,34 +157,53 @@ export function selectPreferredBotModel(
   const hint = bot?.agentHint?.trim().toLowerCase();
   if (hint !== undefined && hint.length > 0) {
     const matching = usable.filter((choice) => choiceMatchesAgentHint(choice, hint));
-    if (matching.length > 0) {
-      return selectionOf(pickModelFromGroup(matching, defaultModel));
-    }
+    if (matching.length > 0) return pickModelFromGroup(matching, defaultModel);
   }
-  if (defaultModel !== undefined) {
-    const exact = usable.find(
-      (choice) =>
-        choice.instanceId === defaultModel.instanceId && choice.model === defaultModel.model,
-    );
-    if (exact !== undefined) return selectionOf(exact);
-  }
+  const defaultChoice = findChoiceForSelection(usable, defaultModel);
+  if (defaultChoice !== null) return defaultChoice;
   if (fallbackSelection !== null && fallbackSelection !== undefined) {
     const exact = usable.find(
       (choice) =>
         choice.instanceId === fallbackSelection.instanceId &&
-        choice.model === fallbackSelection.model,
+        choiceMatchesModel(choice, fallbackSelection.model),
     );
-    if (exact !== undefined) return selectionOf(exact);
+    if (exact !== undefined) return exact;
     const sameInstance = usable.find(
       (choice) => choice.instanceId === fallbackSelection.instanceId,
     );
-    if (sameInstance !== undefined) return selectionOf(sameInstance);
+    if (sameInstance !== undefined) return sameInstance;
   }
-  return selectionOf(usable[0]!);
+  return usable[0]!;
 }
 
 export interface HostRoomCandidate {
   readonly room: Pick<Room, "id" | "hostThreadId">;
+  readonly members?: ReadonlyArray<Pick<RoomMember, "threadId">> | undefined;
+}
+
+const preferredRoomIdByThreadKey = new Map<string, string>();
+const displayedRoomMembersByThreadKey = new Map<string, ReadonlyArray<string>>();
+
+/** 记住本线程内用户主动切换的房间；键为 scopedThreadKey，不跨线程污染。 */
+export function rememberPreferredRoom(threadKey: string, roomId: string): void {
+  preferredRoomIdByThreadKey.set(threadKey, roomId);
+}
+
+export function preferredRoomIdForThread(threadKey: string): string | null {
+  return preferredRoomIdByThreadKey.get(threadKey) ?? null;
+}
+
+/** 记录当前 T4 Bots 面板展示房间的成员线程，供通知抑制做只读判断。 */
+export function rememberDisplayedRoomMembers(
+  threadKey: string,
+  memberThreadIds: ReadonlyArray<string> | null,
+): void {
+  if (memberThreadIds === null) displayedRoomMembersByThreadKey.delete(threadKey);
+  else displayedRoomMembersByThreadKey.set(threadKey, memberThreadIds);
+}
+
+export function displayedRoomMembersForThread(threadKey: string): ReadonlyArray<string> | null {
+  return displayedRoomMembersByThreadKey.get(threadKey) ?? null;
 }
 
 export function pickHostThreadRoom<T extends HostRoomCandidate>(
@@ -162,22 +212,25 @@ export function pickHostThreadRoom<T extends HostRoomCandidate>(
   preferredRoomId?: string | null,
 ): T | null {
   if (rooms.length === 0) return null;
-  const hostThreadId = threadRef?.threadId;
-  if (hostThreadId !== undefined) {
-    const host = rooms.find((summary) => summary.room.hostThreadId === hostThreadId);
-    if (host !== undefined) return host;
-  }
   if (preferredRoomId !== undefined && preferredRoomId !== null && preferredRoomId.length > 0) {
     const preferred = rooms.find((summary) => summary.room.id === preferredRoomId);
     if (preferred !== undefined) return preferred;
   }
-  return rooms[0] ?? null;
+  const threadId = threadRef?.threadId;
+  if (threadId !== undefined) {
+    const host = rooms.find((summary) => summary.room.hostThreadId === threadId);
+    if (host !== undefined) return host;
+    const member = rooms.find((summary) =>
+      summary.members?.some((candidate) => candidate.threadId === threadId),
+    );
+    if (member !== undefined) return member;
+  }
+  return null;
 }
 
 export interface RoomBotActivitySummary {
   readonly activeBots: number;
   readonly openAsks: number;
-  readonly openTells: number;
   readonly openHandoffs: number;
   readonly pendingProposals: number;
   readonly total: number;
@@ -186,37 +239,84 @@ export interface RoomBotActivitySummary {
 export interface RoomBotActivityRoom {
   readonly members: ReadonlyArray<Pick<RoomMember, "memberId" | "threadId" | "kind">>;
   readonly state: {
-    readonly pending: ReadonlyArray<unknown>;
+    readonly epoch: number;
+    readonly pending: ReadonlyArray<
+      Pick<RoomPendingDelivery, "status" | "epoch"> & Partial<Pick<RoomPendingDelivery, "kind">>
+    >;
     readonly openAsks: ReadonlyArray<unknown>;
-    readonly openTells?: ReadonlyArray<unknown> | undefined;
   };
 }
 
-/** 汇总房间活动：运行中 Bot、未结 openAsks/openTells 与待批提案。 */
+export interface RoomActivityThreadShell {
+  readonly id: ThreadId;
+  readonly runtime?: { readonly status: string; readonly activeRunId?: string | null } | null;
+  readonly status?: string;
+  readonly activeRunId?: string | null;
+}
+
+export type RoomActivityThreadSource =
+  | Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads">
+  | ReadonlyArray<RoomActivityThreadShell | EnvironmentThreadShell>;
+
+const LIVE_ROOM_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+function isThreadShellList(
+  source: RoomActivityThreadSource,
+): source is ReadonlyArray<RoomActivityThreadShell | EnvironmentThreadShell> {
+  return Array.isArray(source);
+}
+
+function threadShellIsActive(shell: RoomActivityThreadShell | EnvironmentThreadShell): boolean {
+  const runtime = "runtime" in shell ? shell.runtime : null;
+  const status = runtime?.status ?? ("status" in shell ? shell.status : undefined);
+  const activeRunId =
+    runtime?.activeRunId ?? ("activeRunId" in shell ? shell.activeRunId : undefined);
+  return (
+    (status !== undefined && LIVE_ROOM_THREAD_STATUSES.has(status)) ||
+    (activeRunId !== undefined && activeRunId !== null)
+  );
+}
+
+/** 汇总房间活动：运行中 Bot、未结 openAsks 与当前 epoch 的待批提案。 */
 export function summarizeRoomBotActivity(
   summary: RoomBotActivityRoom | RoomSummary | null | undefined,
-  snapshot?: Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads"> | null,
+  threadSource?: RoomActivityThreadSource | null,
 ): RoomBotActivitySummary {
   const members = summary?.members ?? [];
   let activeBots = 0;
-  if (snapshot !== undefined && snapshot !== null) {
-    for (const member of members) {
-      if (member.kind !== "bot") continue;
-      if (roomMemberThreadState(snapshot, member)?.active === true) activeBots += 1;
+  if (threadSource !== undefined && threadSource !== null) {
+    if (isThreadShellList(threadSource)) {
+      const shellsById = new Map(threadSource.map((shell) => [shell.id, shell]));
+      for (const member of members) {
+        if (member.kind !== "bot") continue;
+        const shell = shellsById.get(member.threadId);
+        if (shell !== undefined && threadShellIsActive(shell)) activeBots += 1;
+      }
+    } else {
+      for (const member of members) {
+        if (member.kind !== "bot") continue;
+        if (roomMemberThreadState(threadSource, member)?.active === true) activeBots += 1;
+      }
     }
   }
   const state = summary?.state;
   const openAsks = state?.openAsks.length ?? 0;
-  const openTells =
-    state !== undefined && "openTells" in state && Array.isArray(state.openTells)
-      ? state.openTells.length
-      : 0;
-  const openHandoffs = openAsks + openTells;
-  const pendingProposals = summary?.state.pending.length ?? 0;
+  const pendingProposals =
+    state === undefined
+      ? 0
+      : state.pending.filter((entry) => entry.status === "proposal" && entry.epoch === state.epoch)
+          .length;
+  // RoomRouteStateSummary has no openTells field; open handoffs mirror open asks to avoid double counts.
+  const openHandoffs = openAsks;
   return {
     activeBots,
     openAsks,
-    openTells,
     openHandoffs,
     pendingProposals,
     total: activeBots + openHandoffs + pendingProposals,

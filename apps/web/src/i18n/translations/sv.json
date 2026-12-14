@@ -18011,7 +18011,7 @@
   "6601877529f4e924": "Mapprader på två rader",
   "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
   "d5955ff43dc976f4": "Fristående trådfönster",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "Kör en OpenAI-kompatibel eller Anthropic-kompatibel slutpunkt som en leverantör på Pi. Lägg till slutpunkter under Leverantörer efter att du aktiverat detta.",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Gästlänkar",
@@ -18777,12 +18777,12 @@
   "03061f8b23d9e122": "Google-konto",
   "acb057fb20f6832a": "Gemini API-nyckel",
   "100e50358fc96dc1": "Lokalt kommando",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "Slutpunktens URL",
+  "6714322d2cc16303": "Bas-URL för API-slutpunkten, till exempel https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protokoll",
+  "b1024eb645d00883": "Det trådprotokoll slutpunkten talar. Endast registrerade protokoll erbjuds.",
+  "c0d72f25bfddee42": "Sökväg till binären för kodagenten Pi som kör den här slutpunkten.",
+  "1fa8c8fbcc35fbcb": "Lagras separat på värden och skickas endast till slutpunkts-URL:en som den sparades för.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -23567,5 +23567,49 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "f05d33376a1600ca": "Tillbaka till T4 Bots",
+  "8dbbee6edcf0335e": "Aktivera T4 Bots i Labs för att använda T4 Bots-sidochatten.",
+  "cbcf6e42299b26da": "Aktivera minst en tillgänglig modell i Inställningar innan du startar en gruppchatt.",
+  "b845e7c4b60b98a0": "Det gick inte att aktivera T4 Harness",
+  "5a6566c6fd40da9c": "Du har inte behörighet att hantera leverantörer i den här miljön.",
+  "fd6b31e6fc7463f7": "Sparad API-nyckel behölls",
+  "e159f9ebab9e8bdd": "Den sparade API-nyckeln tas bort när du sparar.",
+  "e7bfb59665bf087a": "Lämna API-nyckeln tom för att behålla den sparade.",
+  "32fe8f15072fda2e": "Behåll sparad API-nyckel",
+  "ca4fadb0f9c2acc1": "Rensa sparad API-nyckel",
+  "dc3a2eb989107c35": "Spara slutpunkt",
+  "0c37dd12f362d349": [
+    "Tillämpa valda modeller (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "Reläets slutpunkts-URL",
+  "a804f735ce175f83": "Bas-URL för reläet eller den anpassade API-slutpunkten, till exempel https://api.deepseek.com/v1. Modelldetekteringen härleder sin /models-adress från den.",
+  "125ba26d36785dc1": "Det trådprotokoll reläet talar. Välj det som står i dess dokumentation; endast registrerade protokoll erbjuds.",
+  "67b9b59156e43acc": "Reläets API-nyckel",
+  "a60a202a4710d2a4": "Lagras separat på värden och skickas endast till slutpunkts-URL:en som den sparades för. Lämna tom för ett relä som inte behöver någon nyckel.",
+  "b6ce617f35ed7173": "Sökväg till Pi-binären",
+  "d4fa301372f05a80": "Sökväg till Pi-binären som kör den här slutpunkten. Lämna tom för att använda pi från serverns PATH.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "Visar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " av ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "modeller"
+  ],
+  "8abd87fbb8f38cd3": "Visa fler (+100)",
+  "ace3070cbeb32e31": "Visa färre"
 }

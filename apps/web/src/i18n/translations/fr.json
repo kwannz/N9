@@ -18186,7 +18186,7 @@
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
   "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "Exécutez un point de terminaison compatible OpenAI ou Anthropic comme fournisseur sur Pi. Ajoutez des points de terminaison dans Fournisseurs après l’avoir activé.",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Liens invités",
@@ -18961,12 +18961,12 @@
   "03061f8b23d9e122": "Compte Google",
   "acb057fb20f6832a": "Clé d’API Gemini",
   "100e50358fc96dc1": "Commande locale",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "URL du point de terminaison",
+  "6714322d2cc16303": "URL de base du point de terminaison API, par exemple https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocole",
+  "b1024eb645d00883": "Protocole de communication utilisé par le point de terminaison. Seuls les protocoles enregistrés sont proposés.",
+  "c0d72f25bfddee42": "Chemin du binaire de l’agent de code Pi qui exécute ce point de terminaison.",
+  "1fa8c8fbcc35fbcb": "Stocké séparément sur l’hôte et envoyé uniquement à l’URL du point de terminaison pour laquelle il a été enregistré.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -23822,5 +23822,49 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "f05d33376a1600ca": "Retour à T4 Bots",
+  "8dbbee6edcf0335e": "Activez T4 Bots dans Labs pour utiliser le chat latéral T4 Bots.",
+  "cbcf6e42299b26da": "Activez au moins un modèle disponible dans Paramètres avant de démarrer un chat de groupe.",
+  "b845e7c4b60b98a0": "Impossible d’activer T4 Harness",
+  "5a6566c6fd40da9c": "Vous n’avez pas l’autorisation de gérer les fournisseurs dans cet environnement.",
+  "fd6b31e6fc7463f7": "Clé API enregistrée conservée",
+  "e159f9ebab9e8bdd": "La clé API enregistrée sera supprimée lors de l’enregistrement.",
+  "e7bfb59665bf087a": "Laissez la clé API vide pour conserver celle qui est enregistrée.",
+  "32fe8f15072fda2e": "Conserver la clé API enregistrée",
+  "ca4fadb0f9c2acc1": "Effacer la clé API enregistrée",
+  "dc3a2eb989107c35": "Enregistrer l’endpoint",
+  "0c37dd12f362d349": [
+    "Appliquer les modèles sélectionnés (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "URL de l’endpoint du relais",
+  "a804f735ce175f83": "URL de base du relais ou du point de terminaison API personnalisé, par exemple https://api.deepseek.com/v1. La découverte des modèles en déduit son adresse /models.",
+  "125ba26d36785dc1": "Protocole de communication utilisé par le relais. Choisissez celui indiqué dans sa documentation ; seuls les protocoles enregistrés sont proposés.",
+  "67b9b59156e43acc": "Clé API du relais",
+  "a60a202a4710d2a4": "Stockée séparément sur l’hôte et envoyée uniquement à l’URL du point de terminaison pour laquelle elle a été enregistrée. Laissez vide pour un relais sans clé.",
+  "b6ce617f35ed7173": "Chemin du binaire Pi",
+  "d4fa301372f05a80": "Chemin du binaire Pi qui exécute ce point de terminaison. Laissez vide pour utiliser le pi du PATH du serveur.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "Affichage de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "modèles"
+  ],
+  "8abd87fbb8f38cd3": "Afficher plus (+100)",
+  "ace3070cbeb32e31": "Afficher moins"
 }

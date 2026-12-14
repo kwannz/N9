@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -14,7 +15,9 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  type RightPanelSurface,
   useRightPanelStore,
+  withoutConversationSurfaces,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -1026,5 +1029,44 @@ describe("rightPanelStore", () => {
         .getState()
         .entries.some((entry) => entry.kind === "panel-tab" && entry.surface.kind === "t4-bots"),
     ).toBe(true);
+  });
+
+  it("∀ 弹出的面板：过滤 thread、linked-thread 与 t4-bots，并保持激活项有效", () => {
+    const surfaceArb = fc.constantFrom<RightPanelSurface>(
+      { id: "diff", kind: "diff" },
+      { id: "files", kind: "files" },
+      { id: "subagents", kind: "subagents" },
+      { id: "t4-bots", kind: "t4-bots" },
+      { id: "thread:t1", kind: "thread", threadId: ThreadId.make("t1") },
+    );
+    fc.assert(
+      fc.property(fc.array(surfaceArb, { maxLength: 6 }), (surfaces) => {
+        const active = surfaces[surfaces.length - 1] ?? null;
+        const state = {
+          isOpen: true,
+          activeSurfaceId: active?.id ?? null,
+          surfaces,
+        };
+        const projected = withoutConversationSurfaces(state);
+        expect(
+          projected.surfaces.some(
+            (surface) =>
+              surface.kind === "thread" ||
+              surface.kind === "linked-thread" ||
+              surface.kind === "t4-bots",
+          ),
+        ).toBe(false);
+        expect(projected.surfaces.length).toBeLessThanOrEqual(state.surfaces.length);
+        if (projected.surfaces.length === 0) {
+          expect(projected.activeSurfaceId).toBeNull();
+          if (state.surfaces.length > 0) {
+            expect(projected).toEqual({ isOpen: false, activeSurfaceId: null, surfaces: [] });
+          }
+        } else {
+          expect(projected.surfaces.some((s) => s.id === projected.activeSurfaceId)).toBe(true);
+        }
+      }),
+      { numRuns: 100 },
+    );
   });
 });

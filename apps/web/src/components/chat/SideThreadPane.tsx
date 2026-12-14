@@ -33,10 +33,13 @@ import { readLocalApi } from "../../localApi";
 import {
   hostRightPanel,
   rightPanelHostRef,
+  selectThreadRightPanelState,
   type ThreadSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentQueryData } from "../../state/query";
+import { roomEnvironment } from "../rooms/roomAtoms";
 import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -70,11 +73,13 @@ export function SubagentPaneHeader(props: {
   readonly title: string;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
+  readonly backLabel?: string | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const backLabel = props.backLabel ?? gt`Back to subagents`;
   return (
     <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
       {props.onBackToSubagents ? (
@@ -83,13 +88,13 @@ export function SubagentPaneHeader(props: {
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt`Back to subagents`}
+              aria-label={backLabel}
               onClick={props.onBackToSubagents}
             >
               <ArrowLeftIcon />
             </Button>
           }
-          label={gt`Back to subagents`}
+          label={backLabel}
           side="bottom"
         />
       ) : null}
@@ -192,9 +197,26 @@ export default function SideThreadPane(props: {
       ? scopeThreadRef(parentRef.environmentId, ownerParentId)
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
-  // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const kind = sideThreadKindOf(threadMeta) ?? "subagent";
-  const isSideChat = kind === "side-chat";
+  const panelHasT4BotsSurface = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(parentRef)).surfaces.some(
+      (surface) => surface.kind === "t4-bots",
+    ),
+  );
+  const sideThreadKind = sideThreadKindOf(threadMeta);
+  const isSideChat = sideThreadKind === "side-chat";
+  const isSubagent = sideThreadKind === "subagent" || sideThreadKind === "provider-subagent";
+  const needsRoomMembership = !isSideChat && !isSubagent && !panelHasT4BotsSurface;
+  const rooms = useEnvironmentQueryData(
+    needsRoomMembership
+      ? roomEnvironment.list({ environmentId: parentRef.environmentId, input: {} })
+      : null,
+  );
+  const isRoomMemberThread =
+    rooms?.rooms.some((summary) =>
+      summary.members.some((member) => member.threadId === threadId),
+    ) ?? false;
+  const isT4BotsThread =
+    !isSideChat && !isSubagent && (panelHasT4BotsSurface || isRoomMemberThread);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -255,15 +277,15 @@ export default function SideThreadPane(props: {
     }
   };
 
-  const matchedSubagent = isSideChat
-    ? undefined
-    : selectLatestSubagentsByChildThread(ownerParentProjection?.subagents ?? []).get(threadId);
+  const matchedSubagent = isSubagent
+    ? selectLatestSubagentsByChildThread(ownerParentProjection?.subagents ?? []).get(threadId)
+    : undefined;
   const timingSource = shell?.source ?? projectionToTimingSource(projection);
   const reconciledSubagent =
     matchedSubagent === undefined
       ? null
       : reconcileProjectedSubagentWithShell(matchedSubagent, timingSource);
-  const subagentStatus = isSideChat
+  const subagentStatus = !isSubagent
     ? null
     : reconciledSubagent !== null
       ? normalizeSubagentStatus(reconciledSubagent.status)
@@ -280,7 +302,7 @@ export default function SideThreadPane(props: {
     (entry) => entry.instanceId === subagentProviderInstanceId,
   );
   const subagentDriver = subagentProvider?.driver ?? matchedSubagent?.driver;
-  const stopTarget = isSideChat
+  const stopTarget = !isSubagent
     ? null
     : resolvePanelSubagentStopTarget({
         subagent: matchedSubagent,
@@ -335,10 +357,26 @@ export default function SideThreadPane(props: {
     thread === null
       ? isSideChat
         ? gt`Side chat`
-        : gt`Subagent`
+        : isSubagent
+          ? gt`Subagent`
+          : gt`Thread`
       : isSideChat
         ? thread.title
-        : formatSubagentDisplayTitle(thread.title);
+        : isSubagent
+          ? formatSubagentDisplayTitle(thread.title)
+          : thread.title;
+  const backToT4Bots = isT4BotsThread
+    ? () => {
+        const hostRef = rightPanelHostRef(parentRef);
+        const store = useRightPanelStore.getState();
+        const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
+        if (panel.surfaces.some((current) => current.kind === "t4-bots")) {
+          store.activateSurface(hostRef, "t4-bots");
+        } else {
+          store.open(hostRef, "t4-bots");
+        }
+      }
+    : undefined;
 
   return (
     <div
@@ -390,71 +428,78 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
-          onBackToSubagents={props.onBackToSubagents}
+          backLabel={isT4BotsThread ? gt`Back to T4 Bots` : undefined}
+          onBackToSubagents={
+            isT4BotsThread ? backToT4Bots : isSubagent ? props.onBackToSubagents : undefined
+          }
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}
           leading={
-            <ThreadRelationshipIcon
-              driver={subagentDriver}
-              provider={subagentProvider}
-              status={subagentStatus}
-            />
+            isSubagent ? (
+              <ThreadRelationshipIcon
+                driver={subagentDriver}
+                provider={subagentProvider}
+                status={subagentStatus}
+              />
+            ) : undefined
           }
           trailing={
-            <>
-              {subagentStatus !== null ? (
-                <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
-                  <span
-                    className={
-                      subagentRunning
-                        ? "text-info"
-                        : subagentStatus === "failed"
-                          ? "text-destructive"
-                          : undefined
-                    }
-                  >
-                    {threadRelationshipStatusLabel(subagentStatus, m)}
-                  </span>
-                  {showSubagentElapsed && subagentTiming !== null ? (
-                    <>
-                      <span aria-hidden>·</span>
-                      <AgentElapsed agent={subagentTiming} compact />
-                    </>
-                  ) : null}
-                </span>
-              ) : null}
-              {stopTarget !== null ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={
-                        stopTarget.kind === "workflow"
-                          ? gt`Stop entire workflow`
-                          : gt`Stop subagent`
+            isSubagent ? (
+              <>
+                {subagentStatus !== null ? (
+                  <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
+                    <span
+                      className={
+                        subagentRunning
+                          ? "text-info"
+                          : subagentStatus === "failed"
+                            ? "text-destructive"
+                            : undefined
                       }
-                      disabled={stopping}
-                      onClick={() => void stopSubagent()}
                     >
-                      {stopping ? (
-                        <Spinner size="xs" />
+                      {threadRelationshipStatusLabel(subagentStatus, m)}
+                    </span>
+                    {showSubagentElapsed && subagentTiming !== null ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <AgentElapsed agent={subagentTiming} compact />
+                      </>
+                    ) : null}
+                  </span>
+                ) : null}
+                {stopTarget !== null ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        aria-label={
+                          stopTarget.kind === "workflow"
+                            ? gt`Stop entire workflow`
+                            : gt`Stop subagent`
+                        }
+                        disabled={stopping}
+                        onClick={() => void stopSubagent()}
+                      >
+                        {stopping ? (
+                          <Spinner size="xs" />
+                        ) : (
+                          <SquareIcon className="size-3 fill-current text-destructive" />
+                        )}
+                      </Button>
+                    }
+                    label={
+                      stopTarget.kind === "workflow" ? (
+                        <T>Stop entire workflow</T>
                       ) : (
-                        <SquareIcon className="size-3 fill-current text-destructive" />
-                      )}
-                    </Button>
-                  }
-                  label={
-                    stopTarget.kind === "workflow" ? (
-                      <T>Stop entire workflow</T>
-                    ) : (
-                      <T>Stop subagent</T>
-                    )
-                  }
-                  side="bottom"
-                />
-              ) : null}
-            </>
+                        <T>Stop subagent</T>
+                      )
+                    }
+                    side="bottom"
+                  />
+                ) : null}
+              </>
+            ) : undefined
           }
         />
       )}

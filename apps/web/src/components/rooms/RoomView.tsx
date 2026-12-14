@@ -471,6 +471,11 @@ export function RoomView(props: {
                 member={member}
                 threadTitle={threadTitle(member.threadId)}
                 threadState={roomMemberThreadState(snapshot, member)}
+                currentHost={
+                  props.compact === true &&
+                  props.hostPanelRef !== undefined &&
+                  member.threadId === props.hostPanelRef.threadId
+                }
                 onOpenThread={() => openThread(member.threadId)}
                 onRemove={
                   member.kind === "bot" && canOperate
@@ -615,10 +620,57 @@ function MemberChip(props: {
   readonly member: RoomMember;
   readonly threadTitle: string | null;
   readonly threadState: RoomMemberThreadState | null;
+  readonly currentHost?: boolean;
   readonly onOpenThread: () => void;
   readonly onRemove: (() => void) | null;
 }) {
   const gt = useGT();
+  const label = (
+    <>
+      {props.member.kind === "bot" ? (
+        <BotIcon className="size-3 shrink-0" aria-hidden />
+      ) : (
+        <UserIcon className="size-3 shrink-0" aria-hidden />
+      )}
+      <span className="truncate font-medium">{props.member.name}</span>
+      {props.threadState === null ? null : (
+        <span
+          role="img"
+          className={[
+            "size-1.5 shrink-0 rounded-full",
+            props.threadState.needsAttention
+              ? "bg-warning"
+              : props.threadState.active
+                ? "bg-info"
+                : "bg-muted-foreground/40",
+          ].join(" ")}
+          aria-label={
+            props.threadState.needsAttention
+              ? gt`Needs attention`
+              : props.threadState.active
+                ? gt`Working now`
+                : gt`Idle`
+          }
+        />
+      )}
+      {props.threadTitle === null ? null : (
+        <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
+      )}
+    </>
+  );
+  if (props.currentHost === true) {
+    return (
+      <span
+        aria-current="true"
+        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs"
+      >
+        <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
+        <span className="shrink-0 text-muted-foreground">
+          <T>Current thread</T>
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
       <button
@@ -627,35 +679,7 @@ function MemberChip(props: {
         aria-label={gt`Open member thread`}
         onClick={props.onOpenThread}
       >
-        {props.member.kind === "bot" ? (
-          <BotIcon className="size-3 shrink-0" aria-hidden />
-        ) : (
-          <UserIcon className="size-3 shrink-0" aria-hidden />
-        )}
-        <span className="truncate font-medium">{props.member.name}</span>
-        {props.threadState === null ? null : (
-          <span
-            role="img"
-            className={[
-              "size-1.5 shrink-0 rounded-full",
-              props.threadState.needsAttention
-                ? "bg-warning"
-                : props.threadState.active
-                  ? "bg-info"
-                  : "bg-muted-foreground/40",
-            ].join(" ")}
-            aria-label={
-              props.threadState.needsAttention
-                ? gt`Needs attention`
-                : props.threadState.active
-                  ? gt`Working now`
-                  : gt`Idle`
-            }
-          />
-        )}
-        {props.threadTitle === null ? null : (
-          <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
-        )}
+        {label}
       </button>
       <button
         type="button"

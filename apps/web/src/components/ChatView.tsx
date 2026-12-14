@@ -39,11 +39,6 @@ import {
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
-import {
-  pickHostThreadRoom,
-  roomBotActivityStatus,
-  summarizeRoomBotActivity,
-} from "./chat/threadT4BotsPanel.logic";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
@@ -344,8 +339,7 @@ import {
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
-import { environmentSnapshotAtom, useEnvironmentShellHasSnapshot } from "../state/shell";
-import { roomEnvironment } from "./rooms/roomAtoms";
+import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
@@ -1283,22 +1277,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const roomsLabsEnabled = useRoomsLabsEnabled();
-  const t4BotsSnapshot = useAtomValue(environmentSnapshotAtom(environmentId));
-  const t4BotsRoomsQuery = useEnvironmentQuery(
-    roomsLabsEnabled && isServerThread && activeThreadRef !== null
-      ? roomEnvironment.list({ environmentId: activeThreadRef.environmentId, input: {} })
-      : null,
-  );
   const t4BotsProjectId = activeThread?.projectId ?? null;
-  const t4BotsProjectRooms =
-    t4BotsProjectId === null
-      ? []
-      : (t4BotsRoomsQuery.data?.rooms ?? []).filter(
-          (summary) => summary.room.projectId === t4BotsProjectId,
-        );
-  const t4BotsHostRoom = pickHostThreadRoom(t4BotsProjectRooms, activeThreadRef);
-  const t4BotsActivity = summarizeRoomBotActivity(t4BotsHostRoom, t4BotsSnapshot);
-  const t4BotsStatus = roomBotActivityStatus(t4BotsActivity);
   const t4BotsControlAvailable = roomsLabsEnabled && isServerThread && activeThreadRef !== null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
@@ -3962,9 +3941,9 @@ export default function ChatView(props: ChatViewProps) {
   ) : null;
   const panelToggleControlProps = {
     showT4BotsControl: t4BotsControlAvailable && !embedded,
+    t4BotsThreadRef: t4BotsControlAvailable ? activeThreadRef : null,
+    t4BotsProjectId: t4BotsControlAvailable ? t4BotsProjectId : null,
     t4BotsOpen: rightPanelOpen && activeRightPanelSurface?.kind === "t4-bots",
-    t4BotsBadgeCount: t4BotsActivity.total,
-    t4BotsStatus,
     onToggleT4Bots: toggleT4BotsSideChatStable,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
@@ -4062,7 +4041,7 @@ export default function ChatView(props: ChatViewProps) {
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-36 [-webkit-app-region:no-drag]"
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
@@ -4820,7 +4799,6 @@ export default function ChatView(props: ChatViewProps) {
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
           t4BotsAvailable={t4BotsControlAvailable}
-          t4BotsStatus={t4BotsStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

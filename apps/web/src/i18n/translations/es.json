@@ -18102,7 +18102,7 @@
   "6601877529f4e924": "Filas de carpeta en dos líneas",
   "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "Ejecuta un punto de conexión compatible con OpenAI o Anthropic como proveedor en Pi. Agrega puntos de conexión en Proveedores después de activarlo.",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Enlaces de invitado",
@@ -18876,12 +18876,12 @@
   "03061f8b23d9e122": "Cuenta de Google",
   "acb057fb20f6832a": "Clave de API de Gemini",
   "100e50358fc96dc1": "Comando local",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "URL del punto de conexión",
+  "6714322d2cc16303": "URL base del punto de conexión de la API, por ejemplo https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protocolo",
+  "b1024eb645d00883": "Protocolo de conexión que habla el punto de conexión. Solo se ofrecen los protocolos registrados.",
+  "c0d72f25bfddee42": "Ruta al binario del agente de programación Pi que ejecuta este punto de conexión.",
+  "1fa8c8fbcc35fbcb": "Se guarda por separado en el host y solo se envía a la URL del punto de conexión para la que se guardó.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -23723,5 +23723,49 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "f05d33376a1600ca": "Volver a T4 Bots",
+  "8dbbee6edcf0335e": "Activa T4 Bots en Labs para usar el chat lateral de T4 Bots.",
+  "cbcf6e42299b26da": "Activa al menos un modelo disponible en Ajustes antes de iniciar un chat grupal.",
+  "b845e7c4b60b98a0": "No se pudo activar T4 Harness",
+  "5a6566c6fd40da9c": "No tienes permiso para administrar proveedores en este entorno.",
+  "fd6b31e6fc7463f7": "Se conservó la clave API guardada",
+  "e159f9ebab9e8bdd": "La clave API guardada se eliminará al guardar.",
+  "e7bfb59665bf087a": "Deja la clave API vacía para conservar la guardada.",
+  "32fe8f15072fda2e": "Conservar la clave API guardada",
+  "ca4fadb0f9c2acc1": "Borrar la clave API guardada",
+  "dc3a2eb989107c35": "Guardar endpoint",
+  "0c37dd12f362d349": [
+    "Aplicar los modelos seleccionados (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "URL del endpoint del relay",
+  "a804f735ce175f83": "URL base del relay o del endpoint de API personalizado, por ejemplo https://api.deepseek.com/v1. El descubrimiento de modelos deriva de ella su dirección /models.",
+  "125ba26d36785dc1": "Protocolo de conexión que habla el relay. Elige el que figure en su documentación; solo se ofrecen los protocolos registrados.",
+  "67b9b59156e43acc": "Clave API del relay",
+  "a60a202a4710d2a4": "Se guarda por separado en el host y solo se envía a la URL del endpoint para la que se guardó. Déjalo vacío para un relay que no necesite clave.",
+  "b6ce617f35ed7173": "Ruta del binario de Pi",
+  "d4fa301372f05a80": "Ruta del binario de Pi que ejecuta este endpoint. Déjalo vacío para usar el pi del PATH del servidor.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "Mostrando ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "modelos"
+  ],
+  "8abd87fbb8f38cd3": "Mostrar más (+100)",
+  "ace3070cbeb32e31": "Mostrar menos"
 }

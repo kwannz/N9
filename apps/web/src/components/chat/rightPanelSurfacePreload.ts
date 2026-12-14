@@ -16,6 +16,11 @@ export const loadThreadPullRequestsPanel = () =>
     default: module.ThreadPullRequestsPanel,
   }));
 
+export const loadThreadT4BotsPanel = () =>
+  import("./ThreadT4BotsPanel").then((module) => ({
+    default: module.ThreadT4BotsPanel,
+  }));
+
 export function preloadPullRequestDetailPanel(): void {
   preloadChunk(loadPullRequestDetailPanel);
 }
@@ -28,6 +33,10 @@ export function preloadThreadPullRequestsPanel(): void {
   preloadChunk(loadThreadPullRequestsPanel);
 }
 
+export function preloadThreadT4BotsPanel(): void {
+  preloadChunk(loadThreadT4BotsPanel);
+}
+
 export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void {
   switch (kind) {
     case "pull-request":
@@ -38,6 +47,9 @@ export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void 
       return;
     case "pull-requests":
       preloadThreadPullRequestsPanel();
+      return;
+    case "t4-bots":
+      preloadThreadT4BotsPanel();
       return;
     default:
       return;

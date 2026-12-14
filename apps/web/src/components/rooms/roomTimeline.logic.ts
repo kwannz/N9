@@ -204,7 +204,8 @@ export interface RoomMentionToken {
   readonly query: string;
 }
 
-const ALPHANUMERIC = /[A-Za-z0-9]/u;
+// Mirrors apps/server/src/rooms/roomRouter.ts: an @ after these characters is part of a word or email.
+const MENTION_PREFIX_CHARACTER = /[A-Za-z0-9._+-]/u;
 const WHITESPACE = /\s/u;
 
 /** The `@token` whose body contains `caret`, so the candidate list follows the caret. */
@@ -218,14 +219,15 @@ export function mentionTokenAt(text: string, caret: number): RoomMentionToken | 
   }
   if (start === 0 || text[start - 1] !== "@") return null;
   const at = start - 1;
-  // 邮箱之类的 @ 不是点名：前面紧贴着字母或数字时不算。
-  if (at > 0 && ALPHANUMERIC.test(text[at - 1]!)) return null;
-  const query = text.slice(start, caret);
+  // 邮箱、路径或标识符里的 @ 不是点名：与服务端前导边界 [A-Za-z0-9._+-] 保持一致。
+  if (at > 0 && MENTION_PREFIX_CHARACTER.test(text[at - 1]!.normalize("NFC"))) return null;
+  const query = text.slice(start, caret).normalize("NFC");
   if (query.includes("@")) return null;
   return { start: at, end: caret, query };
 }
 
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}>'"，。；：！？）】》]+$/u;
+const TRAILING_PUNCTUATION =
+  /[.,;:!?)\]}>'"\uff0c\u3002\uff1b\uff1a\uff01\uff1f\uff09\u3011\u300b\u3001\u201d\u2019\u2026\u2014\uff5e]+$/u;
 
 export interface RoomMentionCandidate {
   readonly kind: "bot" | "everyone";
@@ -243,7 +245,7 @@ export function mentionCandidates(
   members: ReadonlyArray<RoomMember>,
   query: string,
 ): ReadonlyArray<RoomMentionCandidate> {
-  const normalized = query.replace(TRAILING_PUNCTUATION, "").trim().toLowerCase();
+  const normalized = query.normalize("NFC").replace(TRAILING_PUNCTUATION, "").trim().toLowerCase();
   const candidates: Array<RoomMentionCandidate & { readonly prefix: boolean }> = [];
   if (normalized.length === 0 || "everyone".startsWith(normalized)) {
     candidates.push({ kind: "everyone", name: "everyone", memberId: null, prefix: true });
@@ -251,7 +253,7 @@ export function mentionCandidates(
   const seen = new Set<string>();
   for (const member of members) {
     if (member.kind !== "bot") continue;
-    const name = member.name.trim();
+    const name = member.name.normalize("NFC").trim();
     const key = name.toLowerCase();
     if (name.length === 0 || seen.has(key)) continue;
     seen.add(key);
@@ -281,6 +283,6 @@ export function completeMention(
   const before = text.slice(0, token.start);
   const after = text.slice(token.end);
   const needsSpace = !WHITESPACE.test(after[0] ?? "");
-  const inserted = `@${name}${needsSpace ? " " : ""}`;
+  const inserted = `@${name.normalize("NFC")}${needsSpace ? " " : ""}`;
   return { text: `${before}${inserted}${after}`, caret: before.length + inserted.length };
 }

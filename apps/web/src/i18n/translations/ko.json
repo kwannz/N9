@@ -17175,7 +17175,7 @@
   "6601877529f4e924": "두 줄 폴더 행",
   "4d8fc9313e363b2d": "제목 메뉴나 마우스 오른쪽 버튼 메뉴에서 스레드를 별도 창으로 열 수 있습니다.",
   "d5955ff43dc976f4": "스레드 팝아웃 창",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "OpenAI 또는 Anthropic 호환 엔드포인트를 Pi의 공급자로 실행합니다. 활성화한 후 공급자에서 엔드포인트를 추가하세요.",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "게스트 링크",
@@ -17930,12 +17930,12 @@
   "03061f8b23d9e122": "Google 계정",
   "acb057fb20f6832a": "Gemini API 키",
   "100e50358fc96dc1": "로컬 명령",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "엔드포인트 URL",
+  "6714322d2cc16303": "API 엔드포인트의 기본 URL(예: https://api.deepseek.com).",
+  "90f2431a57a9cb4f": "프로토콜",
+  "b1024eb645d00883": "엔드포인트가 사용하는 유선 프로토콜입니다. 기록된 프로토콜만 제공됩니다.",
+  "c0d72f25bfddee42": "이 엔드포인트를 실행하는 Pi 코딩 에이전트 바이너리의 경로입니다.",
+  "1fa8c8fbcc35fbcb": "호스트에 따로 저장되며 저장된 엔드포인트 URL로만 전송됩니다.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -22563,5 +22563,49 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
+  "f05d33376a1600ca": "T4 Bots로 돌아가기",
+  "8dbbee6edcf0335e": "T4 Bots 사이드 채팅을 사용하려면 Labs에서 T4 Bots를 켜세요.",
+  "cbcf6e42299b26da": "그룹 채팅을 시작하기 전에 설정에서 사용 가능한 모델을 하나 이상 활성화하세요.",
+  "b845e7c4b60b98a0": "T4 Harness를 활성화할 수 없습니다",
+  "5a6566c6fd40da9c": "이 환경에서 공급자를 관리할 권한이 없습니다.",
+  "fd6b31e6fc7463f7": "저장된 API 키 유지됨",
+  "e159f9ebab9e8bdd": "저장하면 저장된 API 키가 제거됩니다.",
+  "e7bfb59665bf087a": "저장된 키를 유지하려면 API 키를 비워 두세요.",
+  "32fe8f15072fda2e": "저장된 API 키 유지",
+  "ca4fadb0f9c2acc1": "저장된 API 키 지우기",
+  "dc3a2eb989107c35": "엔드포인트 저장",
+  "0c37dd12f362d349": [
+    "선택한 모델 적용 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "릴레이 엔드포인트 URL",
+  "a804f735ce175f83": "릴레이 또는 사용자 지정 API 엔드포인트의 기본 URL(예: https://api.deepseek.com/v1). 모델 검색은 이 주소에서 /models 주소를 파생합니다.",
+  "125ba26d36785dc1": "릴레이가 사용하는 유선 프로토콜입니다. 문서에 나열된 것을 선택하세요. 기록된 프로토콜만 제공됩니다.",
+  "67b9b59156e43acc": "릴레이 API 키",
+  "a60a202a4710d2a4": "호스트에 별도로 저장되며 저장된 엔드포인트 URL로만 전송됩니다. 키가 필요 없는 릴레이는 비워 두세요.",
+  "b6ce617f35ed7173": "Pi 바이너리 경로",
+  "d4fa301372f05a80": "이 엔드포인트를 실행하는 Pi 바이너리의 경로입니다. 비워 두면 서버의 PATH에 있는 pi를 사용합니다.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "표시 중 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "모델"
+  ],
+  "8abd87fbb8f38cd3": "더 보기 (+100)",
+  "ace3070cbeb32e31": "간략히 보기"
 }
