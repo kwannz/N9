@@ -211,7 +211,7 @@ const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
   hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
   AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
 
-const isBlockedMetadataHost = (rawHostname: string): boolean => {
+export const isBlockedMetadataHost = (rawHostname: string): boolean => {
   const withoutTrailingDots = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   if (withoutTrailingDots === "metadata.google.internal") return true;
   const ipv4 = ipv4FromEmbeddedIpv6(withoutTrailingDots) ?? withoutTrailingDots;
@@ -229,12 +229,12 @@ const isBlockedMetadataHost = (rawHostname: string): boolean => {
   return false;
 };
 
-interface ResolvedAddress {
+export interface ResolvedAddress {
   readonly address: string;
   readonly family: number;
 }
 
-const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> => {
+export const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> => {
   const entries = Array.isArray(result) ? result : [result];
   const addresses: Array<ResolvedAddress> = [];
   for (const entry of entries) {
@@ -246,6 +246,54 @@ const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> 
       family:
         typeof record.family === "number" ? record.family : record.address.includes(":") ? 6 : 4,
     });
+  }
+  return addresses;
+};
+
+export type PinnedAddressErrorReason = "lookup_failed" | "no_addresses" | "blocked_address";
+
+// oxlint-disable-next-line effecttsgo/extends-native-error -- 共享给非 Effect 适配边界的解析错误，调用方会映射到各自失败类型。
+export class PinnedAddressError extends Error {
+  readonly reason: PinnedAddressErrorReason;
+
+  constructor(
+    reason: PinnedAddressErrorReason,
+    message: string,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "PinnedAddressError";
+    this.reason = reason;
+  }
+}
+
+export interface ResolvePinnedAddressesInput {
+  readonly hostname: string;
+  readonly lookup?: typeof NodeDnsPromises.lookup | undefined;
+}
+
+/** 解析域名并校验全部答案：任何元数据/链路本地/未指定地址都拒绝，失败抛 PinnedAddressError。 */
+export const resolvePinnedAddresses = async (
+  input: ResolvePinnedAddressesInput,
+): Promise<ReadonlyArray<ResolvedAddress>> => {
+  const lookupFn = input.lookup ?? NodeDnsPromises.lookup;
+  let raw: unknown;
+  try {
+    raw = await lookupFn(input.hostname, { all: true, verbatim: true });
+  } catch (cause) {
+    const detail =
+      cause instanceof Error && cause.message.trim().length > 0 ? cause.message : String(cause);
+    throw new PinnedAddressError("lookup_failed", detail, { cause });
+  }
+  const addresses = normalizeLookupResult(raw);
+  if (addresses.length === 0) {
+    throw new PinnedAddressError("no_addresses", "DNS lookup returned no addresses.");
+  }
+  if (addresses.some((entry) => isBlockedMetadataHost(entry.address))) {
+    throw new PinnedAddressError(
+      "blocked_address",
+      "The endpoint hostname resolves to a blocked metadata address.",
+    );
   }
   return addresses;
 };
@@ -274,7 +322,46 @@ const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Agent => {
   return new Agent({ connect: { lookup: pinnedLookup } });
 };
 
-const isIpLiteralHostname = (rawHostname: string): boolean => {
+export interface PinnedFetch {
+  readonly fetch: typeof globalThis.fetch;
+  readonly destroy: () => Promise<void>;
+}
+
+/** 构造绑定已校验地址的 undici fetch；调用方负责通过 destroy 释放连接池。 */
+export const makePinnedFetch = (addresses: ReadonlyArray<ResolvedAddress>): PinnedFetch => {
+  const agent = makePinnedAgent(addresses);
+  const pinnedFetch = ((
+    input: Parameters<typeof undiciFetch>[0],
+    init?: Parameters<typeof undiciFetch>[1],
+  ) =>
+    undiciFetch(input, { ...init, dispatcher: agent } as Parameters<
+      typeof undiciFetch
+    >[1])) as unknown as typeof globalThis.fetch;
+  return {
+    fetch: pinnedFetch,
+    destroy: async () => {
+      await agent.destroy().catch(() => {});
+    },
+  };
+};
+
+/** 在执行期内注入 pinned fetch，并在成功、失败或中断时都释放 Agent。 */
+export const withPinnedFetch = <A, E, R>(
+  addresses: ReadonlyArray<ResolvedAddress>,
+  use: (fetch: typeof globalThis.fetch) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    const pinned = makePinnedFetch(addresses);
+    return use(pinned.fetch).pipe(
+      Effect.ensuring(
+        Effect.promise(async () => {
+          await pinned.destroy();
+        }),
+      ),
+    );
+  });
+
+export const isIpLiteralHostname = (rawHostname: string): boolean => {
   const host = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   return parseIpv4(host) !== undefined || parseIpv6Hextets(host) !== undefined;
 };
@@ -640,7 +727,7 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
       await response.body?.cancel().catch(() => {});
     });
 
-  let pinnedAgent: Agent | undefined;
+  let pinnedFetch: PinnedFetch | undefined;
   const performRequest = (
     headers: Readonly<Record<string, string>>,
   ): Effect.Effect<Response, DiscoverProviderModelsError> =>
@@ -653,12 +740,12 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
           signal: controller.signal,
         };
         if (options.fetch !== undefined) return options.fetch(endpoint.endpointUrl, init);
-        // 默认路径用 undici fetch + 绑定已校验 IP 的 dispatcher，堵住校验与连接之间的 DNS rebinding。
-        const undiciInit = {
-          ...init,
-          ...(pinnedAgent === undefined ? {} : { dispatcher: pinnedAgent }),
-        } as unknown as Parameters<typeof undiciFetch>[1];
-        return undiciFetch(endpoint.endpointUrl, undiciInit) as unknown as Promise<Response>;
+        if (pinnedFetch !== undefined) return pinnedFetch.fetch(endpoint.endpointUrl, init);
+        // IP 字面量无需钉解析；其余默认路径由 pinned fetch 堵住校验与连接之间的 DNS rebinding。
+        return undiciFetch(
+          endpoint.endpointUrl,
+          init as unknown as Parameters<typeof undiciFetch>[1],
+        ) as unknown as Promise<Response>;
       },
       catch: (cause) =>
         failure("network_error", `Model discovery request failed: ${causeDescription(cause)}`, {
@@ -748,31 +835,32 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
   const attempt = Effect.gen(function* () {
     if (shouldResolveHostname) {
       const resolvedAddresses = yield* Effect.tryPromise({
-        try: async () =>
-          normalizeLookupResult(await lookupFn(endpointHostname, { all: true, verbatim: true })),
-        catch: (cause) =>
-          failure(
+        try: () => resolvePinnedAddresses({ hostname: endpointHostname, lookup: lookupFn }),
+        catch: (cause) => {
+          if (cause instanceof PinnedAddressError) {
+            if (cause.reason === "blocked_address") {
+              return failure(
+                "invalid_url",
+                "The endpoint hostname resolves to a blocked metadata address.",
+              );
+            }
+            if (cause.reason === "no_addresses") {
+              return failure("network_error", "Model discovery DNS lookup returned no addresses.", {
+                secret: apiKey,
+              });
+            }
+            return failure("network_error", `Model discovery DNS lookup failed: ${cause.message}`, {
+              secret: apiKey,
+            });
+          }
+          return failure(
             "network_error",
             `Model discovery DNS lookup failed: ${causeDescription(cause)}`,
-            {
-              secret: apiKey,
-            },
-          ),
+            { secret: apiKey },
+          );
+        },
       });
-      if (resolvedAddresses.length === 0) {
-        return yield* failure(
-          "network_error",
-          "Model discovery DNS lookup returned no addresses.",
-          { secret: apiKey },
-        );
-      }
-      if (resolvedAddresses.some((entry) => isBlockedMetadataHost(entry.address))) {
-        return yield* failure(
-          "invalid_url",
-          "The endpoint hostname resolves to a blocked metadata address.",
-        );
-      }
-      if (useDefaultFetch) pinnedAgent = makePinnedAgent(resolvedAddresses);
+      if (useDefaultFetch) pinnedFetch = makePinnedFetch(resolvedAddresses);
     }
     let response = yield* performRequest(
       relayDiscoveryRequestHeaders({
@@ -838,7 +926,7 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
     Effect.ensuring(
       Effect.promise(async () => {
         controller.abort();
-        if (pinnedAgent !== undefined) await pinnedAgent.destroy().catch(() => {});
+        if (pinnedFetch !== undefined) await pinnedFetch.destroy();
       }),
     ),
   );

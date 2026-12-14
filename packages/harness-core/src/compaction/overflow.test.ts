@@ -250,3 +250,142 @@ describe("413 context hardening", () => {
     }
   });
 });
+
+describe("Error subclass property extraction", () => {
+  // oxlint-disable-next-line effecttsgo/extends-native-error -- 测试 Error 子类属性提取必须继承原生 Error。
+  class ApiError extends Error {
+    constructor(message: string, fields: Record<string, unknown> = {}) {
+      super(message);
+      this.name = "ApiError";
+      Object.assign(this, fields);
+    }
+  }
+
+  it("extracts status, code, and nested response fields from Error subclasses", () => {
+    expect(classifyOverflowError(new ApiError("request failed", { status: 413 }))).toBe("http-413");
+    expect(
+      classifyOverflowError(
+        new ApiError("request failed", {
+          status: 500,
+          statusCode: 400,
+          responseBody: { error: { code: "context_length_exceeded" } },
+        }),
+      ),
+    ).toBe("context-length-exceeded");
+    expect(
+      classifyOverflowError(
+        Object.assign(new Error("upstream error"), {
+          code: "context_length_exceeded",
+        }),
+      ),
+    ).toBe("context-length-exceeded");
+    expect(
+      classifyOverflowError(
+        Object.assign(new Error("upstream error"), {
+          statusCode: 400,
+          error: { error: { code: "context_length_exceeded" } },
+        }),
+      ),
+    ).toBe("context-length-exceeded");
+    expect(
+      classifyOverflowError(
+        Object.assign(new Error("upstream error"), {
+          httpStatus: "413",
+        }),
+      ),
+    ).toBe("http-413");
+  });
+
+  it("follows nested Error.cause chains without losing the outer properties", () => {
+    const inner = new ApiError("inner failed", {
+      status: 400,
+      code: "context_length_exceeded",
+    });
+    expect(classifyOverflowError(new Error("outer failed", { cause: inner }))).toBe(
+      "context-length-exceeded",
+    );
+    const limited = Object.assign(new Error("rate limited"), { status: 429 });
+    const outer = new Error("wrapped", { cause: limited });
+    expect(classifyOverflowError(outer)).toBeUndefined();
+  });
+
+  it("∀ Error subclasses: overflow status/code/body signals classify while unrelated ones do not", () => {
+    const safeMessage = fc
+      .array(fc.constantFrom("alpha", "beta", "gamma", "delta", "omega"), { maxLength: 4 })
+      .map((parts) => parts.join(" ") || "request failed");
+    const statusKey = fc.constantFrom("status", "statusCode", "httpStatus", "status_code");
+    const wrapperKey = fc.constantFrom(
+      "responseBody",
+      "response_body",
+      "response",
+      "body",
+      "payload",
+      "data",
+      "details",
+      "error",
+    );
+
+    const overflowError = fc.oneof(
+      fc.tuple(statusKey, safeMessage).map(([key, message]) => ({
+        message,
+        props: { [key]: 413 },
+        expected: "http-413" as const,
+      })),
+      fc.tuple(statusKey, safeMessage).map(([key, message]) => ({
+        message,
+        props: { [key]: "413" },
+        expected: "http-413" as const,
+      })),
+      fc.tuple(statusKey, safeMessage).map(([key, message]) => ({
+        message,
+        props: { [key]: 400, code: "context_length_exceeded" },
+        expected: "context-length-exceeded" as const,
+      })),
+      fc.tuple(wrapperKey, safeMessage).map(([key, message]) => ({
+        message,
+        props: { statusCode: 400, [key]: { error: { code: "context_length_exceeded" } } },
+        expected: "context-length-exceeded" as const,
+      })),
+      fc.tuple(wrapperKey, safeMessage).map(([key, message]) => ({
+        message,
+        props: { status: 400, [key]: { type: "context_length_exceeded" } },
+        expected: "context-length-exceeded" as const,
+      })),
+    );
+
+    fc.assert(
+      fc.property(overflowError, ({ message, props, expected }) => {
+        const error = new ApiError(message, props);
+        expect(classifyOverflowError(error), JSON.stringify(props)).toBe(expected);
+      }),
+      { numRuns: 250 },
+    );
+
+    const unrelatedError = fc
+      .tuple(
+        safeMessage,
+        fc.constantFrom("status", "statusCode", "httpStatus", "status_code"),
+        fc.constantFrom(400, 401, 429, 500),
+        fc.constantFrom(
+          "invalid_request_error",
+          "rate_limit_exceeded",
+          "invalid_api_key",
+          "upstream_error",
+        ),
+      )
+      .map(([message, key, status, code]) => ({
+        message,
+        props: { [key]: status, code },
+      }));
+
+    fc.assert(
+      fc.property(unrelatedError, ({ message, props }) => {
+        expect(
+          classifyOverflowError(new ApiError(message, props)),
+          JSON.stringify(props),
+        ).toBeUndefined();
+      }),
+      { numRuns: 250 },
+    );
+  });
+});

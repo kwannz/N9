@@ -1,9 +1,13 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback HTTP fixture verifies pinned probe transport and Agent release.
 // 职责：C11 判分的单元与属性测试：脚本提取、替身代理执行与结构深校验。
 // 边界：只在隔离运行时里跑脚本；不调模型、不触网络、不写缓存。
 // 不变量：语法错误与结构不符都判失败；构造式非法样本必 fail 且 skipRate < 20%，合法样本必 pass。
 
+import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
+
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId, type T4HarnessConformanceProbeId } from "@t4tools/contracts";
 import { checkC11Result } from "@t4tools/harness-core/conformance/dynamicWorkflow";
 import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
 import { validateJsonSchema } from "@t4tools/dynamic-workflow/schemaCheck";
@@ -12,10 +16,12 @@ import { FetchHttpClient } from "effect/http";
 import * as fc from "fast-check";
 import { vi } from "vite-plus/test";
 
+import type { ResolvePinnedAddressesInput } from "./relayModelDiscovery.ts";
 import {
   C11_RUN_DEADLINE_MS,
   extractT4HarnessC11Script,
   gradeT4HarnessC11Script,
+  makeT4HarnessProbeRunner,
   productionT4HarnessProbeRunner,
   standInT4HarnessValue,
 } from "./t4HarnessConformanceProbes.ts";
@@ -374,5 +380,363 @@ throw new Error(${JSON.stringify(`failed ${apiKey} ${encodeURIComponent(apiKey)}
       { numRuns: 250 },
     );
     expect(checked).toBe(250);
+  });
+});
+
+describe("T4 Harness probe DNS SSRF hardening", () => {
+  const target = {
+    instanceId: ProviderInstanceId.make("instance-harness"),
+    baseUrl: "https://probe.example.test/v1",
+    protocol: "anthropic",
+    model: "probe-model",
+    apiKey: "secret-key",
+  } as const;
+
+  type ProbeLookup = NonNullable<ResolvePinnedAddressesInput["lookup"]>;
+
+  const fakeLookup = (
+    addresses: ReadonlyArray<{ readonly address: string; readonly family: number }>,
+    recorded?: Array<{ readonly hostname: string; readonly options: unknown }>,
+  ): ProbeLookup =>
+    ((hostname: string, options: unknown) => {
+      recorded?.push({ hostname, options });
+      return Promise.resolve(addresses);
+    }) as unknown as ProbeLookup;
+
+  const probeUpstream = () =>
+    vi.fn<typeof fetch>(async () =>
+      Response.json({
+        content: [{ type: "text", text: "```js\nreturn { findings: [] }\n```" }],
+      }),
+    );
+
+  const runProbe = (input: {
+    readonly baseUrl: string;
+    readonly probes: ReadonlyArray<T4HarnessConformanceProbeId>;
+    readonly lookup?: ProbeLookup | undefined;
+    readonly upstream?: typeof fetch | undefined;
+  }) => {
+    const runner = makeT4HarnessProbeRunner(
+      input.lookup === undefined ? {} : { lookup: input.lookup },
+    );
+    const effect = runner({
+      target: { ...target, baseUrl: input.baseUrl },
+      probes: input.probes,
+    });
+    return input.upstream === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(FetchHttpClient.Fetch, input.upstream));
+  };
+
+  const blockedLookupAddresses = [
+    "169.254.169.254",
+    "169.254.1.2",
+    "100.100.100.200",
+    "fd00:ec2::254",
+    "fe80::1",
+    "0.0.0.0",
+    "::",
+    "::ffff:169.254.169.254",
+    "::ffff:0.0.0.0",
+    "metadata.google.internal",
+  ] as const;
+
+  const blockedLiteralUrls = [
+    "http://169.254.169.254/latest/meta-data",
+    "http://100.100.100.200/latest/meta-data",
+    "http://[fd00:ec2::254]/v1",
+    "http://0.0.0.0/v1",
+    "http://[::]/v1",
+    "http://[fe80::1]/v1",
+    "http://metadata.google.internal/computeMetadata/v1",
+  ] as const;
+
+  const invalidBaseUrls = [
+    "",
+    "not a url",
+    "ftp://api.example.com/v1",
+    "https://user:pass@api.example.com/v1",
+    "https://api.example.com/v1?route=eu",
+  ] as const;
+
+  it("blocks literal metadata/link-local/unspecified hosts and invalid URLs with zero requests", async () => {
+    for (const probes of [["C1"], ["C11"], ["C3", "C8"]] as const) {
+      for (const baseUrl of [...blockedLiteralUrls, ...invalidBaseUrls]) {
+        const upstream = probeUpstream();
+        const error = await Effect.flip(runProbe({ baseUrl, probes: [...probes], upstream })).pipe(
+          Effect.runPromise,
+        );
+        expect(error._tag, `${baseUrl} ${probes.join(",")}`).toBe("T4HarnessConformanceError");
+        expect(upstream, `${baseUrl} ${probes.join(",")}`).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("rejects DNS answers resolving to metadata/link-local/unspecified addresses for C1–C10 and C11", async () => {
+    const probes = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"] as const;
+    for (const address of blockedLookupAddresses) {
+      for (const probe of probes) {
+        const upstream = probeUpstream();
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const lookup = fakeLookup(
+          [{ address, family: address.includes(":") ? 6 : 4 }],
+          lookupCalls,
+        );
+        const error = await Effect.flip(
+          runProbe({
+            baseUrl: "https://blocked-probe.example.test/v1",
+            probes: [probe],
+            lookup,
+            upstream,
+          }),
+        ).pipe(Effect.runPromise);
+        expect(error._tag, `${probe} ${address}`).toBe("T4HarnessConformanceError");
+        expect(upstream, `${probe} ${address}`).not.toHaveBeenCalled();
+        expect(lookupCalls, `${probe} ${address}`).toEqual([
+          { hostname: "blocked-probe.example.test", options: { all: true, verbatim: true } },
+        ]);
+      }
+    }
+  });
+
+  it("allows RFC1918, Tailscale CGNAT, non-EC2 ULA, and loopback DNS answers for C1 and C11", async () => {
+    const allowedAddresses = [
+      "10.0.0.12",
+      "172.17.0.1",
+      "192.168.1.50",
+      "100.64.0.1",
+      "100.100.100.201",
+      "fd12::1",
+      "fc00::1",
+      "127.0.0.1",
+      "::1",
+      "::ffff:10.0.0.12",
+    ] as const;
+    for (const address of allowedAddresses) {
+      for (const probe of ["C1", "C11"] as const) {
+        const upstream = probeUpstream();
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const lookup = fakeLookup(
+          [{ address, family: address.includes(":") ? 6 : 4 }],
+          lookupCalls,
+        );
+        const output = await runProbe({
+          baseUrl: "https://allowed-probe.example.test/v1",
+          probes: [probe],
+          lookup,
+          upstream,
+        }).pipe(Effect.runPromise);
+        expect(upstream, `${probe} ${address}`).toHaveBeenCalledTimes(1);
+        expect(lookupCalls, `${probe} ${address}`).toEqual([
+          { hostname: "allowed-probe.example.test", options: { all: true, verbatim: true } },
+        ]);
+        if (probe === "C11") expect(output.c11, address).toBeDefined();
+        else expect(output.results, address).toHaveLength(1);
+      }
+    }
+  });
+
+  it("uses the pinned Agent on the production path and releases it after the run", async () => {
+    const requests: Array<{ readonly host: string | undefined }> = [];
+    const sockets: Array<NodeNet.Socket> = [];
+    let resolveClosed: (() => void) | undefined;
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const server = NodeHttp.createServer((request, response) => {
+      requests.push({ host: request.headers.host });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          content: [{ type: "text", text: "```js\nreturn { findings: [] }\n```" }],
+        }),
+      );
+    });
+    server.on("connection", (socket) => {
+      sockets.push(socket);
+      socket.once("close", () => {
+        if (sockets.every((entry) => entry.destroyed)) resolveClosed?.();
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        throw new Error("Loopback test server did not bind a TCP port.");
+      }
+      const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      // 第二次解析若被调用会返回元数据地址：钉住 127.0.0.1 后不应发生第二次解析。
+      const lookup = ((hostname: string, options: unknown) => {
+        lookupCalls.push({ hostname, options });
+        return Promise.resolve(
+          lookupCalls.length === 1
+            ? [{ address: "127.0.0.1", family: 4 }]
+            : [{ address: "169.254.169.254", family: 4 }],
+        );
+      }) as unknown as ProbeLookup;
+
+      const output = await runProbe({
+        baseUrl: `http://pinned-probe.example.test:${address.port}/v1`,
+        probes: ["C1", "C11"],
+        lookup,
+      }).pipe(Effect.runPromise);
+      expect(lookupCalls).toEqual([
+        { hostname: "pinned-probe.example.test", options: { all: true, verbatim: true } },
+      ]);
+      expect(requests).toHaveLength(2);
+      expect(
+        requests.every((request) => request.host?.startsWith("pinned-probe.example.test:")),
+      ).toBe(true);
+      expect(output.results).toHaveLength(1);
+      expect(output.c11).toBeDefined();
+      await closed;
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("∀ blocked resolved addresses: C1 and C11 fail with zero requests", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const blockedIpv4 = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `169.254.${c}.${d}`),
+      fc.constant("100.100.100.200"),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `0.${1 + (c % 255)}.${d}.${e}`),
+    );
+    const embeddedAddress = fc
+      .tuple(blockedIpv4, fc.constantFrom("mapped", "siit", "nat64", "compatible", "6to4"))
+      .map(([address, kind]) => {
+        const [a, b] = address.split(".") as [string, string, string, string];
+        const high = ((Number(a) << 8) | Number(b)).toString(16);
+        const low = ((Number(address.split(".")[2]) << 8) | Number(address.split(".")[3])).toString(
+          16,
+        );
+        return kind === "mapped"
+          ? `::ffff:${high}:${low}`
+          : kind === "siit"
+            ? `::ffff:0:${high}:${low}`
+            : kind === "nat64"
+              ? `64:ff9b::${high}:${low}`
+              : kind === "6to4"
+                ? `2002:${high}:${low}::1`
+                : `::${high}:${low}`;
+      });
+    const blockedAddress = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `169.254.${c}.${d}`),
+      fc.constant("100.100.100.200"),
+      fc.constant("fd00:ec2::254"),
+      fc.constant("fd00:0ec2::0254"),
+      fc.integer({ min: 0xfe80, max: 0xfebf }).map((h0) => `${h0.toString(16)}::1`),
+      fc.constant("fe80::ffff:169.254.169.254"),
+      fc.constant("0.0.0.0"),
+      fc.constant("::"),
+      fc.constant("0:0:0:0:0:0:0:0"),
+      embeddedAddress,
+    );
+    const probe = fc.constantFrom("C1", "C11");
+    await fc.assert(
+      fc.asyncProperty(
+        hostname,
+        blockedAddress,
+        probe,
+        async (resolvedHostname, address, selected) => {
+          const upstream = probeUpstream();
+          const lookup = fakeLookup([{ address, family: address.includes(":") ? 6 : 4 }]);
+          const error = await Effect.flip(
+            runProbe({
+              baseUrl: `https://${resolvedHostname}/v1`,
+              probes: [selected],
+              lookup,
+              upstream,
+            }),
+          ).pipe(Effect.runPromise);
+          expect(error._tag, `${selected} ${address}`).toBe("T4HarnessConformanceError");
+          expect(upstream, `${selected} ${address}`).not.toHaveBeenCalled();
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ allowed RFC1918/CGNAT/ULA/loopback addresses: C1 and C11 proceed", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const allowedAddress = fc.oneof(
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `10.${c}.${d}.${e}`),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `172.${16 + (c % 16)}.${d}.${e}`),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `192.168.${c}.${d}`),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([c, d, e]) => `100.${64 + (c % 36)}.${d}.${e}`),
+      fc.constant("100.64.0.1"),
+      fc.constant("100.100.100.201"),
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `::ffff:10.${c}.${d}.12`),
+      fc.integer({ min: 0, max: 255 }).map((c) => `127.0.${c}.1`),
+      fc.constant("::1"),
+      fc.integer({ min: 1, max: 0xffff }).map((value) => `fd12:${value.toString(16)}::1`),
+      fc.constant("fc00::1"),
+      fc.constant("fd00:0ec2::253"),
+    );
+    const probe = fc.constantFrom("C1", "C11");
+    await fc.assert(
+      fc.asyncProperty(
+        hostname,
+        allowedAddress,
+        probe,
+        async (resolvedHostname, address, selected) => {
+          const upstream = probeUpstream();
+          const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+          const lookup = fakeLookup(
+            [{ address, family: address.includes(":") ? 6 : 4 }],
+            lookupCalls,
+          );
+          const output = await runProbe({
+            baseUrl: `https://${resolvedHostname}/v1`,
+            probes: [selected],
+            lookup,
+            upstream,
+          }).pipe(Effect.runPromise);
+          expect(upstream, `${selected} ${address}`).toHaveBeenCalledTimes(1);
+          expect(lookupCalls, `${selected} ${address}`).toEqual([
+            { hostname: resolvedHostname, options: { all: true, verbatim: true } },
+          ]);
+          if (selected === "C11") expect(output.c11, address).toBeDefined();
+          else expect(output.results, address).toHaveLength(1);
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 });

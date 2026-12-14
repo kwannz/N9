@@ -43,10 +43,10 @@ function collectFacts(value: unknown, facts: ErrorFacts, depth: number, fromArra
     facts.messages.push(value);
     return;
   }
-  if (value instanceof Error) {
+  const isError = value instanceof Error;
+  if (isError) {
+    // Error 子类常挂载 status/code/responseBody 等自有属性，不能只收 message 就返回。
     facts.messages.push(value.message);
-    collectFacts((value as Error & { readonly cause?: unknown }).cause, facts, depth + 1);
-    return;
   }
   if (typeof value !== "object") return;
   if (Array.isArray(value)) {
@@ -65,6 +65,8 @@ function collectFacts(value: unknown, facts: ErrorFacts, depth: number, fromArra
     if (typeof code === "string") facts.codes.push(code);
   }
   for (const key of ["message", "detail", "errorMessage"]) {
+    // Error.message 已在上面收集；这里再读一次会重复同一文案。
+    if (isError && key === "message") continue;
     const message = record[key];
     if (typeof message === "string") facts.messages.push(message);
   }

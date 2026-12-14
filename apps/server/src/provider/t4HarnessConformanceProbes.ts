@@ -20,11 +20,21 @@ import type { AgentPort, JsonValue } from "@t4tools/dynamic-workflow/hooks";
 import { preflight } from "@t4tools/dynamic-workflow/preflight";
 import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
 import { DYNAMIC_WORKFLOW_GUIDE } from "../mcp/toolkits/dynamicWorkflow/guide.ts";
+import {
+  isBlockedMetadataHost,
+  isIpLiteralHostname,
+  PinnedAddressError,
+  resolvePinnedAddresses,
+  withPinnedFetch,
+  type ResolvePinnedAddressesInput,
+  type ResolvedAddress,
+} from "./relayModelDiscovery.ts";
 import {
   isConformanceProbeId,
   type T4HarnessProbeRunOutput,
@@ -278,39 +288,126 @@ const runC11 = Effect.fn("t4HarnessProbeRunner.runC11")(function* (input: {
   };
 });
 
-export const productionT4HarnessProbeRunner: T4HarnessProbeRunner = Effect.fn(
-  "productionT4HarnessProbeRunner",
-)(
-  function* (input) {
-    const conformanceProbes = input.probes.filter(isConformanceProbeId);
-    const report =
-      conformanceProbes.length === 0
-        ? undefined
-        : yield* makeT4HarnessEndpointTransport({
-            baseUrl: input.target.baseUrl,
-            protocol: input.target.protocol,
-            model: input.target.model,
-            apiKey: input.target.apiKey,
-          }).pipe(
-            Effect.flatMap((transport) =>
-              runT4HarnessConformance({
-                model: input.target.model,
-                transport,
-                probes: conformanceProbes,
-              }),
-            ),
-          );
-    const results: ReadonlyArray<ProbeResult> = report?.results ?? [];
-    const unobservedProbes = report?.unobservedProbes ?? [];
-    const c11 = input.probes.includes(C11_PROBE_ID)
-      ? yield* runC11({ target: input.target })
-      : undefined;
-    return {
-      results,
-      ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
-      ...(c11 === undefined ? {} : { c11 }),
-    } satisfies T4HarnessProbeRunOutput;
-  },
-  Effect.provide(FetchHttpClient.layer),
-  Effect.mapError((error) => (isT4HarnessConformanceError(error) ? error : asProbeFailure(error))),
-);
+const UNOBSERVED_PROBE_IDS: ReadonlySet<string> = new Set(["C3", "C8"]);
+
+const invalidEndpoint = (message: string): T4HarnessConformanceError =>
+  new T4HarnessConformanceError({ reason: "probe_failed", message });
+
+/** 探针发请求前的统一入口校验：非法 URL 与元数据/链路本地/未指定字面主机都必须零请求失败。 */
+function validateProbeEndpoint(baseUrl: string): URL | T4HarnessConformanceError {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0) return invalidEndpoint("The endpoint URL is missing or not valid.");
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return invalidEndpoint("The endpoint URL is not a valid URL.");
+  }
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.hostname.length === 0 ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.search.length > 0 ||
+    url.hash.length > 0
+  ) {
+    return invalidEndpoint(
+      "The endpoint URL must be an absolute http(s) URL without embedded credentials or a query string.",
+    );
+  }
+  if (isBlockedMetadataHost(url.hostname)) {
+    return invalidEndpoint("The endpoint URL targets a blocked cloud metadata or private address.");
+  }
+  return url;
+}
+
+const pinnedLookupFailure = (error: unknown): T4HarnessConformanceError => {
+  if (error instanceof PinnedAddressError) {
+    if (error.reason === "blocked_address") {
+      return invalidEndpoint("The endpoint hostname resolves to a blocked metadata address.");
+    }
+    if (error.reason === "no_addresses") {
+      return invalidEndpoint("The endpoint DNS lookup returned no addresses.");
+    }
+    return invalidEndpoint(`The endpoint DNS lookup failed: ${error.message}`);
+  }
+  return asProbeFailure(error);
+};
+
+export interface T4HarnessProbeRunnerOptions {
+  readonly lookup?: ResolvePinnedAddressesInput["lookup"];
+}
+
+export function makeT4HarnessProbeRunner(
+  options: T4HarnessProbeRunnerOptions = {},
+): T4HarnessProbeRunner {
+  return Effect.fn("t4HarnessProbeRunner")(
+    function* (input) {
+      const conformanceProbes = input.probes.filter(isConformanceProbeId);
+      const c11Requested = input.probes.includes(C11_PROBE_ID);
+      const endpoint = validateProbeEndpoint(input.target.baseUrl);
+      if (isT4HarnessConformanceError(endpoint)) return yield* endpoint;
+
+      const context = yield* Effect.context<never>();
+      const injectedFetch = Context.getOrUndefined(context, FetchHttpClient.Fetch);
+      const hasNetworkProbe =
+        c11Requested || conformanceProbes.some((probe) => !UNOBSERVED_PROBE_IDS.has(probe));
+      const shouldResolve =
+        !isIpLiteralHostname(endpoint.hostname) &&
+        (options.lookup !== undefined || (hasNetworkProbe && injectedFetch === undefined));
+
+      let addresses: ReadonlyArray<ResolvedAddress> | undefined;
+      if (shouldResolve) {
+        addresses = yield* Effect.tryPromise({
+          try: () =>
+            resolvePinnedAddresses({ hostname: endpoint.hostname, lookup: options.lookup }),
+          catch: pinnedLookupFailure,
+        });
+      }
+
+      const runWithFetch = (fetchOverride: typeof globalThis.fetch | undefined) => {
+        const probesEffect = Effect.gen(function* () {
+          const report =
+            conformanceProbes.length === 0
+              ? undefined
+              : yield* makeT4HarnessEndpointTransport({
+                  baseUrl: input.target.baseUrl,
+                  protocol: input.target.protocol,
+                  model: input.target.model,
+                  apiKey: input.target.apiKey,
+                }).pipe(
+                  Effect.flatMap((transport) =>
+                    runT4HarnessConformance({
+                      model: input.target.model,
+                      transport,
+                      probes: conformanceProbes,
+                    }),
+                  ),
+                );
+          const results: ReadonlyArray<ProbeResult> = report?.results ?? [];
+          const unobservedProbes = report?.unobservedProbes ?? [];
+          const c11 = c11Requested ? yield* runC11({ target: input.target }) : undefined;
+          return {
+            results,
+            ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
+            ...(c11 === undefined ? {} : { c11 }),
+          } satisfies T4HarnessProbeRunOutput;
+        });
+        return fetchOverride === undefined
+          ? probesEffect
+          : probesEffect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchOverride));
+      };
+
+      if (addresses === undefined || injectedFetch !== undefined) {
+        return yield* runWithFetch(undefined);
+      }
+      return yield* withPinnedFetch(addresses, (pinnedFetch) => runWithFetch(pinnedFetch));
+    },
+    Effect.provide(FetchHttpClient.layer),
+    Effect.mapError((error) =>
+      isT4HarnessConformanceError(error) ? error : asProbeFailure(error),
+    ),
+  );
+}
+
+export const productionT4HarnessProbeRunner: T4HarnessProbeRunner = makeT4HarnessProbeRunner();
