@@ -1,34 +1,22 @@
-// 职责：守护 ServerNpmRelease：优先解析受信 Generic Feed 的 latest-release.json，并保留 npm 兼容回退。
-// 边界：测试注入 HttpClient/ProcessRunner 与临时 HOME，不访问公网或真实 npm。
-// 不变量：受信校验/重定向/非法元数据必须 fail-closed；输出始终满足 ServerNpmRelease 契约。
+// 职责：守护 ServerNpmRelease：仅从受信 Generic Feed 的 latest-release.json 解析版本与迁移号。
+// 边界：注入 HttpClient/可选 ManagedPolicy；不访问公网 npm registry 或本机 npm CLI。
+// 不变量：管理员镜像优先于环境变量；404 直接返回 null；受信校验/跨域重定向/非法元数据 fail-closed。
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError } from "@t4tools/contracts";
+import { ServerNpmReleaseError, type ManagedPolicyDocument } from "@t4tools/contracts";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as NpmRelease from "./npmRelease.ts";
 
-const version = "0.1.5-nightly.20261030.1";
 const feedBaseUrl = "http://127.0.0.1:4100/t4";
-const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
-  stdout,
-  stderr: "",
-  code: ChildProcessSpawner.ExitCode(code),
-  timedOut: false,
-  stdoutTruncated: false,
-  stderrTruncated: false,
-  stdoutInvalidUtf8: false,
-  stderrInvalidUtf8: false,
-});
+const policyFeedUrl = "https://updates.example.com/t4";
 
 const responseJson = (
   request: Parameters<typeof HttpClientResponse.fromWeb>[0],
@@ -47,34 +35,23 @@ const responseJson = (
       }) as HttpClientResponse.HttpClientResponse);
 };
 
-const feed404RegistryForbidden = HttpClient.make((request) =>
-  new URL(request.url).pathname.endsWith("/latest-release.json")
-    ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 404 })))
-    : Effect.die("unexpected fallback to public npm"),
+const makeService = Effect.fnUntraced(
+  function* (options: {
+    readonly httpClient: HttpClient.HttpClient;
+    readonly envFeedUrl?: string;
+    readonly policy?: ManagedPolicyDocument;
+  }) {
+    const effect = NpmRelease.make().pipe(
+      Effect.provideService(HttpClient.HttpClient, options.httpClient),
+      Effect.provideService(HostProcess.Environment, {
+        T4CODE_RELEASE_BASE_URL: options.envFeedUrl ?? feedBaseUrl,
+      }),
+    );
+    if (options.policy === undefined) return yield* effect;
+    return yield* effect.pipe(Effect.provide(ManagedPolicy.layerTest(options.policy)));
+  },
+  Effect.provide(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
 );
-
-// A fake npm on PATH decides whether npm counts as installed.
-const makeService = Effect.fnUntraced(function* (
-  run: ProcessRunner.ProcessRunner["Service"]["run"],
-  httpClient: HttpClient.HttpClient = feed404RegistryForbidden,
-  options: { readonly npmInstalled?: boolean; readonly feedUrl?: string } = {},
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const npmBin = yield* fs.makeTempDirectoryScoped({ prefix: "t4-npm-release-" });
-  for (const name of ["npm", "npm.cmd"]) {
-    yield* fs.writeFileString(path.join(npmBin, name), "", { mode: 0o755 });
-  }
-  return yield* NpmRelease.make().pipe(
-    Effect.provideService(ProcessRunner.ProcessRunner, { run }),
-    Effect.provideService(HttpClient.HttpClient, httpClient),
-    Effect.provideService(HostProcess.Environment, {
-      PATH: (options.npmInstalled ?? true) ? npmBin : "",
-      PATHEXT: ".CMD",
-      T4CODE_RELEASE_BASE_URL: options.feedUrl ?? feedBaseUrl,
-    }),
-  );
-}, Effect.provide(NodeServices.layer));
 
 it.effect.each([
   {
@@ -95,23 +72,17 @@ it.effect.each([
     feed: { version: "0.1.6-nightly.20261214.1", databaseMigration: 42 },
     expected: { version: "0.1.6-nightly.20261214.1", databaseMigration: 42 },
   },
-])("reads $name from the trusted Generic Feed without spawning npm", (fixture) =>
+])("reads $name from the trusted Generic Feed", (fixture) =>
   Effect.gen(function* () {
     const urls: string[] = [];
-    const runs: Array<ProcessRunner.ProcessRunInput> = [];
-    const service = yield* makeService(
-      (input) => {
-        runs.push(input);
-        return Effect.die("trusted feed metadata must not spawn npm");
-      },
-      HttpClient.make((request) => {
+    const service = yield* makeService({
+      httpClient: HttpClient.make((request) => {
         urls.push(request.url);
         return Effect.succeed(responseJson(request, fixture.feed));
       }),
-    );
+    });
     expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
     expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
-    expect(runs).toHaveLength(0);
     expect(urls).toEqual([`${feedBaseUrl}/latest-release.json`]);
     yield* TestClock.adjust("1 minute");
     expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
@@ -121,212 +92,188 @@ it.effect.each([
 
 it.effect("returns null for a track the single-track feed does not serve", () =>
   Effect.gen(function* () {
-    const runs: Array<ProcessRunner.ProcessRunInput> = [];
-    const service = yield* makeService(
-      (input) => {
-        runs.push(input);
-        return Effect.die("mismatched feed metadata must not spawn npm");
-      },
-      HttpClient.make((request) =>
-        Effect.succeed(responseJson(request, { version: "0.1.6", databaseMigration: 42 })),
-      ),
-    );
+    const urls: string[] = [];
+    const service = yield* makeService({
+      httpClient: HttpClient.make((request) => {
+        urls.push(request.url);
+        return Effect.succeed(responseJson(request, { version: "0.1.6", databaseMigration: 42 }));
+      }),
+    });
     expect(yield* service.get({ spec: "nightly" })).toBeNull();
-    expect(runs).toHaveLength(0);
+    expect(urls).toEqual([`${feedBaseUrl}/latest-release.json`]);
   }),
 );
 
-it.effect.each([
-  {
-    spec: version,
-    stdout: JSON.stringify({ version, t4code: { databaseMigration: 42 } }),
-    migration: 42,
-  },
-  {
-    spec: "nightly",
-    stdout: JSON.stringify([{ version, t4code: { databaseMigration: 42 } }]),
-    migration: 42,
-  },
-  { spec: "latest", stdout: JSON.stringify(version), migration: undefined },
-])(
-  "falls back to npm when the feed has no latest-release.json and retains migration metadata for $spec",
-  (fixture) =>
-    Effect.gen(function* () {
-      const calls: ProcessRunner.ProcessRunInput[] = [];
-      const service = yield* makeService((input) => {
-        calls.push(input);
-        return Effect.succeed(output(fixture.stdout));
-      });
-      const expected = {
-        version,
-        ...(fixture.migration === undefined ? {} : { databaseMigration: fixture.migration }),
-      };
-      expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
-      expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
-      expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({
-        command: expect.stringMatching(/[/\\]npm(?:\.cmd)?$/i),
-        args: ["view", "--global", "--json", `t4@${fixture.spec}`, "version", "t4code"],
-        maxOutputBytes: 256 * 1024,
-      });
-      yield* TestClock.adjust("1 minute");
-      expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
-      expect(calls).toHaveLength(2);
-    }),
-);
-
-it.effect("treats a registry 404 as unpublished without trying another registry", () =>
+it.effect("returns null on feed 404 without querying public npm or local npm CLI", () =>
   Effect.gen(function* () {
-    const service = yield* makeService(() =>
-      Effect.succeed(output('{"error":{"code":"E404"}}', 1)),
-    );
-    expect(yield* service.get({ spec: version })).toBeNull();
+    const urls: string[] = [];
+    const service = yield* makeService({
+      httpClient: HttpClient.make((request) => {
+        urls.push(request.url);
+        if (new URL(request.url).pathname.endsWith("/latest-release.json")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+          );
+        }
+        return Effect.die(`unexpected npm or non-feed request: ${request.url}`);
+      }),
+    });
+    expect(yield* service.get({ spec: "latest" })).toBeNull();
+    expect(yield* service.get({ spec: "latest" })).toBeNull();
+    expect(yield* service.get({ spec: "0.1.5" })).toBeNull();
+    expect(urls).toEqual([
+      `${feedBaseUrl}/latest-release.json`,
+      `${feedBaseUrl}/latest-release.json`,
+    ]);
+    expect(urls.every((url) => !url.includes("registry.npmjs.org"))).toBe(true);
   }),
 );
 
-const spawnFailure = () =>
-  Effect.fail(
-    new ProcessRunner.ProcessSpawnError({
-      command: "npm",
-      argumentCount: 6,
-      cause: new Error("EACCES"),
-    }),
-  );
-
-it.effect.each([
-  output('{"error":{"code":"E401","detail":"sensitive"}}', 1),
-  "spawn failure",
-] as const)("reports an unavailable lookup rather than an unpublished release: %j", (result) =>
+it.effect("prefers the managed policy mirror over an untrusted environment URL", () =>
   Effect.gen(function* () {
-    const service = yield* makeService(() =>
-      result === "spawn failure" ? spawnFailure() : Effect.succeed(result),
-    );
-    const found = yield* service.get({ spec: version }).pipe(Effect.result);
-    expect(Result.isFailure(found)).toBe(true);
-    if (Result.isFailure(found)) {
-      expect(found.failure).toBeInstanceOf(ServerNpmReleaseError);
-      expect(found.failure.message).not.toContain("sensitive");
-    }
+    const urls: string[] = [];
+    const policy: ManagedPolicyDocument = {
+      schemaVersion: 1,
+      organization: "Example Corp",
+      limits: { updates: { mode: "auto", feedUrl: policyFeedUrl } },
+    };
+    const service = yield* makeService({
+      policy,
+      envFeedUrl: "https://evil.example/t4",
+      httpClient: HttpClient.make((request) => {
+        urls.push(request.url);
+        return Effect.succeed(responseJson(request, { version: "0.9.0", databaseMigration: 140 }));
+      }),
+    });
+    expect(yield* service.get({ spec: "latest" })).toEqual({
+      version: "0.9.0",
+      databaseMigration: 140,
+    });
+    expect(urls).toEqual([`${policyFeedUrl}/latest-release.json`]);
   }),
 );
 
-it.effect("fails closed on untrusted feeds, cross-origin redirects, and malformed metadata", () =>
+it.effect("fails closed on an invalid managed policy mirror before requesting any feed", () =>
   Effect.gen(function* () {
     const requested: string[] = [];
-    const runs: Array<ProcessRunner.ProcessRunInput> = [];
-    const untrusted = yield* makeService(
-      (input) => {
-        runs.push(input);
-        return Effect.die("untrusted feed must not spawn npm");
+    const service = yield* makeService({
+      policy: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { updates: { mode: "auto", feedUrl: "http://evil.example/t4" } },
       },
-      HttpClient.make((request) => {
+      envFeedUrl: feedBaseUrl,
+      httpClient: HttpClient.make((request) => {
         requested.push(request.url);
-        return Effect.die("untrusted feed URL must not be requested");
+        return Effect.die("invalid policy feed must not be requested");
       }),
-      { feedUrl: "https://evil.example/t4" },
-    );
-    const untrustedResult = yield* untrusted.get({ spec: "latest" }).pipe(Effect.result);
-    expect(Result.isFailure(untrustedResult)).toBe(true);
-    if (Result.isFailure(untrustedResult)) {
-      expect(untrustedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
-      expect(untrustedResult.failure.reason).toContain("trusted HTTPS");
+    });
+    const result = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure).toBeInstanceOf(ServerNpmReleaseError);
+      expect(result.failure.reason).toContain("managed update mirror URL");
     }
     expect(requested).toEqual([]);
-    expect(runs).toEqual([]);
-
-    const redirected = yield* makeService(
-      (input) => {
-        runs.push(input);
-        return Effect.die("redirected feed must not spawn npm");
-      },
-      HttpClient.make((request) =>
-        Effect.succeed(
-          responseJson(
-            request,
-            { version: "0.1.6", databaseMigration: 42 },
-            200,
-            "https://evil.example/latest-release.json",
-          ),
-        ),
-      ),
-    );
-    const redirectedResult = yield* redirected.get({ spec: "latest" }).pipe(Effect.result);
-    expect(Result.isFailure(redirectedResult)).toBe(true);
-    if (Result.isFailure(redirectedResult)) {
-      expect(redirectedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
-      expect(redirectedResult.failure.reason).toContain("untrusted host");
-    }
-
-    const malformed = yield* makeService(
-      (input) => {
-        runs.push(input);
-        return Effect.die("malformed feed must not spawn npm");
-      },
-      HttpClient.make((request) =>
-        Effect.succeed(responseJson(request, { version: "not-semver" })),
-      ),
-    );
-    const malformedResult = yield* malformed.get({ spec: "latest" }).pipe(Effect.result);
-    expect(Result.isFailure(malformedResult)).toBe(true);
-    if (Result.isFailure(malformedResult)) {
-      expect(malformedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
-      expect(malformedResult.failure.reason).toContain("invalid release metadata");
-    }
-    expect(runs).toEqual([]);
   }),
 );
 
 it.effect(
-  "falls back to public npm only when npm is not installed and the feed manifest is absent",
+  "fails closed on untrusted env feeds, cross-origin redirects, and malformed metadata",
   () =>
     Effect.gen(function* () {
-      const urls: string[] = [];
-      const service = yield* makeService(
-        () => Effect.die("npm is not installed"),
-        HttpClient.make((request) => {
-          urls.push(request.url);
-          if (new URL(request.url).pathname.endsWith("/latest-release.json")) {
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
-            );
-          }
-          const response = request.url.endsWith("/nightly")
-            ? new Response(JSON.stringify({ version, t4code: { databaseMigration: 42 } }))
-            : request.url.endsWith("/latest")
-              ? new Response(new ReadableStream())
-              : new Response("{}", { status: 404 });
-          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      const requested: string[] = [];
+      const untrusted = yield* makeService({
+        envFeedUrl: "https://evil.example/t4",
+        httpClient: HttpClient.make((request) => {
+          requested.push(request.url);
+          return Effect.die("untrusted feed URL must not be requested");
         }),
-        { npmInstalled: false },
-      );
-      expect(yield* service.get({ spec: "nightly" })).toEqual({ version, databaseMigration: 42 });
-      expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
-      const stalled = yield* service.get({ spec: "latest" }).pipe(Effect.result, Effect.forkChild);
-      yield* TestClock.adjust("15 seconds");
-      expect(Result.isFailure(yield* Fiber.join(stalled))).toBe(true);
-      expect(urls).toEqual([
-        `${feedBaseUrl}/latest-release.json`,
-        "https://registry.npmjs.org/t4/nightly",
-        `${feedBaseUrl}/latest-release.json`,
-        "https://registry.npmjs.org/t4/9.9.9",
-        `${feedBaseUrl}/latest-release.json`,
-        "https://registry.npmjs.org/t4/latest",
-      ]);
+      });
+      const untrustedResult = yield* untrusted.get({ spec: "latest" }).pipe(Effect.result);
+      expect(Result.isFailure(untrustedResult)).toBe(true);
+      if (Result.isFailure(untrustedResult)) {
+        expect(untrustedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
+        expect(untrustedResult.failure.reason).toContain("trusted HTTPS");
+      }
+      expect(requested).toEqual([]);
+
+      const redirected = yield* makeService({
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(
+            responseJson(
+              request,
+              { version: "0.1.6", databaseMigration: 42 },
+              200,
+              "https://evil.example/latest-release.json",
+            ),
+          ),
+        ),
+      });
+      const redirectedResult = yield* redirected.get({ spec: "latest" }).pipe(Effect.result);
+      expect(Result.isFailure(redirectedResult)).toBe(true);
+      if (Result.isFailure(redirectedResult)) {
+        expect(redirectedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
+        expect(redirectedResult.failure.reason).toContain("untrusted host");
+      }
+
+      const malformed = yield* makeService({
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(responseJson(request, { version: "not-semver" })),
+        ),
+      });
+      const malformedResult = yield* malformed.get({ spec: "latest" }).pipe(Effect.result);
+      expect(Result.isFailure(malformedResult)).toBe(true);
+      if (Result.isFailure(malformedResult)) {
+        expect(malformedResult.failure).toBeInstanceOf(ServerNpmReleaseError);
+        expect(malformedResult.failure.reason).toContain("invalid release metadata");
+      }
     }),
 );
 
+it.effect("fails closed when the trusted feed is unavailable instead of falling back", () =>
+  Effect.gen(function* () {
+    const urls: string[] = [];
+    const service = yield* makeService({
+      httpClient: HttpClient.make((request) => {
+        urls.push(request.url);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response("upstream error", { status: 503 })),
+        );
+      }),
+    });
+    const failed = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(failed)).toBe(true);
+    if (Result.isFailure(failed)) {
+      expect(failed.failure).toBeInstanceOf(ServerNpmReleaseError);
+      expect(failed.failure.reason).toContain("HTTP 503");
+    }
+    expect(urls).toEqual([`${feedBaseUrl}/latest-release.json`]);
+  }),
+);
+
+it.effect("times out a stalled feed lookup rather than falling back", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      httpClient: HttpClient.make(() => Effect.never),
+    });
+    const stalled = yield* service.get({ spec: "latest" }).pipe(Effect.result, Effect.forkChild);
+    yield* TestClock.adjust("15 seconds");
+    expect(Result.isFailure(yield* Fiber.join(stalled))).toBe(true);
+  }),
+);
+
 it.effect.each(["--registry=https://example.com"])(
-  "rejects invalid release specs before spawning npm or requesting the feed: %s",
+  "rejects invalid release specs before requesting the feed: %s",
   (spec) =>
     Effect.gen(function* () {
       const urls: string[] = [];
-      const service = yield* makeService(
-        () => Effect.die("invalid specs must not spawn npm"),
-        HttpClient.make((request) => {
+      const service = yield* makeService({
+        httpClient: HttpClient.make((request) => {
           urls.push(request.url);
           return Effect.die("invalid specs must not request the feed");
         }),
-      );
+      });
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
       expect(urls).toEqual([]);
     }),

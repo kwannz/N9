@@ -1,3 +1,6 @@
+// 职责：发布包清单与 tag 版本解析的单一真相源，覆盖 server/desktop/web/contracts/dynamic-workflow。
+// 边界：仅构建/发布脚本读取 package.json 与本地 git tag；不写文件、不访问网络。
+// 不变量：releasePackageFiles 是唯一清单，update-release-package-versions 与构建脚本必须复用它。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Build configs resolve the tag before an Effect runtime exists.
 import * as NodeChildProcess from "node:child_process";
 
@@ -6,6 +9,7 @@ export const releasePackageFiles = [
   "apps/desktop/package.json",
   "apps/web/package.json",
   "packages/contracts/package.json",
+  "packages/dynamic-workflow/package.json",
 ] as const;
 
 /**

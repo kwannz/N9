@@ -142,8 +142,10 @@ jobs:
           )
           if [[ "${{ matrix.platform }}" == "mac" && -n "${CSC_LINK:-}" && -n "${CSC_KEY_PASSWORD:-}" ]]; then
             args+=(--signed)
-          else
+          elif [[ "${{ matrix.platform }}" == "mac" ]]; then
             echo "macOS signing disabled (CSC_LINK missing): desktop auto-install requires Apple Developer ID and notarization."
+          fi
+          if [[ "${{ matrix.platform }}" != "mac" || -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
           fi
           vp run dist:desktop:artifact "${args[@]}"

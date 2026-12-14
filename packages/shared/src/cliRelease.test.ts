@@ -15,7 +15,6 @@ import {
   isTrustedReleaseFeedUrl,
   latestReleaseManifestUrl,
   newestCliReleaseVersion,
-  npmReleaseDatabaseMigration,
   parseChecksums,
   parseLatestReleaseMetadata,
   resolveConfiguredReleaseFeedUrl,
@@ -128,8 +127,16 @@ describe("cliRelease", () => {
     expect(parseLatestReleaseMetadata('{"version":"1.2.3"}')).toEqual({ version: "1.2.3" });
     expect(parseLatestReleaseMetadata({ version: "v1.2.3" })).toBeUndefined();
     expect(parseLatestReleaseMetadata("not json")).toBeUndefined();
-    expect(npmReleaseDatabaseMigration({ databaseMigration: 7 })).toBe(7);
-    expect(npmReleaseDatabaseMigration({ t4code: { databaseMigration: 8 } })).toBe(8);
+    expect(parseLatestReleaseMetadata({ version: "1.2.3", databaseMigration: 7 })).toEqual({
+      version: "1.2.3",
+      databaseMigration: 7,
+    });
+    expect(
+      parseLatestReleaseMetadata({ version: "1.2.3", t4code: { databaseMigration: 8 } }),
+    ).toEqual({
+      version: "1.2.3",
+      databaseMigration: 8,
+    });
   });
 
   it("parses sha256sum output including binary-mode markers", () => {

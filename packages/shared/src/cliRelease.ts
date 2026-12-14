@@ -13,9 +13,9 @@ export const CLI_RELEASE_BASE_URL_ENV = "T4CODE_RELEASE_BASE_URL";
 export const T4CODE_DESKTOP_UPDATE_FEED_URL_ENV = "T4CODE_DESKTOP_UPDATE_FEED_URL";
 /** 统一 Generic HTTPS 静态更新源默认根地址；fork 可在受信域名常量中替换。 */
 export const DEFAULT_RELEASE_FEED_URL = "https://t4.codes/t4";
-export const TRUSTED_RELEASE_FEED_HOSTS = ["t4.codes", "releases.t4.codes"] as const;
-export const LATEST_RELEASE_MANIFEST_FILE = "latest-release.json";
-export const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+const TRUSTED_RELEASE_FEED_HOSTS = ["t4.codes", "releases.t4.codes"] as const;
+const LATEST_RELEASE_MANIFEST_FILE = "latest-release.json";
+const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
 // Keep archive keys aligned with the minimal 3-architecture release matrix:
 // macOS arm64, Linux x64, and Windows x64. Node single-executables do not support
@@ -46,13 +46,6 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = DEFAULT_RELEASE_FEED_URL;
-
-export function cliReleaseDownloadBaseUrl(
-  version: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
-): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
-}
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
 export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
@@ -156,7 +149,7 @@ export function resolveConfiguredReleaseFeedUrl(
   return resolveTrustedReleaseFeedUrl(raw, { allowAnyHttpsHost: true });
 }
 
-export function releaseFeedOriginOf(raw: string | undefined | null): string | undefined {
+function releaseFeedOriginOf(raw: string | undefined | null): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   const url = parseFeedUrl(raw);
   return url?.origin;
@@ -316,11 +309,6 @@ function extractDatabaseMigration(value: unknown): number | undefined {
   return typeof migration === "number" && Number.isInteger(migration) && migration >= 0
     ? migration
     : undefined;
-}
-
-/** Highest database migration a release knows, from its npm manifest or Generic Feed metadata. */
-export function npmReleaseDatabaseMigration(manifest: unknown): number | undefined {
-  return extractDatabaseMigration(manifest);
 }
 
 /** Parses `latest-release.json` in either flat or legacy `t4code.databaseMigration` shape. */
