@@ -1,6 +1,7 @@
 // 职责：房间置顶记事编辑：列表、作者、条数与字节上限提示，以及人类的增删（即时上屏、失败回滚、删除可撤回）。
 // 边界：只调用 rooms.addPin / rooms.removePin；上限由服务端 RoomPinBoard.limits 提供。
-// 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；提交失败保留草稿并显示原因。
+// 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；
+//         乐观置顶落库前不提供删除（它的 optimistic:* pinId 服务端不认）；提交失败保留草稿并显示原因。
 import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
@@ -132,7 +133,7 @@ export function RoomPinsEditor(props: {
                   {pin.author.kind === "bot" ? ` · ${m(msg("Bot"))}` : ""}
                 </span>
                 <RelativeTime timestamp={pin.createdAt} />
-                {props.canEdit && loaded ? (
+                {props.canEdit && loaded && !pin.pinId.startsWith(OPTIMISTIC_PIN_PREFIX) ? (
                   <button
                     type="button"
                     className="ms-auto cursor-pointer rounded-sm p-0.5 hover:text-destructive"

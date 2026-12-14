@@ -17,10 +17,12 @@ import {
   type RoomId,
   type RoomSummary,
   type RoomTellHandoff,
+  type RoomTimeline,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -50,6 +52,40 @@ import {
   type RoomOptimisticMessage,
 } from "./roomTimeline.logic";
 import { useRoomUndo } from "./useRoomUndo";
+
+/** The room window plus the cursor pages merged onto it, and the room state the last page carried. */
+interface RoomTimelineTail {
+  readonly roomId: RoomId;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  readonly room: RoomTimeline["room"];
+  readonly members: RoomTimeline["members"];
+  readonly state: RoomTimeline["state"];
+  readonly fetchedAt: number;
+}
+
+/** What the next cursor page merges into: the newest committed window, and when it landed. */
+interface RoomTimelineWindow {
+  readonly roomId: RoomId;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  readonly timelineUpdatedAt: number;
+}
+
+/** When this query last carried data: the success itself, or the one it kept through a failure. */
+function queryUpdatedAt<E>(result: AsyncResult.AsyncResult<RoomTimeline, E>): number {
+  if (result._tag === "Success") return result.timestamp;
+  if (result._tag === "Failure") return Option.getOrNull(result.previousSuccess)?.timestamp ?? 0;
+  return 0;
+}
+
+/**
+ * One cursor page landing on the window the room already shows. The merge runs even for an empty
+ * page: that is the server saying its transient cards (paused notice, waiting proposals) are gone.
+ */
+const applyRoomTimelineIncrement = (
+  base: ReadonlyArray<RoomTimelineItem>,
+  delta: ReadonlyArray<RoomTimelineItem>,
+): ReadonlyArray<RoomTimelineItem> =>
+  mergeRoomTimelineIncrement(base, delta, ROOM_TIMELINE_RENDER_LIMIT);
 
 export function RoomsRouteScreen() {
   const { environments, isReady } = useEnvironments();
@@ -215,13 +251,18 @@ function RoomTimelineScreen(props: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [pendingMessages, setPendingMessages] = useState<ReadonlyArray<RoomOptimisticMessage>>([]);
-  const [increments, setIncrements] = useState<ReadonlyArray<RoomTimelineItem>>([]);
+  const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
-  const timelineQuery = useEnvironmentQuery(
-    roomEnvironment.timeline({ environmentId: props.environmentId, input: { roomId } }),
-  );
+  const timelineAtom = roomEnvironment.timeline({
+    environmentId: props.environmentId,
+    input: { roomId },
+  });
+  const timelineResult = useAtomValue(timelineAtom);
+  const timeline = AsyncResult.getOrElse(timelineResult, () => null);
+  const timelineUpdatedAt = queryUpdatedAt(timelineResult);
+  const refreshTimeline = useAtomRefresh(timelineAtom);
   const contextQuery = useEnvironmentQuery(
     roomContextEnvironment.context({ environmentId: props.environmentId, input: { roomId } }),
   );
@@ -238,14 +279,13 @@ function RoomTimelineScreen(props: {
   const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
   const focused = useIsFocused();
 
-  const timeline = timelineQuery.data;
-  const members = timeline?.members ?? props.summary.members;
-  const state = timeline?.state ?? props.summary.state;
-  const room = timeline?.room ?? props.summary.room;
-  const committed =
-    increments.length === 0
-      ? (timeline?.items ?? [])
-      : mergeRoomTimelineIncrement(timeline?.items ?? [], increments, ROOM_TIMELINE_RENDER_LIMIT);
+  const tailCurrent = tail !== null && tail.roomId === roomId;
+  // 完整 timeline 刷新更晚时以它为准：旧增量不得盖住新窗口。
+  const tailIsNewer = tailCurrent && tail.fetchedAt >= timelineUpdatedAt;
+  const room = (tailIsNewer ? tail.room : null) ?? timeline?.room ?? props.summary.room;
+  const members = (tailIsNewer ? tail.members : null) ?? timeline?.members ?? props.summary.members;
+  const state = (tailIsNewer ? tail.state : null) ?? timeline?.state ?? props.summary.state;
+  const committed = tailIsNewer ? tail.items : (timeline?.items ?? []);
   const items = withOptimisticRoomMessages(
     mergeRoomTimeline({ members, items: committed, epoch: state.epoch }),
     pendingMessages,
@@ -255,11 +295,22 @@ function RoomTimelineScreen(props: {
       .filter((entry) => entry.utteranceNumber === undefined)
       .map((entry) => `room:optimistic:${entry.commandId}`),
   );
-  const cursor = roomTimelineAfterSequence(committed);
   const signature = roomTimelineSignature(snapshot, members);
 
-  const refreshTimeline = timelineQuery.refresh;
   const refreshContext = contextQuery.refresh;
+
+  const incrementInFlight = useRef(false);
+  const pendingIncrement = useRef(false);
+  const latestCommittedRef = useRef<RoomTimelineWindow>({
+    roomId,
+    items: committed,
+    timelineUpdatedAt,
+  });
+
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 增量要合到最新的完整窗口上，而不是本次渲染捕获的那一份
+  useEffect(() => {
+    latestCommittedRef.current = { roomId, items: committed, timelineUpdatedAt };
+  }, [committed, roomId, timelineUpdatedAt]);
 
   // 只在成员线程活动签名变化、首次加载或重新聚焦时读取；签名没动就一次 RPC 都不发。
   const loadedSignature = useRef<string | null>(null);
@@ -275,37 +326,72 @@ function RoomTimelineScreen(props: {
     if (!refocused && !shouldRefreshRoomTimeline(loadedSignature.current, signature)) return;
     loadedSignature.current = signature;
     void (async () => {
-      if (cursor === undefined) {
-        refreshTimeline();
+      if (incrementInFlight.current) {
+        // 已经在读：只记一笔尾随补拉，不再发一个读同一游标的请求。
+        pendingIncrement.current = true;
+        return;
+      }
+      incrementInFlight.current = true;
+      for (;;) {
+        pendingIncrement.current = false;
+        const latest = latestCommittedRef.current;
+        const requestRoomId = latest.roomId;
+        const baseTimelineUpdatedAt = latest.timelineUpdatedAt;
+        const cursor = roomTimelineAfterSequence(latest.items);
+        if (cursor === undefined) {
+          incrementInFlight.current = false;
+          refreshTimeline();
+          refreshContext();
+          return;
+        }
+        const result = await fetchIncrement({
+          environmentId: props.environmentId,
+          input: { roomId: requestRoomId, afterSequence: cursor },
+        });
+        if (result._tag === "Failure") {
+          // 增量失败就退回一次完整读，界面不会停在半截时间线上。
+          pendingIncrement.current = false;
+          incrementInFlight.current = false;
+          setTail(null);
+          refreshTimeline();
+          refreshContext();
+          return;
+        }
+        if (latestCommittedRef.current.roomId !== requestRoomId) {
+          incrementInFlight.current = false;
+          return;
+        }
+        if (latestCommittedRef.current.timelineUpdatedAt !== baseTimelineUpdatedAt) {
+          // 期间完整 timeline 已落地：旧增量不覆盖新窗口，排队的请求改为补拉最新窗口。
+          if (pendingIncrement.current) continue;
+          setTail(null);
+          incrementInFlight.current = false;
+          return;
+        }
+        const delta = result.value;
+        const nextItems = applyRoomTimelineIncrement(latestCommittedRef.current.items, delta.items);
+        // 尾随补拉的下一轮读这个游标与基线，所以 ref 先于渲染前进。
+        latestCommittedRef.current = {
+          roomId: requestRoomId,
+          items: nextItems,
+          timelineUpdatedAt: baseTimelineUpdatedAt,
+        };
+        setTail({
+          roomId: requestRoomId,
+          items: nextItems,
+          room: delta.room,
+          members: delta.members,
+          state: delta.state,
+          fetchedAt: Date.now(),
+        });
         refreshContext();
-        return;
+        if (!pendingIncrement.current) {
+          incrementInFlight.current = false;
+          return;
+        }
       }
-      const result = await fetchIncrement({
-        environmentId: props.environmentId,
-        input: { roomId, afterSequence: cursor },
-      });
-      if (result._tag === "Failure") {
-        // 增量失败就退回一次完整读，界面不会停在半截时间线上。
-        refreshTimeline();
-        return;
-      }
-      if (result.value.items.length > 0) {
-        setIncrements((current) =>
-          mergeRoomTimelineIncrement(current, result.value.items, ROOM_TIMELINE_RENDER_LIMIT),
-        );
-      }
-      refreshContext();
     })();
-  }, [
-    cursor,
-    fetchIncrement,
-    focused,
-    props.environmentId,
-    refreshContext,
-    refreshTimeline,
-    roomId,
-    signature,
-  ]);
+  }, [fetchIncrement, focused, props.environmentId, refreshContext, refreshTimeline, signature]);
 
   const report = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
     if (result._tag !== "Failure") return;

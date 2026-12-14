@@ -1,7 +1,7 @@
-// 职责：房间界面的纯逻辑：合流时间线的去重与稳定排序、乐观发言的合入、末尾条目的滚动键，以及输入框 @ 候选的定位、过滤与补全。
+// 职责：房间界面的纯逻辑：合流时间线的去重与稳定排序、游标增量的合入、乐观发言的合入、末尾条目的滚动键，以及输入框 @ 候选的定位、过滤与补全。
 // 边界：只处理契约里的房间成员与时间线条目；不发请求、不读时钟、不依赖 React。
-// 不变量：同一消息、同一人类发言与同一提议至多出现一次；被移除成员发出或接收的提议、以及
-//         与当前 epoch 不符的过期提议都不显示；候选只含现存 bot。
+// 不变量：同一消息、同一人类发言与同一提议至多出现一次；空增量也要合并（清掉已消失的瞬态卡片）；
+//         被移除成员发出或接收的提议、以及与当前 epoch 不符的过期提议都不显示；候选只含现存 bot。
 import {
   MessageId,
   ThreadId,
@@ -118,6 +118,19 @@ const timelineTailIdentity = (item: RoomTimelineItem): string =>
 export function roomTimelineTailKey(items: ReadonlyArray<RoomTimelineItem>): string {
   const last = items[items.length - 1];
   return last === undefined ? "empty" : `${timelineTailIdentity(last)}:${last.order}`;
+}
+
+/**
+ * One cursor page landing on the window this view already shows. The merge runs even when the page
+ * is empty: an empty page is the server saying the window's transient cards (the paused notice and
+ * waiting proposals) are gone, so keeping them would leave a stale notification on screen.
+ */
+export function applyRoomTimelineIncrement(
+  base: ReadonlyArray<RoomTimelineItem>,
+  delta: ReadonlyArray<RoomTimelineItem>,
+  limit = ROOM_TIMELINE_RENDER_LIMIT,
+): ReadonlyArray<RoomTimelineItem> {
+  return mergeRoomTimelineIncrement(base, delta, limit);
 }
 
 /** One human utterance that only exists locally until the server timeline carries it. */

@@ -185,12 +185,15 @@ export function ThreadWorkflowRuns(props: {
     return entry.summary.workflow.workflowName ?? entry.summary.workflow.title;
   };
   const stopCoyote = useWorkflowStopCoyote({
-    pause: (runId) => {
-      void pauseForStop({ environmentId: props.environmentId, input: { runId } }).then((result) => {
-        if (result._tag === "Failure") {
-          toastManager.add({ type: "error", title: gt`Could not pause workflow` });
-        }
+    pause: async (runId) => {
+      const result = await pauseForStop({
+        environmentId: props.environmentId,
+        input: { runId },
       });
+      if (result._tag !== "Failure") return true;
+      toastManager.add({ type: "error", title: gt`Could not pause workflow` });
+      // A refused pause never landed, so the grace period rolls back instead of stopping later.
+      return false;
     },
     resumePaused: (runId) => {
       void resumeForStop({ environmentId: props.environmentId, input: { runId } }).then(
