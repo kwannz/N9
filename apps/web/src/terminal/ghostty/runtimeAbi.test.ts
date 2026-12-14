@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import wasmDataUrl from "./vendor/ghostty-vt.wasm?inline";
+import writePtyWasmDataUrl from "./vendor/ghostty-write-pty.wasm?inline";
 import pinnedVersion from "../../../../../native/libghostty-vt/VERSION?raw";
 
 type WasmFunction = (...args: number[]) => number;
@@ -31,5 +32,20 @@ describe("vendored libghostty-vt WebAssembly", () => {
     );
     call("ghostty_wasm_free", out, 8);
     expect(embeddedRevision).toBe(pinnedVersion.trim());
+  });
+
+  it("exposes only the t4_write_pty trampoline import under the size budget", async () => {
+    const wasm = decodeWasmDataUrl(writePtyWasmDataUrl);
+    expect(wasm.byteLength).toBeLessThan(4096);
+
+    const module = new WebAssembly.Module(wasm);
+    expect(WebAssembly.Module.imports(module)).toEqual([
+      { module: "env", name: "t4_write_pty", kind: "function" },
+    ]);
+
+    const instance = await WebAssembly.instantiate(module, {
+      env: { t4_write_pty: () => {} },
+    });
+    expect(typeof instance.exports.ghostty_write_pty).toBe("function");
   });
 });

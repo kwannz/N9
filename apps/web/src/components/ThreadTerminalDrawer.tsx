@@ -1409,7 +1409,7 @@ function TerminalSessionViewport({
         <div
           role="alert"
           data-terminal-degraded="true"
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background px-6 text-center text-xs leading-relaxed"
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background px-6 text-center text-xs leading-relaxed"
         >
           <p className="font-medium text-destructive">
             <T>Terminal unavailable</T>

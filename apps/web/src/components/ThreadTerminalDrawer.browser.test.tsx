@@ -973,3 +973,25 @@ it("shows a structured degradation panel and retries terminal initialization", a
   });
   expect(screen.container.querySelector("[data-terminal-degraded]")).toBeNull();
 });
+
+it("keeps close and undo interactive above a visible terminal degradation panel", async () => {
+  const { other } = setup("running");
+  fixture.failNextSurface = true;
+  const onCloseTerminal = vi.fn();
+  await using screen = await render(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
+
+  const degraded = await vi.waitFor(() => {
+    const panel = screen.container.querySelector<HTMLElement>("[data-terminal-degraded]");
+    expect(panel).not.toBeNull();
+    return panel!;
+  });
+  expect(degraded.getAttribute("role")).toBe("alert");
+
+  await screen.getByRole("button", { name: "Close Terminal" }).click();
+  expect(document.querySelector('[data-slot="coyote-undo-countdown"]')).not.toBeNull();
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: "Undo" }).click();
+  expect(document.querySelector('[data-slot="coyote-undo-countdown"]')).toBeNull();
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+});
