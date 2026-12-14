@@ -447,6 +447,8 @@ const optimistic = (input: {
   readonly threadId?: string;
   readonly authorName?: string;
   readonly afterOrder?: number | undefined;
+  readonly afterUtteranceNumber?: number | undefined;
+  readonly utteranceNumber?: number | undefined;
   readonly settled?: boolean | undefined;
 }): OptimisticRoomMessage => ({
   roomId: input.roomId ?? roomId,
@@ -456,6 +458,10 @@ const optimistic = (input: {
   text: input.text,
   createdAt: "2026-01-01T00:00:01.000Z",
   ...(input.afterOrder === undefined ? {} : { afterOrder: input.afterOrder }),
+  ...(input.afterUtteranceNumber === undefined
+    ? {}
+    : { afterUtteranceNumber: input.afterUtteranceNumber }),
+  ...(input.utteranceNumber === undefined ? {} : { utteranceNumber: input.utteranceNumber }),
   ...(input.settled === undefined ? {} : { settled: input.settled }),
 });
 
@@ -1214,24 +1220,22 @@ describe("reclaimDeliveredOptimisticMessages", () => {
             roomId: fc.constantFrom(roomId, otherRoomId),
             localId: fc.uuid(),
             text: fc.stringMatching(/^[A-Za-z0-9 ]{0,20}$/),
+            delivered: fc.boolean(),
           }),
           { maxLength: 8 },
         ),
-        fc.array(fc.uuid(), { maxLength: 4 }),
-        (entries, deliveredIds) => {
-          const optimisticPosts = entries.map((entry) =>
+        (entries) => {
+          const optimisticPosts = entries.map((entry, index) =>
             optimistic({
               roomId: entry.roomId,
               localId: entry.localId,
-              text: `text ${entry.localId} ${entry.text}`,
+              text: `text ${index}-${entry.localId} ${entry.text}`,
             }),
           );
-          const deliveredPosts = optimisticPosts.filter((post) =>
-            deliveredIds.includes(post.localId),
-          );
+          const deliveredPosts = optimisticPosts.filter((_, index) => entries[index]!.delivered);
           const items = deliveredPosts.map((post, index) =>
             message({
-              id: `room:${post.localId}`,
+              id: `room:delivered-${index}`,
               order: index + 1,
               eventSequence: index + 1,
               text: post.text,
@@ -1239,11 +1243,444 @@ describe("reclaimDeliveredOptimisticMessages", () => {
           );
           const reclaimed = reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId);
           const expected = optimisticPosts.filter(
-            (post) =>
-              post.roomId !== roomId ||
-              !deliveredPosts.some((entry) => entry.localId === post.localId),
+            (post, index) => post.roomId !== roomId || !entries[index]!.delivered,
           );
           expect(reclaimed).toEqual(expected);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 同 eventSequence 连续人类发言：in-flight 推送与 settled 精确编号均 1:1 去重不误吞", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 10_000 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.integer({ min: 0, max: 4 }),
+        fc.constantFrom("ok", "same", "测试"),
+        fc.boolean(),
+        (sequence, baseUtterance, priorCount, text, pushArrived) => {
+          const priorItems = Array.from({ length: priorCount }, (_, index) =>
+            message({
+              id: `room:prior-${index}`,
+              order: sequence,
+              eventSequence: sequence,
+              text,
+              utteranceNumber: baseUtterance + index,
+            }),
+          );
+          const afterUtteranceNumber =
+            priorCount === 0 ? -Infinity : baseUtterance + priorCount - 1;
+          const post = optimistic({
+            localId: "pending",
+            text,
+            afterOrder: sequence,
+            afterUtteranceNumber,
+          });
+          // 同序同文的历史副本不得吞掉仍在途的新发言。
+          expect(reclaimDeliveredOptimisticMessages([post], priorItems, roomId)).toEqual([post]);
+          const delivered = message({
+            id: "room:pushed",
+            order: sequence,
+            eventSequence: sequence,
+            text,
+            utteranceNumber: baseUtterance + priorCount,
+          });
+          const items = pushArrived ? [...priorItems, delivered] : priorItems;
+          const reclaimed = reclaimDeliveredOptimisticMessages([post], items, roomId);
+          if (pushArrived) {
+            expect(reclaimed).toEqual([]);
+            const merged = mergeRoomOptimisticMessages(items, [post], roomId);
+            expect(merged).toBe(items);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:pending"),
+              ),
+            ).toBe(false);
+          } else {
+            expect(reclaimed).toEqual([post]);
+            const merged = mergeRoomOptimisticMessages(items, [post], roomId);
+            expect(
+              merged.filter((item) => item.type === "message" && item.text === text),
+            ).toHaveLength(priorCount + 1);
+            const shownIds = merged
+              .filter((item) => item.type === "message")
+              .map((item) => item.messageId);
+            expect(new Set(shownIds).size).toBe(shownIds.length);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 10_000 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.array(fc.boolean(), { minLength: 1, maxLength: 5 }),
+        fc.constantFrom("ok", "same", "测试"),
+        (sequence, baseUtterance, deliveredFlags, text) => {
+          const optimisticPosts = deliveredFlags.map((_, index) => {
+            const utteranceNumber = baseUtterance + index;
+            const raw = optimistic({
+              localId: `settled-${index}`,
+              text,
+              afterOrder: sequence,
+              afterUtteranceNumber: utteranceNumber - 1,
+            });
+            const settled = settleOptimisticRoomMessage(
+              [raw],
+              raw.localId,
+              [],
+              roomId,
+              utteranceNumber,
+            );
+            expect(settled[0]).toMatchObject({ settled: true, utteranceNumber });
+            expect(
+              settleOptimisticRoomMessage(settled, raw.localId, [], roomId, utteranceNumber),
+            ).toBe(settled);
+            return settled[0]!;
+          });
+          const serverMessages = optimisticPosts.flatMap((post, index) =>
+            deliveredFlags[index]
+              ? [
+                  message({
+                    id: `room:settled-${index}`,
+                    order: sequence,
+                    eventSequence: sequence,
+                    text: post.text,
+                    utteranceNumber: baseUtterance + index,
+                  }),
+                ]
+              : [],
+          );
+          // 同文但编号不同的更早/更晚服务端副本都不能误吞任何已结算发言。
+          const decoys = [
+            message({
+              id: "room:decoy-later",
+              order: sequence,
+              eventSequence: sequence,
+              text,
+              utteranceNumber: baseUtterance + deliveredFlags.length,
+            }),
+            ...(baseUtterance > 0
+              ? [
+                  message({
+                    id: "room:decoy-earlier",
+                    order: sequence,
+                    eventSequence: sequence,
+                    text,
+                    utteranceNumber: baseUtterance - 1,
+                  }),
+                ]
+              : []),
+          ];
+          const items = [...serverMessages, ...decoys];
+          const reclaimed = reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId);
+          const expected = optimisticPosts.filter((_, index) => !deliveredFlags[index]);
+          expect(reclaimed).toEqual(expected);
+          const merged = mergeRoomOptimisticMessages(items, optimisticPosts, roomId);
+          for (const [index, post] of optimisticPosts.entries()) {
+            const optimisticId = MessageId.make(`optimistic:${post.localId}`);
+            expect(
+              merged.some((item) => item.type === "message" && item.messageId === optimisticId),
+            ).toBe(!deliveredFlags[index]);
+          }
+          for (const item of items) {
+            if (item.type !== "message") continue;
+            expect(
+              merged.filter(
+                (entry) => entry.type === "message" && entry.messageId === item.messageId,
+              ),
+            ).toHaveLength(1);
+          }
+          expect(
+            merged.filter((item) => item.type === "message" && item.text === text),
+          ).toHaveLength(serverMessages.length + decoys.length + expected.length);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 含 notice/proposal 的满 200 条滑窗按全量条目判满并回收 settled，不足 200 条不误收", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 197, max: 198 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.integer({ min: 0, max: 2 }),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (messageCount, minOrder, afterOrderMode, text) => {
+          const serverItems: RoomTimelineItem[] = [
+            ...Array.from({ length: messageCount }, (_, index) =>
+              message({
+                id: `room:window-${index}`,
+                order: minOrder + index,
+                eventSequence: index + 1,
+                text: `server ${minOrder}-${index}`,
+              }),
+            ),
+            notice(minOrder + messageCount),
+            proposal({
+              deliveryId: "delivery:window",
+              target: red.memberId,
+              order: minOrder + messageCount + 1,
+            }),
+          ];
+          const afterOrder =
+            afterOrderMode === 0 ? -Infinity : afterOrderMode === 1 ? minOrder - 1 : undefined;
+          const settled = settleOptimisticRoomMessage(
+            [optimistic({ localId: "settled", text, afterOrder })],
+            "settled",
+            [],
+            roomId,
+          );
+          const settledPost = settled[0]!;
+          expect(settledPost.settled).toBe(true);
+          const inFlightPost = optimistic({
+            localId: "in-flight",
+            text: `in-flight ${minOrder}`,
+            afterOrder,
+          });
+          const optimisticPosts = [settledPost, inFlightPost];
+          const reclaimed = reclaimDeliveredOptimisticMessages(
+            optimisticPosts,
+            serverItems,
+            roomId,
+          );
+          if (serverItems.length >= 200) {
+            expect(reclaimed).toEqual([inFlightPost]);
+            expect(reclaimed[0]).toBe(inFlightPost);
+            const mergedDirect = mergeRoomOptimisticMessages(serverItems, optimisticPosts, roomId);
+            expect(
+              mergedDirect.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:settled"),
+              ),
+            ).toBe(false);
+            expect(
+              mergedDirect.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+            expect(mergeRoomOptimisticMessages(serverItems, reclaimed, roomId)).toEqual(
+              mergedDirect,
+            );
+          } else {
+            expect(reclaimed).toBe(optimisticPosts);
+            const merged = mergeRoomOptimisticMessages(serverItems, optimisticPosts, roomId);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:settled"),
+              ),
+            ).toBe(true);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 10_000 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.constantFrom(199, 200),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (sequence, baseUtterance, windowCount, text) => {
+          const serverItems = Array.from({ length: windowCount }, (_, index) =>
+            message({
+              id: `room:same-seq-${index}`,
+              order: sequence,
+              eventSequence: sequence,
+              text: `server ${index}`,
+              utteranceNumber: baseUtterance + index,
+            }),
+          );
+          const raw = optimistic({
+            localId: "settled",
+            text,
+            afterOrder: sequence,
+            afterUtteranceNumber: baseUtterance - 2,
+          });
+          const settled = settleOptimisticRoomMessage(
+            [raw],
+            "settled",
+            [],
+            roomId,
+            baseUtterance - 1,
+          );
+          const settledPost = settled[0]!;
+          expect(settledPost).toMatchObject({
+            settled: true,
+            utteranceNumber: baseUtterance - 1,
+          });
+          const inFlightPost = optimistic({
+            localId: "in-flight",
+            text: `in-flight ${text}`,
+            afterOrder: sequence,
+            afterUtteranceNumber: baseUtterance - 2,
+          });
+          const optimisticPosts = [settledPost, inFlightPost];
+          const reclaimed = reclaimDeliveredOptimisticMessages(
+            optimisticPosts,
+            serverItems,
+            roomId,
+          );
+          if (windowCount >= 200) {
+            expect(reclaimed).toEqual([inFlightPost]);
+            expect(reclaimed[0]).toBe(inFlightPost);
+            const merged = mergeRoomOptimisticMessages(serverItems, optimisticPosts, roomId);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:settled"),
+              ),
+            ).toBe(false);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+          } else {
+            expect(reclaimed).toBe(optimisticPosts);
+            expect(
+              mergeRoomOptimisticMessages(serverItems, optimisticPosts, roomId).some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:settled"),
+              ),
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 无人类发言的满 200 条窗口回收空房首条 settled，保护未滚出老数据且在途/不足 200 条不误收", () => {
+    const botMessage = (order: number, index: number): RoomTimelineItem => ({
+      type: "message",
+      order,
+      eventSequence: order,
+      messageId: MessageId.make(`room:bot-window-${index}`),
+      threadId: red.threadId,
+      role: "user",
+      author: { kind: "bot", botId: BotId.make("bot:red"), name: red.name },
+      text: `bot ${order}-${index}`,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 199, max: 202 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.boolean(),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (totalItems, minOrder, includeTransients, text) => {
+          const transientCount = includeTransients ? 2 : 0;
+          const botCount = totalItems - transientCount;
+          const items: RoomTimelineItem[] = Array.from({ length: botCount }, (_, index) =>
+            botMessage(minOrder + index, index),
+          );
+          if (includeTransients) {
+            items.push(notice(minOrder + botCount));
+            items.push(
+              proposal({
+                deliveryId: "delivery:bot-window",
+                target: red.memberId,
+                order: minOrder + botCount + 1,
+              }),
+            );
+          }
+          expect(items).toHaveLength(totalItems);
+
+          const settled = settleOptimisticRoomMessage(
+            [optimistic({ localId: "first", text, afterOrder: -Infinity })],
+            "first",
+            [],
+            roomId,
+            1,
+          );
+          const firstPost = settled[0]!;
+          expect(firstPost).toMatchObject({ settled: true, utteranceNumber: 1 });
+          const inFlightPost = optimistic({
+            localId: "in-flight",
+            text: `in-flight ${text}`,
+            afterOrder: -Infinity,
+          });
+          const guardedPost = settleOptimisticRoomMessage(
+            [
+              optimistic({
+                localId: "guarded",
+                text: `guarded ${text}`,
+                afterOrder: minOrder,
+              }),
+            ],
+            "guarded",
+            [],
+            roomId,
+            2,
+          )[0]!;
+          expect(guardedPost).toMatchObject({ settled: true, utteranceNumber: 2 });
+
+          const optimisticPosts = [firstPost, inFlightPost, guardedPost];
+          const reclaimed = reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId);
+          if (totalItems >= 200) {
+            expect(reclaimed).toEqual([inFlightPost, guardedPost]);
+            expect(reclaimed[0]).toBe(inFlightPost);
+            expect(reclaimed[1]).toBe(guardedPost);
+            const merged = mergeRoomOptimisticMessages(items, optimisticPosts, roomId);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" && item.messageId === MessageId.make("optimistic:first"),
+              ),
+            ).toBe(false);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:guarded"),
+              ),
+            ).toBe(true);
+          } else {
+            expect(reclaimed).toBe(optimisticPosts);
+            const merged = mergeRoomOptimisticMessages(items, optimisticPosts, roomId);
+            for (const localId of ["first", "in-flight", "guarded"]) {
+              expect(
+                merged.some(
+                  (item) =>
+                    item.type === "message" &&
+                    item.messageId === MessageId.make(`optimistic:${localId}`),
+                ),
+              ).toBe(true);
+            }
+          }
         },
       ),
       { numRuns: 250 },
