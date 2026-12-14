@@ -7,6 +7,7 @@ import {
 } from "@t4tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import { providerClients } from "./providerDriverMeta";
 import {
   deriveProviderSettingsFields,
@@ -108,5 +109,66 @@ describe("toCommandArgumentRows", () => {
     const afterDuplicateRemoved = toCommandArgumentRows(["--a", "--b", "--x"], rows);
     expect(afterDuplicateRemoved.map((row) => row.id).slice(0, 2)).toEqual(ids.slice(0, 2));
     expect(ids).not.toContain(afterDuplicateRemoved[2]!.id);
+  });
+});
+
+describe("T4 Harness package field text", () => {
+  it("translates every displayed T4 Harness field text, description, placeholder and option", () => {
+    const t4 = providerClients.get(ProviderDriverKind.make("t4"));
+    expect(t4).toBeDefined();
+
+    const translate = m as unknown as (message: unknown, values?: unknown) => string;
+    const translated = new Set<string>();
+    let resolveCalls = 0;
+    const resolve = ((message: unknown, values?: unknown) => {
+      const english = translate(message, values);
+      translated.add(english);
+      resolveCalls += 1;
+      return english;
+    }) as unknown as MessageResolver;
+    const fields = deriveProviderSettingsFields(t4!, undefined, resolve);
+    expect(fields.map((field) => field.key)).toEqual([
+      "protocol",
+      "baseUrl",
+      "apiKey",
+      "binaryPath",
+    ]);
+
+    let expectedResolveCalls = 0;
+    for (const field of fields) {
+      expect(translated.has(field.label)).toBe(true);
+      expectedResolveCalls += 1;
+      expect(field.description).toBeDefined();
+      expect(translated.has(field.description!)).toBe(true);
+      expectedResolveCalls += 1;
+      if (field.placeholder !== undefined) {
+        expect(translated.has(field.placeholder)).toBe(true);
+        expectedResolveCalls += 1;
+      }
+      for (const option of field.options ?? []) {
+        expect(translated.has(option.label)).toBe(true);
+        expectedResolveCalls += 1;
+      }
+    }
+    expect(resolveCalls).toBe(expectedResolveCalls);
+
+    for (const expected of [
+      "Protocol",
+      "Relay endpoint URL",
+      "Relay API key",
+      "Pi binary path",
+      "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
+      "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
+      "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
+      "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
+      "https://api.example.com/v1",
+      "pi",
+      "Optional",
+      "OpenAI Chat Completions",
+      "Anthropic Messages",
+      "OpenAI Responses",
+    ]) {
+      expect(translated.has(expected)).toBe(true);
+    }
   });
 });

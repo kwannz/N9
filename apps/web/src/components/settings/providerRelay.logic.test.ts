@@ -4,6 +4,8 @@
 import {
   ProviderDriverKind,
   SecretReference,
+  type DiscoveredRelayModel,
+  type ModelCapabilities,
   type ProviderInstanceEnvironmentVariable,
 } from "@t4tools/contracts";
 import * as fc from "fast-check";
@@ -11,11 +13,12 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  RELAY_STATION_PRESETS,
   applyCliRelayEnvironment,
   clearDiscoveredRelayModels,
   mergeCustomRelayModels,
+  mergeRelayCustomModels,
   parseManualRelayModelInput,
+  providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
@@ -136,75 +139,6 @@ const arbitraryModelIds = fc.array(
   fc.oneof(cleanModelId, paddedModelId, fc.constant(""), fc.constant("   ")),
   { maxLength: 6 },
 );
-
-describe("RELAY_STATION_PRESETS", () => {
-  it("lists exactly the six supported relay stations in order", () => {
-    expect(RELAY_STATION_PRESETS.map((preset) => preset.id)).toEqual([
-      "newapi-openai",
-      "anthropic-relay",
-      "responses-relay",
-      "openrouter",
-      "deepseek",
-      "siliconflow",
-    ]);
-    expect(new Set(RELAY_STATION_PRESETS.map((preset) => preset.id)).size).toBe(
-      RELAY_STATION_PRESETS.length,
-    );
-  });
-
-  it.each([
-    ["newapi-openai", "openai-chat", null, "https://your-relay.example.com/v1", "pi"],
-    ["anthropic-relay", "anthropic", null, "https://your-relay.example.com", "pi"],
-    ["responses-relay", "openai-responses", null, "https://your-relay.example.com/v1", "pi"],
-    [
-      "openrouter",
-      "openai-chat",
-      "https://openrouter.ai/api/v1",
-      "https://openrouter.ai/api/v1",
-      "pi",
-    ],
-    ["deepseek", "openai-chat", "https://api.deepseek.com", "https://api.deepseek.com", "pi"],
-    [
-      "siliconflow",
-      "openai-chat",
-      "https://api.siliconflow.cn/v1",
-      "https://api.siliconflow.cn/v1",
-      "pi",
-    ],
-  ] as const)(
-    "%s carries its protocol, endpoint, placeholder and CLI",
-    (id, protocol, defaultBaseUrl, baseUrlPlaceholder, binaryPath) => {
-      const preset = RELAY_STATION_PRESETS.find((candidate) => candidate.id === id);
-      expect(preset).toBeDefined();
-      expect(preset?.protocol).toBe(protocol);
-      expect(preset?.defaultBaseUrl).toBe(defaultBaseUrl);
-      expect(preset?.baseUrlPlaceholder).toBe(baseUrlPlaceholder);
-      expect(preset?.binaryPath).toBe(binaryPath);
-    },
-  );
-
-  it("prefills only the stations with a canonical endpoint and names every station", () => {
-    expect(
-      RELAY_STATION_PRESETS.filter((preset) => preset.defaultBaseUrl !== null).map(
-        (preset) => preset.id,
-      ),
-    ).toEqual(["openrouter", "deepseek", "siliconflow"]);
-    expect(RELAY_STATION_PRESETS.map((preset) => preset.binaryPath)).toEqual([
-      "pi",
-      "pi",
-      "pi",
-      "pi",
-      "pi",
-      "pi",
-    ]);
-    expect(
-      RELAY_STATION_PRESETS.every(
-        (preset) =>
-          preset.displayName.trim().length > 0 && preset.baseUrlPlaceholder.startsWith("https://"),
-      ),
-    ).toBe(true);
-  });
-});
 
 describe("readCliRelayEnvironment", () => {
   it("trims the claude base URL and treats a redacted token as configured", () => {
@@ -574,6 +508,254 @@ describe("relay model set algebra", () => {
         expect(cleared.every((id) => !discoveredSet.has(id))).toBe(true);
         expect(clearDiscoveredRelayModels(cleared, discovered)).toStrictEqual(cleared);
       }),
+    );
+  });
+});
+
+describe("providerDriverDiscoveryProtocol", () => {
+  const t4 = ProviderDriverKind.make("t4");
+  const validProtocols = ["anthropic", "openai-responses", "openai-chat"] as const;
+
+  it("maps built-in relay drivers and validates the t4 raw protocol", () => {
+    expect(providerDriverDiscoveryProtocol(CLAUDE)).toBe("anthropic");
+    expect(providerDriverDiscoveryProtocol(CODEX)).toBe("openai-responses");
+    for (const protocol of validProtocols) {
+      expect(providerDriverDiscoveryProtocol(t4, protocol)).toBe(protocol);
+    }
+    for (const invalid of [undefined, "", " google ", "ANTHROPIC", "bogus"]) {
+      expect(providerDriverDiscoveryProtocol(t4, invalid)).toBe("openai-chat");
+    }
+    for (const driver of [
+      ProviderDriverKind.make("pi"),
+      ProviderDriverKind.make("opencode"),
+      null,
+      undefined,
+    ]) {
+      expect(providerDriverDiscoveryProtocol(driver, "anthropic")).toBeNull();
+    }
+  });
+
+  it("agrees with the relay protocol table for arbitrary driver and protocol input", () => {
+    const drivers = [
+      CLAUDE,
+      CODEX,
+      t4,
+      ProviderDriverKind.make("pi"),
+      ProviderDriverKind.make("opencode"),
+      null,
+      undefined,
+    ];
+    const rawProtocols = fc.oneof(
+      fc.constantFrom(...validProtocols),
+      fc.string(),
+      fc.constant<string | undefined>(undefined),
+    );
+    fc.assert(
+      fc.property(fc.constantFrom(...drivers), rawProtocols, (driver, rawProtocol) => {
+        const result = providerDriverDiscoveryProtocol(driver, rawProtocol);
+        if (driver === CLAUDE) {
+          expect(result).toBe("anthropic");
+        } else if (driver === CODEX) {
+          expect(result).toBe("openai-responses");
+        } else if (driver === t4) {
+          expect(result).toBe(
+            typeof rawProtocol === "string" &&
+              (validProtocols as ReadonlyArray<string>).includes(rawProtocol)
+              ? rawProtocol
+              : "openai-chat",
+          );
+        } else {
+          expect(result).toBeNull();
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
+
+describe("mergeRelayCustomModels", () => {
+  const capabilities: ModelCapabilities = {
+    optionDescriptors: [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }],
+  };
+
+  it("trims, drops blanks, deduplicates slugs in first-seen order and emits plain strings", () => {
+    expect(
+      mergeRelayCustomModels({
+        existingCustomModels: [" old-model "],
+        selectedSlugs: [" gpt-4o ", "", "gpt-4o", " deepseek-chat ", "  "],
+        discoveredMetadataById: { "old-model": { id: "old-model", label: "Old Model" } },
+      }),
+    ).toStrictEqual(["gpt-4o", "deepseek-chat"]);
+  });
+
+  it("persists valid discovered contextWindow and readable labels without empty metadata", () => {
+    const discoveredMetadataById = new Map<string, DiscoveredRelayModel>([
+      ["relay-a", { id: "relay-a", label: "Relay A", contextWindow: 65_536 }],
+      ["relay-b", { id: "relay-b", label: "relay-b", contextWindow: 0 }],
+      ["relay-c", { id: "relay-c", contextWindow: 1.5 }],
+      ["relay-d", { id: "relay-d", label: "  Relay D  ", contextWindow: 1 }],
+    ]);
+    expect(
+      mergeRelayCustomModels({
+        selectedSlugs: ["relay-a", "relay-b", "relay-c", "relay-d"],
+        discoveredMetadataById,
+      }),
+    ).toStrictEqual([
+      { slug: "relay-a", name: "Relay A", contextWindow: 65_536 },
+      "relay-b",
+      "relay-c",
+      { slug: "relay-d", name: "Relay D", contextWindow: 1 },
+    ]);
+  });
+
+  it("preserves existing name, capabilities and contextWindow while letting new valid windows win", () => {
+    expect(
+      mergeRelayCustomModels({
+        existingCustomModels: [
+          "plain",
+          {
+            slug: "existing-named",
+            name: "Pretty Name",
+            capabilities,
+            contextWindow: 32_768,
+          },
+          { slug: "existing-window", contextWindow: 8_192 },
+          { slug: "existing-invalid", contextWindow: 0 },
+          { slug: "same-name", name: "same-name" },
+        ],
+        selectedSlugs: [
+          "plain",
+          "existing-named",
+          "existing-window",
+          "existing-invalid",
+          "same-name",
+        ],
+        discoveredMetadataById: {
+          "existing-named": {
+            id: "existing-named",
+            label: "New Label",
+            contextWindow: 128_000,
+          },
+          "existing-window": {
+            id: "existing-window",
+            label: "Pretty Window",
+            contextWindow: Number.NaN,
+          },
+          "existing-invalid": {
+            id: "existing-invalid",
+            label: "Bad Window",
+            contextWindow: 0,
+          },
+          "same-name": { id: "same-name", label: "Discovered Name" },
+        },
+      }),
+    ).toStrictEqual([
+      "plain",
+      {
+        slug: "existing-named",
+        name: "Pretty Name",
+        capabilities,
+        contextWindow: 128_000,
+      },
+      { slug: "existing-window", name: "Pretty Window", contextWindow: 8_192 },
+      { slug: "existing-invalid", name: "Bad Window" },
+      { slug: "same-name", name: "Discovered Name" },
+    ]);
+  });
+
+  it("accepts record and map metadata identically", () => {
+    const model: DiscoveredRelayModel = { id: "m", label: "Model M", contextWindow: 4_096 };
+    const fromRecord = mergeRelayCustomModels({
+      selectedSlugs: ["m"],
+      discoveredMetadataById: { m: model },
+    });
+    const fromMap = mergeRelayCustomModels({
+      selectedSlugs: ["m"],
+      discoveredMetadataById: new Map([["m", model]]),
+    });
+    expect(fromRecord).toStrictEqual(fromMap);
+  });
+
+  it("preserves metadata and remains idempotent across arbitrary slugs and windows", () => {
+    const labelArbitrary = fc.oneof(
+      fc.constant<string | undefined>(undefined),
+      fc.constant(""),
+      fc.constant("   "),
+      fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,11}$/),
+    );
+    const windowArbitrary = fc.oneof(
+      fc.integer({ min: 1, max: 1_000_000 }),
+      fc.constantFrom(0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY),
+    );
+    const rawSlugArbitrary = fc.oneof(
+      cleanModelId,
+      cleanModelId.map((slug) => ` ${slug} `),
+      fc.constantFrom("", "   "),
+    );
+    const discoveredMetadataArbitrary = fc
+      .array(fc.tuple(cleanModelId, labelArbitrary, windowArbitrary), { maxLength: 6 })
+      .map((entries) => {
+        const byId = new Map<string, DiscoveredRelayModel>();
+        for (const [id, label, window] of entries) {
+          if (byId.has(id)) continue;
+          byId.set(id, {
+            id,
+            ...(label === undefined ? {} : { label }),
+            ...(Number.isFinite(window) ? { contextWindow: window } : {}),
+          });
+        }
+        return byId;
+      });
+    const existingModelArbitrary = fc
+      .tuple(cleanModelId, labelArbitrary, windowArbitrary, fc.boolean())
+      .map(([slug, name, window, withCapabilities]) => {
+        if (name === undefined && !Number.isFinite(window) && !withCapabilities) return slug;
+        return {
+          slug,
+          ...(name === undefined ? {} : { name }),
+          ...(Number.isFinite(window) ? { contextWindow: window } : {}),
+          ...(withCapabilities ? { capabilities } : {}),
+        };
+      });
+
+    fc.assert(
+      fc.property(
+        fc.array(rawSlugArbitrary, { maxLength: 8 }),
+        fc.array(existingModelArbitrary, { maxLength: 6 }),
+        discoveredMetadataArbitrary,
+        (rawSlugs, existingCustomModels, discoveredMetadataById) => {
+          const merged = mergeRelayCustomModels({
+            existingCustomModels,
+            selectedSlugs: rawSlugs,
+            discoveredMetadataById,
+          });
+
+          expect(
+            merged.map((model) => (typeof model === "string" ? model : model.slug)),
+          ).toStrictEqual(normalizeModels(rawSlugs));
+          for (const model of merged) {
+            if (typeof model !== "string") {
+              expect(model.slug).toBe(model.slug.trim());
+              if (model.name !== undefined) {
+                expect(model.name.trim().length).toBeGreaterThan(0);
+                expect(model.name.trim()).not.toBe(model.slug);
+              }
+              if (model.contextWindow !== undefined) {
+                expect(Number.isSafeInteger(model.contextWindow)).toBe(true);
+                expect(model.contextWindow).toBeGreaterThanOrEqual(1);
+              }
+            }
+          }
+          expect(
+            mergeRelayCustomModels({
+              existingCustomModels: merged,
+              selectedSlugs: rawSlugs,
+              discoveredMetadataById,
+            }),
+          ).toStrictEqual(merged);
+        },
+      ),
+      { numRuns: 200 },
     );
   });
 });
