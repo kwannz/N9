@@ -142,7 +142,6 @@ type ServerAuthGateState =
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
 let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
-let explicitPairingRequested = false;
 const AUTH_SESSION_ESTABLISH_TIMEOUT_MS = 2_000;
 const AUTH_SESSION_ESTABLISH_STEP_MS = 100;
 
@@ -315,7 +314,8 @@ function isTransportError(error: unknown): boolean {
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
   const currentSession = await fetchSessionState();
-  if (currentSession.authenticated && !urlCredential) {
+  // A stale token from a bookmarked URL must never downgrade a live session.
+  if (currentSession.authenticated) {
     return { status: "authenticated" };
   }
 
@@ -353,23 +353,11 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;
-  explicitPairingRequested = false;
   stripPairingTokenFromUrl();
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
-  // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
-  if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
-    explicitPairingRequested = false;
-  } else if (peekPairingTokenFromUrl()) {
-    explicitPairingRequested = true;
-  }
-  if (explicitPairingRequested) {
-    const currentSession = await fetchSessionState();
-    return { status: "requires-auth", auth: currentSession.auth };
-  }
-
-  const urlCredential = takePairingTokenFromUrl();
+  const urlCredential = peekPairingTokenFromUrl();
   const previousPromise = bootstrapPromise;
   if (urlCredential) {
     resolvedAuthenticatedGateState = null;
@@ -392,6 +380,9 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
         })
     : bootstrapServerAuth(urlCredential);
   bootstrapPromise = nextPromise;
+  // Strip the one-time token after the attempt is visible, so a gate reload caused by the history
+  // update joins this attempt instead of starting a competing bootstrap.
+  stripPairingTokenFromUrl();
   return nextPromise
     .then((result) => {
       if (bootstrapPromise === nextPromise && result.status === "authenticated") {
@@ -409,5 +400,4 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
 export function __resetServerAuthBootstrapForTests() {
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
-  explicitPairingRequested = false;
 }
