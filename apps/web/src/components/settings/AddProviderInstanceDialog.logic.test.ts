@@ -3,7 +3,10 @@
 // 不变量：t4 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；空中转输入不污染实例结构。
 import {
   ProviderDriverKind,
+  type CustomModelSetting,
+  type DiscoveredRelayModel,
   type ManagedPolicySummary,
+  type ModelCapabilities,
   type ProviderInstanceEnvironmentVariable,
 } from "@t4tools/contracts";
 import * as fc from "fast-check";
@@ -423,5 +426,84 @@ describe("buildCreateProviderInstanceEnvironment", () => {
         },
       ),
     );
+  });
+});
+
+describe("buildCreateProviderInstanceConfig relay metadata", () => {
+  const capabilities: ModelCapabilities = {
+    optionDescriptors: [{ id: "effort", label: "Reasoning", type: "select", options: [] }],
+  };
+
+  it("keeps discovered contextWindow and label plus existing model metadata", () => {
+    const discovered: DiscoveredRelayModel[] = [
+      { id: "deepseek-chat", label: "DeepSeek Chat", contextWindow: 65_536 },
+      { id: "deepseek-reasoner", label: "deepseek-reasoner", contextWindow: 0 },
+    ];
+    const result = buildCreateProviderInstanceConfig(
+      t4,
+      { protocol: "openai-chat", binaryPath: "pi" },
+      [" deepseek-chat ", "deepseek-reasoner", "deepseek-chat"],
+      {
+        existingCustomModels: [
+          {
+            slug: "deepseek-reasoner",
+            name: "DeepSeek Reasoner",
+            capabilities,
+            contextWindow: 32_768,
+          },
+        ],
+        discoveredModels: discovered,
+      },
+    );
+
+    expect(result).toEqual({
+      protocol: "openai-chat",
+      binaryPath: "pi",
+      customModels: [
+        { slug: "deepseek-chat", name: "DeepSeek Chat", contextWindow: 65_536 },
+        {
+          slug: "deepseek-reasoner",
+          name: "DeepSeek Reasoner",
+          capabilities,
+          contextWindow: 32_768,
+        },
+      ],
+    });
+  });
+
+  it("accepts already merged CustomModelSetting entries and preserves their metadata", () => {
+    const merged: ReadonlyArray<CustomModelSetting> = [
+      "plain-model",
+      { slug: "context-model", name: "Context Model", contextWindow: 128_000 },
+      { slug: "capability-model", capabilities },
+    ];
+    const result = buildCreateProviderInstanceConfig(claudeAgent, { launchArgs: "--x" }, merged);
+    expect(result).toEqual({
+      launchArgs: "--x",
+      customModels: merged,
+    });
+  });
+
+  it("keeps plain strings when no metadata is supplied", () => {
+    expect(
+      buildCreateProviderInstanceConfig(t4, { binaryPath: "pi" }, [" m1 ", "m1", "m2", ""]),
+    ).toEqual({
+      binaryPath: "pi",
+      customModels: ["m1", "m2"],
+    });
+  });
+
+  it("accepts a discovered metadata map keyed by model id", () => {
+    const metadata = new Map<string, DiscoveredRelayModel>([
+      ["m1", { id: "m1", label: "Model One", contextWindow: 8_192 }],
+    ]);
+    expect(
+      buildCreateProviderInstanceConfig(codex, undefined, ["m1"], {
+        discoveredMetadataById: metadata,
+      }),
+    ).toEqual({
+      setupMode: "existing",
+      customModels: [{ slug: "m1", name: "Model One", contextWindow: 8_192 }],
+    });
   });
 });

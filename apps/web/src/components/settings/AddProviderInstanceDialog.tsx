@@ -18,6 +18,8 @@ import {
   AuthProvidersManageScope,
   ProviderInstanceId,
   ProviderDriverKind,
+  type CustomModelSetting,
+  type DiscoveredRelayModel,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
@@ -65,7 +67,14 @@ import {
   type ProviderIdentityDraft,
   type WizardNavigation,
 } from "./AddProviderInstanceDialog.logic";
-import { RELAY_STATION_PRESETS, type RelayStationPreset } from "./providerRelay.logic";
+import {
+  RELAY_STATION_PRESETS,
+  mergeCustomRelayModels,
+  mergeRelayCustomModels,
+  parseManualRelayModelInput,
+  providerDriverDiscoveryProtocol,
+  type RelayStationPreset,
+} from "./providerRelay.logic";
 import { RelayModelDiscoverySection } from "./RelayModelDiscoverySection";
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
@@ -164,7 +173,12 @@ function CliRelayEndpointSection(props: {
   readonly selectedModels: ReadonlyArray<string>;
   readonly onChangeBaseUrl: (value: string) => void;
   readonly onChangeApiKey: (value: string) => void;
-  readonly onChangeSelectedModels: (models: ReadonlyArray<string>) => void;
+  readonly onChangeSelectedModels: (
+    models: ReadonlyArray<string>,
+    discoveredModels?: ReadonlyArray<DiscoveredRelayModel>,
+  ) => void;
+  readonly onDiscoveredModelsChange: (models: ReadonlyArray<DiscoveredRelayModel>) => void;
+  readonly onDraftInputChange: (value: string) => void;
   readonly onChangeNormalizedBaseUrl: (url: string) => void;
 }) {
   const gt = useGT();
@@ -226,6 +240,8 @@ function CliRelayEndpointSection(props: {
               apiKey={props.apiKey.trim().length > 0 ? props.apiKey : undefined}
               selectedModels={props.selectedModels}
               onChangeSelectedModels={props.onChangeSelectedModels}
+              onDiscoveredModelsChange={props.onDiscoveredModelsChange}
+              onDraftInputChange={props.onDraftInputChange}
               onNormalizedBaseUrl={props.onChangeNormalizedBaseUrl}
             />
           </div>
@@ -297,6 +313,13 @@ export function AddProviderInstanceDialog({
   const [relayPlaceholderByDriver, setRelayPlaceholderByDriver] = useState<Record<string, string>>(
     {},
   );
+  const [discoveredModelsByDriver, setDiscoveredModelsByDriver] = useState<
+    Record<string, ReadonlyArray<DiscoveredRelayModel>>
+  >({});
+  const [relayDraftByDriver, setRelayDraftByDriver] = useState<Record<string, string>>({});
+  const [relayDiscoveryEpochByDriver, setRelayDiscoveryEpochByDriver] = useState<
+    Record<string, number>
+  >({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
@@ -347,14 +370,12 @@ export function AddProviderInstanceDialog({
   const cliRelayDraft = cliRelayByDriver[driver] ?? EMPTY_CLI_RELAY_DRAFT;
   const isT4Harness = driver === T4_HARNESS_DRIVER_KIND;
   const isCliRelayDriver = driver === "claudeAgent" || driver === "codex";
-  const cliDiscoveryProtocol: ProviderRelayDiscoveryProtocol =
-    driver === "claudeAgent" ? "anthropic" : "openai-responses";
+  const cliDiscoveryProtocol = isCliRelayDriver ? providerDriverDiscoveryProtocol(driver) : null;
   const t4DiscoveryProtocol: ProviderRelayDiscoveryProtocol =
-    configDraft.protocol === "anthropic" ||
-    configDraft.protocol === "openai-responses" ||
-    configDraft.protocol === "openai-chat"
-      ? configDraft.protocol
-      : "openai-chat";
+    providerDriverDiscoveryProtocol(
+      T4_HARNESS_DRIVER_KIND,
+      typeof configDraft.protocol === "string" ? configDraft.protocol : undefined,
+    ) ?? "openai-chat";
   const t4BaseUrl = typeof configDraft.baseUrl === "string" ? configDraft.baseUrl : "";
   const t4ApiKeyDraft =
     typeof configDraft.apiKey === "string" && configDraft.apiKey.trim().length > 0
@@ -410,8 +431,20 @@ export function AddProviderInstanceDialog({
       [targetDriver]: update(existing[targetDriver] ?? EMPTY_CONFIG_DRAFT),
     }));
   };
-  const updateSelectedModels = (models: ReadonlyArray<string>) => {
+  const updateDiscoveredModels = (models: ReadonlyArray<DiscoveredRelayModel>) => {
+    setDiscoveredModelsByDriver((existing) =>
+      existing[driver] === models ? existing : { ...existing, [driver]: models },
+    );
+  };
+  const updateRelayDraft = (value: string) => {
+    setRelayDraftByDriver((existing) => ({ ...existing, [driver]: value }));
+  };
+  const updateSelectedModels = (
+    models: ReadonlyArray<string>,
+    discoveredModels?: ReadonlyArray<DiscoveredRelayModel>,
+  ) => {
     setSelectedModelsByDriver((existing) => ({ ...existing, [driver]: models }));
+    if (discoveredModels !== undefined) updateDiscoveredModels(discoveredModels);
   };
   const updateCliRelayDraft = (
     patch: Partial<{ readonly baseUrl: string; readonly apiKey: string }>,
@@ -430,6 +463,12 @@ export function AddProviderInstanceDialog({
       ...existing,
       [driver]: preset.baseUrlPlaceholder,
     }));
+    setRelayDiscoveryEpochByDriver((existing) => ({
+      ...existing,
+      [driver]: (existing[driver] ?? 0) + 1,
+    }));
+    setDiscoveredModelsByDriver((existing) => ({ ...existing, [driver]: [] }));
+    setRelayDraftByDriver((existing) => ({ ...existing, [driver]: "" }));
     const suggestedLabel = suggestRelayPresetInstanceLabel(label, driverOption.label, preset);
     if (suggestedLabel !== label) {
       setIdentityDraft({ label: suggestedLabel });
@@ -547,10 +586,21 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
+    const pendingManualModels = parseManualRelayModelInput(relayDraftByDriver[driver] ?? "");
+    const effectiveSelectedModels = mergeCustomRelayModels(selectedModels, pendingManualModels);
+    const discoveredModels = discoveredModelsByDriver[driver] ?? [];
+    const existingCustomModels = configByDriver[driver]?.customModels;
+    const mergedCustomModels = mergeRelayCustomModels({
+      ...(Array.isArray(existingCustomModels)
+        ? { existingCustomModels: existingCustomModels as ReadonlyArray<CustomModelSetting> }
+        : {}),
+      selectedSlugs: effectiveSelectedModels,
+      discoveredMetadataById: new Map(discoveredModels.map((model) => [model.id, model] as const)),
+    });
     const config = buildCreateProviderInstanceConfig(
       driver,
       configByDriver[driver],
-      selectedModels,
+      mergedCustomModels,
     );
     const environment = buildCreateProviderInstanceEnvironment(
       driver,
@@ -570,6 +620,23 @@ export function AddProviderInstanceDialog({
     };
     const brandedId = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
+    if (shouldEnableT4HarnessOnCreate(driver, settings.t4HarnessEnabled)) {
+      const enabled = await new Promise<boolean>((resolve) => {
+        updateSettings(
+          { t4HarnessEnabled: true },
+          { onSaved: () => resolve(true), onFailed: () => resolve(false) },
+        );
+      });
+      if (!enabled) {
+        setIsSaving(false);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not enable T4 Harness`,
+          description: gt`The settings update failed.`,
+        });
+        return;
+      }
+    }
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: brandedId,
@@ -587,9 +654,6 @@ export function AddProviderInstanceDialog({
             : gt`The settings update failed.`,
       });
       return;
-    }
-    if (shouldEnableT4HarnessOnCreate(driver, settings.t4HarnessEnabled)) {
-      updateSettings({ t4HarnessEnabled: true });
     }
     onCreated?.(brandedId, driver);
     if (signIn || (isAcpRegistry && !isLocalAcp)) {
@@ -958,18 +1022,20 @@ export function AddProviderInstanceDialog({
                   {isT4Harness ? (
                     <div className="rounded-lg border border-border/70 p-3">
                       <RelayModelDiscoverySection
-                        key={`relay-${driver}`}
+                        key={`relay-${driver}-${relayDiscoveryEpochByDriver[driver] ?? 0}`}
                         environmentId={environmentId}
                         protocol={t4DiscoveryProtocol}
                         baseUrl={t4BaseUrl}
                         apiKey={t4ApiKeyDraft}
                         selectedModels={selectedModels}
                         onChangeSelectedModels={updateSelectedModels}
+                        onDiscoveredModelsChange={updateDiscoveredModels}
+                        onDraftInputChange={updateRelayDraft}
                         onNormalizedBaseUrl={handleT4NormalizedBaseUrl}
                       />
                     </div>
                   ) : null}
-                  {isCliRelayDriver ? (
+                  {isCliRelayDriver && cliDiscoveryProtocol !== null ? (
                     <CliRelayEndpointSection
                       key={`cli-relay-${driver}`}
                       environmentId={environmentId}
@@ -980,6 +1046,8 @@ export function AddProviderInstanceDialog({
                       onChangeBaseUrl={(value) => updateCliRelayDraft({ baseUrl: value })}
                       onChangeApiKey={(value) => updateCliRelayDraft({ apiKey: value })}
                       onChangeSelectedModels={updateSelectedModels}
+                      onDiscoveredModelsChange={updateDiscoveredModels}
+                      onDraftInputChange={updateRelayDraft}
                       onChangeNormalizedBaseUrl={handleCliNormalizedBaseUrl}
                     />
                   ) : null}

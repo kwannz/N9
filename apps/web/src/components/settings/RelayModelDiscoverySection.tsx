@@ -1,7 +1,7 @@
 // 职责：中转站模型发现区块：探测 `/v1/models`、过滤勾选/全选/清空、手动批量录入与已选 tag 管理。
 // 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算复用 providerRelay.logic。
 // 不变量：探测按钮在无地址或禁用时不可用；任何错误文案与界面绝不回显 API Key 原文；
-// 已选模型保持非本次发现条目的顺序与存在，归一化地址有差异时提示并在提供回调时同步。
+// 已选模型保持非本次发现条目的顺序与存在；大列表按固定窗口渲染，归一化地址仅在能写回时提示。
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -40,10 +40,21 @@ export interface RelayModelDiscoverySectionProps {
   readonly apiKey?: string | undefined;
   readonly instanceId?: ProviderInstanceId | undefined;
   readonly selectedModels: ReadonlyArray<string>;
-  readonly onChangeSelectedModels: (models: ReadonlyArray<string>) => void;
+  readonly onChangeSelectedModels: (
+    models: ReadonlyArray<string>,
+    discoveredModels?: ReadonlyArray<DiscoveredRelayModel>,
+  ) => void;
+  readonly onDiscoveredModelsChange?:
+    | ((models: ReadonlyArray<DiscoveredRelayModel>) => void)
+    | undefined;
+  readonly onDraftInputChange?: ((value: string) => void) | undefined;
   readonly onNormalizedBaseUrl?: ((url: string) => void) | undefined;
   readonly disabled?: boolean | undefined;
 }
+
+const DISCOVERED_MODELS_PAGE_SIZE = 80;
+const DISCOVERED_MODELS_SHOW_MORE_STEP = 100;
+const SELECTED_MODELS_PREVIEW_LIMIT = 40;
 
 type DiscoveryFailureView =
   | { readonly kind: "reason"; readonly reason: string }
@@ -162,6 +173,8 @@ export function RelayModelDiscoverySection({
   instanceId,
   selectedModels,
   onChangeSelectedModels,
+  onDiscoveredModelsChange,
+  onDraftInputChange,
   onNormalizedBaseUrl,
   disabled = false,
 }: RelayModelDiscoverySectionProps) {
@@ -175,6 +188,8 @@ export function RelayModelDiscoverySection({
   const [failure, setFailure] = useState<DiscoveryFailureView | null>(null);
   const [normalizedUrl, setNormalizedUrl] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(DISCOVERED_MODELS_PAGE_SIZE);
+  const [selectedExpanded, setSelectedExpanded] = useState(false);
   const [manualInput, setManualInput] = useState("");
 
   const trimmedBaseUrl = baseUrl.trim();
@@ -192,11 +207,22 @@ export function RelayModelDiscoverySection({
               (value) => value !== undefined && value.toLowerCase().includes(normalizedFilter),
             );
           });
+  const displayedModels = visibleModels.slice(0, visibleLimit);
+  const displayedSelectedModels = selectedExpanded
+    ? selectedModels
+    : selectedModels.slice(0, SELECTED_MODELS_PREVIEW_LIMIT);
   const discoveredIds = result?.models.map((model) => model.id) ?? [];
   const canFetch = !disabled && !loading && trimmedBaseUrl.length > 0;
 
+  const notifySelectedModels = (next: ReadonlyArray<string>) => {
+    const discoveredModels = result?.models ?? [];
+    onChangeSelectedModels(next, discoveredModels);
+    onDiscoveredModelsChange?.(discoveredModels);
+  };
+
   const handleFetch = async () => {
     if (!canFetch) return;
+    setVisibleLimit(DISCOVERED_MODELS_PAGE_SIZE);
     setLoading(true);
     setFailure(null);
     const outcome = await discover({
@@ -211,6 +237,7 @@ export function RelayModelDiscoverySection({
     setLoading(false);
     if (outcome._tag === "Success") {
       setResult(outcome.value);
+      onDiscoveredModelsChange?.(outcome.value.models);
       const normalized = outcome.value.normalizedBaseUrl;
       if (normalized.length > 0 && normalized !== trimmedBaseUrl) {
         setNormalizedUrl(normalized);
@@ -223,32 +250,35 @@ export function RelayModelDiscoverySection({
     if (isAtomCommandInterrupted(outcome)) return;
     setResult(null);
     setNormalizedUrl(null);
+    onDiscoveredModelsChange?.([]);
     setFailure(discoveryFailureView(squashAtomCommandFailure(outcome), trimmedApiKey));
   };
 
   const handleToggleModel = (modelId: string) => {
-    onChangeSelectedModels(toggleDiscoveredRelayModel(selectedModels, modelId));
+    notifySelectedModels(toggleDiscoveredRelayModel(selectedModels, modelId));
   };
 
   const handleSelectAll = () => {
-    onChangeSelectedModels(selectAllDiscoveredRelayModels(selectedModels, discoveredIds));
+    notifySelectedModels(selectAllDiscoveredRelayModels(selectedModels, discoveredIds));
   };
 
   const handleClear = () => {
-    onChangeSelectedModels(clearDiscoveredRelayModels(selectedModels, discoveredIds));
+    notifySelectedModels(clearDiscoveredRelayModels(selectedModels, discoveredIds));
   };
 
-  const handleAddManualModels = () => {
+  const commitManualModels = () => {
     if (disabled) return;
     const additions = parseManualRelayModelInput(manualInput);
-    if (additions.length === 0) return;
-    onChangeSelectedModels(mergeCustomRelayModels(selectedModels, additions));
+    if (additions.length > 0) {
+      notifySelectedModels(mergeCustomRelayModels(selectedModels, additions));
+    }
     setManualInput("");
+    onDraftInputChange?.("");
   };
 
   const handleRemoveSelectedModel = (slug: string) => {
     if (disabled) return;
-    onChangeSelectedModels(selectedModels.filter((selected) => selected !== slug));
+    notifySelectedModels(selectedModels.filter((selected) => selected !== slug));
   };
 
   const hasDiscoveredSelected = discoveredIds.some((id) => selectedSet.has(id));
@@ -289,7 +319,7 @@ export function RelayModelDiscoverySection({
               </code>
             </T>
           </p>
-          {normalizedUrl === null ? null : (
+          {normalizedUrl === null || onNormalizedBaseUrl === undefined ? null : (
             <p className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
               <T>
                 Normalized endpoint URL to <Var>{normalizedUrl}</Var>.
@@ -301,7 +331,10 @@ export function RelayModelDiscoverySection({
               size="sm"
               className="min-w-40 flex-1"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => {
+                setFilter(event.target.value);
+                setVisibleLimit(DISCOVERED_MODELS_PAGE_SIZE);
+              }}
               placeholder={gt`Filter models`}
               aria-label={gt`Filter discovered models`}
               spellCheck={false}
@@ -334,17 +367,39 @@ export function RelayModelDiscoverySection({
               )}
             </p>
           ) : (
-            <div className="grid max-h-64 gap-0.5 overflow-y-auto">
-              {visibleModels.map((model) => (
-                <DiscoveredModelRow
-                  key={model.id}
-                  model={model}
-                  checked={selectedSet.has(model.id)}
-                  disabled={disabled}
-                  onToggle={() => handleToggleModel(model.id)}
-                />
-              ))}
-            </div>
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-2xs text-muted-foreground">
+                  <T>
+                    Showing <Var>{displayedModels.length}</Var> of <Var>{visibleModels.length}</Var>{" "}
+                    models
+                  </T>
+                </p>
+                {visibleModels.length > visibleLimit ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      setVisibleLimit((limit) => limit + DISCOVERED_MODELS_SHOW_MORE_STEP)
+                    }
+                  >
+                    <T>Show more (+100)</T>
+                  </Button>
+                ) : null}
+              </div>
+              <div className="grid max-h-64 gap-0.5 overflow-y-auto">
+                {displayedModels.map((model) => (
+                  <DiscoveredModelRow
+                    key={model.id}
+                    model={model}
+                    checked={selectedSet.has(model.id)}
+                    disabled={disabled}
+                    onToggle={() => handleToggleModel(model.id)}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </div>
       )}
@@ -359,7 +414,11 @@ export function RelayModelDiscoverySection({
           rows={2}
           value={manualInput}
           disabled={disabled}
-          onChange={(event) => setManualInput(event.target.value)}
+          onChange={(event) => {
+            setManualInput(event.target.value);
+            onDraftInputChange?.(event.target.value);
+          }}
+          onBlur={commitManualModels}
           placeholder={gt`model-id-1, model-id-2`}
           spellCheck={false}
         />
@@ -372,7 +431,7 @@ export function RelayModelDiscoverySection({
             size="xs"
             variant="outline"
             disabled={disabled || manualInput.trim().length === 0}
-            onClick={handleAddManualModels}
+            onClick={commitManualModels}
           >
             <T>Add models</T>
           </Button>
@@ -388,26 +447,47 @@ export function RelayModelDiscoverySection({
             <T>No models selected yet.</T>
           </p>
         ) : (
-          <div className="flex flex-wrap gap-1.5">
-            {selectedModels.map((slug) => (
-              <span
-                key={slug}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-1.5"
-              >
-                <code className="min-w-0 truncate font-mono text-2xs text-foreground">{slug}</code>
-                <Button
-                  type="button"
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  disabled={disabled}
-                  aria-label={gt`Remove ${{ model: slug }}`}
-                  onClick={() => handleRemoveSelectedModel(slug)}
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {displayedSelectedModels.map((slug) => (
+                <span
+                  key={slug}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-1.5"
                 >
-                  <XIcon className="size-3" />
-                </Button>
-              </span>
-            ))}
-          </div>
+                  <code className="min-w-0 truncate font-mono text-2xs text-foreground">
+                    {slug}
+                  </code>
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    disabled={disabled}
+                    aria-label={gt`Remove ${{ model: slug }}`}
+                    onClick={() => handleRemoveSelectedModel(slug)}
+                  >
+                    <XIcon className="size-3" />
+                  </Button>
+                </span>
+              ))}
+            </div>
+            {selectedModels.length > SELECTED_MODELS_PREVIEW_LIMIT ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="w-fit"
+                onClick={() => setSelectedExpanded((expanded) => !expanded)}
+              >
+                {selectedExpanded ? (
+                  <T>Show fewer</T>
+                ) : (
+                  <T>
+                    Show <Var>{selectedModels.length - SELECTED_MODELS_PREVIEW_LIMIT}</Var> more
+                  </T>
+                )}
+              </Button>
+            ) : null}
+          </>
         )}
       </div>
     </div>

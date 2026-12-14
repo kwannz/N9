@@ -1,6 +1,8 @@
 import {
   isManagedDriverAllowed,
   ProviderDriverKind,
+  type CustomModelSetting,
+  type DiscoveredRelayModel,
   type ManagedPolicySummary,
   type ProviderInstanceEnvironmentVariable,
 } from "@t4tools/contracts";
@@ -9,7 +11,7 @@ import { msg } from "gt-react";
 import {
   RELAY_STATION_PRESETS,
   applyCliRelayEnvironment,
-  mergeCustomRelayModels,
+  mergeRelayCustomModels,
   type RelayStationPreset,
 } from "./providerRelay.logic";
 
@@ -205,10 +207,20 @@ export function suggestRelayPresetInstanceLabel(
   return currentLabel;
 }
 
+export interface BuildCreateProviderInstanceConfigRelayMetadata {
+  readonly existingCustomModels?: ReadonlyArray<CustomModelSetting> | undefined;
+  readonly discoveredModels?: ReadonlyArray<DiscoveredRelayModel> | undefined;
+  readonly discoveredMetadataById?:
+    | ReadonlyMap<string, DiscoveredRelayModel>
+    | Readonly<Record<string, DiscoveredRelayModel>>
+    | undefined;
+}
+
 export function buildCreateProviderInstanceConfig(
   driver: ProviderDriverKind,
   config: Readonly<Record<string, unknown>> | undefined,
-  selectedModels: ReadonlyArray<string> = [],
+  selectedModels: ReadonlyArray<string | CustomModelSetting> = [],
+  relayMetadata?: BuildCreateProviderInstanceConfigRelayMetadata,
 ): Record<string, unknown> | undefined {
   const next: Record<string, unknown> = { ...config };
   let hasConfig = config !== undefined && Object.keys(config).length > 0;
@@ -228,9 +240,28 @@ export function buildCreateProviderInstanceConfig(
     driver === T4_HARNESS_DRIVER_KIND ||
     driver === CLAUDE_AGENT_DRIVER_KIND ||
     driver === CODEX_DRIVER_KIND;
-  const normalizedModels = mergeCustomRelayModels([], selectedModels);
-  if (takesRelayModels && normalizedModels.length > 0) {
-    next.customModels = normalizedModels;
+  const selectedSlugs: string[] = [];
+  const explicitModels: CustomModelSetting[] = [];
+  for (const model of selectedModels) {
+    if (typeof model === "string") {
+      selectedSlugs.push(model);
+    } else {
+      selectedSlugs.push(model.slug);
+      explicitModels.push(model);
+    }
+  }
+  const discoveredMetadataById =
+    relayMetadata?.discoveredMetadataById ??
+    (relayMetadata?.discoveredModels === undefined
+      ? undefined
+      : new Map(relayMetadata.discoveredModels.map((model) => [model.id, model] as const)));
+  const mergedModels = mergeRelayCustomModels({
+    existingCustomModels: [...explicitModels, ...(relayMetadata?.existingCustomModels ?? [])],
+    selectedSlugs,
+    discoveredMetadataById,
+  });
+  if (takesRelayModels && mergedModels.length > 0) {
+    next.customModels = mergedModels;
     hasConfig = true;
   }
 

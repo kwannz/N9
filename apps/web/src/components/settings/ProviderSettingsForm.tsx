@@ -263,6 +263,35 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
     msg("Wire protocol the endpoint speaks. Only recorded protocols are offered."),
   ],
+  ["Relay endpoint URL", msg("Relay endpoint URL")],
+  [
+    "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
+    msg(
+      "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
+    ),
+  ],
+  ["https://api.example.com/v1", msg("https://api.example.com/v1")],
+  [
+    "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
+    msg(
+      "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
+    ),
+  ],
+  ["Relay API key", msg("Relay API key")],
+  [
+    "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
+    msg(
+      "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
+    ),
+  ],
+  ["Pi binary path", msg("Pi binary path")],
+  [
+    "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
+    msg(
+      "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
+    ),
+  ],
+  ["pi", msg("pi")],
   [
     "Path to the Pi coding agent binary that runs this endpoint.",
     msg("Path to the Pi coding agent binary that runs this endpoint."),
@@ -274,6 +303,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["OpenAI Chat Completions", msg("OpenAI Chat Completions")],
   ["Anthropic Messages", msg("Anthropic Messages")],
   ["OpenAI Responses", msg("OpenAI Responses")],
+  ["Google Generative AI", msg("Google Generative AI")],
 ]);
 
 function packageFieldText(text: string, resolve: MessageResolver): string {

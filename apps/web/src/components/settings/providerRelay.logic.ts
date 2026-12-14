@@ -2,7 +2,14 @@
 // 边界：设置面板的纯逻辑层，只依赖 @t4tools/contracts 的类型；禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
 // read(apply(...)) 必须还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
-import { ProviderDriverKind, type ProviderInstanceEnvironmentVariable } from "@t4tools/contracts";
+import {
+  ProviderDriverKind,
+  type CustomModelSetting,
+  type DiscoveredRelayModel,
+  type ModelCapabilities,
+  type ProviderInstanceEnvironmentVariable,
+  type ProviderRelayDiscoveryProtocol,
+} from "@t4tools/contracts";
 
 export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
 
@@ -79,6 +86,23 @@ export const RELAY_STATION_PRESETS = [
 
 const CLAUDE_AGENT_DRIVER: ProviderDriverKind = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER: ProviderDriverKind = ProviderDriverKind.make("codex");
+const T4_HARNESS_DRIVER: ProviderDriverKind = ProviderDriverKind.make("t4");
+
+export function providerDriverDiscoveryProtocol(
+  driverKind: ProviderDriverKind | null | undefined,
+  rawProtocol?: string | undefined,
+): ProviderRelayDiscoveryProtocol | null {
+  if (driverKind === CLAUDE_AGENT_DRIVER) return "anthropic";
+  if (driverKind === CODEX_DRIVER) return "openai-responses";
+  if (driverKind === T4_HARNESS_DRIVER) {
+    return rawProtocol === "anthropic" ||
+      rawProtocol === "openai-responses" ||
+      rawProtocol === "openai-chat"
+      ? rawProtocol
+      : "openai-chat";
+  }
+  return null;
+}
 
 interface RelayVariableNames {
   readonly baseUrl: string;
@@ -253,4 +277,101 @@ export function clearDiscoveredRelayModels(
 ): string[] {
   const discovered = new Set(uniqueModels(discoveredIds));
   return uniqueModels(selectedIds).filter((id) => !discovered.has(id));
+}
+
+export interface RelayCustomModelMetadata {
+  readonly slug: string;
+  readonly name?: string | null | undefined;
+  readonly capabilities?: ModelCapabilities | null | undefined;
+  readonly contextWindow?: number | null | undefined;
+}
+
+export interface MergeRelayCustomModelsInput {
+  readonly existingCustomModels?: ReadonlyArray<string | RelayCustomModelMetadata> | undefined;
+  readonly selectedSlugs: ReadonlyArray<string>;
+  readonly discoveredMetadataById?:
+    | ReadonlyMap<string, DiscoveredRelayModel>
+    | Readonly<Record<string, DiscoveredRelayModel>>
+    | undefined;
+}
+
+const positiveContextWindow = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+
+const readDiscoveredRelayModel = (
+  source: MergeRelayCustomModelsInput["discoveredMetadataById"],
+  slug: string,
+): DiscoveredRelayModel | undefined => {
+  if (source === undefined) return undefined;
+  if (source instanceof Map) return source.get(slug);
+  return Object.hasOwn(source, slug)
+    ? (source as Readonly<Record<string, DiscoveredRelayModel>>)[slug]
+    : undefined;
+};
+
+interface StoredRelayModelDetails {
+  readonly name?: string;
+  readonly capabilities?: ModelCapabilities;
+  readonly contextWindow?: number;
+}
+
+const readStoredRelayModels = (
+  models: MergeRelayCustomModelsInput["existingCustomModels"],
+): Map<string, StoredRelayModelDetails> => {
+  const bySlug = new Map<string, StoredRelayModelDetails>();
+  for (const model of models ?? []) {
+    if (typeof model === "string") {
+      const slug = model.trim();
+      if (slug.length > 0 && !bySlug.has(slug)) bySlug.set(slug, {});
+      continue;
+    }
+    if (model === null || typeof model !== "object") continue;
+    const slug = typeof model.slug === "string" ? model.slug.trim() : "";
+    if (slug.length === 0 || bySlug.has(slug)) continue;
+    const storedName = typeof model.name === "string" ? model.name : undefined;
+    const trimmedName = storedName?.trim() ?? "";
+    const name =
+      storedName !== undefined && trimmedName.length > 0 && trimmedName !== slug
+        ? storedName
+        : undefined;
+    const capabilities =
+      model.capabilities !== null && typeof model.capabilities === "object"
+        ? model.capabilities
+        : undefined;
+    const contextWindow = positiveContextWindow(model.contextWindow);
+    bySlug.set(slug, {
+      ...(name === undefined ? {} : { name }),
+      ...(capabilities === undefined ? {} : { capabilities }),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+    });
+  }
+  return bySlug;
+};
+
+export function mergeRelayCustomModels({
+  existingCustomModels,
+  selectedSlugs,
+  discoveredMetadataById,
+}: MergeRelayCustomModelsInput): CustomModelSetting[] {
+  const existingBySlug = readStoredRelayModels(existingCustomModels);
+  return uniqueModels(selectedSlugs).map((slug): CustomModelSetting => {
+    const existing = existingBySlug.get(slug);
+    const discovered = readDiscoveredRelayModel(discoveredMetadataById, slug);
+    const discoveredLabel = typeof discovered?.label === "string" ? discovered.label.trim() : "";
+    const name =
+      existing?.name ??
+      (discoveredLabel.length > 0 && discoveredLabel !== slug ? discoveredLabel : undefined);
+    const capabilities = existing?.capabilities;
+    const contextWindow =
+      positiveContextWindow(discovered?.contextWindow) ?? existing?.contextWindow;
+    if (name === undefined && capabilities === undefined && contextWindow === undefined) {
+      return slug;
+    }
+    return {
+      slug,
+      ...(name === undefined ? {} : { name }),
+      ...(capabilities === undefined ? {} : { capabilities }),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+    };
+  });
 }
