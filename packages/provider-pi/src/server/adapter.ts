@@ -230,6 +230,8 @@ export interface PiAdapterV2Injection<TSettings = PiSettings> {
   readonly agentDir?: string;
   /** Capability overrides merged over Pi's declared capabilities. */
   readonly capabilities?: PiAdapterCapabilityOverrides;
+  /** 该 flavor 在引用/会话/事件/线程上声明的驱动种类；缺省即 Pi 驱动本身。 */
+  readonly driver?: ProviderDriverKind;
 }
 
 export interface PiAdapterV2Options<TSettings = PiSettings> {
@@ -370,10 +372,11 @@ function piToolOutput(result: unknown, toolName: string): unknown {
 }
 
 function providerRef(
+  driver: ProviderDriverKind,
   nativeId: string,
   strength: "strong" | "weak" = "strong",
 ): OrchestrationV2ProviderRef {
-  return { driver: PI_PROVIDER, nativeId, strength };
+  return { driver, nativeId, strength };
 }
 
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -530,6 +533,7 @@ interface PiWake {
 
 interface PiAdapterV2ResolvedOptions {
   readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
   readonly settings: PiSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
@@ -547,18 +551,18 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const { continuationRequests } = options;
+  const { continuationRequests, driver } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
-      driver: PI_PROVIDER,
+      driver,
       detail,
       ...(payload === undefined ? {} : { payload }),
     });
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
-    driver: PI_PROVIDER,
+    driver,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
       return Effect.succeed(options.capabilities);
     }),
@@ -580,7 +584,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           Effect.mapError(
             (cause) =>
               new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: PI_PROVIDER,
+                driver,
                 providerSessionId: input.providerSessionId,
                 cause,
               }),
@@ -679,7 +683,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         Effect.mapError(
           (cause) =>
             new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver: PI_PROVIDER,
+              driver,
               providerSessionId: input.providerSessionId,
               cause,
             }),
@@ -692,7 +696,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       const now = yield* DateTime.now;
       let sessionEntity: OrchestrationV2ProviderSession = {
         id: input.providerSessionId,
-        driver: PI_PROVIDER,
+        driver,
         providerInstanceId: options.instanceId,
         status: "ready",
         cwd,
@@ -875,7 +879,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       ) =>
         emit({
           type: "steer.updated",
-          driver: PI_PROVIDER,
+          driver,
           threadId: turn.turnInput.threadId,
           runId: turn.turnInput.runId,
           messageId,
@@ -901,7 +905,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           };
           yield* emit({
             type: "provider_session.updated",
-            driver: PI_PROVIDER,
+            driver,
             providerSession: sessionEntity,
           });
         });
@@ -918,7 +922,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         };
         yield* emit({
           type: "provider_session.updated",
-          driver: PI_PROVIDER,
+          driver,
           providerSession: sessionEntity,
         });
       });
@@ -996,7 +1000,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           state.providerThread = { ...state.providerThread, ...patch, updatedAt };
           yield* emit({
             type: "provider_thread.updated",
-            driver: PI_PROVIDER,
+            driver,
             providerThread: state.providerThread,
             ...(retainedNativeTurnIds === undefined ? {} : { retainedNativeTurnIds }),
           });
@@ -1230,7 +1234,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           const updatedAt = yield* DateTime.now;
           yield* emit({
             type: "provider_turn.updated",
-            driver: PI_PROVIDER,
+            driver,
             threadId: turn.turnInput.threadId,
             providerTurn: {
               ...turn.providerTurn,
@@ -1252,23 +1256,23 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         parentNativeItemId?: string,
       ) => ({
         id: idAllocator.derive.turnItemFromProviderItem({
-          driver: PI_PROVIDER,
+          driver,
           nativeItemId,
         }),
         threadId: turn.turnInput.threadId,
         runId: turn.turnInput.runId,
         nodeId: idAllocator.derive.nodeFromProviderItem({
-          driver: PI_PROVIDER,
+          driver,
           nativeItemId,
         }),
         providerThreadId: turn.turnInput.providerThread.id,
         providerTurnId: turn.providerTurn.id,
-        nativeItemRef: providerRef(nativeItemId),
+        nativeItemRef: providerRef(driver, nativeItemId),
         parentItemId:
           parentNativeItemId === undefined
             ? null
             : idAllocator.derive.turnItemFromProviderItem({
-                driver: PI_PROVIDER,
+                driver,
                 nativeItemId: parentNativeItemId,
               }),
         ordinal: itemOrdinal(turn, nativeItemId),
@@ -1287,10 +1291,10 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       ) =>
         emit({
           type: "node.updated",
-          driver: PI_PROVIDER,
+          driver,
           node: {
             id: idAllocator.derive.nodeFromProviderItem({
-              driver: PI_PROVIDER,
+              driver,
               nativeItemId,
             }),
             threadId: turn.turnInput.threadId,
@@ -1299,7 +1303,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               parentNativeItemId === undefined
                 ? turn.turnInput.rootNodeId
                 : idAllocator.derive.nodeFromProviderItem({
-                    driver: PI_PROVIDER,
+                    driver,
                     nativeItemId: parentNativeItemId,
                   }),
             rootNodeId: turn.turnInput.rootNodeId,
@@ -1308,7 +1312,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             countsForRun: false,
             providerThreadId: turn.turnInput.providerThread.id,
             providerTurnId: turn.providerTurn.id,
-            nativeItemRef: providerRef(nativeItemId),
+            nativeItemRef: providerRef(driver, nativeItemId),
             runtimeRequestId: null,
             checkpointScopeId: null,
             startedAt,
@@ -1324,9 +1328,9 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       ) {
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: makeProviderRetryTurnItem({
-            driver: PI_PROVIDER,
+            driver,
             threadId: turn.turnInput.threadId,
             runId: turn.turnInput.runId,
             nodeId: turn.turnInput.rootNodeId,
@@ -1367,14 +1371,14 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         );
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: {
             ...baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt),
             status,
             title: compactionTitle(status),
             completedAt,
             type: "compaction",
-            driver: PI_PROVIDER,
+            driver,
             ...details,
           },
         });
@@ -1400,12 +1404,12 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           );
           if (item.kind === "assistant_message") {
             const messageId = idAllocator.derive.messageFromProviderItem({
-              driver: PI_PROVIDER,
+              driver,
               nativeItemId: item.nativeItemId,
             });
             yield* emit({
               type: "turn_item.updated",
-              driver: PI_PROVIDER,
+              driver,
               turnItem: {
                 ...base,
                 status: streaming ? "running" : "completed",
@@ -1419,13 +1423,13 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             });
             yield* emit({
               type: "message.updated",
-              driver: PI_PROVIDER,
+              driver,
               message: {
                 id: messageId,
                 threadId: turn.turnInput.threadId,
                 runId: turn.turnInput.runId,
                 nodeId: idAllocator.derive.nodeFromProviderItem({
-                  driver: PI_PROVIDER,
+                  driver,
                   nativeItemId: item.nativeItemId,
                 }),
                 role: "assistant",
@@ -1442,7 +1446,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           }
           yield* emit({
             type: "turn_item.updated",
-            driver: PI_PROVIDER,
+            driver,
             turnItem: {
               ...base,
               status: streaming ? "running" : "completed",
@@ -1535,10 +1539,10 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           if (chunk.length === 0) return Effect.void;
           return emit({
             type: "command_output.delta",
-            driver: PI_PROVIDER,
+            driver,
             threadId: turn.turnInput.threadId,
             itemId: idAllocator.derive.turnItemFromProviderItem({
-              driver: PI_PROVIDER,
+              driver,
               nativeItemId: toolCallId,
             }),
             chunk,
@@ -1603,7 +1607,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             recordNumber(recordField(resultRecord, "details"), "exitCode");
           yield* emit({
             type: "turn_item.updated",
-            driver: PI_PROVIDER,
+            driver,
             turnItem: {
               ...shared,
               title: toolName,
@@ -1624,7 +1628,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             const newStr = toolName === "write" ? recordString(args, "content") : undefined;
             yield* emit({
               type: "turn_item.updated",
-              driver: PI_PROVIDER,
+              driver,
               turnItem: {
                 ...shared,
                 title: toolName,
@@ -1648,7 +1652,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         const viewedImagePath = viewedImagePreviewPath(readPath);
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: {
             ...shared,
             title: toolName,
@@ -1720,7 +1724,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           // Keeps the run ingesting after the coordinator's turn ends, until the run settles.
           yield* emit({
             type: "background_work.updated",
-            driver: PI_PROVIDER,
+            driver,
             providerTurnId: turn.providerTurn.id,
             pending: true,
           });
@@ -1764,12 +1768,12 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       ) {
         const emittedAt = yield* DateTime.now;
         const parentNodeId = idAllocator.derive.nodeFromProviderItem({
-          driver: PI_PROVIDER,
+          driver,
           nativeItemId: toolCallId,
         });
         const nativeTaskId = `${toolCallId}:subagent:${taskKey}`;
         const subagentId = idAllocator.derive.nodeFromProviderItem({
-          driver: PI_PROVIDER,
+          driver,
           nativeItemId: nativeTaskId,
         });
         const startedAt = turn.toolStartedAt.get(nativeTaskId) ?? emittedAt;
@@ -1779,7 +1783,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         const progress = task.progress === undefined ? {} : { progress: task.progress };
         yield* emit({
           type: "subagent.updated",
-          driver: PI_PROVIDER,
+          driver,
           subagent: {
             id: subagentId,
             threadId: turn.turnInput.threadId,
@@ -1787,11 +1791,11 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             parentNodeId,
             origin: "provider_native",
             createdBy: "agent",
-            driver: PI_PROVIDER,
+            driver,
             providerInstanceId: options.instanceId,
             providerThreadId: turn.turnInput.providerThread.id,
             childThreadId: null,
-            nativeTaskRef: providerRef(nativeTaskId),
+            nativeTaskRef: providerRef(driver, nativeTaskId),
             prompt: task.task,
             title: task.agent,
             model: task.model,
@@ -1805,7 +1809,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         });
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: {
             ...baseItemFields(turn, nativeTaskId, startedAt, emittedAt),
             status: task.status,
@@ -1814,7 +1818,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             type: "subagent",
             subagentId,
             origin: "provider_native",
-            driver: PI_PROVIDER,
+            driver,
             providerInstanceId: options.instanceId,
             childThreadId: null,
             prompt: task.task,
@@ -1876,7 +1880,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         }
         yield* emit({
           type: "background_work.updated",
-          driver: PI_PROVIDER,
+          driver,
           providerTurnId,
           pending: false,
         });
@@ -1891,7 +1895,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           if (closed) continue;
           yield* emit({
             type: "background_work.updated",
-            driver: PI_PROVIDER,
+            driver,
             providerTurnId,
             pending: false,
           });
@@ -1937,18 +1941,18 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         };
         yield* emit({
           type: "runtime_request.updated",
-          driver: PI_PROVIDER,
+          driver,
           threadId: pending.node.threadId,
           runtimeRequest: pending.runtimeRequest,
         });
         yield* emit({
           type: "node.updated",
-          driver: PI_PROVIDER,
+          driver,
           node: { ...pending.node, status: "cancelled", completedAt: resolvedAt },
         });
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: {
             ...pending.turnItem,
             status: "cancelled",
@@ -1983,7 +1987,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         }
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           ...(settled ? { sessionScoped: true } : {}),
           turnItem: {
             ...baseItemFields(turn, nativeItemId, emittedAt, emittedAt),
@@ -2100,7 +2104,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             ? null
             : DateTime.toEpochMillis(createdAt) + Math.max(0, timeout);
         const requestId = yield* idAllocator.allocate.runtimeRequest({
-          driver: PI_PROVIDER,
+          driver,
           ...(turn === null ? {} : { providerTurnId: turn.providerTurn.id }),
           nativeRequestId,
         });
@@ -2114,7 +2118,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           id: requestId,
           nodeId,
           providerTurnId,
-          nativeRequestRef: providerRef(nativeRequestId),
+          nativeRequestRef: providerRef(driver, nativeRequestId),
           kind: method === "confirm" ? "command" : "user_input",
           status: "pending",
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
@@ -2132,7 +2136,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           countsForRun: false,
           providerThreadId,
           providerTurnId,
-          nativeItemRef: providerRef(nativeRequestId),
+          nativeItemRef: providerRef(driver, nativeRequestId),
           runtimeRequestId: requestId,
           checkpointScopeId: null,
           startedAt: createdAt,
@@ -2145,7 +2149,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           nodeId,
           providerThreadId,
           providerTurnId,
-          nativeItemRef: providerRef(nativeRequestId),
+          nativeItemRef: providerRef(driver, nativeRequestId),
           parentItemId: null,
           ordinal: turn === null ? 0 : itemOrdinal(turn, nativeRequestId),
           status: "waiting" as const,
@@ -2188,12 +2192,12 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         pendingPrompts.set(String(requestId), pending);
         yield* emit({
           type: "runtime_request.updated",
-          driver: PI_PROVIDER,
+          driver,
           threadId,
           runtimeRequest,
         });
-        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
-        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
+        yield* emit({ type: "node.updated", driver, node });
+        yield* emit({ type: "turn_item.updated", driver, turnItem });
         if (expiresAt !== null) {
           const now = yield* DateTime.now;
           pending.expirationFiber = yield* Effect.sleep(
@@ -2238,7 +2242,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         yield* emitItemNode(turn, nativeItemId, "system", "failed", emittedAt, emittedAt);
         yield* emit({
           type: "turn_item.updated",
-          driver: PI_PROVIDER,
+          driver,
           turnItem: {
             ...baseItemFields(turn, nativeItemId, emittedAt, emittedAt),
             status: "failed",
@@ -2287,7 +2291,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           nativeTurnRef: cursorWasStale
             ? undefined
             : turnStartEntryId !== undefined
-              ? providerRef(turnStartEntryId)
+              ? providerRef(driver, turnStartEntryId)
               : turnWalk.entryCount === 0
                 ? null
                 : undefined,
@@ -2329,7 +2333,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
         yield* emit({
           type: "provider_turn.updated",
-          driver: PI_PROVIDER,
+          driver,
           threadId: turn.turnInput.threadId,
           providerTurn: {
             ...turn.providerTurn,
@@ -2353,7 +2357,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               ? {}
               : {
                   nativeConversationHeadRef:
-                    treeRefs.leafId === null ? null : providerRef(treeRefs.leafId),
+                    treeRefs.leafId === null ? null : providerRef(driver, treeRefs.leafId),
                 }),
           },
           treeRefs?.retainedNativeTurnIds,
@@ -2374,7 +2378,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           } else {
             yield* emit({
               type: "turn_item.updated",
-              driver: PI_PROVIDER,
+              driver,
               turnItem: {
                 ...baseItemFields(turn, failureItemId, completedAt, completedAt),
                 status: "failed",
@@ -2387,7 +2391,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           }
           yield* emit({
             type: "turn.terminal",
-            driver: PI_PROVIDER,
+            driver,
             providerThreadId: state.providerThread.id,
             providerTurnId: turn.providerTurn.id,
             runOrdinal: turn.turnInput.runOrdinal,
@@ -2410,7 +2414,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         } else {
           yield* emit({
             type: "turn.terminal",
-            driver: PI_PROVIDER,
+            driver,
             providerThreadId: state.providerThread.id,
             providerTurnId: turn.providerTurn.id,
             runOrdinal: turn.turnInput.runOrdinal,
@@ -2430,7 +2434,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         state.supersededSessionFiles.delete(sessionFile);
         state.providerThread = {
           ...state.providerThread,
-          nativeThreadRef: providerRef(sessionFile),
+          nativeThreadRef: providerRef(driver, sessionFile),
         };
         lastNativeThreadId = sessionFile;
       };
@@ -2555,7 +2559,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 .offer({
                   threadId: state.providerThread.appThreadId,
                   providerThreadId: state.providerThread.id,
-                  driver: PI_PROVIDER,
+                  driver,
                   detail: null,
                   delivery: "adapter_buffered",
                   dispatchIfCurrent: (dispatch) =>
@@ -3217,7 +3221,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 yield* Queue.fail(
                   events,
                   new ProviderAdapter.ProviderAdapterEventStreamError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerSessionId: input.providerSessionId,
                     cause,
                   }),
@@ -3274,6 +3278,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               boundary.type === "nothing"
                 ? null
                 : yield* piForkEntry(
+                    driver,
                     boundary,
                     providerThreadCreatedAt,
                     forkConnection.request({ type: "get_entries" }),
@@ -3490,7 +3495,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Predicate.isTagged(cause, "ProviderAdapterProtocolError")
                 ? cause
                 : new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: PI_PROVIDER,
+                    driver,
                     detail: "Pi could not compact a copy of the session",
                     cause,
                   }),
@@ -3740,7 +3745,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               ? {
                   ...existing,
                   providerSessionId: input.providerSessionId,
-                  nativeThreadRef: providerRef(nativeId),
+                  nativeThreadRef: providerRef(driver, nativeId),
                   ...(needsNewSession
                     ? { nativeConversationHeadRef: null, contextUsage: null }
                     : {}),
@@ -3749,15 +3754,15 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 }
               : {
                   id: idAllocator.derive.providerThread({
-                    driver: PI_PROVIDER,
+                    driver,
                     nativeThreadId: nativeId,
                   }),
-                  driver: PI_PROVIDER,
+                  driver,
                   providerInstanceId: options.instanceId,
                   providerSessionId: input.providerSessionId,
                   appThreadId: threadInput.threadId,
                   ownerNodeId: null,
-                  nativeThreadRef: providerRef(nativeId),
+                  nativeThreadRef: providerRef(driver, nativeId),
                   nativeConversationHeadRef: null,
                   status: "idle",
                   firstRunOrdinal: null,
@@ -3797,7 +3802,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           if (publish)
             yield* emit({
               type: "provider_thread.updated",
-              driver: PI_PROVIDER,
+              driver,
               providerThread,
             });
           return providerThread;
@@ -3846,7 +3851,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             sessionEntity = { ...sessionEntity, model: PI_INHERIT_MODEL_SLUG, updatedAt };
             yield* emit({
               type: "provider_session.updated",
-              driver: PI_PROVIDER,
+              driver,
               providerSession: sessionEntity,
             });
           }
@@ -3881,7 +3886,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           sessionEntity = { ...sessionEntity, model: modelSelection.model, updatedAt };
           yield* emit({
             type: "provider_session.updated",
-            driver: PI_PROVIDER,
+            driver,
             providerSession: sessionEntity,
           });
         }
@@ -3961,7 +3966,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
 
       const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
         instanceId: options.instanceId,
-        driver: PI_PROVIDER,
+        driver,
         providerSessionId: input.providerSessionId,
         get providerSession() {
           return sessionEntity;
@@ -4004,7 +4009,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                  driver: PI_PROVIDER,
+                  driver,
                   threadId: threadInput.threadId,
                   cause,
                 }),
@@ -4021,7 +4026,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
-                  driver: PI_PROVIDER,
+                  driver,
                   providerSessionId: input.providerSessionId,
                   providerThreadId: threadInput.providerThread.id,
                   cause,
@@ -4063,7 +4068,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             while (true) {
               if (state.activeTurn !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: PI_PROVIDER,
+                  driver,
                   detail: `Pi provider thread ${turnInput.providerThread.id} already has an active turn`,
                   reason: "previous_turn_active",
                 });
@@ -4106,13 +4111,13 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {
               id: idAllocator.derive.providerTurn({
-                driver: PI_PROVIDER,
+                driver,
                 nativeTurnId: syntheticNativeTurnId,
               }),
               providerThreadId: turnInput.providerThread.id,
               nodeId: turnInput.rootNodeId,
               runAttemptId: turnInput.attemptId,
-              nativeTurnRef: providerRef(syntheticNativeTurnId, "weak"),
+              nativeTurnRef: providerRef(driver, syntheticNativeTurnId, "weak"),
               ...(state.providerThread.nativeThreadRef === null
                 ? {}
                 : { nativeThreadRef: state.providerThread.nativeThreadRef }),
@@ -4198,7 +4203,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 }
                 yield* emit({
                   type: "provider_turn.updated",
-                  driver: PI_PROVIDER,
+                  driver,
                   threadId: turnInput.threadId,
                   providerTurn,
                 });
@@ -4245,7 +4250,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: PI_PROVIDER,
+                    driver,
                     threadId: turnInput.threadId,
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
@@ -4304,7 +4309,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterSteerRunError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerThreadId: steerInput.providerThread.id,
                     providerTurnId: steerInput.providerTurnId,
                     cause,
@@ -4367,7 +4372,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterInterruptError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerThreadId: interruptInput.providerThread.id,
                     providerTurnId: interruptInput.providerTurnId,
                     cause,
@@ -4426,18 +4431,18 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             };
             yield* emit({
               type: "runtime_request.updated",
-              driver: PI_PROVIDER,
+              driver,
               threadId: pending.node.threadId,
               runtimeRequest: pending.runtimeRequest,
             });
             yield* emit({
               type: "node.updated",
-              driver: PI_PROVIDER,
+              driver,
               node: { ...pending.node, status: "completed", completedAt: resolvedAt },
             });
             yield* emit({
               type: "turn_item.updated",
-              driver: PI_PROVIDER,
+              driver,
               turnItem: {
                 ...pending.turnItem,
                 status: "completed",
@@ -4452,7 +4457,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                    driver: PI_PROVIDER,
+                    driver,
                     requestId: requestInput.requestId,
                     cause,
                   }),
@@ -4487,7 +4492,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 return [
                   {
                     id: idAllocator.derive.messageFromProviderItem({
-                      driver: PI_PROVIDER,
+                      driver,
                       nativeItemId: `${wantedNativeId}:snapshot-message:${index}`,
                     }),
                     threadId,
@@ -4516,7 +4521,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerThreadId: snapshotInput.providerThread.id,
                     cause,
                   }),
@@ -4815,6 +4820,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                   }
                   if (forkEntryId === undefined && boundary.type !== "nothing") {
                     forkEntryId = yield* piForkEntry(
+                      driver,
                       boundary,
                       rollbackInput.providerThread.createdAt,
                       sourceEntries,
@@ -4892,8 +4898,9 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                       lastKnownLeaf = leafId;
                       leafCursorStale = entriesData === undefined;
                       yield* updateProviderThread(state, {
-                        nativeThreadRef: providerRef(forkSessionFile),
-                        nativeConversationHeadRef: leafId === null ? null : providerRef(leafId),
+                        nativeThreadRef: providerRef(driver, forkSessionFile),
+                        nativeConversationHeadRef:
+                          leafId === null ? null : providerRef(driver, leafId),
                       });
                       rollbackBarrier = null;
                       return piThreadSnapshot(state.providerThread);
@@ -4915,7 +4922,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterRollbackThreadError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerThreadId: rollbackInput.providerThread.id,
                     checkpointId: rollbackInput.target.checkpointId,
                     cause,
@@ -4981,14 +4988,14 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 existingProviderThread: {
                   ...source,
                   id: idAllocator.derive.providerThread({
-                    driver: PI_PROVIDER,
+                    driver,
                     nativeThreadId: nativeId,
                   }),
                   appThreadId: forkInput.targetThreadId,
                   providerSessionId: input.providerSessionId,
                   providerInstanceId: options.instanceId,
                   ownerNodeId: forkInput.ownerNodeId ?? null,
-                  nativeThreadRef: providerRef(nativeId),
+                  nativeThreadRef: providerRef(driver, nativeId),
                   nativeConversationHeadRef: null,
                   firstRunOrdinal: null,
                   lastRunOrdinal: null,
@@ -5012,7 +5019,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterForkThreadError({
-                    driver: PI_PROVIDER,
+                    driver,
                     providerThreadId: forkInput.sourceProviderThread.id,
                     cause,
                   }),
@@ -5036,6 +5043,7 @@ export function makePiAdapterV2<TSettings = PiSettings>(
   const injection = options.injection;
   return makePiAdapterV2Resolved({
     instanceId: options.instanceId,
+    driver: injection?.driver ?? PI_PROVIDER,
     settings: injection?.mapSettings?.(options.settings) ?? (options.settings as PiSettings),
     environment: {
       ...options.environment,
@@ -5246,6 +5254,7 @@ function piForkBoundary(input: {
 
 /** Reads the session tree only for an uncaptured boundary. */
 function piForkEntry<E>(
+  driver: ProviderDriverKind,
   boundary: Exclude<PiForkBoundary, { type: "nothing" }>,
   providerThreadCreatedAt: DateTime.Utc,
   readEntries: Effect.Effect<unknown, E>,
@@ -5261,7 +5270,7 @@ function piForkEntry<E>(
       return entryId === undefined
         ? Effect.fail(
             new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: PI_PROVIDER,
+              driver,
               detail: `Pi turn ${boundary.turn.ordinal} has no captured session-tree entry and none was found in the session tree`,
             }),
           )

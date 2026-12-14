@@ -25,14 +25,17 @@ import {
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
 } from "@t4tools/provider-t4/settings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
@@ -176,6 +179,64 @@ const writeAdmission = (input: {
 const ultracodeIds = (snapshot: ServerProvider) =>
   snapshot.models[0]?.capabilities?.optionDescriptors?.map((descriptor) => descriptor.id) ?? [];
 
+/**
+ * 最小 Pi RPC 替身：只回答注册/恢复线程需要的 get_state、模型列表与 get_entries。
+ * 用于验证注入的 driver 能贯穿真实驱动，而不必启动 Pi。
+ */
+function makeHandshakeSpawner(sessionFile: string) {
+  const replyFor = (request: Record<string, unknown>): Record<string, unknown> => {
+    const id = request["id"];
+    const type = request["type"];
+    const data =
+      type === "get_state"
+        ? { thinkingLevel: "high", isStreaming: false, isCompacting: false, sessionFile }
+        : type === "get_available_models"
+          ? { models: [] }
+          : type === "get_entries"
+            ? { entries: [], leafId: null }
+            : undefined;
+    return {
+      id,
+      type: "response",
+      command: type,
+      success: true,
+      ...(data === undefined ? {} : { data }),
+    };
+  };
+  return ChildProcessSpawner.make(() =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(999_999_997),
+        exitCode: Effect.never,
+        exitStatus: Effect.never,
+        isRunning: Effect.succeed(true),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.forEach((chunk: Uint8Array) =>
+          Effect.sync(() => {
+            buffer += decoder.decode(chunk, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              if (line.trim().length === 0) continue;
+              const reply = replyFor(JSON.parse(line) as Record<string, unknown>);
+              Queue.offerUnsafe(stdout, new TextEncoder().encode(`${JSON.stringify(reply)}\n`));
+            }
+          }),
+        ),
+        stdout: Stream.fromQueue(stdout),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+}
+
 it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
   it.effect("declares three runtime modes and gates Ultracode on the C11 cache", () =>
     Effect.scoped(
@@ -225,6 +286,52 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
         );
         assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
       }),
+    ),
+  );
+
+  it.effect("keeps the T4 driver kind through open, register and resume", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("t4-driver-kind");
+        // 共享 layer 的上一个用例关掉了 Labs，这里重新打开。
+        yield* (yield* TestSettings).set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: true });
+        const instance = yield* create(instanceId);
+        const adapter = instance.orchestrationAdapter;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+        });
+        const modelSelection: ModelSelection = { instanceId, model: "default" };
+
+        assert.equal(adapter.driver, T4_HARNESS_DRIVER_KIND);
+        const runtime = yield* adapter.openSession({
+          threadId: ThreadId.make("thread-t4-driver-kind"),
+          providerSessionId: ProviderSessionId.make("session-t4-driver-kind"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(runtime.driver, T4_HARNESS_DRIVER_KIND);
+        assert.equal(runtime.providerSession.driver, T4_HARNESS_DRIVER_KIND);
+
+        const providerThread = yield* runtime.ensureThread({
+          threadId: ThreadId.make("thread-t4-driver-kind"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(providerThread.driver, T4_HARNESS_DRIVER_KIND);
+        assert.equal(providerThread.nativeThreadRef?.driver, T4_HARNESS_DRIVER_KIND);
+
+        // 恢复重建 providerThread 时同样不能回落到 "pi"。
+        const resumed = yield* runtime.resumeThread({ providerThread });
+        assert.equal(resumed.driver, T4_HARNESS_DRIVER_KIND);
+        assert.equal(resumed.nativeThreadRef?.driver, T4_HARNESS_DRIVER_KIND);
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          makeHandshakeSpawner("/pi-sessions/t4-harness.jsonl"),
+        ),
+      ),
     ),
   );
 });
@@ -472,6 +579,64 @@ describe("T4 Harness Pi model selection", () => {
         ]);
       }),
     ),
+  );
+
+  const gatedTurnOperation = fc.constantFrom("startTurn", "resumeTurn", "steerTurn");
+
+  const runGatedTurnOperation = (
+    session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    operation: string,
+  ) => {
+    const input = {
+      threadId: ThreadId.make("thread"),
+      providerThread: { id: "provider-thread" },
+      runId: RunId.make("run"),
+      modelSelection: selectionOf("plain"),
+    } as never;
+    return operation === "startTurn"
+      ? session.startTurn(input)
+      : operation === "resumeTurn"
+        ? (session.resumeTurn?.(input) ?? Effect.void)
+        : session.steerTurn(input);
+  };
+
+  // Labs 开关、跨轮次恢复与分叉都不得把 driver 改回 "pi"，拒绝路径的错误也必须报 t4。
+  it.effect("∀ gated turn sequences: the driver stays t4 through recovery and fork", () =>
+    Effect.gen(function* () {
+      const sequences = fc.sample(fc.array(gatedTurnOperation, { minLength: 1, maxLength: 6 }), {
+        numRuns: 24,
+        seed: 0x6b3e_0a51,
+      });
+      for (const sequence of sequences) {
+        const calls: Array<string> = [];
+        const adapter = withT4HarnessPiModelSelection(
+          makeRecordingAdapter(calls, makeRecordingSession(calls, true)),
+        );
+        assert.equal(adapter.driver, T4_HARNESS_DRIVER_KIND);
+        const opened = yield* adapter.openSession({
+          modelSelection: selectionOf("plain"),
+        } as never);
+        assert.equal(opened.driver, T4_HARNESS_DRIVER_KIND);
+
+        const enabled = withT4HarnessLabsGate(opened, Effect.succeed(true));
+        const blocked = withT4HarnessLabsGate(opened, Effect.succeed(false));
+        for (const operation of ["ensureThread", "resumeThread", "forkThread"] as const) {
+          assert.equal(enabled.driver, T4_HARNESS_DRIVER_KIND);
+          yield* operation === "ensureThread"
+            ? enabled.ensureThread({ modelSelection: selectionOf("plain") } as never)
+            : operation === "resumeThread"
+              ? enabled.resumeThread({ providerThread: {} } as never)
+              : enabled.forkThread({} as never);
+        }
+
+        for (const operation of sequence) {
+          assert.equal(enabled.driver, T4_HARNESS_DRIVER_KIND);
+          yield* runGatedTurnOperation(enabled, operation);
+          const error = yield* Effect.flip(runGatedTurnOperation(blocked, operation));
+          assert.equal((error as { readonly driver?: string }).driver, T4_HARNESS_DRIVER_KIND);
+        }
+      }
+    }),
   );
 });
 

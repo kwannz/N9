@@ -6,6 +6,7 @@ import {
   ChatAttachmentId,
   EnvironmentId,
   NodeId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -41,6 +42,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as fc from "fast-check";
 
 import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
 import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
@@ -1573,12 +1575,16 @@ describe("PiAdapterV2", () => {
         },
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
       assert.isTrue((yield* adapter.getCapabilities()).planning.emitsPlanUpdated);
-      yield* adapter.openSession({
+      assert.equal(adapter.driver, PI_PROVIDER);
+      const runtime = yield* adapter.openSession({
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
+      // 未注入 driver 时退回 Pi 自身，既有 PiDriver 行为不变。
+      assert.equal(runtime.driver, PI_PROVIDER);
+      assert.equal(runtime.providerSession.driver, PI_PROVIDER);
       const spawn = fake.lastSpawn();
       const extensions = spawn.args.flatMap((arg, index) =>
         arg === "--extension" ? [spawn.args[index + 1]] : [],
@@ -1590,6 +1596,51 @@ describe("PiAdapterV2", () => {
       assert.equal(spawn.env.T4_BASE, "1");
       assert.equal(spawn.env.T4_FLAVOR, "1");
       assert.equal(spawn.env.PI_CODING_AGENT_DIR, "/tmp/harness/agent");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("∀ injected driver kind: adapter, session, thread refs and events keep it", () =>
+    Effect.gen(function* () {
+      const kindArbitrary = fc
+        .oneof(fc.constant("pi"), fc.constant("t4"), fc.stringMatching(/^[a-z][a-z0-9-]{1,20}$/))
+        .map((kind) => ProviderDriverKind.make(kind));
+      const kinds = fc.sample(kindArbitrary, { numRuns: 8, seed: 0x1d7a_3b41 });
+      for (const kind of kinds) {
+        const fake = yield* makeFakePi;
+        const adapter = yield* makePiAdapterV2({
+          instanceId: PI_INSTANCE_ID,
+          settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+          environment: {},
+          injection: { driver: kind },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+        assert.equal(adapter.driver, kind);
+
+        const runtime = yield* adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        assert.equal(runtime.driver, kind);
+        assert.equal(runtime.providerSession.driver, kind);
+
+        const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(emitted, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        assert.equal(providerThread.driver, kind);
+        assert.equal(providerThread.nativeThreadRef?.driver, kind);
+
+        const eventDrivers = [...(yield* Queue.takeAll(emitted))].map((event) => event.driver);
+        assert.isNotEmpty(eventDrivers);
+        assert.deepEqual(new Set(eventDrivers), new Set([kind]));
+      }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

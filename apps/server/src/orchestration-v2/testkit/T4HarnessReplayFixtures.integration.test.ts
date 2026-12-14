@@ -68,11 +68,17 @@ describe("T4 Harness replay fixtures", () => {
           modelSelection: T4_HARNESS_REPLAY_MODEL_SELECTION,
           runtimePolicy,
         });
-        yield* runtime.ensureThread({
+        // 注入的 driver 必须贯穿适配器、会话与线程引用，否则客户端会当成 Pi 线程。
+        assert.strictEqual(runtime.driver, "t4");
+        assert.strictEqual(runtime.providerSession.driver, "t4");
+        const thread = yield* runtime.ensureThread({
           threadId,
           modelSelection: T4_HARNESS_REPLAY_MODEL_SELECTION,
           runtimePolicy,
         });
+        assert.strictEqual(thread.driver, "t4");
+        assert.isDefined(thread.nativeThreadRef);
+        assert.strictEqual(thread.nativeThreadRef?.driver, "t4");
         // 握手正好停在录制里的第一条回合帧之前：既没漏帧，也没多发命令。
         assert.strictEqual(controller.position, T4_HARNESS_HANDSHAKE_ENTRIES);
         assert.isFunction(runtime.startTurn);

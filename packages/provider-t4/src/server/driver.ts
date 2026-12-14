@@ -515,6 +515,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       settings: effectiveConfig,
       environment: processEnvironment,
       injection: {
+        driver: DRIVER_KIND,
         mapSettings,
         agentDir,
         extensions: harnessExtensions,
