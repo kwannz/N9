@@ -55,7 +55,7 @@ const callMessagesPrompt = Effect.fn("harnessPrompt.callMessagesPrompt")(functio
     model,
     body: {
       model,
-      max_tokens: 256,
+      max_tokens: 2048,
       system: request.system,
       messages: [{ role: "user", content: request.user }],
     },

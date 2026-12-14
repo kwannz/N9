@@ -30,8 +30,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as fc from "fast-check";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProbeResult } from "@t4tools/harness-core/conformance/probes";
+import {
+  type ProbeId,
+  PROBE_IDS,
+  type ProbeResult,
+} from "@t4tools/harness-core/conformance/probes";
 
 import { makeManagedProviders } from "../policy/managedProviders.ts";
 import {
@@ -85,6 +90,18 @@ const runnerReturning =
   (output: T4HarnessProbeRunOutput): T4HarnessProbeRunner =>
   () =>
     Effect.succeed(output);
+
+/** 线路层能诚实报告的三类结果；unobserved 既不是通过也不是失败。 */
+const PROBE_OUTCOMES = ["pass", "fail", "unobserved"] as const;
+type ProbeOutcome = (typeof PROBE_OUTCOMES)[number];
+
+const outcomeArbitrary: fc.Arbitrary<
+  Readonly<Partial<Record<T4HarnessConformanceProbeId, ProbeOutcome>>>
+> = fc.record(
+  Object.fromEntries(
+    PROBE_IDS.map((probe) => [probe, fc.constantFrom(...PROBE_OUTCOMES)]),
+  ) as Record<ProbeId, fc.Arbitrary<ProbeOutcome>>,
+);
 
 const run = (input: {
   readonly settings: Pick<ServerSettings, "t4HarnessEnabled" | "providerInstances">;
@@ -444,6 +461,71 @@ describe("T4 Harness conformance writer", () => {
         probes: ["C1", "C2", "C3"],
       });
       assert.equal(after.tier, "B");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps wire-unobservable C3/C8 out of results and stops at tier B", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+      const outcome = yield* run({
+        settings: settingsFor({}),
+        cacheDir,
+        runner: runnerReturning({
+          results: [result("C1", "pass"), result("C2", "pass")],
+          unobservedProbes: ["C3", "C8"],
+        }),
+        probes: ["C1", "C2", "C3", "C8"],
+      });
+      assert.equal(outcome.tier, "B");
+      assert.deepEqual(
+        outcome.results.map((entry) => entry.probe),
+        ["C1", "C2"],
+      );
+      assert.deepEqual(outcome.failedProbes, []);
+      assert.isFalse(outcome.results.some((entry) => entry.probe === "C3" || entry.probe === "C8"));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("never turns unobserved probes into failures or awards tier A", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cases = fc.sample(outcomeArbitrary, { numRuns: 40, seed: 0x4c17_9d05 });
+      for (const outcomes of cases) {
+        const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-conformance-" });
+        const unobservedProbes = PROBE_IDS.filter((probe) => outcomes[probe] === "unobserved");
+        const results = PROBE_IDS.flatMap((probe) =>
+          outcomes[probe] === "unobserved"
+            ? []
+            : [result(probe, outcomes[probe] === "fail" ? "fail" : "pass")],
+        );
+        const outcome = yield* run({
+          settings: settingsFor({}),
+          cacheDir,
+          runner: runnerReturning({
+            results,
+            ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
+          }),
+        });
+        if (results.length === 0) {
+          assert.isNull(outcome.tier);
+          continue;
+        }
+        // C3/C8 等未观测探针不让档位升高；C1/C2/C3 真实失败才降到 C。
+        const blocking = outcomes.C1 === "fail" || outcomes.C2 === "fail" || outcomes.C3 === "fail";
+        assert.equal(outcome.tier, blocking ? "C" : "B");
+        assert.equal(outcome.results.length, results.length);
+        for (const probe of unobservedProbes) {
+          assert.isFalse(outcome.results.some((entry) => entry.probe === probe));
+        }
+        for (const entry of outcome.results) {
+          assert.equal(
+            entry.verdict,
+            outcomes[entry.probe] === "fail" ? "fail" : "pass",
+            entry.probe,
+          );
+        }
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

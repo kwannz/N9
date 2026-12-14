@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { T4HarnessSettings } from "./settings.ts";
+import { normalizeT4HarnessBaseUrl, T4HarnessSettings } from "./settings.ts";
 
 const decode = Schema.decodeUnknownOption(T4HarnessSettings);
 
@@ -56,6 +56,46 @@ describe("T4 Harness endpoint URL", () => {
         expect(url.search).toBe("");
         expect(url.hash).toBe("");
       }),
+    );
+  });
+});
+
+describe("T4 Harness base URL normalization", () => {
+  it("strips one trailing /v1 from Anthropic endpoints only", () => {
+    expect(normalizeT4HarnessBaseUrl("https://api.anthropic.com/v1", "anthropic")).toBe(
+      "https://api.anthropic.com",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.anthropic.com/v1/", "anthropic")).toBe(
+      "https://api.anthropic.com",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/anthropic/v1", " anthropic ")).toBe(
+      "https://api.deepseek.com/anthropic",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/anthropic/v1/", "anthropic")).toBe(
+      "https://api.deepseek.com/anthropic",
+    );
+    expect(normalizeT4HarnessBaseUrl("  https://api.anthropic.com/v1  ", "anthropic")).toBe(
+      "https://api.anthropic.com",
+    );
+  });
+
+  it("keeps /v1 for other protocols and leaves empty values alone", () => {
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1", "openai-chat")).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1/", "openai-responses")).toBe(
+      "https://api.deepseek.com/v1/",
+    );
+    expect(normalizeT4HarnessBaseUrl("", "anthropic")).toBe("");
+    expect(normalizeT4HarnessBaseUrl("   ", "anthropic")).toBe("");
+  });
+
+  it("falls back to string stripping for unparseable endpoints", () => {
+    expect(normalizeT4HarnessBaseUrl("api.anthropic.com/v1", "anthropic")).toBe(
+      "api.anthropic.com",
+    );
+    expect(normalizeT4HarnessBaseUrl("api.anthropic.com/v1/", "anthropic")).toBe(
+      "api.anthropic.com",
     );
   });
 });

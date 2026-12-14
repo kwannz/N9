@@ -16,6 +16,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { normalizeT4HarnessBaseUrl } from "../settings.ts";
+
 /** 状态缓存目录下的子目录名；每个实例一个文件，模型是文件里的键。 */
 const CONFORMANCE_CACHE_DIRECTORY = "t4-harness-conformance";
 
@@ -31,6 +33,8 @@ const CONFORMANCE_REPORT_SCHEMA = Schema.Struct({
   model: Schema.String,
   tier: Schema.Literals(["A", "B", "C"]),
   results: Schema.Array(PROBE_RESULT_SCHEMA),
+  // 线路层看不到的探针（C3/C8）不写进 results；省略字段以保持无未观测项的报告形状不变。
+  unobservedProbes: Schema.optional(Schema.Array(Schema.Literals(PROBE_IDS))),
   durationMs: Schema.Number,
   tokens: Schema.Number,
   checkedAt: Schema.String,
@@ -65,13 +69,14 @@ const encodeCache = Schema.encodeEffect(Schema.fromJsonString(CONFORMANCE_CACHE_
 /**
  * 端点身份：协议、去凭据的完整地址（路径与查询串都算）、模型。换端点后旧档位必须失效，
  * 避免“缓存污染”把上一个端点的画像套到新端点上；查询串常用来区分网关路由，不能丢。
+ * 地址先按协议归一化，写入方与 MCP 门禁才会为同一端点算出同一个键。
  */
 export function t4HarnessEndpointIdentity(input: {
   readonly baseUrl: string;
   readonly protocol: string;
   readonly model: string;
 }): string {
-  const trimmed = input.baseUrl.trim();
+  const trimmed = normalizeT4HarnessBaseUrl(input.baseUrl, input.protocol);
   let address = trimmed;
   try {
     const url = new URL(trimmed);
@@ -177,6 +182,8 @@ export class ConformanceTransportError extends Schema.TaggedError<ConformanceTra
   {
     probe: Schema.String,
     message: Schema.String,
+    /** 线路层根本看不到这个探针的行为，不代表模型失败。 */
+    unobserved: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -205,22 +212,30 @@ const transportFailure = (probe: ProbeId, error: ConformanceTransportError): Pro
   tokens: 0,
 });
 
+/** 一次运行的结果：未观测的探针不进 results，也不冒充失败。 */
+type T4HarnessConformanceReport = ConformanceReport & {
+  readonly unobservedProbes?: ReadonlyArray<ProbeId>;
+};
+
 /**
  * 顺序跑完选中的探针（默认十个）。单个探针的请求失败记为失败而不是中止整轮，
  * 这样界面仍能显示其余探针与档位。子集运行只把选中探针的结论交给调用方合并。
+ * 线路层自报未观测（`unobserved: true`）的探针只记入 `unobservedProbes`：
+ * 它既不是通过也不是失败，档位因此最高只能到 B。
  */
 export const runT4HarnessConformance = Effect.fn("runT4HarnessConformance")(function* (input: {
   readonly model: string;
   readonly transport: ConformanceTransport;
   readonly probes?: ReadonlyArray<ProbeId> | undefined;
   readonly checkedAt?: string | undefined;
-}): Effect.fn.Return<ConformanceReport> {
+}): Effect.fn.Return<T4HarnessConformanceReport> {
   const results: Array<ProbeResult> = [];
+  const unobservedProbes: Array<ProbeId> = [];
   let durationMs = 0;
   let tokens = 0;
   for (const probe of input.probes ?? PROBE_IDS) {
     const definition = PROBES[probe];
-    const result = yield* input.transport
+    const outcome = yield* input.transport
       .observe({
         probe,
         title: definition.title,
@@ -228,18 +243,32 @@ export const runT4HarnessConformance = Effect.fn("runT4HarnessConformance")(func
         model: input.model,
       })
       .pipe(
-        Effect.map((observation) => evaluateProbe(probe, observation)),
-        Effect.catch((error) => Effect.succeed(transportFailure(probe, error))),
+        Effect.map((observation) => ({
+          kind: "result" as const,
+          result: evaluateProbe(probe, observation),
+        })),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error.unobserved === true
+              ? { kind: "unobserved" as const, probe }
+              : { kind: "result" as const, result: transportFailure(probe, error) },
+          ),
+        ),
       );
-    results.push(result);
-    durationMs += result.durationMs;
-    tokens += result.tokens;
+    if (outcome.kind === "unobserved") {
+      unobservedProbes.push(outcome.probe);
+      continue;
+    }
+    results.push(outcome.result);
+    durationMs += outcome.result.durationMs;
+    tokens += outcome.result.tokens;
   }
   const checkedAt = input.checkedAt ?? DateTime.formatIso(yield* DateTime.now);
   return {
     model: input.model,
     tier: tierFromResults(results),
     results,
+    ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
     durationMs,
     tokens,
     checkedAt,

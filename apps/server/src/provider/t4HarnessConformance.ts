@@ -77,6 +77,8 @@ export interface T4HarnessProbeTarget {
 export interface T4HarnessProbeRunOutput {
   /** C1–C10 中实际运行的探针结果。 */
   readonly results: ReadonlyArray<ProbeResult>;
+  /** 线路层看不到的探针（C3/C8）：既不是通过也不是失败，不填失败结果。 */
+  readonly unobservedProbes?: ReadonlyArray<ProbeId> | undefined;
   readonly c11?:
     | {
         readonly verdict: DynamicWorkflowProbeVerdict;
@@ -218,17 +220,22 @@ function mergeConformanceResults(input: {
   });
 }
 
+/** 补上 runner 没返回的请求探针；未观测的探针不算缺项（否则会把 C3/C8 误判为失败）。 */
 const ensureRequestedResults = (
   requested: ReadonlyArray<ProbeId>,
   results: ReadonlyArray<ProbeResult>,
+  unobservedProbes: ReadonlyArray<ProbeId> = [],
 ): ReadonlyArray<ProbeResult> => {
   const byProbe = new Map<ProbeId, ProbeResult>();
   for (const result of results) byProbe.set(result.probe, result);
-  return requested.map(
-    (probe) =>
-      byProbe.get(probe) ??
-      failedResult(probe, "The probe runner returned no result for this probe."),
-  );
+  const unobserved = new Set<ProbeId>(unobservedProbes);
+  return requested.flatMap((probe) => {
+    const result = byProbe.get(probe);
+    if (result !== undefined) return [result];
+    return unobserved.has(probe)
+      ? []
+      : [failedResult(probe, "The probe runner returned no result for this probe.")];
+  });
 };
 
 // 进程级单飞：Effect 的运行时是单线程的，同步的检查与占位之间没有可插入的其它运行。
@@ -311,6 +318,7 @@ export const runT4HarnessInstanceConformance = Effect.fn("runT4HarnessInstanceCo
         output.results.filter((result) =>
           (PROBE_IDS as ReadonlyArray<string>).includes(result.probe),
         ),
+        output.unobservedProbes,
       );
       const merged = mergeConformanceResults({ previous, current });
       const report: ConformanceReport | undefined =

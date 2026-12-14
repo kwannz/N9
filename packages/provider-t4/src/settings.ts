@@ -172,6 +172,28 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
 );
 export type T4HarnessSettings = typeof T4HarnessSettings.Type;
 
+const ANTHROPIC_VERSION_SUFFIX = /\/v1\/?$/u;
+
+/**
+ * Anthropic 客户端自己会补 `/v1/messages`，所以端点里再带 `/v1` 就会变成 `/v1/v1/messages`。
+ * 其它协议（以及未配置的地址）原样返回；无法解析的地址退回字符串剥离。
+ */
+export function normalizeT4HarnessBaseUrl(baseUrl: string, protocol: string): string {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0 || protocol.trim() !== "anthropic") return trimmed;
+  try {
+    const url = new URL(trimmed);
+    const pathname = url.pathname.replace(ANTHROPIC_VERSION_SUFFIX, "");
+    url.pathname = pathname.length === 0 ? "/" : pathname;
+    const normalized = url.toString();
+    return url.pathname === "/" && url.search === "" && url.hash === ""
+      ? normalized.replace(/\/$/u, "")
+      : normalized;
+  } catch {
+    return trimmed.replace(ANTHROPIC_VERSION_SUFFIX, "");
+  }
+}
+
 /** The agent directory each instance owns, so no two endpoints share models or auth. */
 export function t4HarnessAgentDirName(instanceId: string): string {
   return `t4-harness/${instanceId}`;

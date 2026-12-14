@@ -94,7 +94,7 @@ const callModel = (model: string, prompt: string) => {
       model,
       body: {
         model,
-        max_tokens: 2_000,
+        max_tokens: 8_192,
         messages: [{ role: "user", content: prompt }],
       },
     }).pipe(

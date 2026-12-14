@@ -1,14 +1,20 @@
-// 职责：T4 Harness 准入的缓存与运行测试：端点失效、按模型合并、假模型得 C（I25）。
+// 职责：T4 Harness 准入的缓存与运行测试：端点失效、按模型合并、假模型得 C（I25）、未观测探针不分档。
 // 边界：传输是脚本化的；存储用 Effect 的临时目录，不触真实端点与 T4 数据库。
-// 不变量：换端点后旧档位不复用；报告逐探针记录耗时与 token；C 档被流程模式拒绝。
+// 不变量：换端点后旧档位不复用；报告逐探针记录耗时与 token；C 档被流程模式拒绝；
+// 线路层自报未观测的 C3/C8 不进 results，也不让档位超过 B。
 
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { profileFromReport, admitProcessMode } from "@t4tools/harness-core/conformance/tiering";
-import { PROBE_IDS, type ProbeObservations } from "@t4tools/harness-core/conformance/probes";
+import {
+  type ProbeId,
+  PROBE_IDS,
+  type ProbeObservations,
+} from "@t4tools/harness-core/conformance/probes";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as fc from "fast-check";
 
 import {
   ConformanceTransportError,
@@ -58,6 +64,43 @@ const recordedTransport = (overrides: Partial<ProbeObservations> = {}): Conforma
 const reportFor = (model: string, transport: ConformanceTransport) =>
   runT4HarnessConformance({ model, transport, checkedAt: "2026-12-13T00:00:00.000Z" });
 
+/** 线路层可事实报告的三类结果；unobserved 不代表模型失败。 */
+const PROBE_OUTCOMES = ["pass", "fail", "unobserved"] as const;
+type ProbeOutcome = (typeof PROBE_OUTCOMES)[number];
+
+const scriptedOutcomeTransport = (
+  outcomes: Readonly<Record<ProbeId, ProbeOutcome>>,
+): ConformanceTransport => ({
+  observe: (request) => {
+    const outcome = outcomes[request.probe];
+    if (outcome === "unobserved") {
+      return Effect.fail(
+        new ConformanceTransportError({
+          probe: request.probe,
+          message: `${request.probe} was not observed at the wire level`,
+          unobserved: true,
+        }),
+      );
+    }
+    if (outcome === "fail") {
+      // 真实的网络/HTTP 错误没有 unobserved 标记，必须仍计为失败。
+      return Effect.fail(
+        new ConformanceTransportError({
+          probe: request.probe,
+          message: "endpoint returned HTTP 500",
+        }),
+      );
+    }
+    return Effect.succeed(passingObservations[request.probe]);
+  },
+});
+
+const outcomeArbitrary = fc.record(
+  Object.fromEntries(
+    PROBE_IDS.map((probe) => [probe, fc.constantFrom(...PROBE_OUTCOMES)]),
+  ) as Record<ProbeId, fc.Arbitrary<ProbeOutcome>>,
+) as fc.Arbitrary<Readonly<Record<ProbeId, ProbeOutcome>>>;
+
 describe("conformance runner", () => {
   it.effect("runs all ten probes and aggregates duration and tokens", () =>
     Effect.gen(function* () {
@@ -106,6 +149,66 @@ describe("conformance runner", () => {
       assert.equal(failed?.verdict, "fail");
       assert.include(failed?.reason ?? "", "boom");
       assert.equal(report.results.length, PROBE_IDS.length);
+    }),
+  );
+
+  it.effect("keeps wire-unobservable C3/C8 out of results and lands tier B", () =>
+    Effect.gen(function* () {
+      const report = yield* reportFor(
+        "honest-model",
+        scriptedOutcomeTransport({
+          C1: "pass",
+          C2: "pass",
+          C3: "unobserved",
+          C4: "pass",
+          C5: "pass",
+          C6: "pass",
+          C7: "pass",
+          C8: "unobserved",
+          C9: "pass",
+          C10: "pass",
+        }),
+      );
+      assert.equal(report.tier, "B");
+      assert.deepEqual(report.unobservedProbes, ["C3", "C8"]);
+      assert.deepEqual(
+        report.results.map((result) => result.probe),
+        PROBE_IDS.filter((probe) => probe !== "C3" && probe !== "C8"),
+      );
+      // 未观测不是失败：流程模式仍可进入。
+      assert.isTrue(admitProcessMode(report.tier).admitted);
+    }),
+  );
+
+  it.effect("never awards tier A while C3/C8 are unobserved, whatever the other probes do", () =>
+    Effect.gen(function* () {
+      const cases = fc.sample(outcomeArbitrary, { numRuns: 90, seed: 0x51ce_2a17 });
+      for (const outcomes of cases) {
+        const scripted: Record<ProbeId, ProbeOutcome> = {
+          ...outcomes,
+          C3: "unobserved",
+          C8: "unobserved",
+        };
+        const report = yield* reportFor("probe-model", scriptedOutcomeTransport(scripted));
+        const unobserved = PROBE_IDS.filter((probe) => scripted[probe] === "unobserved");
+        // C3/C8 一定在内；其余探针未观测时同样只记入 unobservedProbes。
+        assert.deepEqual(report.unobservedProbes, unobserved);
+        assert.deepEqual(
+          report.results.map((result) => result.probe),
+          PROBE_IDS.filter((probe) => scripted[probe] !== "unobserved"),
+        );
+        // C3/C8 未观测，报告不完整，档位封顶 B；C1/C2 真实失败才降到 C。
+        const blocking = scripted.C1 === "fail" || scripted.C2 === "fail";
+        assert.equal(report.tier, blocking ? "C" : "B");
+        // 真实传输错误仍记 fail；未观测探针只出现在 unobservedProbes。
+        for (const result of report.results) {
+          assert.equal(
+            result.verdict,
+            scripted[result.probe] === "fail" ? "fail" : "pass",
+            result.probe,
+          );
+        }
+      }
     }),
   );
 });
@@ -173,6 +276,48 @@ describe("conformance cache", () => {
           model: "deepseek-flash",
         }),
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("round-trips unobserved probes through the cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-conformance-" });
+      const filePath = yield* t4HarnessConformanceCachePath({
+        providerStatusCacheDir: directory,
+        instanceId: "instance-a",
+      });
+      const endpoint = "anthropic https://api.anthropic.com deepseek-flash";
+      const report = yield* reportFor(
+        "deepseek-flash",
+        scriptedOutcomeTransport({
+          C1: "pass",
+          C2: "pass",
+          C3: "unobserved",
+          C4: "pass",
+          C5: "pass",
+          C6: "pass",
+          C7: "pass",
+          C8: "unobserved",
+          C9: "pass",
+          C10: "pass",
+        }),
+      );
+      yield* writeT4HarnessConformanceReport({
+        filePath,
+        instanceId: "instance-a",
+        endpoint,
+        report,
+      });
+      const stored = yield* readT4HarnessConformanceReport({
+        filePath,
+        instanceId: "instance-a",
+        endpoint,
+        model: "deepseek-flash",
+      });
+      // 缓存与返回对象逐字段一致：unobservedProbes 不能被序列化丢掉。
+      assert.deepEqual(stored, report);
+      assert.equal(stored?.tier, "B");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

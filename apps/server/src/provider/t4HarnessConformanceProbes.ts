@@ -165,7 +165,7 @@ const runC11 = Effect.fn("t4HarnessProbeRunner.runC11")(function* (input: {
     },
     system: C11_SYSTEM,
     prompt: C11_PROMPT,
-    maxTokens: 4096,
+    maxTokens: 8192,
   }).pipe(
     Effect.map((value) => ({ ok: true as const, value })),
     Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
@@ -212,9 +212,9 @@ export const productionT4HarnessProbeRunner: T4HarnessProbeRunner = Effect.fn(
 )(
   function* (input) {
     const conformanceProbes = input.probes.filter(isConformanceProbeId);
-    const results: ReadonlyArray<ProbeResult> =
+    const report =
       conformanceProbes.length === 0
-        ? []
+        ? undefined
         : yield* makeT4HarnessEndpointTransport({
             baseUrl: input.target.baseUrl,
             protocol: input.target.protocol,
@@ -228,13 +228,15 @@ export const productionT4HarnessProbeRunner: T4HarnessProbeRunner = Effect.fn(
                 probes: conformanceProbes,
               }),
             ),
-            Effect.map((report) => report.results),
           );
+    const results: ReadonlyArray<ProbeResult> = report?.results ?? [];
+    const unobservedProbes = report?.unobservedProbes ?? [];
     const c11 = input.probes.includes(C11_PROBE_ID)
       ? yield* runC11({ target: input.target })
       : undefined;
     return {
       results,
+      ...(unobservedProbes.length === 0 ? {} : { unobservedProbes }),
       ...(c11 === undefined ? {} : { c11 }),
     } satisfies T4HarnessProbeRunOutput;
   },

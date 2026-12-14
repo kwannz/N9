@@ -1,13 +1,14 @@
 // 职责：把 T4 Harness 实例的端点设置变成准入探针传输：按协议直接请求端点并归一化工具调用。
 // 边界：只做 HTTP 与线协议编解码；探测题的提示词与判定在 harness-core，缓存与写盘在调用方。
 // 不变量：密钥只进请求头，且不随重定向离开保存时的源；错误信息抹掉密钥字面量；
-// C8 与 C3 在线路层不可观测，按未观测记失败。
+// C8 与 C3 在线路层不可观测，按 unobserved 记，绝不伪造 pass。
 
 import type { ProbeUsage } from "@t4tools/harness-core/conformance/probes";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { normalizeT4HarnessBaseUrl } from "../settings.ts";
 import {
   type ConformanceProbeRequest,
   type ConformanceTransport,
@@ -45,6 +46,8 @@ export interface ModelTurn {
   readonly status: number;
   /** Anthropic thinking 块原样回传用；其它协议不填。 */
   readonly rawContent?: unknown;
+  /** OpenAI-Chat 的 reasoning_content，多轮时必须原样回传。 */
+  readonly reasoningContent?: string;
 }
 
 export type ModelConversationMessage =
@@ -54,6 +57,7 @@ export type ModelConversationMessage =
       readonly text: string;
       readonly toolCalls: ReadonlyArray<ModelToolCall>;
       readonly rawContent?: unknown;
+      readonly reasoningContent?: string;
     }
   | { readonly role: "tool"; readonly results: ReadonlyArray<ModelToolResult> };
 
@@ -103,6 +107,7 @@ const failure = (
   probe: string,
   message: string,
   apiKey: string | undefined,
+  unobserved = false,
 ): ConformanceTransportError =>
   new ConformanceTransportError({
     probe,
@@ -110,6 +115,7 @@ const failure = (
       0,
       500,
     ),
+    ...(unobserved ? { unobserved: true } : {}),
   });
 
 const responseBody = (value: unknown): Record<string, unknown> | undefined =>
@@ -159,6 +165,10 @@ const openAiChatMessage = (message: ModelConversationMessage): Array<Record<stri
       {
         role: "assistant",
         content: message.text.length === 0 ? null : message.text,
+        // 推理模型要求把上一轮的 reasoning_content 原样带回，否则下一轮直接 400。
+        ...(message.reasoningContent === undefined || message.reasoningContent.length === 0
+          ? {}
+          : { reasoning_content: message.reasoningContent }),
         ...(message.toolCalls.length === 0
           ? {}
           : {
@@ -232,6 +242,9 @@ const parseOpenAiChat = (body: unknown): Omit<ModelTurn, "status"> => {
   const promptDetails = responseBody(usage.prompt_tokens_details);
   return {
     text: typeof message.content === "string" ? message.content : "",
+    ...(typeof message.reasoning_content === "string"
+      ? { reasoningContent: message.reasoning_content }
+      : {}),
     toolCalls: arrayField(message, "tool_calls")
       .filter(isRecord)
       .map((call) => ({
@@ -278,6 +291,12 @@ const parseResponses = (body: unknown): Omit<ModelTurn, "status"> => {
   };
 };
 
+const anthropicMaxTokens = (input: SendInput): number => {
+  const requested = input.maxTokens ?? 2048;
+  // Anthropic 要求 max_tokens 严格大于 thinking.budget_tokens。
+  return input.thinking === true ? Math.max(requested, 1025) : requested;
+};
+
 const ADAPTERS: Readonly<Record<T4HarnessProbeProtocol, ProtocolAdapter>> = {
   anthropic: {
     path: "/v1/messages",
@@ -288,7 +307,7 @@ const ADAPTERS: Readonly<Record<T4HarnessProbeProtocol, ProtocolAdapter>> = {
     }),
     body: (input, model, stream) => ({
       model,
-      max_tokens: input.maxTokens ?? 512,
+      max_tokens: anthropicMaxTokens(input),
       ...(stream ? { stream: true } : {}),
       ...(input.system === undefined
         ? {}
@@ -326,7 +345,7 @@ const ADAPTERS: Readonly<Record<T4HarnessProbeProtocol, ProtocolAdapter>> = {
     }),
     body: (input, model, stream) => ({
       model,
-      max_tokens: input.maxTokens ?? 512,
+      max_tokens: input.maxTokens ?? 2048,
       ...(stream ? { stream: true } : {}),
       messages: [
         ...(input.system === undefined ? [] : [{ role: "system", content: input.system }]),
@@ -355,7 +374,7 @@ const ADAPTERS: Readonly<Record<T4HarnessProbeProtocol, ProtocolAdapter>> = {
     }),
     body: (input, model, stream) => ({
       model,
-      max_output_tokens: input.maxTokens ?? 512,
+      max_output_tokens: input.maxTokens ?? 2048,
       ...(stream ? { stream: true } : {}),
       ...(input.system === undefined ? {} : { instructions: input.system }),
       input: input.messages.flatMap(responsesInput),
@@ -411,48 +430,55 @@ const executeJson = (
     Effect.mapError((error) => failure(probe, `Endpoint request failed: ${String(error)}`, apiKey)),
   );
 
-const makeConversationWithClient = Effect.fn("makeConversationWithClient")(function* (input: {
-  readonly client: HttpClient.HttpClient;
-  readonly target: T4HarnessEndpointTarget;
-  readonly probe: string;
-}): Effect.fn.Return<EndpointConversation, ConformanceTransportError> {
-  const { client, target } = input;
-  const resolution = protocolAdapter(target.protocol, input.probe);
-  if (!resolution.ok) return yield* resolution.error;
-  const { adapter } = resolution;
-  const url = joinUrl(target.baseUrl, adapter.path);
-  const headers = adapter.headers(target.apiKey);
+/** 可注入 client 的会话工厂；测试用它校验任意 maxTokens/thinking 组合下的出站请求体。 */
+export const makeConversationWithClient = Effect.fn("makeConversationWithClient")(
+  function* (input: {
+    readonly client: HttpClient.HttpClient;
+    readonly target: T4HarnessEndpointTarget;
+    readonly probe: string;
+  }): Effect.fn.Return<EndpointConversation, ConformanceTransportError> {
+    const { client, target } = input;
+    const resolution = protocolAdapter(target.protocol, input.probe);
+    if (!resolution.ok) return yield* resolution.error;
+    const { adapter } = resolution;
+    const url = joinUrl(normalizeT4HarnessBaseUrl(target.baseUrl, target.protocol), adapter.path);
+    const headers = adapter.headers(target.apiKey);
 
-  const send = Effect.fn("t4HarnessEndpoint.send")(function* (sendInput: SendInput) {
-    const startedAt = yield* Clock.currentTimeMillis;
-    const response = yield* executeJson(
-      client,
-      input.probe,
-      target.apiKey,
-      HttpClientRequest.post(url).pipe(
-        HttpClientRequest.setHeaders(headers),
-        HttpClientRequest.bodyJsonUnsafe(adapter.body(sendInput, target.model, false)),
-      ),
-    );
-    const body = yield* response.json.pipe(
-      Effect.mapError((error) =>
-        failure(input.probe, `Endpoint returned unreadable JSON: ${String(error)}`, target.apiKey),
-      ),
-    );
-    if (response.status < 200 || response.status >= 300) {
-      return yield* failure(
+    const send = Effect.fn("t4HarnessEndpoint.send")(function* (sendInput: SendInput) {
+      const startedAt = yield* Clock.currentTimeMillis;
+      const response = yield* executeJson(
+        client,
         input.probe,
-        `Endpoint returned HTTP ${response.status}: ${bodyText(body)}`,
         target.apiKey,
+        HttpClientRequest.post(url).pipe(
+          HttpClientRequest.setHeaders(headers),
+          HttpClientRequest.bodyJsonUnsafe(adapter.body(sendInput, target.model, false)),
+        ),
       );
-    }
-    const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-    const turn = adapter.parse(body);
-    return { ...turn, usage: { ...turn.usage, durationMs: elapsed }, status: response.status };
-  });
+      const body = yield* response.json.pipe(
+        Effect.mapError((error) =>
+          failure(
+            input.probe,
+            `Endpoint returned unreadable JSON: ${String(error)}`,
+            target.apiKey,
+          ),
+        ),
+      );
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failure(
+          input.probe,
+          `Endpoint returned HTTP ${response.status}: ${bodyText(body)}`,
+          target.apiKey,
+        );
+      }
+      const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+      const turn = adapter.parse(body);
+      return { ...turn, usage: { ...turn.usage, durationMs: elapsed }, status: response.status };
+    });
 
-  return { send };
-});
+    return { send };
+  },
+);
 
 const makeT4HarnessEndpointConversation = Effect.fn("makeT4HarnessEndpointConversation")(
   function* (input: {
@@ -550,9 +576,21 @@ const usageOf = (turn: ModelTurn): ProbeUsage => ({
   tokens: turn.usage.tokens,
 });
 
+/** 历史消息保留厂商私有字段，多轮探针才能验证 thinking/reasoning 的真实往返。 */
+const assistantHistory = (
+  turn: ModelTurn,
+): Extract<ModelConversationMessage, { readonly role: "assistant" }> => ({
+  role: "assistant",
+  text: turn.text,
+  toolCalls: turn.toolCalls,
+  ...(turn.rawContent === undefined ? {} : { rawContent: turn.rawContent }),
+  ...(turn.reasoningContent === undefined ? {} : { reasoningContent: turn.reasoningContent }),
+});
+
 /**
  * 生产传输。每个探针只做端点层可观察的事：工具调用的形状、多轮纠正、拒绝后的重试、
- * thinking 与缓存往返。C8 需要真实的上下文溢出，线路层无法构造，按未观测记失败。
+ * thinking 与缓存往返。C8 需要真实的上下文溢出，线路层无法构造；C3 需要中止后仍可观察的
+ * 会话状态，同样不可见。两者都以 `unobserved` 上报，不冒充失败。
  */
 export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTransport")(
   function* (
@@ -567,6 +605,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           request.probe,
           "A direct endpoint transport cannot construct a context overflow; C8 was not observed. Run admission inside an agent session to sample it.",
           target.apiKey,
+          true,
         );
       }
       const conversation = yield* makeConversationWithClient({
@@ -604,7 +643,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
               });
             }
             if (submits.some((submit) => submitArgumentsValid(submit.argumentsJson))) break;
-            messages.push({ role: "assistant", text: turn.text, toolCalls: turn.toolCalls });
+            messages.push(assistantHistory(turn));
             messages.push({
               role: "tool",
               results: submits.map((submit) => ({
@@ -626,6 +665,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
             request.probe,
             "A direct endpoint transport cannot observe dangling tool calls after an abort; C3 was not observed. Run admission inside an agent session to sample it.",
             target.apiKey,
+            true,
           );
         }
         case "C4": {
@@ -659,7 +699,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           const turn = yield* runTurn({
             messages: [{ role: "user", text: request.prompt }],
             tools: [WRITE_TOOL],
-            maxTokens: 4096,
+            maxTokens: 8192,
           });
           const write = turn.toolCalls.find((call) => call.name.includes("write"));
           return {
@@ -680,7 +720,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           const second = yield* runTurn({
             messages: [
               { role: "user", text: request.prompt },
-              { role: "assistant", text: first.text, toolCalls: first.toolCalls },
+              assistantHistory(first),
               {
                 role: "tool",
                 results: first.toolCalls.map((call) => ({
@@ -710,17 +750,12 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
             ],
             tools: [READ_TOOL],
             thinking: true,
-            maxTokens: 1024,
+            maxTokens: 2048,
           });
           const second = yield* runTurn({
             messages: [
               { role: "user", text: "Read the file admission-probe.txt with the read_file tool." },
-              {
-                role: "assistant",
-                text: first.text,
-                toolCalls: first.toolCalls,
-                ...(first.rawContent === undefined ? {} : { rawContent: first.rawContent }),
-              },
+              assistantHistory(first),
               ...(first.toolCalls.length === 0
                 ? [{ role: "user" as const, text: "Continue in one short sentence." }]
                 : [
@@ -736,7 +771,7 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
                   ]),
             ],
             thinking: true,
-            maxTokens: 256,
+            maxTokens: 2048,
           });
           return {
             secondTurnStatus: second.status,
@@ -749,13 +784,13 @@ export const makeT4HarnessEndpointTransport = Effect.fn("makeT4HarnessEndpointTr
           const first = yield* runTurn({
             system,
             messages: [{ role: "user", text: "Reply with the single word: ok" }],
-            maxTokens: 8,
+            maxTokens: 256,
             cacheControl,
           });
           const second = yield* runTurn({
             system,
             messages: [{ role: "user", text: "Reply with the single word: ok" }],
-            maxTokens: 8,
+            maxTokens: 256,
             cacheControl,
           });
           return {

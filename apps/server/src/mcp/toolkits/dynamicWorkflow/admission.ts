@@ -24,6 +24,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import {
+  normalizeT4HarnessBaseUrl,
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
@@ -63,7 +64,8 @@ export interface DynamicWorkflowAdmissionCache {
 }
 
 /**
- * 端点身份用于让换端点后的 C11 结论失效。与 P12 的缓存身份同义：去凭据、保留路径与查询串
+ * 端点身份用于让换端点后的 C11 结论失效。与 P12 的缓存身份同义：先按协议归一化地址
+ * （Anthropic 去掉尾部 `/v1`，否则同一端点会算出两个键），再去凭据、保留路径与查询串
  * （网关常用查询串区分路由），把疑似密钥的查询值抹掉，再带上协议与模型。
  */
 export function dynamicWorkflowEndpointIdentity(input: {
@@ -71,7 +73,7 @@ export function dynamicWorkflowEndpointIdentity(input: {
   readonly protocol: string;
   readonly model: string;
 }): string {
-  const trimmed = input.baseUrl.trim();
+  const trimmed = normalizeT4HarnessBaseUrl(input.baseUrl, input.protocol);
   let address = trimmed;
   try {
     const url = new URL(trimmed);
