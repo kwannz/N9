@@ -56,6 +56,7 @@ import {
   mergeRoomTimeline,
   reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
+  settleOptimisticRoomMessages,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
@@ -389,12 +390,21 @@ export function RoomView(props: {
     pinnedToBottom.current = true;
     return localId;
   };
-  const failPost = (localId: string) =>
+  const failPost = (localId: string) => {
     setOptimisticPosts((current) =>
-      reclaimDeliveredOptimisticMessages(current, items, props.roomId).filter(
-        (post) => post.localId !== localId,
-      ),
+      settleOptimisticRoomMessages(current, localId, items, props.roomId),
     );
+  };
+  const settlePost = async (localId: string) => {
+    const incremented = await refreshFromCursor();
+    if (!incremented) {
+      refreshTimeline();
+      refreshSummary();
+    }
+    setOptimisticPosts((current) =>
+      settleOptimisticRoomMessages(current, localId, latestItemsRef.current.items, props.roomId),
+    );
+  };
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -591,6 +601,7 @@ export function RoomView(props: {
             canPost={canOperate}
             onPostStart={startPost}
             onPostFailed={failPost}
+            onPostSettled={settlePost}
           />
         </div>
         {contextOpen ? (
@@ -606,7 +617,7 @@ export function RoomView(props: {
                 <RoomContextPanel
                   environmentId={props.environmentId}
                   roomId={props.roomId}
-                  members={members}
+                  members={visibleMembers}
                   items={items}
                   canEdit={canOperate}
                   compact
@@ -620,7 +631,7 @@ export function RoomView(props: {
             <RoomContextPanel
               environmentId={props.environmentId}
               roomId={props.roomId}
-              members={members}
+              members={visibleMembers}
               items={items}
               canEdit={canOperate}
               onClose={() => setContextOpen(false)}

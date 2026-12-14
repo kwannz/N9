@@ -218,6 +218,23 @@ export function reclaimDeliveredOptimisticMessages(
 }
 
 /**
+ * Reclaims delivered posts against the server timeline, then drops the just-settled `localId`.
+ * Other local ids and other rooms stay untouched, and the original array survives when nothing changes.
+ */
+export function settleOptimisticRoomMessages(
+  optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  localId: string,
+  items: ReadonlyArray<RoomTimelineItem>,
+  roomId: RoomId,
+): ReadonlyArray<OptimisticRoomMessage> {
+  const reclaimed = reclaimDeliveredOptimisticMessages(optimistic, items, roomId);
+  if (!reclaimed.some((message) => message.roomId === roomId && message.localId === localId)) {
+    return reclaimed;
+  }
+  return reclaimed.filter((message) => message.roomId !== roomId || message.localId !== localId);
+}
+
+/**
  * The server timeline plus the utterances still in flight, upserted by message id and ordered
  * after the newest real message. A message the server has since delivered replaces its optimistic
  * twin by author, thread and text, so the row does not flicker or appear twice.

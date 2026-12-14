@@ -29,6 +29,7 @@ import {
   reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
+  settleOptimisticRoomMessages,
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
@@ -856,6 +857,120 @@ describe("mergeRoomTimelineIncrement", () => {
           items = merged;
         }
       }),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("settleOptimisticRoomMessages", () => {
+  it("∀ 按 localId 精确回收目标消息，保留其他房间与其他未结算消息", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            roomId: fc.constantFrom(roomId, otherRoomId),
+            localId: fc.uuid(),
+            text: fc.stringMatching(/^[A-Za-z0-9 ]{0,20}$/),
+          }),
+          { maxLength: 8 },
+        ),
+        fc.uuid(),
+        (entries, targetId) => {
+          const targetPost = optimistic({ localId: targetId, text: "target" });
+          const otherRoomSameId = optimistic({
+            roomId: otherRoomId,
+            localId: targetId,
+            text: "same id in another room",
+          });
+          const others = entries.map((entry, index) =>
+            optimistic({
+              roomId: entry.roomId,
+              localId: `entry-${index}-${entry.localId}`,
+              text: `text ${entry.localId} ${entry.text}`,
+            }),
+          );
+          const optimisticPosts = [targetPost, otherRoomSameId, ...others];
+          const settled = settleOptimisticRoomMessages(optimisticPosts, targetId, [], roomId);
+          expect(settled).toEqual([otherRoomSameId, ...others]);
+          expect(settleOptimisticRoomMessages(optimisticPosts, "missing", [], roomId)).toBe(
+            optimisticPosts,
+          );
+          expect(settleOptimisticRoomMessages(optimisticPosts, targetId, [], otherRoomId)).toEqual([
+            targetPost,
+            ...others,
+          ]);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ 结算回收后服务端 200 条滑窗滚出已送达消息，乐观消息也绝不回魂", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 500 }),
+        fc.constantFrom("ok", "ship it", "测试"),
+        fc.integer({ min: 0, max: 4 }),
+        (baseOrder, text, otherPendingCount) => {
+          const targetLocalId = "settled-local";
+          const delivered = message({
+            id: "room:delivered",
+            order: baseOrder + 1,
+            eventSequence: baseOrder + 1,
+            text,
+          });
+          const targetPost = optimistic({
+            localId: targetLocalId,
+            text,
+            afterOrder: baseOrder,
+          });
+          const otherPending = Array.from({ length: otherPendingCount }, (_, index) =>
+            optimistic({
+              localId: `pending-${index}`,
+              text: `pending ${baseOrder} ${index}`,
+              afterOrder: baseOrder,
+            }),
+          );
+          const settled = settleOptimisticRoomMessages(
+            [targetPost, ...otherPending],
+            targetLocalId,
+            [delivered],
+            roomId,
+          );
+          expect(settled.some((post) => post.localId === targetLocalId)).toBe(false);
+          expect(settled).toHaveLength(otherPendingCount);
+
+          const evictedItems = Array.from({ length: 200 }, (_, index) =>
+            message({
+              id: `room:after-${index}`,
+              order: delivered.order + index + 1,
+              eventSequence: baseOrder + index + 2,
+              text: `server ${baseOrder} ${index}`,
+            }),
+          );
+          expect(evictedItems.some((item) => item.type === "message" && item.text === text)).toBe(
+            false,
+          );
+          const merged = mergeRoomOptimisticMessages(evictedItems, settled, roomId);
+          expect(
+            merged.some(
+              (item) =>
+                item.type === "message" &&
+                (item.messageId === MessageId.make(`optimistic:${targetLocalId}`) ||
+                  item.messageId === MessageId.make("room:delivered")),
+            ),
+          ).toBe(false);
+          expect(merged).toHaveLength(evictedItems.length + otherPendingCount);
+          const optimisticIds = merged.flatMap((item) =>
+            item.type === "message" && item.messageId.startsWith("optimistic:")
+              ? [item.messageId]
+              : [],
+          );
+          expect(optimisticIds).toEqual(
+            otherPending.map((post) => MessageId.make(`optimistic:${post.localId}`)),
+          );
+        },
+      ),
       { numRuns: 250 },
     );
   });

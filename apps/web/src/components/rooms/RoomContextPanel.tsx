@@ -83,7 +83,13 @@ export function RoomContextPanel(props: {
     const previousFocus = panel.ownerDocument.activeElement;
     panel.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.key !== "Escape" ||
+        event.defaultPrevented
+      )
+        return;
       event.preventDefault();
       closePanel();
     };
