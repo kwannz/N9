@@ -259,7 +259,7 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
     task,
     workspaceRoot,
     workspaceEmpty: probe.isEmpty,
-    writeToDisk: probe.hasGitHead && !probe.isEmpty,
+    writeToDisk: false,
   });
 
   const approvedScripts =
@@ -290,6 +290,13 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
   }
   const recursiveReviewers =
     reviewers.length > 0 ? reviewers : uniqueModelRefs([builderRef, evaluatorRef]);
+  const recursiveTask = [
+    task.trim(),
+    `Approved specification: ${specPathOf(spec)}`,
+    spec.specMarkdown.trim(),
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
 
   let integration: GreenfieldIntegration | undefined;
   let merged = false;
@@ -323,7 +330,7 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
     integration = prepared;
 
     const recursivePayload: RecursivePayload = {
-      task,
+      task: recursiveTask,
       project,
       baseRef: prepared.baseRef,
       runtimeMode,
@@ -591,6 +598,56 @@ const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(function* 
   return { baseRef, destinationBranch: "main" };
 });
 
+export const ensureGreenfieldIntegrationSpec = Effect.fn(
+  "workflow.greenfield.ensureIntegrationSpec",
+)(function* (input: {
+  readonly worktreePath: string;
+  readonly spec: ApprovedSpec;
+  readonly baseRef: string;
+  readonly hasGitHead: boolean;
+}) {
+  if (!input.hasGitHead) return input.baseRef;
+  const fileSystem = yield* fileSystemService;
+  const path = yield* pathService;
+  const specPath = specPathOf(input.spec);
+  const specFile = path.join(input.worktreePath, specPath);
+  const exists = yield* fileSystem.exists(specFile).pipe(Effect.orElseSucceed(() => false));
+  if (exists) {
+    const current = yield* fileSystem.readFileString(specFile).pipe(Effect.option);
+    if (Option.isSome(current) && current.value === input.spec.specMarkdown) {
+      return input.baseRef;
+    }
+  }
+  yield* fileSystem.makeDirectory(path.dirname(specFile), { recursive: true });
+  yield* fileSystem.writeFileString(specFile, input.spec.specMarkdown);
+  const staged = yield* runGit(["add", specPath], input.worktreePath);
+  if (!staged.ok || staged.code !== 0) {
+    return yield* Effect.die(new Error(`git add failed: ${staged.stderr || staged.stdout}`));
+  }
+  const committed = yield* runGit(
+    [
+      "-c",
+      "user.name=T4",
+      "-c",
+      "user.email=t4@t4.codes",
+      "commit",
+      "-m",
+      `Update approved specification: ${input.spec.title}`,
+    ],
+    input.worktreePath,
+  );
+  if (!committed.ok || committed.code !== 0) {
+    return yield* Effect.die(
+      new Error(`git commit failed: ${committed.stderr || committed.stdout}`),
+    );
+  }
+  const head = yield* runGit(["rev-parse", "HEAD"], input.worktreePath);
+  if (!head.ok || head.code !== 0) {
+    return yield* Effect.die(new Error(`git rev-parse HEAD failed: ${head.stderr || head.stdout}`));
+  }
+  return head.stdout.trim();
+});
+
 export const makeWorkflowGreenfieldExecutor = (
   payload: ProcessPayload,
   runId: string,
@@ -642,46 +699,12 @@ export const makeWorkflowGreenfieldExecutor = (
             new Error(`git rev-parse HEAD failed: ${initialHead.stderr || initialHead.stdout}`),
           );
         }
-        let integrationBaseRef = initialHead.stdout.trim();
-        if (input.hasGitHead) {
-          const specPath = specPathOf(input.spec);
-          const specFile = path.join(location.path, specPath);
-          const exists = yield* fileSystem.exists(specFile).pipe(Effect.orElseSucceed(() => false));
-          if (!exists) {
-            yield* fileSystem.makeDirectory(path.dirname(specFile), { recursive: true });
-            yield* fileSystem.writeFileString(specFile, input.spec.specMarkdown);
-            const staged = yield* runGit(["add", specPath], location.path);
-            if (!staged.ok || staged.code !== 0) {
-              return yield* Effect.die(
-                new Error(`git add failed: ${staged.stderr || staged.stdout}`),
-              );
-            }
-            const committed = yield* runGit(
-              [
-                "-c",
-                "user.name=T4",
-                "-c",
-                "user.email=t4@t4.codes",
-                "commit",
-                "-m",
-                `Add approved specification: ${input.spec.title}`,
-              ],
-              location.path,
-            );
-            if (!committed.ok || committed.code !== 0) {
-              return yield* Effect.die(
-                new Error(`git commit failed: ${committed.stderr || committed.stdout}`),
-              );
-            }
-            const head = yield* runGit(["rev-parse", "HEAD"], location.path);
-            if (!head.ok || head.code !== 0) {
-              return yield* Effect.die(
-                new Error(`git rev-parse HEAD failed: ${head.stderr || head.stdout}`),
-              );
-            }
-            integrationBaseRef = head.stdout.trim();
-          }
-        }
+        const integrationBaseRef = yield* ensureGreenfieldIntegrationSpec({
+          worktreePath: location.path,
+          spec: input.spec,
+          baseRef: initialHead.stdout.trim(),
+          hasGitHead: input.hasGitHead,
+        });
         return {
           worktreePath: location.path,
           branch: location.branch,

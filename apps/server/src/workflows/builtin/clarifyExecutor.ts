@@ -236,7 +236,7 @@ export const makeWorkflowClarifyExecutor = (input: {
         Effect.flatMap((outcome) =>
           outcome.outcome === "done"
             ? Effect.succeed(outcome.value)
-            : Effect.orDie(stop(`Clarification evaluation failed: ${outcome.reason}`)),
+            : stop(`Clarification evaluation failed: ${outcome.reason}`),
         ),
       );
   },

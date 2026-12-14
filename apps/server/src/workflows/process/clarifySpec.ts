@@ -68,7 +68,7 @@ export interface ClarifySpecExecutor<R = never> {
     readonly qaHistory: ReadonlyArray<ClarificationQAEntry>;
     readonly round: number;
     readonly clarifierModel?: ProcessStartModelSelection;
-  }) => Effect.Effect<ClarificationResult, never, R>;
+  }) => Effect.Effect<ClarificationResult, WorkflowStop, R>;
   readonly askQuestion: (
     name: string,
     input: {

@@ -2,12 +2,16 @@
 // 边界：纯/假执行器驱动 runGreenfield，不启动真实引擎、模型或 git；辅助函数验证邻近 worktree 位置与分支。
 // 核心不变量：Spec 取消不触发任何 git 变更；清理总在收尾发生且仅合入成功后删分支；载荷满足 recursive-dev schema。
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
-// oxlint-disable effecttsgo/node-builtin-import -- tests assert adjacent filesystem paths with the host path module.
+// oxlint-disable effecttsgo/node-builtin-import -- tests inspect real git state and host paths in temp fixtures.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { ApprovedSpec } from "../process/clarifySpec.ts";
@@ -19,6 +23,7 @@ import {
   greenfieldIntegrationLocation,
   greenfieldShortRunId,
   greenfieldT4Json,
+  ensureGreenfieldIntegrationSpec,
   type GreenfieldExecutor,
   type GreenfieldInvokeOutcome,
   type GreenfieldProbe,
@@ -177,6 +182,8 @@ it.effect(
 
       assert.strictEqual(calls.invokes.length, 1);
       const recursive = calls.invokes[0]!;
+      assert.include(recursive.task, "Approved specification: docs/spec/greenfield-demo.md");
+      assert.include(recursive.task, spec.specMarkdown);
       const decoded = decodeRecursivePayload(recursive);
       assert.isTrue(Exit.isSuccess(decoded), JSON.stringify(decoded));
       const location = greenfieldIntegrationLocation(NodePath, "/work/demo", runId);
@@ -255,7 +262,7 @@ it.effect(
         task: "Build a small CLI.",
         workspaceRoot: "/work/existing",
         workspaceEmpty: false,
-        writeToDisk: true,
+        writeToDisk: false,
       });
       assert.strictEqual(calls.bootstraps.length, 0);
       assert.deepStrictEqual(calls.integrations[0], {
@@ -265,6 +272,8 @@ it.effect(
         baseRef: "feature/cli",
       });
       const recursive = calls.invokes[0]!;
+      assert.include(recursive.task, "Approved specification: docs/spec/greenfield-demo.md");
+      assert.include(recursive.task, spec.specMarkdown);
       assert.strictEqual(recursive.baseRef, sha("9"));
       assert.deepStrictEqual(recursive.approvedScripts, [{ id: "test", command: "pnpm test" }]);
       assert.deepStrictEqual(recursive.destination, {
@@ -393,6 +402,84 @@ it("keeps integration worktrees adjacent and branches deterministic for arbitrar
     { numRuns: 200 },
   );
 });
+
+it.effect("updates a stale spec on the integration branch without touching workspaceRoot", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-spec-update-")),
+    );
+    yield* Effect.gen(function* () {
+      const runId = "run-existing-spec";
+      const workspaceRoot = NodePath.join(tempRoot, "repo");
+      const location = greenfieldIntegrationLocation(NodePath, workspaceRoot, runId);
+      const spec = approvedSpec();
+      const stale = "# Old spec\n";
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], {
+          encoding: "utf8",
+        }).trim();
+      const baseRef = yield* Effect.sync(() => {
+        NodeFS.mkdirSync(NodePath.join(workspaceRoot, "docs", "spec"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(workspaceRoot, spec.specPath), stale);
+        git(workspaceRoot, ["init", "-q", "-b", "main"]);
+        git(workspaceRoot, ["add", "-A"]);
+        git(workspaceRoot, [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "initial",
+        ]);
+        git(workspaceRoot, ["worktree", "add", "-q", "-b", location.branch, location.path, "HEAD"]);
+        return git(location.path, ["rev-parse", "HEAD"]);
+      });
+
+      const updatedRef = yield* ensureGreenfieldIntegrationSpec({
+        worktreePath: location.path,
+        spec,
+        baseRef,
+        hasGitHead: true,
+      });
+      assert.notStrictEqual(updatedRef, baseRef);
+      assert.strictEqual(
+        yield* Effect.sync(() =>
+          NodeFS.readFileSync(NodePath.join(location.path, spec.specPath), "utf8"),
+        ),
+        spec.specMarkdown,
+      );
+      assert.strictEqual(
+        yield* Effect.sync(() =>
+          NodeFS.readFileSync(NodePath.join(workspaceRoot, spec.specPath), "utf8"),
+        ),
+        stale,
+      );
+      assert.strictEqual(
+        yield* Effect.sync(() => git(workspaceRoot, ["status", "--porcelain"])),
+        "",
+      );
+      assert.strictEqual(
+        yield* Effect.sync(() => git(location.path, ["log", "-1", "--pretty=%s"])),
+        `Update approved specification: ${spec.title}`,
+      );
+
+      const unchangedRef = yield* ensureGreenfieldIntegrationSpec({
+        worktreePath: location.path,
+        spec,
+        baseRef: updatedRef,
+        hasGitHead: true,
+      });
+      assert.strictEqual(unchangedRef, updatedRef);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it("registers process-greenfield without changing the seven process playbooks", () => {
   assert.strictEqual(GREENFIELD_WORKFLOW_NAME, "process-greenfield");

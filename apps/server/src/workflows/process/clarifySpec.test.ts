@@ -478,6 +478,27 @@ describe("clarify spec state machine", () => {
       expect(calls.saves).toEqual([]);
     }),
   );
+
+  effectIt.effect("propagates evaluateClarification's typed WorkflowStop", () =>
+    Effect.gen(function* () {
+      const { executor, calls } = scriptExecutor({ evaluations: [] });
+      const failing: ClarifySpecExecutor = {
+        ...executor,
+        evaluateClarification: () =>
+          Effect.fail(
+            new WorkflowStop({ reason: "Clarification evaluation failed: provider down." }),
+          ),
+      };
+      const failure = yield* Effect.flip(
+        runClarifySpec({ task: "Build billing", workspaceRoot: "/work/repo" }, failing),
+      );
+      expect(failure._tag).toBe("WorkflowStop");
+      expect(failure.reason).toContain("provider down");
+      expect(calls.asks).toEqual([]);
+      expect(calls.writes).toEqual([]);
+      expect(calls.saves).toEqual([]);
+    }),
+  );
 });
 
 describe("sanitizeSpecSlug", () => {
