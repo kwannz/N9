@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
@@ -30,6 +30,7 @@ import {
   repointLauncher,
   resolveMirrorVersion,
   resolveNewestVersion,
+  resolveTrustedFeedVersion,
   runUpdate,
 } from "./update.ts";
 
@@ -110,7 +111,7 @@ it.effect("reads the newest version from the update feed file a mirror publishes
     );
     assert.deepStrictEqual(requested, [
       "https://updates.example.com/t4code/latest-mac.yml?token=abc",
-      "https://updates.example.com/t4code/nightly-linux-arm64.yml?token=abc",
+      "https://updates.example.com/t4code/nightly-linux.yml?token=abc",
     ]);
     // A feed for the wrong track is not trusted to mean the requested one.
     assert.include(
@@ -119,6 +120,79 @@ it.effect("reads the newest version from the update feed file a mirror publishes
     );
     assert.include(yield* resolve("preview", "win32", "x64", ""), "has no preview builds");
   }),
+);
+
+it.effect(
+  "reads the newest stable version from latest-release.json and rejects untrusted redirects",
+  () =>
+    Effect.gen(function* () {
+      const requested: string[] = [];
+      const resolve = (feedUrl: string, response: () => HttpClientResponse.HttpClientResponse) =>
+        resolveTrustedFeedVersion(feedUrl, "stable").pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              requested.push(request.url);
+              return Effect.succeed(response());
+            }),
+          ),
+        );
+      const ok = yield* resolve("http://127.0.0.1:4100/t4", () =>
+        HttpClientResponse.fromWeb(
+          HttpClientRequest.get("http://127.0.0.1:4100/t4/latest-release.json"),
+          Response.json({ version: "1.2.3", databaseMigration: 143 }),
+        ),
+      );
+      assert.equal(ok, "1.2.3");
+      assert.include(requested[0] ?? "", "/latest-release.json");
+
+      const redirected = yield* resolveTrustedFeedVersion(
+        "http://127.0.0.1:4100/t4",
+        "stable",
+      ).pipe(
+        Effect.flip,
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const response = HttpClientResponse.fromWeb(
+              request,
+              Response.json({ version: "1.2.3" }),
+            );
+            return Effect.succeed(
+              Object.create(response, {
+                url: { value: "https://evil.example/latest-release.json" },
+              }) as HttpClientResponse.HttpClientResponse,
+            );
+          }),
+        ),
+      );
+      assert.include((redirected as { reason?: string }).reason ?? "", "untrusted host");
+
+      const fallbackUrls: string[] = [];
+      const fallback = yield* resolveTrustedFeedVersion("http://127.0.0.1:4100/t4", "stable").pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            fallbackUrls.push(request.url);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new URL(request.url).pathname.endsWith("/latest-release.json")
+                  ? new Response("", { status: 404 })
+                  : new Response("version: '1.2.4'\nfiles: []\n"),
+              ),
+            );
+          }),
+        ),
+      );
+      assert.equal(fallback, "1.2.4");
+      assert.deepEqual(fallbackUrls, [
+        "http://127.0.0.1:4100/t4/latest-release.json",
+        "http://127.0.0.1:4100/t4/latest-linux.yml",
+      ]);
+    }),
 );
 
 it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
@@ -735,7 +809,52 @@ it.layer(NodeServices.layer)("t4 update checks the database before switching", (
       Effect.provideService(HostProcess.Environment, {
         PATH: "",
         GH_TOKEN: "gh-secret",
-        T4CODE_RELEASE_BASE_URL: "https://mirror.example.com/t4code",
+        T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:9/t4",
+      }),
+    ),
+  );
+
+  it.effect("fails closed on an untrusted feed URL before network or service calls", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-untrusted-" });
+      const requested: string[] = [];
+      const error = yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
+        requestedVersion: "99.0.0",
+        allowDowngrade: false,
+        assumeYes: true,
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(BootService.BootService, {}),
+            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                requested.push(request.url);
+                return Effect.die("untrusted feed must not be requested");
+              }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      assert.include(error.message, "trusted HTTPS");
+      assert.deepEqual(requested, []);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: "",
+        T4CODE_RELEASE_BASE_URL: "https://evil.example/t4",
       }),
     ),
   );

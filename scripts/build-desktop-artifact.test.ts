@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher to verify electron-builder exclusions.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
@@ -18,12 +19,15 @@ import { fromYaml } from "@t4tools/shared/schemaYaml";
 import {
   buildDesktopBundles,
   BundleNotSelfContainedError,
+  DesktopUpdateFeedUrlError,
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
+  renderGenericAppUpdateYml,
   renderMacPasskeyEntitlements,
+  resolveDesktopProductName,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -361,6 +365,140 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "emits provider=generic app-update.yml from T4CODE_DESKTOP_UPDATE_FEED_URL and rejects bad URLs",
+    () =>
+      Effect.gen(function* () {
+        const env = (extra: Record<string, string>) =>
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: extra }));
+        const config = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(
+          Effect.provide(
+            env({
+              GITHUB_REPOSITORY: "pingdotgg/t4code",
+              T4CODE_DESKTOP_UPDATE_FEED_URL: "https://t4.codes/t4/",
+            }),
+          ),
+        );
+        assert.deepStrictEqual(config.publish, [
+          { provider: "generic", url: "https://t4.codes/t4" },
+        ]);
+        assert.equal(config.productName, "T4");
+        assert.equal(resolveDesktopProductName("1.2.3-nightly.20261214.1"), "T4");
+        assert.equal(
+          renderGenericAppUpdateYml("https://t4.codes/t4/"),
+          "provider: generic\nurl: https://t4.codes/t4\n",
+        );
+        assert.throws(
+          () => renderGenericAppUpdateYml("http://evil.example/t4"),
+          DesktopUpdateFeedUrlError,
+        );
+
+        const invalid = yield* createBuildConfig(
+          "linux",
+          "AppImage",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(
+          Effect.provide(env({ T4CODE_DESKTOP_UPDATE_FEED_URL: "http://evil.example/t4" })),
+          Effect.flip,
+        );
+        assert.instanceOf(invalid, DesktopUpdateFeedUrlError);
+
+        const linux = yield* createBuildConfig(
+          "linux",
+          "AppImage",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(Effect.provide(env({})));
+        assert.deepStrictEqual((linux.linux as { target: ReadonlyArray<string> }).target, [
+          "AppImage",
+        ]);
+      }),
+  );
+
+  it.effect("installers are syntax-valid, trusted-feed based, and free of t3 remnants", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const scriptsDir = path.join(import.meta.dirname);
+      const shPath = path.join(scriptsDir, "install.sh");
+      const psPath = path.join(scriptsDir, "install.ps1");
+      const bash = NodeChildProcess.spawnSync("bash", ["-n", shPath], { encoding: "utf8" });
+      assert.equal(bash.status, 0, bash.stderr);
+      for (const file of [shPath, psPath]) {
+        const text = yield* fs.readFileString(file);
+        assert.notMatch(text, /t3code|T3_|\bt3\b/iu);
+        assert.include(text, "https://t4.codes/t4");
+        assert.include(text, "latest-release.json");
+        assert.include(text, "T4CODE_RELEASE_BASE_URL");
+      }
+      const ps = yield* fs.readFileString(psPath);
+      assert.equal((ps.match(/\{/gu) ?? []).length, (ps.match(/\}/gu) ?? []).length);
+      const pwsh = NodeChildProcess.spawnSync(
+        "pwsh",
+        [
+          "-NoProfile",
+          "-Command",
+          `$null = [System.Management.Automation.Language.Parser]::ParseFile('${psPath.replaceAll("'", "''")}', [ref]$null, [ref]$null); if ($?) { exit 0 } else { exit 1 }`,
+        ],
+        { encoding: "utf8" },
+      );
+      // Static brace/quote validation is used on hosts without PowerShell; pwsh parses when present.
+      if (pwsh.error === undefined) assert.equal(pwsh.status, 0, pwsh.stderr);
+    }),
+  );
+
+  it.effect("release-fork workflow stays on standard runners and generic feed artifacts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workflow = yield* fs.readFileString(
+        yield* path.fromFileUrl(new URL("../.github/workflows/release-fork.yml", import.meta.url)),
+      );
+      for (const runner of ["macos-15", "ubuntu-24.04", "windows-2025"]) {
+        assert.include(workflow, runner);
+      }
+      for (const forbidden of [
+        "blacksmith-",
+        "nightly",
+        "preview",
+        "update-feed",
+        "AUR",
+        "Vercel",
+        "npm publish",
+      ]) {
+        assert.notInclude(workflow, forbidden);
+      }
+      for (const required of [
+        "v[0-9]*.[0-9]*.[0-9]*",
+        "T4CODE_DESKTOP_UPDATE_FEED_URL",
+        "AppImage",
+        "SHA256SUMS",
+        "latest-release.json",
+        "latest-mac.yml",
+        "latest.yml",
+        "latest-linux.yml",
+        "CSC_LINK",
+      ]) {
+        assert.include(workflow, required);
+      }
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>

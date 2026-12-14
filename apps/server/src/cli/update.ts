@@ -1,11 +1,20 @@
+// 职责：t4 CLI 自更新命令：解析受信 Generic Feed 版本、下载校验、服务预检与 launcher 切换。
+// 边界：受信 Feed 与本地 service/launcher；不改 RPC 契约，不发送 GitHub PAT 或接受任意镜像 URL。
+// 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；未显式 --allow-downgrade 时拒绝更旧版本。
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
+  isSameReleaseFeedOrigin,
+  latestReleaseManifestUrl,
   newestCliReleaseVersion,
+  parseLatestReleaseMetadata,
   releaseAssetUrl,
+  resolveConfiguredReleaseFeedUrl,
+  resolveServerReleaseFeed,
+  resolveTrustedReleaseFeedUrl,
   updateFeedFileName,
   type CliReleaseChannel,
 } from "@t4tools/shared/cliRelease";
@@ -29,7 +38,6 @@ import {
   launcherOwnsVersionsDir,
   isUnpublishedRelease,
   pinnedRuntimePaths,
-  PinnedRuntimeInstallError,
   PinnedRuntimePreflightBlockedError,
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
@@ -62,6 +70,8 @@ export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpd
   }
 }
 
+const isCliUpdateError = Schema.is(CliUpdateError);
+
 const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
@@ -72,8 +82,6 @@ const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(Rele
 
 const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
 const RELEASE_INDEX_MAX_PAGES = 10;
-
-const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
 
 const resolveGithubToken = (
   explicitToken: string | undefined,
@@ -164,31 +172,43 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
 });
 
-/** The version an update mirror's feed file for this platform offers on `channel`. */
-export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(function* (
-  mirror: { readonly organization: string; readonly feedUrl: string },
+const resolveFeedFileVersion = Effect.fn("cli.update.resolve_feed_file_version")(function* (
+  input: { readonly organization: string; readonly feedUrl: string },
   channel: CliReleaseChannel,
 ) {
   if (channel === "preview") {
     return yield* new CliUpdateError({
-      reason: `${mirror.organization}'s update mirror has no preview builds.`,
+      reason: `${input.organization}'s update mirror has no preview builds.`,
     });
   }
   const httpClient = yield* HttpClient.HttpClient;
+  const trustedFeedUrl = resolveConfiguredReleaseFeedUrl(input.feedUrl);
+  if (trustedFeedUrl === undefined) {
+    return yield* new CliUpdateError({
+      reason: `${input.organization}'s update mirror URL is not a trusted HTTPS source.`,
+    });
+  }
   const fileName = updateFeedFileName(
     channel === "nightly" ? "nightly" : "latest",
     yield* HostProcess.Platform,
     yield* HostProcess.Architecture,
   );
-  const url = releaseAssetUrl(mirror.feedUrl, fileName);
+  const url = releaseAssetUrl(trustedFeedUrl, fileName);
   // Not the URL, whose query can hold the mirror's access token.
   const unreadable = new CliUpdateError({
-    reason: `Could not read ${fileName} from ${mirror.organization}'s update mirror.`,
+    reason: `Could not read ${fileName} from ${input.organization}'s update mirror.`,
   });
-  const body = yield* httpClient.get(url).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap((response) => response.text),
-    Effect.mapError(() => unreadable),
+  const body = yield* Effect.gen(function* () {
+    const response = yield* httpClient.get(url);
+    if (response.url !== "" && !isSameReleaseFeedOrigin(response.url, trustedFeedUrl)) {
+      return yield* new CliUpdateError({
+        reason: `${input.organization}'s update mirror redirected to an untrusted host.`,
+      });
+    }
+    const ok = yield* HttpClientResponse.filterStatusOk(response);
+    return yield* ok.text;
+  }).pipe(
+    Effect.mapError((error): CliUpdateError => (isCliUpdateError(error) ? error : unreadable)),
     Effect.timeoutOrElse({
       duration: RELEASE_INDEX_TIMEOUT,
       orElse: () => Effect.fail(unreadable),
@@ -204,6 +224,67 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
   }
   return version;
 });
+
+/** The version an update mirror's feed file for this platform offers on `channel`. */
+export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(function* (
+  mirror: { readonly organization: string; readonly feedUrl: string },
+  channel: CliReleaseChannel,
+) {
+  return yield* resolveFeedFileVersion(mirror, channel);
+});
+
+/** Reads the unified Generic Feed latest-release.json (falling back to latest*.yml on 404). */
+export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_feed_version")(
+  function* (feedUrl: string, channel: CliReleaseChannel) {
+    const trustedFeedUrl = resolveTrustedReleaseFeedUrl(feedUrl);
+    if (trustedFeedUrl === undefined) {
+      return yield* new CliUpdateError({
+        reason: "The configured update feed URL is not a trusted HTTPS source.",
+      });
+    }
+    const httpClient = yield* HttpClient.HttpClient;
+    const unreadable = new CliUpdateError({
+      reason: "Could not read release metadata from the trusted update feed.",
+    });
+    const manifestUrl = latestReleaseManifestUrl(trustedFeedUrl);
+    const fetched = yield* Effect.gen(function* () {
+      const response = yield* httpClient.get(manifestUrl);
+      if (response.url !== "" && !isSameReleaseFeedOrigin(response.url, trustedFeedUrl)) {
+        return yield* new CliUpdateError({
+          reason: "The update feed redirected to an untrusted host.",
+        });
+      }
+      if (response.status === 404) return undefined;
+      if (response.status < 200 || response.status >= 300) {
+        return yield* unreadable;
+      }
+      return yield* response.text;
+    }).pipe(
+      Effect.mapError((error): CliUpdateError => (isCliUpdateError(error) ? error : unreadable)),
+      Effect.timeoutOrElse({
+        duration: RELEASE_INDEX_TIMEOUT,
+        orElse: () => Effect.fail(unreadable),
+      }),
+    );
+    if (fetched === undefined) {
+      return yield* resolveFeedFileVersion(
+        { organization: "the configured", feedUrl: trustedFeedUrl },
+        channel,
+      );
+    }
+    const metadata = parseLatestReleaseMetadata(fetched);
+    if (
+      metadata === undefined ||
+      cliReleaseChannelOf(metadata.version) !== channel ||
+      !isExactServiceVersion(metadata.version)
+    ) {
+      return yield* new CliUpdateError({
+        reason: "The trusted update feed returned invalid release metadata.",
+      });
+    }
+    return metadata.version;
+  },
+);
 
 /**
  * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
@@ -462,7 +543,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const mirror = managedUpdateMirror(policy.document);
-  const githubToken = resolveGithubToken(input.githubToken, environment);
+  const feed = resolveServerReleaseFeed({
+    policyFeedUrl: mirror?.feedUrl,
+    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
+  });
 
   const currentVersion = packageJson.version;
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
@@ -478,19 +562,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: `'${input.requestedVersion}' is not an exact t4 version.`,
     });
   }
-  const retryCommand = buildAuthenticatedUpdateCommand({
-    requestedVersion: input.requestedVersion,
-    channel: input.channel,
-    allowDowngrade: input.allowDowngrade,
-    assumeYes: input.assumeYes,
-  });
+  if (!feed.ok) {
+    return yield* new CliUpdateError({ reason: feed.reason });
+  }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveNewestVersion(channel, githubToken, retryCommand)
+        ? resolveTrustedFeedVersion(feed.url, channel)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -594,8 +675,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
-  const releaseBaseUrl =
-    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
+  const releaseBaseUrl = feed.url;
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,
@@ -607,7 +687,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     platform,
     arch,
     releaseBaseUrl,
-    githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
+    allowAnyHttpsFeedHost: feed.configuredByPolicy,
+    githubToken: undefined,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
@@ -634,22 +715,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       PinnedRuntimePreflightBlockedError: (error) =>
         Effect.fail(new CliUpdateError({ reason: error.reason })),
     }),
-    Effect.catchIf(
-      (error): error is PinnedRuntimeInstallError =>
-        isPinnedRuntimeInstallError(error) &&
-        releaseBaseUrl === undefined &&
-        githubToken !== undefined &&
-        error.downloadHost === "api.github.com" &&
-        (error.httpStatus === 401 || error.httpStatus === 403),
-      (error) =>
-        Effect.fail(
-          new CliUpdateError({
-            reason:
-              "GitHub rejected the provided token while downloading t4. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
-            cause: error,
-          }),
-        ),
-    ),
     Effect.catchIf(isUnpublishedRelease, () => {
       if (mirror !== undefined) {
         return Effect.fail(
@@ -658,16 +723,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           }),
         );
       }
-      if (githubToken === undefined) {
-        return Effect.fail(
-          new CliUpdateError({
-            reason: `No release archive was found for t4@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
-          }),
-        );
-      }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t4@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t4code.`,
+          reason: `No release archive was found for t4@${targetVersion} in the trusted update feed.`,
         }),
       );
     }),

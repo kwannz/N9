@@ -707,6 +707,35 @@ describe("DesktopUpdates", () => {
   });
 });
 
+describe("app-update.yml feed parsing", () => {
+  it.effect("accepts only provider=generic trusted HTTPS app-update.yml files", () =>
+    Effect.gen(function* () {
+      const parsed = yield* DesktopUpdates.parseAppUpdateYml(
+        "provider: generic\nurl: https://t4.codes/t4/\nupdaterCacheDirName: t4-updater\n",
+      );
+      assert.deepEqual(Option.getOrUndefined(parsed), {
+        provider: "generic",
+        url: "https://t4.codes/t4",
+        updaterCacheDirName: "t4-updater",
+      });
+      assert.deepEqual(
+        yield* DesktopUpdates.parseAppUpdateYml("provider: github\nurl: https://github.com/a/b\n"),
+        Option.none(),
+      );
+      assert.deepEqual(
+        yield* DesktopUpdates.parseAppUpdateYml("provider: generic\nurl: http://evil.example/t4\n"),
+        Option.none(),
+      );
+      assert.deepEqual(
+        yield* DesktopUpdates.parseAppUpdateYml(
+          "provider: generic\nurl: http://127.0.0.1:4100/t4\n",
+        ),
+        Option.some({ provider: "generic", url: "http://127.0.0.1:4100/t4" }),
+      );
+    }),
+  );
+});
+
 describe("describeUpdateErrorCause", () => {
   it("removes URLs, credentials, response bodies, and headers from summaries", () => {
     const messages = [

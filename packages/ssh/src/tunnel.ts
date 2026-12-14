@@ -1,3 +1,6 @@
+// 职责：SSH 远程环境隧道与远端 t4 运行时分发，统一三架构归档校验与受信 Feed 下载。
+// 边界：只处理 SSH/隧道与远端脚本生成；复用共享 cliRelease 校验，不访问托管服务。
+// 不变量：远端归档只来自受信 HTTPS Feed；下载必须校验 SHA256SUMS，三架构键与共享常量保持一致。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -8,7 +11,7 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t4tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t4tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t4tools/shared/cliRelease";
+import { DEFAULT_RELEASE_FEED_URL, resolveTrustedReleaseFeedUrl } from "@t4tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t4tools/shared/httpObservability";
 import * as KeyedLock from "@t4tools/shared/KeyedLock";
 import * as NetService from "@t4tools/shared/Net";
@@ -508,8 +511,12 @@ fi
 T4_RELEASE_BASE_URL=@@T4_RELEASE_BASE_URL@@
 T4_RELEASE_BASE_URL_SHOWN=@@T4_RELEASE_BASE_URL_SHOWN@@
 T4_RUNTIME_DIR="$HOME/.t4/runtime/versions/$T4_ARCHIVE_VERSION"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) T4_EXE_NAME="t4.exe" ;;
+  *) T4_EXE_NAME="t4" ;;
+esac
 t4_runtime_ready() {
-  [ -x "$T4_RUNTIME_DIR/t4" ] && [ "$(cat "$T4_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T4_ARCHIVE_VERSION" ]
+  [ -x "$T4_RUNTIME_DIR/$T4_EXE_NAME" ] && [ "$(cat "$T4_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T4_ARCHIVE_VERSION" ]
 }
 if ! t4_runtime_ready; then
   mkdir -p "$HOME/.t4/runtime/versions"
@@ -544,14 +551,25 @@ if ! t4_runtime_ready; then
 fi
 if ! t4_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
-  case "$(uname -s) $(uname -m)" in
-    "Darwin arm64") T4_PLATFORM_KEY="darwin-arm64" ;;
-    "Linux arm64" | "Linux aarch64") T4_PLATFORM_KEY="linux-arm64" ;;
-    "Linux x86_64" | "Linux amd64") T4_PLATFORM_KEY="linux-x64" ;;
-    *) printf 'Remote host %s has no t4 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
+  case "$(uname -s)" in
+    Darwin)
+      case "$(uname -m)" in arm64) T4_PLATFORM_KEY="darwin-arm64" ;; esac ;;
+    Linux)
+      case "$(uname -m)" in x86_64|amd64) T4_PLATFORM_KEY="linux-x64" ;; esac ;;
+    MINGW*|MSYS*|CYGWIN*)
+      case "$(uname -m)" in x86_64|amd64) T4_PLATFORM_KEY="win32-x64" ;; esac ;;
   esac
-  T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.tar.gz"
-  if ! command -v tar >/dev/null 2>&1; then
+  if [ -z "\${T4_PLATFORM_KEY:-}" ]; then
+    printf 'Remote host %s has no t4 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
+  fi
+  if [ "$T4_PLATFORM_KEY" = "win32-x64" ]; then
+    T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.zip"
+    T4_EXE_NAME="t4.exe"
+  else
+    T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.tar.gz"
+    T4_EXE_NAME="t4"
+  fi
+  if [ "$T4_PLATFORM_KEY" != "win32-x64" ] && ! command -v tar >/dev/null 2>&1; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T4_ARCHIVE" >&2
     exit 1
   fi
@@ -577,7 +595,24 @@ if ! t4_runtime_ready; then
   if [ -z "$T4_EXPECTED" ] || [ "$T4_ACTUAL" != "$T4_EXPECTED" ]; then
     printf 'Checksum mismatch for %s.\\n' "$T4_ARCHIVE" >&2; exit 1
   fi
-  if ! T4_TAR_ERROR="$(tar -xzf "$T4_STAGING/$T4_ARCHIVE" -C "$T4_STAGING" --strip-components=1 2>&1)"; then
+  if [ "$T4_PLATFORM_KEY" = "win32-x64" ]; then
+    if command -v unzip >/dev/null 2>&1; then
+      T4_UNZIP_DIR="$T4_STAGING/.unzip"
+      mkdir -p "$T4_UNZIP_DIR"
+      if ! T4_TAR_ERROR="$(unzip -q "$T4_STAGING/$T4_ARCHIVE" -d "$T4_UNZIP_DIR" 2>&1)"; then
+        printf '%s\\n' "$T4_TAR_ERROR" >&2; exit 1
+      fi
+      T4_UNZIP_ROOT="$T4_UNZIP_DIR/t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY"
+      if [ -d "$T4_UNZIP_ROOT" ]; then
+        mv "$T4_UNZIP_ROOT"/* "$T4_STAGING"/ 2>/dev/null || true
+      else
+        mv "$T4_UNZIP_DIR"/* "$T4_STAGING"/ 2>/dev/null || true
+      fi
+      rm -rf "$T4_UNZIP_DIR"
+    elif ! T4_TAR_ERROR="$(tar -xf "$T4_STAGING/$T4_ARCHIVE" -C "$T4_STAGING" --strip-components=1 2>&1)"; then
+      printf '%s\\n' "$T4_TAR_ERROR" >&2; exit 1
+    fi
+  elif ! T4_TAR_ERROR="$(tar -xzf "$T4_STAGING/$T4_ARCHIVE" -C "$T4_STAGING" --strip-components=1 2>&1)"; then
     # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
     if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T4_TAR_ERROR" >&2
     else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T4_ARCHIVE" >&2
@@ -587,7 +622,7 @@ if ! t4_runtime_ready; then
   rm -f "$T4_STAGING/$T4_ARCHIVE" "$T4_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T4_STAGING/t4" --version >/dev/null 2>&1; then
+  if ! "$T4_STAGING/$T4_EXE_NAME" --version >/dev/null 2>&1; then
     printf 'The t4 %s executable does not run on this host.\\n' "$T4_ARCHIVE_VERSION" >&2; exit 1
   fi
   printf '%s\\n' "$T4_ARCHIVE_VERSION" > "$T4_STAGING/.install-complete"
@@ -598,7 +633,7 @@ if [ -n "\${T4_LOCK:-}" ]; then
   rm -rf "$T4_LOCK"
   trap - EXIT
 fi
-exec "$T4_RUNTIME_DIR/t4" "$@"
+exec "$T4_RUNTIME_DIR/$T4_EXE_NAME" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
@@ -1244,6 +1279,15 @@ export class SshInvalidArchiveVersionError extends Schema.TaggedError<SshInvalid
 const EXACT_ARCHIVE_VERSION =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
+export class SshUntrustedReleaseBaseUrlError extends Schema.TaggedError<SshUntrustedReleaseBaseUrlError>()(
+  "SshUntrustedReleaseBaseUrlError",
+  { releaseBaseUrl: Schema.String },
+) {
+  override get message(): string {
+    return "The SSH release base URL is not a trusted HTTPS source.";
+  }
+}
+
 export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerError>()(
   "SshMissingRunnerError",
   {},
@@ -1262,10 +1306,15 @@ export function buildRemoteT4RunnerScript(input?: RemoteT4RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
-    /\/v$/u,
-    "",
-  );
+  const releaseBaseUrl =
+    input?.releaseBaseUrl?.trim() === undefined || input.releaseBaseUrl.trim() === ""
+      ? resolveTrustedReleaseFeedUrl(DEFAULT_RELEASE_FEED_URL)
+      : resolveTrustedReleaseFeedUrl(input.releaseBaseUrl);
+  if (releaseBaseUrl === undefined) {
+    throw new SshUntrustedReleaseBaseUrlError({
+      releaseBaseUrl: input?.releaseBaseUrl ?? "",
+    });
+  }
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T4_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),

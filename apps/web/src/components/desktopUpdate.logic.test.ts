@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t4tools/contracts";
 
+import { DEFAULT_RELEASE_FEED_URL } from "@t4tools/shared/cliRelease";
+
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -78,6 +82,18 @@ describe("desktop update button state", () => {
     const result = await install;
     expect(getDesktopUpdateActionError(result)).toBe("OSStatus error -60006.");
     expect(listeners.size).toBe(0);
+  });
+
+  it("falls back to the trusted Generic Feed when no repository is configured", () => {
+    expect(getDesktopUpdateReleaseHistoryUrl("")).toBe(DEFAULT_RELEASE_FEED_URL);
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "")).toBe(`${DEFAULT_RELEASE_FEED_URL}/v1.2.3/`);
+    expect(getDesktopUpdateReleaseHistoryUrl("pingdotgg/t4code")).toBe(
+      "https://github.com/pingdotgg/t4code/releases",
+    );
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "pingdotgg/t4code")).toBe(
+      "https://github.com/pingdotgg/t4code/releases/tag/v1.2.3",
+    );
+    expect(getDesktopUpdateReleaseHistoryUrl("../bad")).toBe(DEFAULT_RELEASE_FEED_URL);
   });
 
   it("prefers a newly available release over a stale downloaded version", () => {

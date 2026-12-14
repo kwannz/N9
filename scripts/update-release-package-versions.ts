@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-
+// 职责：将唯一发布版本同步写入全部可发布 manifest（含 dynamic-workflow）并输出 GITHUB_OUTPUT。
+// 边界：只读写显式列出的 package.json；不执行安装、构建或网络请求。
+// 不变量：Server/Desktop/Web/Contracts/dynamic-workflow 版本必须完全一致。
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -11,8 +13,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import { fromJsonStringPretty } from "@t4tools/shared/schemaJson";
-
-import { releasePackageFiles } from "./lib/tagged-source-version.ts";
 
 export class ReleasePackageManifestError extends Schema.TaggedError<ReleasePackageManifestError>()(
   "ReleasePackageManifestError",
@@ -48,7 +48,13 @@ export class ReleaseGitHubOutputWriteError extends Schema.TaggedError<ReleaseGit
   }
 }
 
-export { releasePackageFiles };
+export const releasePackageFiles = [
+  "apps/server/package.json",
+  "apps/desktop/package.json",
+  "apps/web/package.json",
+  "packages/contracts/package.json",
+  "packages/dynamic-workflow/package.json",
+] as const;
 
 interface UpdateReleasePackageVersionsOptions {
   readonly rootDir?: string | undefined;

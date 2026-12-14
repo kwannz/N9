@@ -86,7 +86,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         platform: "linux",
         arch: "x64",
         httpClient: releaseHttpClient(yield* validChecksums, requests),
-        releaseBaseUrl: "https://releases.example/download",
+        releaseBaseUrl: "http://127.0.0.1:4100/feed",
         runner: extractingRunner(fs, path, commands),
         validate: (staging) =>
           fs.exists(staging.entryPath).pipe(
@@ -97,8 +97,8 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(paths.entryPath, path.join(paths.versionDir, "t4"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [
-        `https://releases.example/download/v${version}/SHA256SUMS`,
-        `https://releases.example/download/v${version}/${archiveName}`,
+        `http://127.0.0.1:4100/feed/v${version}/SHA256SUMS`,
+        `http://127.0.0.1:4100/feed/v${version}/${archiveName}`,
       ]);
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
@@ -499,6 +499,73 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
 
       assert.isFalse(yield* fs.exists(path.join(finalPaths.versionDir, "partial")));
       assert.isTrue(yield* fs.exists(finalPaths.entryPath));
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
+  it.effect("rejects an untrusted release feed host before any download", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-pinned-feed-trust-" });
+      const requested: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        releaseBaseUrl: "https://evil.example/t4",
+        httpClient: HttpClient.make((request) => {
+          requested.push(request.url);
+          return Effect.die("untrusted host must not be requested");
+        }),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.equal(error.step, "validating the t4 release feed URL");
+      assert.equal(error.downloadHost, "evil.example");
+      assert.deepEqual(requested, []);
+      assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime", "versions")));
+    }),
+  );
+
+  it.effect("fails closed when the feed redirects to another origin", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-pinned-feed-redirect-" });
+      const commands: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        releaseBaseUrl: "http://127.0.0.1:4100/feed",
+        httpClient: HttpClient.make((request) => {
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response("moved", { status: 200 }),
+          );
+          return Effect.succeed(
+            Object.create(response, {
+              url: { value: "https://evil.example/feed/v1.2.3/SHA256SUMS" },
+            }) as HttpClientResponse.HttpClientResponse,
+          );
+        }),
+        runner: extractingRunner(fs, path, commands),
+        validate: () => Effect.void,
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.include(error.step, "untrusted redirect");
+      assert.equal(error.downloadHost, "evil.example");
+      assert.deepEqual(commands, []);
+      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
   );
 });

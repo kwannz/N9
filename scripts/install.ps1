@@ -1,5 +1,5 @@
-# Installs the T4 CLI from a GitHub Release archive on Windows. Needs
-# only PowerShell 5.1+; no Node, npm, or compiler.
+# Installs the T4 CLI from the trusted Generic HTTPS update feed on Windows.
+# Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
 #   irm https://t4.codes/install.ps1 | iex
 #
@@ -9,7 +9,8 @@
 #   T4CODE_VERSION           exact version to install (overrides T4CODE_CHANNEL)
 #   T4CODE_HOME              T4 home directory (default: ~\.t4)
 #   T4CODE_INSTALL_BIN_DIR   where t4.exe is linked (default: ~\.local\bin)
-#   T4CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
+#   T4CODE_RELEASE_BASE_URL  trusted Generic Feed base URL
+#                            (default: https://t4.codes/t4; loopback allowed for local tests)
 #
 # The archive is unpacked into $T4CODE_HOME\runtime\versions\<version>, the
 # same layout `t4 service install` uses, so the service reuses this download.
@@ -17,7 +18,16 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "pingdotgg/t4code"
-$baseUrl = if ($env:T4CODE_RELEASE_BASE_URL) { $env:T4CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
+$baseUrl = if ($env:T4CODE_RELEASE_BASE_URL) { $env:T4CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://t4.codes/t4" }
+function Test-TrustedFeedUrl([string] $candidate) {
+  $parsed = $null
+  if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $false }
+  if ($parsed.UserInfo -ne "") { return $false }
+  $hostName = $parsed.Host.ToLowerInvariant()
+  if ($parsed.Scheme -eq "https" -and ($hostName -eq "t4.codes" -or $hostName -eq "releases.t4.codes")) { return $true }
+  if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
+  return $false
+}
 $t4Home = if ($env:T4CODE_HOME) { $env:T4CODE_HOME } else { Join-Path $HOME ".t4" }
 $binDir = if ($env:T4CODE_INSTALL_BIN_DIR) { $env:T4CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.
@@ -26,6 +36,9 @@ $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 function Fail([string] $message) {
   Write-Error "t4 install: $message"
   exit 1
+}
+if (-not (Test-TrustedFeedUrl $baseUrl)) {
+  Fail "T4CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
 }
 
 $terminal = -not [Console]::IsErrorRedirected -and $env:TERM -ne "dumb"
@@ -140,8 +153,7 @@ Step "Finding your release..."
 $rawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($rawArch) {
   "AMD64" { "x64" }
-  "ARM64" { "arm64" }
-  default { Fail "unsupported architecture $rawArch" }
+  default { Fail "unsupported architecture $rawArch; t4 release archives support darwin-arm64, linux-x64, and win32-x64" }
 }
 
 $channel = if ($env:T4CODE_CHANNEL) { $env:T4CODE_CHANNEL } else { "stable" }
@@ -154,14 +166,21 @@ if (-not $version) {
     default { Fail "T4CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
-    # release.yml marks only plain stable releases latest. This is a github.com
-    # page, so it is not cut off by a page of newer nightlies or the API quota.
-    $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "t4-install"; "Accept" = "application/json" } }
-    $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
+    # Unified Generic Feed manifest is authoritative; legacy release metadata on
+    # the same trusted origin remains only as a compatibility fallback.
+    $tag = $null
+    try {
+      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/latest-release.json" -Headers @{ "User-Agent" = "t4-install"; "Accept" = "application/json" } }
+      if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
+    } catch {}
+    if (-not $tag) {
+      $release = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/$repo/releases/latest" -Headers @{ "User-Agent" = "t4-install"; "Accept" = "application/json" } }
+      $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
+    }
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "t4-install" } }
+      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "t4-install" } }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }

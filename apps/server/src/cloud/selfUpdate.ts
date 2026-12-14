@@ -1,3 +1,6 @@
+// 职责：协调服务端远推更新（下载校验、__service-preflight、launcher 交接与 desktop-managed 委托）。
+// 边界：受信 Generic Feed 与本地服务/桌面 IPC；不改 contracts 形状，不触碰托管遥测服务。
+// 不变量：T4_HOSTED_SERVICES_ENABLED 保持 false；仅在独立自更新开关开启且 Feed URL 通过信任校验时允许升级。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
@@ -8,8 +11,7 @@ import {
   type ServerSelfUpdateResult,
 } from "@t4tools/contracts";
 import * as HostProcess from "@t4tools/shared/HostProcess";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import * as Config from "effect/Config";
+import { T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -25,6 +27,8 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
+  isTrustedReleaseFeedUrl,
+  resolveServerReleaseFeed,
 } from "@t4tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -44,14 +48,24 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  isExactServiceVersion,
+} from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
+  readonly feedUrl?: string | null | undefined;
 }): ServerSelfUpdateCapability | null {
-  // Personal build: the server never updates itself from a remote release feed.
-  if (!T4_HOSTED_SERVICES_ENABLED) return null;
+  if (!T4_SELF_UPDATE_ENABLED) return null;
+  if (
+    input.feedUrl !== undefined &&
+    (input.feedUrl === null || !isTrustedReleaseFeedUrl(input.feedUrl))
+  ) {
+    return null;
+  }
   if (input.desktopManaged) return "desktop-managed" as const;
   return input.launcherManaged ? ("boot-service" as const) : null;
 }
@@ -147,10 +161,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
+  const environment = yield* HostProcess.Environment;
   const mirror = managedUpdateMirror(policy.document);
-  const releaseBaseUrl =
-    mirror?.feedUrl ??
-    Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
+  const feed = resolveServerReleaseFeed({
+    policyFeedUrl: mirror?.feedUrl,
+    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
+  });
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
@@ -158,7 +174,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   );
 
   const capability: ServerSelfUpdateCapability | null =
-    serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
+    T4_SELF_UPDATE_ENABLED && feed.ok
+      ? serverConfig.mode === "desktop"
+        ? "desktop-managed"
+        : launcher.managed
+          ? "boot-service"
+          : null
+      : null;
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -182,6 +204,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
     }
+    if (!T4_SELF_UPDATE_ENABLED) {
+      return yield* failWith("Self-update is turned off in this build.");
+    }
+    if (!feed.ok) {
+      return yield* failWith(feed.reason);
+    }
+    const resolvedFeed = feed;
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
@@ -211,6 +240,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t4 version.`);
     }
+    if (compareExactServiceVersions(targetVersion, packageJson.version) <= 0) {
+      return yield* failWith("Remote updates must select a newer server version.");
+    }
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }
@@ -226,7 +258,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        releaseBaseUrl,
+        releaseBaseUrl: resolvedFeed.url,
+        allowAnyHttpsFeedHost: resolvedFeed.configuredByPolicy,
         requirePublishedRelease: mirror !== undefined,
         validate: (runtime) =>
           runStagedServicePreflight({

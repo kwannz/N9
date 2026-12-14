@@ -1,4 +1,8 @@
+// 职责：后端启动失败时展示自包含恢复窗口，并依据更新状态给出升级/回退/受信 Feed 入口。
+// 边界：只读 DesktopUpdates 状态、写恢复记录并打开受信下载地址；不直接发起更新下载。
+// 不变量：恢复窗口动作仅限白名单；受信 Feed 地址集中来自共享常量，不回退到未校验域名。
 import type { DesktopUpdateState } from "@t4tools/contracts";
+import { DEFAULT_RELEASE_FEED_URL } from "@t4tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,7 +24,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t4code/releases";
+const RELEASES_URL = DEFAULT_RELEASE_FEED_URL;
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
@@ -241,7 +245,7 @@ export const listen: Effect.Effect<
       }
       case "reinstall":
         if (current._tag === "Reinstall") {
-          yield* electronShell.openExternal(`${RELEASES_URL}/tag/v${current.version}`);
+          yield* electronShell.openExternal(`${RELEASES_URL}/v${current.version}/`);
         }
         return;
       case "releases":

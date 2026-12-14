@@ -1,10 +1,13 @@
+// 职责：Web 端桌面更新状态到按钮/提示/发布链接的纯展示逻辑。
+// 边界：只读 DesktopUpdateState 与构建期仓库/Feed 配置；不构成 RPC，不写状态。
+// 不变量：版本与链接始终经过合法性校验；未配置仓库时回退到共享受信 Generic Feed 地址。
 import { desktopTrackMismatchText } from "@t4tools/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@t4tools/contracts";
-import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
+import { DEFAULT_RELEASE_FEED_URL, desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -12,7 +15,6 @@ import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t4code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
@@ -21,14 +23,23 @@ function isValidRepositorySegment(value: string | undefined): value is string {
   );
 }
 
-function desktopReleaseRepositoryUrl(repository: string | undefined): string {
+function releaseLinks(repository: string | undefined): {
+  readonly history: string;
+  readonly version: (version: string) => string;
+} {
   const configuredRepository = repository?.trim() ?? "";
   const [owner, name, ...extra] = configuredRepository.split("/");
-  const releaseRepository =
-    isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
-      ? configuredRepository
-      : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
-  return `https://github.com/${releaseRepository}/releases`;
+  if (isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0) {
+    const releases = `https://github.com/${configuredRepository}/releases`;
+    return {
+      history: releases,
+      version: (version) => `${releases}/tag/v${encodeURIComponent(version)}`,
+    };
+  }
+  return {
+    history: DEFAULT_RELEASE_FEED_URL,
+    version: (version) => `${DEFAULT_RELEASE_FEED_URL}/v${encodeURIComponent(version)}/`,
+  };
 }
 
 /** The download RPC can beat the updater's downloadedVersion event; fall back to the requested version. */
@@ -42,13 +53,13 @@ export function getDesktopUpdateReleaseUrl(
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
-  return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
+  return releaseLinks(repository).version(normalizedVersion);
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
   repository: string | undefined = import.meta.env.T4CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string {
-  return desktopReleaseRepositoryUrl(repository);
+  return releaseLinks(repository).history;
 }
 
 export function resolveDesktopUpdateButtonAction(

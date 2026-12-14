@@ -1,3 +1,6 @@
+// 职责：从受信 Generic HTTPS 静态更新源下载、校验并原子安装锁定版本的 t4 运行时。
+// 边界：只依赖受信 Feed、SHA256SUMS 与本地文件系统；不访问 GitHub API，不使用 PAT。
+// 不变量：Feed URL 必须通过集中信任校验；响应重定向不得跨出受信 origin；校验失败绝不发布运行时。
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -14,14 +17,16 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
+  DEFAULT_RELEASE_FEED_URL,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
-  cliReleaseChannelOf,
-  cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
+  isSameReleaseFeedOrigin,
   parseChecksums,
+  resolveConfiguredReleaseFeedUrl,
+  resolveTrustedReleaseFeedUrl,
 } from "@t4tools/shared/cliRelease";
 
 import * as HostProcess from "@t4tools/shared/HostProcess";
@@ -111,6 +116,8 @@ export class PinnedRuntimePreflightBlockedError extends Schema.TaggedError<Pinne
   }
 }
 
+const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
+
 export type PinnedRuntimeProgress =
   | { readonly stage: "download"; readonly received: number; readonly total: number | undefined }
   | { readonly stage: "verify" | "extract" | "validate" | "cached" };
@@ -131,6 +138,8 @@ interface PinnedRuntimeInstallInput {
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
   readonly githubToken?: string | undefined;
+  /** Policy/build configured mirror may use any HTTPS host; runtime env stays on the trusted allowlist. */
+  readonly allowAnyHttpsFeedHost?: boolean | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -140,8 +149,9 @@ interface PinnedRuntimeInstallInput {
 const DOWNLOAD_RETRY = { times: 3, schedule: Schedule.exponential("2 seconds") } as const;
 
 const isTransientDownloadFailure = (
-  error: HttpClientError.HttpClientError | Cause.TimeoutError,
+  error: HttpClientError.HttpClientError | Cause.TimeoutError | PinnedRuntimeInstallError,
 ): boolean => {
+  if (isPinnedRuntimeInstallError(error)) return false;
   // A slow link stalls past the bound and then recovers; the retry resumes from the bytes held.
   if (error._tag === "TimeoutError") return true;
   // Body bytes are read raw, so a DecodeError is a body that failed after the host answered.
@@ -152,7 +162,10 @@ const isTransientDownloadFailure = (
 
 // Each trickle reconnect keeps the bytes it held, so a genuinely slow link still finishes
 // instead of spending the retry budget meant for failures.
-const isTrickle = (error: HttpClientError.HttpClientError | Cause.TimeoutError): boolean =>
+const isTrickle = (
+  error: HttpClientError.HttpClientError | Cause.TimeoutError | PinnedRuntimeInstallError,
+): boolean =>
+  !isPinnedRuntimeInstallError(error) &&
   error._tag !== "TimeoutError" &&
   error.reason._tag === "DecodeError" &&
   error.reason.description === TRICKLE_DESCRIPTION;
@@ -169,82 +182,10 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
   return bytes;
 };
 
-const GITHUB_API_ORIGIN = "https://api.github.com";
-const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
-
-const GithubReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    assets: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          name: Schema.String,
-          url: Schema.String,
-        }),
-      ),
-    ),
-  }),
-);
-const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(GithubReleaseIndex),
-);
-
-const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
-  function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
-    const tag = `v${version}`;
-    for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
-      const url = cliReleaseIndexPageUrl(page);
-      const request = HttpClientRequest.get(url).pipe(
-        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-        HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
-      );
-      const body = yield* httpClient.execute(request).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.text),
-        Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
-        Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step:
-                cause._tag === "TimeoutError"
-                  ? "listing t4 releases (timed out)"
-                  : "listing t4 releases",
-              httpStatus:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-                  ? cause.reason.response.status
-                  : undefined,
-              downloadHost: URL.parse(
-                HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
-              )?.host,
-              cause,
-            }),
-        ),
-      );
-      const releases = yield* decodeGithubReleaseIndex(body).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step: "decoding the t4 release index",
-              cause,
-            }),
-        ),
-      );
-      const release = releases.find((candidate) => candidate.tag_name === tag);
-      if (release !== undefined) {
-        return new Map((release.assets ?? []).map((asset) => [asset.name, asset.url] as const));
-      }
-      if (releases.length === 0) break;
-    }
-    return yield* new PinnedRuntimeInstallError({
-      step: `finding t4@${version} in GitHub releases`,
-    });
-  },
-);
-
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
   url: string,
+  trustedBaseUrl: string,
   step: string,
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
@@ -279,6 +220,14 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
     Effect.flatMap(
       Effect.fn(function* (response) {
+        const finalUrl = response.url;
+        if (finalUrl !== "" && !isSameReleaseFeedOrigin(finalUrl, trustedBaseUrl)) {
+          return yield* new PinnedRuntimeInstallError({
+            step: `${step} (untrusted redirect)`,
+            httpStatus: response.status,
+            downloadHost: URL.parse(finalUrl)?.host,
+          });
+        }
         if (response.status === 416) return concatChunks(chunks, received);
         const contentRange =
           response.status === 206
@@ -375,19 +324,20 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     ),
     Effect.retry({ while: isTrickle }),
     Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
-    Effect.mapError(
-      (cause) =>
-        new PinnedRuntimeInstallError({
-          step: cause._tag === "TimeoutError" ? `${step} (timed out)` : step,
-          httpStatus:
-            HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-              ? cause.reason.response.status
-              : undefined,
-          downloadHost: URL.parse(
-            HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
-          )?.host,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      isPinnedRuntimeInstallError(cause)
+        ? cause
+        : new PinnedRuntimeInstallError({
+            step: cause._tag === "TimeoutError" ? `${step} (timed out)` : step,
+            httpStatus:
+              HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+                ? cause.reason.response.status
+                : undefined,
+            downloadHost: URL.parse(
+              HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
+            )?.host,
+            cause,
+          }),
     ),
     // A mirror's query can sign the download under any name, such as a token or signature.
     HttpObservability.redactingEveryUrlParam,
@@ -397,35 +347,16 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
 const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_release_asset")(
   function* (
     input: PinnedRuntimeInstallInput,
+    feedBaseUrl: string,
     fileName: string,
     step: string,
     resume: boolean,
-    releaseAssets: ReadonlyMap<string, string> | undefined,
     onProgress?: (progress: PinnedRuntimeProgress) => void,
   ) {
-    if (releaseAssets !== undefined) {
-      const assetUrl = releaseAssets.get(fileName);
-      if (assetUrl === undefined) {
-        return yield* new PinnedRuntimeInstallError({
-          step: `finding ${fileName} in the t4 release assets`,
-        });
-      }
-      const headers: Record<string, string> = { Accept: "application/octet-stream" };
-      if (input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN) {
-        headers["Authorization"] = `Bearer ${input.githubToken}`;
-      }
-      return yield* fetchReleaseAsset(
-        input.httpClient,
-        assetUrl,
-        step,
-        resume,
-        onProgress,
-        headers,
-      );
-    }
     return yield* fetchReleaseAsset(
       input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
+      cliReleaseAssetUrl(input.version, fileName, feedBaseUrl),
+      feedBaseUrl,
       step,
       resume,
       onProgress,
@@ -435,6 +366,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
 
 const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(function* (
   input: PinnedRuntimeInstallInput,
+  feedBaseUrl: string,
 ) {
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   if (platformKey === undefined) {
@@ -443,13 +375,13 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
+  const { fileName, expected } = yield* publishedArchive(input, feedBaseUrl, platformKey);
   const archive = yield* fetchNamedReleaseAsset(
     input,
+    feedBaseUrl,
     fileName,
     "downloading the t4 release archive",
     true,
-    releaseAssets,
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
@@ -508,41 +440,17 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
 /** The release's archive for this machine and its checksum; fails when the release lists none. */
 const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(function* (
   input: PinnedRuntimeInstallInput,
+  feedBaseUrl: string,
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
-  const canUseGithubApi = input.releaseBaseUrl === undefined && input.githubToken !== undefined;
-  let releaseAssets: ReadonlyMap<string, string> | undefined;
-  const fetchChecksumsFromApi = Effect.gen(function* () {
-    releaseAssets = yield* resolveGithubReleaseAssets(
-      input.httpClient,
-      input.version,
-      input.githubToken!,
-    );
-    return yield* fetchNamedReleaseAsset(
-      input,
-      CLI_RELEASE_CHECKSUMS_FILE,
-      "downloading the t4 release checksums",
-      false,
-      releaseAssets,
-    );
-  });
-  // Preview releases stay GitHub drafts, so their public download URLs always 404.
-  const checksumsBytes =
-    canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
-      ? yield* fetchChecksumsFromApi
-      : yield* fetchNamedReleaseAsset(
-          input,
-          CLI_RELEASE_CHECKSUMS_FILE,
-          "downloading the t4 release checksums",
-          false,
-          undefined,
-        ).pipe(
-          Effect.catchIf(
-            (error) => canUseGithubApi && isUnpublishedRelease(error),
-            () => fetchChecksumsFromApi,
-          ),
-        );
+  const checksumsBytes = yield* fetchNamedReleaseAsset(
+    input,
+    feedBaseUrl,
+    CLI_RELEASE_CHECKSUMS_FILE,
+    "downloading the t4 release checksums",
+    false,
+  );
   const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
   const expected = checksums.get(fileName);
   if (expected === undefined) {
@@ -550,10 +458,8 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       step: `finding ${fileName} in the t4 release checksums`,
     });
   }
-  return { fileName, expected, releaseAssets };
+  return { fileName, expected };
 });
-
-const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
 
 /** Whether an install failed because the release source does not publish the version for this machine. */
 export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInstallError =>
@@ -566,6 +472,19 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
+  const rawFeedBaseUrl = input.releaseBaseUrl?.trim();
+  const feedBaseUrl =
+    rawFeedBaseUrl === undefined || rawFeedBaseUrl === ""
+      ? resolveTrustedReleaseFeedUrl(DEFAULT_RELEASE_FEED_URL)
+      : input.allowAnyHttpsFeedHost === true
+        ? resolveConfiguredReleaseFeedUrl(rawFeedBaseUrl)
+        : resolveTrustedReleaseFeedUrl(rawFeedBaseUrl);
+  if (feedBaseUrl === undefined) {
+    return yield* new PinnedRuntimeInstallError({
+      step: "validating the t4 release feed URL",
+      downloadHost: URL.parse(rawFeedBaseUrl ?? "")?.host,
+    });
+  }
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
@@ -587,7 +506,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
           step: `selecting a t4 release archive for ${input.platform}-${input.arch}`,
         });
       }
-      yield* publishedArchive(input, platformKey);
+      yield* publishedArchive(input, feedBaseUrl, platformKey);
     }
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
@@ -617,7 +536,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const archive = yield* downloadArchive(input, feedBaseUrl);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,

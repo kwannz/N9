@@ -67,6 +67,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
       const result = yield* updateReleasePackageVersions("1.2.3", { rootDir: baseDir });
       const versions = yield* readReleaseVersions(baseDir);
 
+      assert.include(Array.from(releasePackageFiles), "packages/dynamic-workflow/package.json");
       assert.deepStrictEqual(result, { changed: true });
       assert.deepStrictEqual(
         Array.from(versions.entries()),

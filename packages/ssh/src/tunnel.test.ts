@@ -148,7 +148,7 @@ describe("ssh tunnel scripts", () => {
         runner,
         SshTunnel.buildRemoteT4RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t4",
+          releaseBaseUrl: "http://127.0.0.1:4100/t4?token=mirror-secret",
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -156,11 +156,27 @@ describe("ssh tunnel scripts", () => {
         env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
       });
       assert.notEqual(result.status, 0);
-      assert.include(result.stderr, "mirror.example/t4");
+      assert.include(result.stderr, "127.0.0.1:4100/t4");
       assert.notInclude(result.stderr, "mirror-secret");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("rejects untrusted SSH release mirrors and aligns script to three architectures", () => {
+    assert.throws(
+      () =>
+        SshTunnel.buildRemoteT4RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: "https://evil.example/t4",
+        }),
+      SshTunnel.SshUntrustedReleaseBaseUrlError,
+    );
+    const script = SshTunnel.buildRemoteT4RunnerScript(ARCHIVE);
+    assert.include(script, "darwin-arm64");
+    assert.include(script, "linux-x64");
+    assert.include(script, "win32-x64");
+    assert.notInclude(script, "linux-arm64");
   });
 
   it.each([
@@ -1343,17 +1359,17 @@ const canBind = (port) =>
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-archive-launch-" });
       const home = `${root}/home`;
       const stateDir = `${home}/.t4/ssh-launch/test-state`;
-      const fakeT3 = `${root}/fake-t4.cjs`;
+      const fakeT4 = `${root}/fake-t4.cjs`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
-      yield* fs.writeFileString(fakeT3, FAKE_T4);
+      yield* fs.writeFileString(fakeT4, FAKE_T4);
       for (const version of versions) {
         const runtimeDir = `${home}/.t4/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
         yield* fs.writeFileString(
           `${runtimeDir}/t4`,
-          `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '${version}' "$@"\n`,
+          `#!/bin/sh\nexec '${process.execPath}' '${fakeT4}' '${version}' "$@"\n`,
         );
         yield* fs.chmod(`${runtimeDir}/t4`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);

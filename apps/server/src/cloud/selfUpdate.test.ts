@@ -1,7 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t4tools/contracts";
+import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@t4tools/contracts";
 import * as HostProcess from "@t4tools/shared/HostProcess";
+import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -35,6 +36,7 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly env?: Record<string, string | undefined>;
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
@@ -166,6 +168,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(HostProcess.Environment, options.env ?? {}),
     Effect.provide(
       Layer.merge(
         ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
@@ -296,6 +299,130 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect("enables updates from a trusted loopback feed while hosted services stay off", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, urls } = yield* makeHarness({
+        env: { T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/t4" },
+      });
+      expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
+      expect(order).toEqual(["download", "extract", "preflight", "accept"]);
+      expect(urls.length).toBeGreaterThan(0);
+      for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:4100\/t4\/v1\.1\.0\//);
+    }),
+  );
+
+  it.effect("fails closed on an untrusted feed URL before any download", () =>
+    Effect.gen(function* () {
+      const requested: string[] = [];
+      const { selfUpdate, order } = yield* makeHarness({
+        env: { T4CODE_RELEASE_BASE_URL: "https://evil.example/t4" },
+        httpClient: HttpClient.make((request) => {
+          requested.push(request.url);
+          return Effect.die("untrusted feed must not be requested");
+        }),
+      });
+      const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+      expect(error.reason).toBe("The configured update feed URL is not a trusted HTTPS source.");
+      expect(order).toEqual([]);
+      expect(requested).toEqual([]);
+    }),
+  );
+
+  it.effect("fails closed when a feed response redirects to an untrusted origin", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, baseDir } = yield* makeHarness({
+        env: { T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/t4" },
+        httpClient: HttpClient.make((request) => {
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response("moved", { status: 200 }),
+          );
+          return Effect.succeed(
+            Object.create(response, {
+              url: { value: "https://evil.example/t4/v1.1.0/SHA256SUMS" },
+            }) as HttpClientResponse.HttpClientResponse,
+          );
+        }),
+      });
+      const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+      expect(error.reason).toContain("untrusted redirect");
+      expect(order).toEqual([]);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses downgrade target versions before downloading", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order } = yield* makeHarness();
+      const error = yield* selfUpdate.update({ targetVersion: "0.1.15" }).pipe(Effect.flip);
+      expect(error.reason).toBe("Remote updates must select a newer server version.");
+      expect(order).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves no published runtime or launcher request when staged preflight blocks", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, baseDir } = yield* makeHarness({ preflight: "blocked" });
+      const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+      expect(error.reason).toBe("local update required");
+      expect(order).toEqual(["download", "extract", "preflight"]);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+    }),
+  );
+
+  it.effect("hands off the desktop-managed two-phase update token to commitDesktopUpdate", () =>
+    Effect.gen(function* () {
+      const commits: Array<{ requestId: string; handoffAccepted: boolean }> = [];
+      const { selfUpdate, order } = yield* makeHarness({
+        mode: "desktop",
+        desktopAppUpdate: {
+          available: true,
+          run: (reportProgress) =>
+            reportProgress("downloading").pipe(
+              Effect.andThen(reportProgress("installing")),
+              Effect.as({
+                targetVersion: "1.2.0",
+                method: "desktop-app" as const,
+                desktopUpdateToken: "prepared-request-token",
+              }),
+            ),
+          commit: (requestId, onHandoffAccepted) =>
+            Effect.gen(function* () {
+              commits.push({ requestId, handoffAccepted: false });
+              yield* onHandoffAccepted?.() ?? Effect.void;
+              commits.push({ requestId, handoffAccepted: true });
+              return yield* new ServerSelfUpdateError({ reason: "handoff-verified" });
+            }),
+        },
+      });
+      const result = yield* selfUpdate.update({ targetVersion: "1.2.0" });
+      expect(result).toEqual({
+        targetVersion: "1.2.0",
+        method: "desktop-app",
+        desktopUpdateToken: "prepared-request-token",
+      });
+      let handoffCalled = false;
+      const commitError = yield* selfUpdate
+        .commitDesktopUpdate(result.desktopUpdateToken ?? "", () =>
+          Effect.sync(() => {
+            handoffCalled = true;
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(commitError.reason).toBe("handoff-verified");
+      expect(handoffCalled).toBe(true);
+      expect(commits).toEqual([
+        { requestId: "prepared-request-token", handoffAccepted: false },
+        { requestId: "prepared-request-token", handoffAccepted: true },
+      ]);
+      expect(order).toEqual([]);
+    }),
+  );
+
   it.effect("delegates desktop-managed updates to the desktop app when available", () =>
     Effect.gen(function* () {
       const stages: string[] = [];
@@ -392,6 +519,31 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       );
     }),
   );
+});
+
+it("keeps hosted services off while self-update unlocks only for trusted feed URLs", () => {
+  expect(T4_HOSTED_SERVICES_ENABLED).toBe(false);
+  expect(T4_SELF_UPDATE_ENABLED).toBe(true);
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: true,
+      launcherManaged: true,
+    }),
+  ).toBe("desktop-managed");
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: false,
+      launcherManaged: true,
+      feedUrl: "http://127.0.0.1:4100/t4",
+    }),
+  ).toBe("boot-service");
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: false,
+      launcherManaged: true,
+      feedUrl: "https://evil.example/t4",
+    }),
+  ).toBeNull();
 });
 
 it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {

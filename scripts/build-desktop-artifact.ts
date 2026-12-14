@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// 职责：构建桌面端三平台产物，按受信 Generic Feed 配置生成 provider=generic 的 electron-builder 发布配置与 app-update.yml。
+// 边界：仅构建期脚本；校验 T4CODE_DESKTOP_UPDATE_FEED_URL，不发起网络发布。
+// 不变量：固定 productName=T4；预览构建不携带更新源；非法 Feed URL 立即 fail-closed。
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
 import * as NodeFSP from "node:fs/promises";
@@ -16,6 +19,10 @@ import {
 } from "@electron/asar";
 
 import { fromYaml } from "@t4tools/shared/schemaYaml";
+import {
+  T4CODE_DESKTOP_UPDATE_FEED_URL_ENV,
+  resolveConfiguredReleaseFeedUrl,
+} from "@t4tools/shared/cliRelease";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t4tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t4tools/shared/shell";
@@ -2829,10 +2836,37 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string): string {
-  return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T4 (Nightly)"
-    : (desktopPackageJson.productName ?? "T4");
+export function resolveDesktopProductName(_version: string): string {
+  return desktopPackageJson.productName ?? "T4";
+}
+
+export class DesktopUpdateFeedUrlError extends Schema.TaggedError<DesktopUpdateFeedUrlError>()(
+  "DesktopUpdateFeedUrlError",
+  { feedUrl: Schema.String },
+) {
+  override get message(): string {
+    return `Invalid desktop update feed URL: ${this.feedUrl}`;
+  }
+}
+
+export const resolveDesktopUpdateFeedConfig = Effect.fn("resolveDesktopUpdateFeedConfig")(
+  function* () {
+    const raw = Option.getOrUndefined(
+      yield* Config.String(T4CODE_DESKTOP_UPDATE_FEED_URL_ENV).pipe(Config.option),
+    )?.trim();
+    if (!raw) return undefined;
+    const url = resolveConfiguredReleaseFeedUrl(raw);
+    if (url === undefined) return yield* new DesktopUpdateFeedUrlError({ feedUrl: raw });
+    return { provider: "generic" as const, url };
+  },
+);
+
+export function renderGenericAppUpdateYml(feedUrl: string): string {
+  const url = resolveConfiguredReleaseFeedUrl(feedUrl);
+  if (url === undefined) {
+    throw new DesktopUpdateFeedUrlError({ feedUrl });
+  }
+  return `provider: generic\nurl: ${url}\n`;
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2897,11 +2931,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
+  const desktopUpdateFeed = yield* resolveDesktopUpdateFeedConfig();
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
-    if (publishConfig) {
+    if (desktopUpdateFeed) {
+      buildConfig.publish = [desktopUpdateFeed];
+    } else if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {
       buildConfig.publish = [
@@ -2998,7 +3035,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
-      target: target === "AppImage" ? [target, "deb"] : [target],
+      target: [target],
       executableName: "t4code",
       icon: "icons",
       category: "Development",

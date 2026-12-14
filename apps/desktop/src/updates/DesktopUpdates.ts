@@ -1,3 +1,6 @@
+// 职责：桌面端更新状态机与 electron-updater 驱动，解析受信 Generic Feed 的 app-update.yml 与策略覆盖。
+// 边界：只通过 Electron updater 与本地文件系统交互；不直接实现网络下载或改写协议契约。
+// 不变量：仅接受 provider=generic 且 HTTPS/loopback 合法的 Feed；信任校验失败时禁用更新而非回退明文。
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -45,7 +48,10 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
+import {
+  desktopUpdateChannelOf,
+  resolveConfiguredReleaseFeedUrl,
+} from "@t4tools/shared/cliRelease";
 import { compareSemverVersions } from "@t4tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -300,17 +306,32 @@ export function describeUpdateErrorCause(cause: unknown): string {
   }
 }
 
-function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
+function stripYamlQuotes(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+    ? trimmed.slice(1, -1)
+    : trimmed;
+}
+
+export function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
   const entries: Record<string, string> = {};
   for (const line of raw.split("\n")) {
     const match = line.match(/^(\w+):\s*(.+)$/);
     if (match?.[1] && match[2]) {
-      entries[match[1]] = match[2].trim();
+      entries[match[1]] = stripYamlQuotes(match[2]);
     }
   }
 
   return decodeAppUpdateYmlConfig(entries).pipe(
-    Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
+    Effect.map((config) => {
+      if (config.provider !== "generic") return Option.none<AppUpdateYmlConfig>();
+      const url = resolveConfiguredReleaseFeedUrl(config.url);
+      return url === undefined
+        ? Option.none<AppUpdateYmlConfig>()
+        : Option.some({ ...config, url });
+    }),
     Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
   );
 }

@@ -1,3 +1,6 @@
+// 职责：接收远端桌面更新请求，驱动检查/下载/两阶段提交并回报桌面前端。
+// 边界：仅通过 DesktopUpdates 服务与遥测发布通道交互；不改 contracts 语义。
+// 不变量：自更新开关关闭时不注册监听；prepared token 与 commit 请求一一绑定且过期即失效。
 import type {
   DesktopTelemetryRequestDesktopUpdate,
   DesktopUpdateRemoteOutcome,
@@ -10,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import { T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
 import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
 import { compareSemverVersions } from "@t4tools/shared/semver";
 import type * as Scope from "effect/Scope";
@@ -55,6 +59,7 @@ export const listen: Effect.Effect<
   | DesktopBackendPool.DesktopBackendPool
   | Scope.Scope
 > = Effect.gen(function* () {
+  if (!T4_SELF_UPDATE_ENABLED) return;
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;

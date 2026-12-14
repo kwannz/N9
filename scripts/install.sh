@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs the T4 CLI from a GitHub Release archive. Needs only sh, tar,
-# sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
+# Installs the T4 CLI from the trusted Generic HTTPS update feed. Needs only sh,
+# tar, sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
 #   curl -fsSL https://t4.codes/install.sh | sh
 #
@@ -10,7 +10,8 @@
 #   T4CODE_VERSION           exact version to install (overrides T4CODE_CHANNEL)
 #   T4CODE_HOME              T4 home directory (default: ~/.t4)
 #   T4CODE_INSTALL_BIN_DIR   where the `t4` command goes (default: ~/.local/bin)
-#   T4CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
+#   T4CODE_RELEASE_BASE_URL  trusted Generic Feed base URL
+#                            (default: https://t4.codes/t4; loopback allowed for local tests)
 #
 # The archive is unpacked into $T4CODE_HOME/runtime/versions/<version>, the
 # same layout `t4 service install` uses, so the service reuses this download
@@ -18,7 +19,16 @@
 set -eu
 
 repo="pingdotgg/t4code"
-base_url="${T4CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
+base_url="${T4CODE_RELEASE_BASE_URL:-https://t4.codes/t4}"
+while [ "${base_url%/}" != "$base_url" ] && [ "$base_url" != / ]; do base_url="${base_url%/}"; done
+trusted_feed_url() {
+  case "$1" in
+    https://t4.codes|https://t4.codes/*|https://releases.t4.codes|https://releases.t4.codes/*) return 0 ;;
+    http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*|http://\[::1\]|http://\[::1\]:*|http://\[::1\]/*) return 0 ;;
+    https://127.0.0.1|https://127.0.0.1:*|https://127.0.0.1/*|https://localhost|https://localhost:*|https://localhost/*|https://\[::1\]|https://\[::1\]:*|https://\[::1\]/*) return 0 ;;
+  esac
+  return 1
+}
 t4_home="${T4CODE_HOME:-$HOME/.t4}"
 case "$t4_home" in
   /*) ;;
@@ -36,9 +46,10 @@ while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir="${bin
 case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
 
 fail() {
-  printf '\nt3 install: %s\n' "$1" >&2
+  printf '\nt4 install: %s\n' "$1" >&2
   exit 1
 }
+trusted_feed_url "$base_url" || fail "T4CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
 
 # ANSI stays on stderr, so `curl ... | sh` still gets progress.
 interactive=false
@@ -170,9 +181,15 @@ case "$(uname -m)" in
   x86_64 | amd64) arch="x64" ;;
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
-if [ "${platform}-${arch}" = darwin-x64 ]; then
-  fail "there is no t4 CLI for Intel Macs. Install the desktop app from https://t4.codes/download, or run a server from source: https://github.com/${repo}/blob/main/docs/user/install.md#intel-macs"
-fi
+case "${platform}-${arch}" in
+  darwin-arm64 | linux-x64) ;;
+  darwin-x64)
+    fail "there is no t4 CLI for Intel Macs. Install the desktop app from https://t4.codes/download, or run a server from source docs."
+    ;;
+  *)
+    fail "unsupported architecture $(uname -m); t4 release archives support darwin-arm64, linux-x64, and win32-x64"
+    ;;
+esac
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 if command -v sha256sum >/dev/null 2>&1; then
   checksum() { sha256sum < "$1" | cut -d' ' -f1; }
@@ -192,14 +209,22 @@ if [ -z "$version" ]; then
   esac
   tmp_index="$(mktemp)"
   if [ "$channel" = stable ]; then
-    # release.yml marks only plain stable releases latest. This is a github.com
-    # page, so it is not cut off by a page of newer nightlies or the API quota.
-    fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json
-    version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
+    # Unified Generic Feed manifest is authoritative; legacy release metadata on
+    # the same trusted origin remains only as a compatibility fallback.
+    if fetch "${base_url}/latest-release.json" "$tmp_index" application/json; then
+      version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
+      case "$version" in
+        ""|*[!0-9A-Za-z.+-]*) version="" ;;
+      esac
+    fi
+    if [ -z "$version" ]; then
+      fetch "${base_url}/${repo}/releases/latest" "$tmp_index" application/json
+      version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
+    fi
   else
     page=1
     while [ -z "$version" ] && [ "$page" -le 10 ]; do
-      fetch "https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
+      fetch "${base_url}/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
       grep -q '"tag_name"' "$tmp_index" || break
       page=$((page + 1))
@@ -390,12 +415,12 @@ if [ -n "$first_t4" ]; then
   printf "  Another t4 at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_t4" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
-    *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %st3%s to use T4 here, or %st3 up%s to use it from your other devices.\n\n' "$bold" "$reset" "$bold" "$reset" ;;
+    *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %st4%s to use T4 here.\n\n' "$bold" "$reset" ;;
     *)
       if [ -n "$path_command" ]; then
-        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %st3%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %st4%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
       else
-        printf '  Add %s to your PATH, then run %st3%s.\n\n' "$bin_dir" "$bold" "$reset"
+        printf '  Add %s to your PATH, then run %st4%s.\n\n' "$bin_dir" "$bold" "$reset"
       fi
       ;;
   esac
