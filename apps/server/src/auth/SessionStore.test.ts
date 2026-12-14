@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t4tools/contracts";
+import { AuthStandardClientScopes, EnvironmentId } from "@t4tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -10,7 +10,9 @@ import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -20,7 +22,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
+import { base64UrlDecodeUtf8, base64UrlEncode, OPEN_ACCESS_SESSION_ID } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 
 const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
@@ -439,6 +441,69 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         previous.sessionId,
       ]);
     }).pipe(Effect.provide(Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory))),
+  );
+
+  it.effect("keeps open-access sockets pending and out of session storage", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const invalidated = yield* Deferred.make<void>();
+      yield* sessions
+        .awaitInvalidation(OPEN_ACCESS_SESSION_ID)
+        .pipe(
+          Effect.andThen(Deferred.succeed(invalidated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+      yield* sessions.streamChanges.pipe(
+        Stream.runForEach((change) => Queue.offer(changes, change)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* sessions.markConnected(OPEN_ACCESS_SESSION_ID);
+      yield* sessions.markDisconnected(OPEN_ACCESS_SESSION_ID);
+      yield* sessions.markConnected(OPEN_ACCESS_SESSION_ID);
+      yield* sessions.markDisconnected(OPEN_ACCESS_SESSION_ID);
+      expect(yield* sessions.listActive()).toEqual([]);
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+
+      yield* TestClock.adjust(Duration.days(365));
+      expect(yield* sessions.listActive()).toEqual([]);
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+
+      const sentinel = yield* sessions.issue({ subject: "sentinel" });
+      const firstChange = yield* Queue.take(changes);
+      expect(firstChange).toMatchObject({
+        type: "clientUpserted",
+        clientSession: { sessionId: sentinel.sessionId },
+      });
+      expect((yield* sessions.listActive()).map((entry) => entry.sessionId)).toEqual([
+        sentinel.sessionId,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("issues and verifies open-access websocket tickets without a session row", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const ticket = yield* sessions.issueWebSocketToken(OPEN_ACCESS_SESSION_ID, {
+        audience: "rpc",
+      });
+      const verified = yield* sessions.verifyWebSocketToken(ticket.token);
+      expect(verified).toMatchObject({
+        sessionId: OPEN_ACCESS_SESSION_ID,
+        subject: "open-access",
+        method: "browser-session-cookie",
+        scopes: [...AuthStandardClientScopes],
+        audience: "rpc",
+        client: { deviceType: "unknown" },
+      });
+      expect(yield* sessions.listActive()).toEqual([]);
+
+      yield* TestClock.adjust(Duration.minutes(6));
+      const expired = yield* Effect.flip(sessions.verifyWebSocketToken(ticket.token));
+      expect(expired._tag).toBe("WebSocketTokenExpiredError");
+      expect(yield* sessions.listActive()).toEqual([]);
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
   it.effect("rejects websocket tokens once the parent session has expired", () =>

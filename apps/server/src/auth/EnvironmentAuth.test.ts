@@ -1108,20 +1108,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     it.effect("issues a verifiable websocket ticket for an open-access session", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const request = (ticket: string) =>
+          ({
+            method: "GET",
+            url: `/ws?wsTicket=${ticket}`,
+            cookies: {},
+            headers: { host: "localhost:13773" },
+          }) as never;
         const ticket = yield* serverAuth.issueWebSocketTicket(EnvironmentAuth.openAccessSession, {
           use: "rpc",
         });
-        const session = yield* serverAuth.authenticateWebSocketUpgrade(
-          {
-            method: "GET",
-            url: `/ws?wsTicket=${Redacted.value(ticket.ticket)}`,
-            cookies: {},
-            headers: { host: "localhost:13773" },
-          } as never,
-          "rpc",
-        );
+        const token = Redacted.value(ticket.ticket);
+        const session = yield* serverAuth.authenticateWebSocketUpgrade(request(token), "rpc");
+        expect(session).toMatchObject({
+          sessionId: EnvironmentAuth.OPEN_ACCESS_SESSION_ID,
+          subject: "open-access",
+          method: "browser-session-cookie",
+          scopes: [...AuthStandardClientScopes],
+        });
 
-        expect(session.scopes).toEqual([...AuthStandardClientScopes]);
+        const wrongUse = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(token), "media")
+          .pipe(Effect.flip);
+        expect(wrongUse._tag).toBe("ServerAuthInvalidCredentialError");
+
+        const mediaTicket = yield* serverAuth.issueWebSocketTicket(
+          EnvironmentAuth.openAccessSession,
+          { use: "media" },
+        );
+        const mediaToken = Redacted.value(mediaTicket.ticket);
+        expect(
+          (yield* serverAuth.authenticateWebSocketUpgrade(request(mediaToken), "media")).sessionId,
+        ).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const mediaOnRpc = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(mediaToken), "rpc")
+          .pipe(Effect.flip);
+        expect(mediaOnRpc._tag).toBe("ServerAuthInvalidCredentialError");
+
+        yield* TestClock.adjust("6 minutes");
+        const expired = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(token), "rpc")
+          .pipe(Effect.flip);
+        expect(expired._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(
+          yield* serverAuth.listClientSessions(EnvironmentAuth.OPEN_ACCESS_SESSION_ID),
+        ).toEqual([]);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 
