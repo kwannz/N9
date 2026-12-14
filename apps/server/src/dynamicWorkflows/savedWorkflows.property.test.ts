@@ -1,9 +1,10 @@
 // 职责：I34 属性测试：保存位置解析在任意 `.claude` 布局与符号链接下都不写穿；名称不能逃出目录。
-// 边界：名称由 fast-check 从安全/不安全字符集生成，布局用有限域枚举覆盖全部组合。
+// 边界：名称由 fast-check 从安全/不安全字符集生成，五种布局用显式结构签名确保互不混淆。
 // 不变量：项目级保存落在工作目录到仓库根之间最近的已存在位置；`.claude`、`.claude/workflows`
 //           或目标文件是符号链接时拒绝；个人级只拒绝目标文件的符号链接；同名时项目级优先。
 // oxlint-disable effecttsgo/node-builtin-import -- 测试创建临时目录与符号链接
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 测试拼接临时路径
 import * as NodePath from "node:path";
 
@@ -20,7 +21,7 @@ import {
   type SavedWorkflowLocation,
 } from "./savedWorkflows.ts";
 
-const TMP_ROOT = process.env.TMPDIR ?? "/tmp";
+const TMP_ROOT = NodeOS.tmpdir();
 const SCRIPT = `export const meta = { name: "saved", description: "saved command" }\nreturn 1\n`;
 
 async function makeTemp(prefix: string): Promise<string> {
@@ -50,12 +51,13 @@ const LAYOUT_KINDS: ReadonlyArray<LayoutKind> = [
 async function placeLayout(level: string, kind: LayoutKind, outside: string): Promise<void> {
   if (kind === "none") return;
   const claude = NodePath.join(level, ".claude");
+  const workflows = NodePath.join(claude, "workflows");
   if (kind === "claude") {
-    await NodeFSP.mkdir(NodePath.join(claude, "workflows"), { recursive: true });
+    await NodeFSP.mkdir(claude, { recursive: true });
     return;
   }
   if (kind === "workflows") {
-    await NodeFSP.mkdir(NodePath.join(claude, "workflows"), { recursive: true });
+    await NodeFSP.mkdir(workflows, { recursive: true });
     return;
   }
   if (kind === "claude-link") {
@@ -63,8 +65,47 @@ async function placeLayout(level: string, kind: LayoutKind, outside: string): Pr
     return;
   }
   await NodeFSP.mkdir(claude, { recursive: true });
-  await NodeFSP.symlink(outside, NodePath.join(claude, "workflows"), "dir");
+  await NodeFSP.symlink(outside, workflows, "dir");
 }
+
+type LayoutPathKind = "absent" | "dir" | "symlink" | "other";
+
+async function layoutPathKind(target: string): Promise<LayoutPathKind> {
+  try {
+    const stat = await NodeFSP.lstat(target);
+    if (stat.isSymbolicLink()) return "symlink";
+    return stat.isDirectory() ? "dir" : "other";
+  } catch {
+    return "absent";
+  }
+}
+
+async function layoutSignature(level: string): Promise<string> {
+  const claude = NodePath.join(level, ".claude");
+  return `${await layoutPathKind(claude)}:${await layoutPathKind(NodePath.join(claude, "workflows"))}`;
+}
+
+it("materializes five distinct layout structures for the layout generator", async () => {
+  await withTemp(async (root) => {
+    const signatures = new Map<LayoutKind, string>();
+    for (const kind of LAYOUT_KINDS) {
+      const caseDir = NodePath.join(root, "layouts", kind);
+      const level = NodePath.join(caseDir, "level");
+      const outside = NodePath.join(caseDir, "outside");
+      await NodeFSP.mkdir(level, { recursive: true });
+      await NodeFSP.mkdir(outside, { recursive: true });
+      await placeLayout(level, kind, outside);
+      signatures.set(kind, await layoutSignature(level));
+    }
+    expect(signatures.size).toBe(LAYOUT_KINDS.length);
+    expect(new Set(signatures.values()).size).toBe(LAYOUT_KINDS.length);
+    expect(signatures.get("none")).toBe("absent:absent");
+    expect(signatures.get("claude")).toBe("dir:absent");
+    expect(signatures.get("workflows")).toBe("dir:dir");
+    expect(signatures.get("claude-link")).toBe("symlink:absent");
+    expect(signatures.get("workflows-link")).toBe("dir:symlink");
+  });
+});
 
 it("saves into the nearest existing .claude location for every layout, and refuses symlinked ones", async () => {
   await withTemp(async (root) => {

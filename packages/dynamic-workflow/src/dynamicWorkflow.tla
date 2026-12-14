@@ -12,13 +12,13 @@
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS Agents, MaxConcurrency, MaxAgents, MaxItems, BatchSize,
-          MaxWorkflowCalls, TotalBudget, IdleLimit
+          MaxWorkflowCalls, TotalBudget, IdleLimit, OldJournal
 
-(* 旧日志固定在模块里：TLC 的配置文件只接受简单字面量，复杂结构必须来自规格或包装模块。 *)
-OldJournal == << [status |-> "completed", group |-> 0],
-               [status |-> "completed", group |-> 0],
-               [status |-> "failed", group |-> 1],
-               [status |-> "completed", group |-> 2] >>
+(* 完整常量组合的默认旧日志；MC 包装模块可换用更小的有界日志做秒级日常验证。 *)
+OldJournalDefault == << [status |-> "completed", group |-> 0],
+                        [status |-> "completed", group |-> 0],
+                        [status |-> "failed", group |-> 1],
+                        [status |-> "completed", group |-> 2] >>
 
 (* 首轮的完成序：重放按它逐个放行缓存结果，才能复现首轮的交错。 *)
 DoneAt == << 3, 0, 1, 2 >>
@@ -44,7 +44,8 @@ vars == <<runState, agentStatus, agentCopies, started, workflowCalls,
           spent, usageTracked, unreported, rejected,
           interrupt, stall>>
 
-Terminal == {"stopped", "completed", "failed"}
+Terminal == runState \in {"stopped", "completed", "failed"}
+StutterAtTerminal == Terminal /\ UNCHANGED vars
 RunningStates == {"running", "paused"}
 JournalGroups == {OldJournal[i].group : i \in 1..Len(OldJournal)}
 Unconsumed == (1..Len(OldJournal)) \ consumed
@@ -307,6 +308,7 @@ Next ==
     \/ Mismatch
     \/ Pause \/ Resume \/ Stop \/ Complete \/ FailRun
     \/ StallTick \/ HostProgress
+    \/ StutterAtTerminal
 
 \* 中断锁存后只允许收尾：FailRun/Stop 必须先被调度才能满足活性。
 ReleaseAny == \E i \in 1..Len(OldJournal) : Release(i)
@@ -379,22 +381,22 @@ WatchdogLatchAtLimit == stall = IdleLimit => interrupt = "latched"
 InterruptLatchedSticky == [](interrupt = "latched" => [] (interrupt = "latched"))
 
 \* 终态不再迁移。
-TerminalStable == []((runState \in Terminal) => [] (runState \in Terminal))
+TerminalStable == [](Terminal => []Terminal)
 
 \* 活性：看门狗触发后运行终将落地（否则死循环会把服务永久拖住）。
 InterruptLeadsToTerminal ==
-    [](runState \in RunningStates /\ interrupt = "latched" => <>(runState \in Terminal))
+    [](runState \in RunningStates /\ interrupt = "latched" => <>Terminal)
 
 \* 活性：一次运行中的访客要么把控制权交回宿主，要么被看门狗中断——不可能无限空转。
 WatchdogEventuallyFires ==
-    [](runState = "running" => <>(stall = 0 \/ interrupt = "latched" \/ runState \in Terminal))
+    [](runState = "running" => <>(stall = 0 \/ interrupt = "latched" \/ Terminal))
 
 \* 活性：待释放队列不会被卡死——运行中它终将排空（或运行落地）。
 PendingDrains ==
-    [](runState = "running" /\ pending /= {} => <>(pending = {} \/ runState \in Terminal))
+    [](runState = "running" /\ pending /= {} => <>(pending = {} \/ Terminal))
 
 \* 活性：没有活跃代理且中断未触发时，运行终将正常收尾。
 IdleRunTerminates ==
-    [](runState = "running" /\ interrupt = "idle" /\ ActiveCount = 0 => <>(runState \in Terminal))
+    [](runState = "running" /\ interrupt = "idle" /\ ActiveCount = 0 => <>Terminal)
 
 ============================================================================

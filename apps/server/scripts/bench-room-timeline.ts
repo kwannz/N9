@@ -1,6 +1,6 @@
 // 职责：同机实证房间时间线索引的读取性能：旧 json_extract JOIN、新 F008 覆盖索引、增量游标与摘要快路径。
 // 边界：开发期基准脚本，不进运行时；建库走真实迁移，数据形状固定为 4 成员线程 × 500 消息 × 5000 事件。
-// 不变量：旧/新查询读同一份数据；报告记录 median/p95/IQR 与 EXPLAIN QUERY PLAN；基准库用完即删。
+// 不变量：旧/新查询读同一份数据；报告记录 median/p95/IQR 与 EXPLAIN QUERY PLAN；新消息击穿摘要缓存后的全量重建独立计量；基准库用完即删。
 import { BotId, ThreadId } from "@t4tools/contracts";
 import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 // oxlint-disable effecttsgo/node-builtin-import -- the benchmark writes evidence files synchronously outside Effect.
@@ -239,6 +239,89 @@ const seed = (db: NodeSqlite.DatabaseSync) => {
   }
 };
 
+const insertNewRoomMessage = (
+  db: NodeSqlite.DatabaseSync,
+  input: {
+    readonly threadId: string;
+    readonly messageId: string;
+    readonly runId: string;
+    readonly createdAt: string;
+  },
+): void => {
+  const streamVersion = (
+    db
+      .prepare(
+        `SELECT COALESCE(MAX(stream_version), 0) + 1 AS next
+         FROM orchestration_events
+         WHERE aggregate_kind = 'thread' AND stream_id = ?`,
+      )
+      .get(input.threadId) as { readonly next: number }
+  ).next;
+  const marker = {
+    version: 1,
+    contextId: "room-marker",
+    label: "bench",
+    kind: "t4-room",
+    payload: {
+      roomId: ROOM_ID,
+      epoch: 0,
+      kind: "human",
+      author: { kind: "human", name: "User" },
+      sourceMessageId: input.messageId,
+    },
+  };
+  const payload = {
+    id: input.messageId,
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: null,
+    role: "user",
+    text: "new room message invalidates the cached summary",
+    context: { version: 1, records: [marker] },
+    createdBy: "user",
+    creationSource: "server",
+    attachments: [],
+    streaming: false,
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+  };
+  const payloadJson = JSON.stringify(payload);
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      `INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+      ) VALUES (?, ?, ?, NULL, ?, 0, ?, ?, ?)`,
+    ).run(
+      input.messageId,
+      input.threadId,
+      input.runId,
+      "user",
+      input.createdAt,
+      input.createdAt,
+      payloadJson,
+    );
+    db.prepare(
+      `INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+        command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+        metadata_json, application_event_version
+      ) VALUES (?, 'thread', ?, ?, 'message.updated', ?, NULL, NULL, NULL, 'server', ?, ?, 2)`,
+    ).run(
+      `event:${input.messageId}`,
+      input.threadId,
+      streamVersion,
+      input.createdAt,
+      payloadJson,
+      JSON.stringify({ runId: input.runId }),
+    );
+    db.exec("COMMIT");
+  } catch (cause) {
+    db.exec("ROLLBACK");
+    throw cause;
+  }
+};
+
 const oldTimelineSql = `
   SELECT
     m.payload_json AS payload_json,
@@ -370,6 +453,33 @@ const main = async () => {
         db.prepare(summaryProbeSql).get(ROOM_ID);
       });
 
+      insertNewRoomMessage(db, {
+        threadId: threadIds[0]!,
+        messageId: "msg:bench:invalidation",
+        runId: "run:bench:invalidation",
+        createdAt: now(100_000),
+      });
+      const readCachedWatermark = db.prepare(
+        "SELECT watermark_message_count FROM room_summaries WHERE room_id = ?",
+      );
+      const readSummaryProbe = db.prepare(summaryProbeSql);
+      const newSummaryRebuildAfterInvalidation = sample(() => {
+        const cached = readCachedWatermark.get(ROOM_ID) as
+          | { readonly watermark_message_count: number }
+          | undefined;
+        const probe = readSummaryProbe.get(ROOM_ID) as
+          | { readonly message_count: number; readonly max_sequence: number }
+          | undefined;
+        if (cached === undefined || probe === undefined) {
+          throw new Error("missing summary invalidation gate inputs");
+        }
+        if (probe.message_count <= cached.watermark_message_count) {
+          throw new Error("new room message did not invalidate the stored summary");
+        }
+        const rows = newRows();
+        buildRoomSummary(summaryInput(rows));
+      });
+
       const report = {
         generatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
         environment: {
@@ -385,6 +495,7 @@ const main = async () => {
           orchestrationEvents: THREAD_COUNT * MESSAGES_PER_THREAD + NOISE_EVENTS,
           indexedRows: Number(rowCount.count),
           noiseEvents: NOISE_EVENTS,
+          invalidationMessages: 1,
         },
         protocol: { warmups: WARMUPS, runs: RUNS, metric: "wall-clock milliseconds per full read" },
         metrics: {
@@ -393,6 +504,7 @@ const main = async () => {
           newDeltaCursor: summarize(newDelta),
           oldSummaryRebuild: summarize(oldSummary),
           newSummaryFastPath: summarize(newSummaryFast),
+          newSummaryRebuildAfterInvalidation: summarize(newSummaryRebuildAfterInvalidation),
         },
         speedups: {
           fullRead: Number(
@@ -431,12 +543,25 @@ const main = async () => {
               )
             ).toFixed(1),
           ),
+          summaryRebuildAfterInvalidation: Number(
+            (
+              percentile(
+                [...oldSummary].sort((a, b) => a - b),
+                0.5,
+              ) /
+              percentile(
+                [...newSummaryRebuildAfterInvalidation].sort((a, b) => a - b),
+                0.5,
+              )
+            ).toFixed(1),
+          ),
         },
         explain: {
           oldFullJoin: explain(db, oldTimelineSql, threadIds),
           newFullIndex: explain(db, newTimelineSql, [ROOM_ID]),
           newDeltaCursor: explain(db, newDeltaSql, [ROOM_ID, deltaCursor]),
           newSummaryFastPath: explain(db, summaryProbeSql, [ROOM_ID]),
+          newSummaryRebuildAfterInvalidation: explain(db, newTimelineSql, [ROOM_ID]),
         },
       };
 
@@ -497,6 +622,7 @@ interface Report {
     readonly orchestrationEvents: number;
     readonly indexedRows: number;
     readonly noiseEvents: number;
+    readonly invalidationMessages: number;
   };
   readonly protocol: {
     readonly warmups: number;
@@ -518,6 +644,7 @@ interface Report {
     readonly fullRead: number;
     readonly deltaRead: number;
     readonly summaryFastPath: number;
+    readonly summaryRebuildAfterInvalidation: number;
   };
   readonly explain: Record<string, ReadonlyArray<string>>;
 }
@@ -536,6 +663,7 @@ const renderMarkdown = (report: Report): string => {
 
 - 生成时间：${report.generatedAt}
 - 数据集：${report.dataset.roomThreads} 个成员线程 × ${report.dataset.messagesPerThread} 条消息 = ${report.dataset.projectionMessages} 条投影消息；${report.dataset.orchestrationEvents} 条 orchestration 事件（其中 ${report.dataset.noiseEvents} 条噪声）；${report.dataset.indexedRows} 条索引行。
+- 摘要缓存击穿场景：额外插入 ${report.dataset.invalidationMessages} 条房间消息，使存储摘要水位过期后执行全量重建。
 - 采样协议：预热 ${report.protocol.warmups} 次后计时 ${report.protocol.runs} 次；指标为每次完整读取的墙钟毫秒数。
 
 | 路径 | 中位数 ms | p95 ms | IQR ms | 最小 ms | 最大 ms |
@@ -547,6 +675,7 @@ ${metricRows}
 - 全量读取：**${report.speedups.fullRead}x**
 - 增量游标：**${report.speedups.deltaRead}x**
 - 投递摘要快路径：**${report.speedups.summaryFastPath}x**
+- 新消息击穿摘要缓存后全量重建：**${report.speedups.summaryRebuildAfterInvalidation}x**
 
 ## EXPLAIN QUERY PLAN
 

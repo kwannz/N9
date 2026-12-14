@@ -133,6 +133,16 @@ Replay ==
   /\ unlogged' = {}
   /\ UNCHANGED <<tasks, issues, merges, hooks, depth, verified, merged, merging>>
 
+Terminal ==
+  /\ unlogged = {}
+  /\ tasks = MaxTasks
+  /\ depth = MaxDepth
+  /\ merges = MaxTasks
+  /\ \A t \in TaskIds : merged[t] # None
+  /\ \A p \in ParentIds : merging[p] = 0
+
+StutterAtTerminal == Terminal /\ UNCHANGED vars
+
 Next ==
   \/ \E t \in TaskIds, journaled \in BOOLEAN :
        Dispatch(t, journaled) \/ CreateIssue(t, journaled)
@@ -143,6 +153,7 @@ Next ==
   \/ \E p \in ParentIds, t \in TaskIds, journaled \in BOOLEAN :
        Merge(p, t, journaled)
   \/ Replay
+  \/ StutterAtTerminal
 
 FairDispatch == \E t \in TaskIds : Dispatch(t, TRUE)
 

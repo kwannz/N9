@@ -1,6 +1,6 @@
 // 职责：C11 判分的单元与属性测试：脚本提取、替身代理执行与结构深校验。
 // 边界：只在隔离运行时里跑脚本；不调模型、不触网络、不写缓存。
-// 不变量：语法错误与结构不符都判失败；平凡返回（{}、[]、缺字段、重复路径）一律 fail。
+// 不变量：语法错误与结构不符都判失败；构造式非法样本必 fail 且 skipRate < 20%，合法样本必 pass。
 
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId } from "@t4tools/contracts";
@@ -183,45 +183,75 @@ return await pipeline(args.handlers, (handler) => agent("Audit " + handler))`,
   });
 });
 
-/** 契约之外的返回值形状：每个生成值都必须被判 fail。 */
-const trivialResult: fc.Arbitrary<unknown> = fc.oneof(
-  fc.constant({}),
-  fc.constant([]),
-  fc.constantFrom(null, true, 0, "", "report"),
-  fc.record({ findings: fc.constantFrom([], {}, "findings", 0) }, { requiredKeys: ["findings"] }),
-  fc.array(
-    fc.record({
-      path: fc.constantFrom("", "  ", "ok", "done"),
-      risk: fc.constantFrom("", " ", "risk"),
-    }),
-    { maxLength: 3 },
+/** 构造式非法返回值：缺 findings、非数组、缺字段、非字符串、空字段、错误路径与重复路径。 */
+const routePath = fc.constantFrom("src/routes/users.ts", "src/routes/orders.ts", "src/routes/a.ts");
+const riskText = fc.constantFrom("Unvalidated input", "Missing authorization");
+const fixText = fc.constantFrom("Validate every field", "Require a session");
+const nonString = fc.constantFrom<unknown>(null, true, 42, [], {}, ["src/routes/users.ts"]);
+const blankText = fc.constantFrom("", " ", "   ", "\n", "\t");
+const nonRoutePath = fc.constantFrom("ok", "done", "users", "route", "!@#");
+
+const invalidFinding: fc.Arbitrary<unknown> = fc.oneof(
+  fc.constantFrom<unknown>(null, true, 12, "finding", [], {}),
+  fc.record({ path: routePath, risk: riskText }, { requiredKeys: ["path", "risk"] }),
+  fc.record({ path: routePath, fix: fixText }, { requiredKeys: ["path", "fix"] }),
+  fc.record({ risk: riskText, fix: fixText }, { requiredKeys: ["risk", "fix"] }),
+  fc.record(
+    { path: fc.oneof(nonString, blankText, nonRoutePath), risk: riskText, fix: fixText },
+    { requiredKeys: ["path", "risk", "fix"] },
   ),
-  fc
-    .array(
-      fc.record({
-        path: fc.constantFrom("src/routes/users.ts", "src/routes/orders.ts", "src/routes/a.ts"),
-        risk: fc.constantFrom("risk", "", " "),
-        fix: fc.constantFrom("fix", "", " "),
-      }),
-      { maxLength: 4 },
-    )
-    .chain((findings) =>
-      fc.constant({ findings: findings.length === 0 ? [{}, {}] : [...findings, ...findings] }),
-    ),
+  fc.record(
+    { path: routePath, risk: fc.oneof(nonString, blankText), fix: fixText },
+    { requiredKeys: ["path", "risk", "fix"] },
+  ),
+  fc.record(
+    { path: routePath, risk: riskText, fix: fc.oneof(nonString, blankText) },
+    { requiredKeys: ["path", "risk", "fix"] },
+  ),
 );
+
+const invalidC11Result: fc.Arbitrary<unknown> = fc.oneof(
+  // 错误顶层结构：非对象、缺 findings、findings 非数组或为空数组。
+  fc.constantFrom<unknown>(null, true, 0, "report", [], {}),
+  fc.record(
+    { findings: fc.constantFrom<unknown>(null, 0, "findings", true, {}, []) },
+    { requiredKeys: ["findings"] },
+  ),
+  fc.constant({ findings: [] }),
+  // findings 中的条目非法。
+  fc.array(invalidFinding, { minLength: 1, maxLength: 3 }).map((findings) => ({ findings })),
+  // 重复路径。
+  fc.constant({
+    findings: [
+      { path: "src/routes/users.ts", risk: "risk", fix: "fix" },
+      { path: "src/routes/users.ts", risk: "risk", fix: "fix" },
+    ],
+  }),
+);
+
+const INVALID_RUNS = 40;
+const VALID_RUNS = 20;
 
 describe("T4 Harness C11 deep validation", () => {
   it("never passes a generated return that breaks the findings contract", async () => {
-    await fc.assert(
-      fc.asyncProperty(trivialResult, async (value) => {
-        // 属性前提：生成值本身不满足契约；深校验必须与判分一致。
-        fc.pre(!checkC11Result(value).ok);
+    let invalidSamples = 0;
+    const details = await fc.check(
+      fc.asyncProperty(invalidC11Result, async (value) => {
+        expect(checkC11Result(value).ok, JSON.stringify(value)).toBe(false);
         const graded = await gradeT4HarnessC11Script(scriptReturning(value));
         expect(graded.observation.resultStructureOk).toBe(false);
         expect(graded.verdict).toBe("fail");
+        invalidSamples += 1;
       }),
-      { numRuns: 20 },
+      { numRuns: INVALID_RUNS },
     );
+    const total = details.numRuns + details.numSkips;
+    const skipRate = total === 0 ? 1 : details.numSkips / total;
+    expect(details.failed, details.failed ? String(details.errorInstance) : undefined).toBe(false);
+    expect(details.numSkips).toBe(0);
+    expect(skipRate).toBeLessThan(0.2);
+    expect(invalidSamples).toBeGreaterThanOrEqual(INVALID_RUNS);
+    expect(invalidSamples).toBe(details.numRuns);
   });
 
   it("passes a generated findings list that satisfies every contract field", async () => {
@@ -234,14 +264,23 @@ describe("T4 Harness C11 deep validation", () => {
           fix: `Fix ${id}`,
         })),
       }));
-    await fc.assert(
+    let validSamples = 0;
+    const details = await fc.check(
       fc.asyncProperty(validResult, async (value) => {
         expect(checkC11Result(value)).toEqual({ ok: true, problems: [] });
         const graded = await gradeT4HarnessC11Script(scriptReturning(value));
         expect(graded.verdict).toBe("pass");
         expect(graded.observation.result).toEqual(value);
+        validSamples += 1;
       }),
-      { numRuns: 10 },
+      { numRuns: VALID_RUNS },
     );
+    const total = details.numRuns + details.numSkips;
+    const skipRate = total === 0 ? 1 : details.numSkips / total;
+    expect(details.failed, details.failed ? String(details.errorInstance) : undefined).toBe(false);
+    expect(details.numSkips).toBe(0);
+    expect(skipRate).toBeLessThan(0.2);
+    expect(validSamples).toBeGreaterThanOrEqual(VALID_RUNS);
+    expect(validSamples).toBe(details.numRuns);
   });
 });

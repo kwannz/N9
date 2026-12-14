@@ -121,6 +121,9 @@ Cancel ==
   /\ status' = "cancelled"
   /\ UNCHANGED <<phase, corrections, rung, messages, modelSwitches, lastVerdicts>>
 
+Terminal == status \in {"complete", "cancelled"}
+StutterAtTerminal == Terminal /\ UNCHANGED vars
+
 Next ==
   \/ \E v \in [1..MaxGates -> Verdicts] :
        \/ SubmitAdvance(v)
@@ -134,6 +137,7 @@ Next ==
   \/ HumanRetry
   \/ HumanStop
   \/ Cancel
+  \/ StutterAtTerminal
 
 FairSubmission ==
   \E v \in [1..MaxGates -> Verdicts] :

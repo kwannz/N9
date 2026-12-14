@@ -1,0 +1,3 @@
+---- MODULE MCrecursive ----
+EXTENDS recursive
+====
