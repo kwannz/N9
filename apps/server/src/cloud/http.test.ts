@@ -298,10 +298,25 @@ describe("link proof over a non-loopback transport", () => {
     }),
   );
 
-  it.effect("rejects unauthenticated requests", () =>
+  it.effect("requires relay configuration permission for credential-free open access", () =>
     Effect.gen(function* () {
       const { post } = yield* linkProofClient;
       const response = yield* post("/api/connect/link-proof", proofRequest);
+      expect(response.status).toBe(403);
+      expect(yield* responseJson(response)).toMatchObject({
+        code: "insufficient_scope",
+        requiredScope: "relay:write",
+        requiredPermission: "relay:configure",
+      });
+    }),
+  );
+
+  it.effect("rejects an explicit invalid bearer token", () =>
+    Effect.gen(function* () {
+      const { post } = yield* linkProofClient;
+      const response = yield* post("/api/connect/link-proof", proofRequest, {
+        authorization: "Bearer invalid",
+      });
       expect(response.status).toBe(401);
     }),
   );
