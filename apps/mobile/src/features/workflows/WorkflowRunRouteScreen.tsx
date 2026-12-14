@@ -12,6 +12,7 @@ import {
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t4tools/client-runtime/workflows";
+import { formatInterrogateSummary } from "@t4tools/client-runtime/dynamic-workflow-card";
 import { EnvironmentId, type WorkflowQuestion } from "@t4tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
@@ -32,7 +33,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatInterrogateSummary } from "../threads/dynamicWorkflowCard.logic";
 import {
   Card,
   Facts,

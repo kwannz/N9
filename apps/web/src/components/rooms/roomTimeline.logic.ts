@@ -120,19 +120,6 @@ export function roomTimelineTailKey(items: ReadonlyArray<RoomTimelineItem>): str
   return last === undefined ? "empty" : `${timelineTailIdentity(last)}:${last.order}`;
 }
 
-/**
- * One cursor page landing on the window this view already shows. The merge runs even when the page
- * is empty: an empty page is the server saying the window's transient cards (the paused notice and
- * waiting proposals) are gone, so keeping them would leave a stale notification on screen.
- */
-export function applyRoomTimelineIncrement(
-  base: ReadonlyArray<RoomTimelineItem>,
-  delta: ReadonlyArray<RoomTimelineItem>,
-  limit = ROOM_TIMELINE_RENDER_LIMIT,
-): ReadonlyArray<RoomTimelineItem> {
-  return mergeRoomTimelineIncrement(base, delta, limit);
-}
-
 /** One human utterance that only exists locally until the server timeline carries it. */
 export interface OptimisticRoomMessage {
   readonly localId: string;

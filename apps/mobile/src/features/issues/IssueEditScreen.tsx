@@ -1,3 +1,8 @@
+/**
+ * 职责：本地 issue 的 title / body / blockedBy 单字段编辑页：草稿、blocker 芯片与保存。
+ * 边界：只调 issueEnvironment.update；写权限由 useIssueAccess 门控，纯逻辑来自 shared.
+ * 核心不变量：保存补丁只带被编辑的字段，改 blockedBy 绝不覆写 body；未改动或非法输入不可保存。
+ */
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -12,10 +17,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
 import {
   blockerKeysOf,
+  buildIssueFieldUpdatePatch,
   normalizeBlockerKeys,
   parseBlockerKeyText,
   toggleBlockerKey,
-} from "./issueDependencies.logic";
+} from "@t4tools/shared/issueDependencies";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
@@ -58,11 +64,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         ...target,
         input: {
           ...target.input,
-          ...(isBlockers
-            ? { blockedBy: [...blockers] }
-            : isTitle
-              ? { title: value.trim() }
-              : { body: value }),
+          ...buildIssueFieldUpdatePatch(params.field, value, params.issueKey),
         },
       }),
     );

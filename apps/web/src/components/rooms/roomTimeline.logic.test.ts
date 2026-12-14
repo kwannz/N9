@@ -12,12 +12,14 @@ import {
   type RoomTellHandoff,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
-import { roomTimelineAfterSequence } from "@t4tools/client-runtime/state/rooms";
+import {
+  mergeRoomTimelineIncrement,
+  roomTimelineAfterSequence,
+} from "@t4tools/client-runtime/state/rooms";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  applyRoomTimelineIncrement,
   completeMention,
   handoffCapsuleFacts,
   mentionCandidates,
@@ -567,7 +569,7 @@ const transientKeys = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<st
 const messageIds = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<string> =>
   items.flatMap((item) => (item.type === "message" ? [item.messageId] : []));
 
-describe("applyRoomTimelineIncrement", () => {
+describe("mergeRoomTimelineIncrement", () => {
   it("clears the transient cards on an empty page and keeps every durable message", () => {
     fc.assert(
       fc.property(
@@ -590,7 +592,7 @@ describe("applyRoomTimelineIncrement", () => {
 
           const after = mergeRoomTimeline({
             members: [host, red],
-            items: applyRoomTimelineIncrement(window, []),
+            items: mergeRoomTimelineIncrement(window, []),
             epoch: 0,
           });
           // The empty page is the server saying nothing is waiting any more.
@@ -598,7 +600,7 @@ describe("applyRoomTimelineIncrement", () => {
           expect(messageIds(after)).toEqual(messageIds(before));
 
           // A page with only new messages still drops the old transients and keeps the rest.
-          const next = applyRoomTimelineIncrement(
+          const next = mergeRoomTimelineIncrement(
             window,
             laterTexts.map((text, index) =>
               message({
@@ -626,7 +628,7 @@ describe("applyRoomTimelineIncrement", () => {
           ...Array.from({ length: notices }, (_, index) => notice(2 + index)),
           proposal({ deliveryId: `delivery:${epoch}`, target: red.memberId, order: 9, epoch }),
         ];
-        const cleared = applyRoomTimelineIncrement(window, []);
+        const cleared = mergeRoomTimelineIncrement(window, []);
         expect(mergeRoomTimeline({ members: [host], items: cleared, epoch: epoch + 1 })).toEqual([
           message({ id: "room:1", order: 1, eventSequence: 1, text: "hello" }),
         ]);
@@ -665,7 +667,7 @@ describe("applyRoomTimelineIncrement", () => {
         for (const page of [...pages.keys()].sort((left, right) => left - right)) {
           const delta = pages.get(page) ?? [];
           const cursor = roomTimelineAfterSequence(items) ?? 0;
-          const merged = applyRoomTimelineIncrement(items, delta);
+          const merged = mergeRoomTimelineIncrement(items, delta);
           const nextCursor = roomTimelineAfterSequence(merged) ?? 0;
           // The cursor never rewinds, and a page carrying a message always moves it forward.
           expect(nextCursor).toBeGreaterThanOrEqual(cursor);

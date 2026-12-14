@@ -13,6 +13,7 @@ import {
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t4tools/client-runtime/workflows";
+import { formatInterrogateSummary } from "@t4tools/client-runtime/dynamic-workflow-card";
 import type { EnvironmentId, WorkflowQuestion } from "@t4tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -49,7 +50,6 @@ import {
   useWorkflowSubjectOpener,
   workflowSubjectLine,
 } from "./WorkflowSubject.tsx";
-import { formatInterrogateSummary } from "../thread/dynamicWorkflowCard.logic.ts";
 import { WorkflowTimeline } from "./WorkflowTimeline.tsx";
 
 // Module-level, so the field is focused when it mounts and not again on each render.

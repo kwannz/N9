@@ -12,6 +12,13 @@ import {
   ProjectId,
   type ProjectId as ProjectIdType,
 } from "@t4tools/contracts";
+import {
+  initialCreateTarget,
+  localCreateTargets,
+  parseBlockerKeyText,
+  toggleBlockerKey,
+  type LocalCreateTarget,
+} from "@t4tools/shared/issueDependencies";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -30,13 +37,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { refreshIssueLists } from "./issueAccess.ts";
-import {
-  initialCreateTarget,
-  localCreateTargets,
-  parseBlockerKeyText,
-  toggleBlockerKey,
-  type LocalCreateTarget,
-} from "./issueDependencies.logic.ts";
 
 /** apps/mobile's IssueCreateScreen: a local issue filed into one of this device's projects. */
 export function IssueCreateScreen() {

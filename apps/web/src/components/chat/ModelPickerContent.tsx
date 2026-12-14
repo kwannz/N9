@@ -108,7 +108,10 @@ export function resolveModelPickerSelectedModel(input: {
       availableModels.find((option) => option.isDefault)
     );
   }
-  return input.options.find((option) => option.slug === input.model);
+  return (
+    input.options.find((option) => option.slug === input.model) ??
+    input.options.find((option) => option.aliases?.includes(input.model))
+  );
 }
 
 function shouldIncludeModelPickerOption(input: {

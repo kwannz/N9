@@ -10,6 +10,13 @@ import {
   IssueTrackerKind,
   ProjectId,
 } from "@t4tools/contracts";
+import {
+  initialCreateTarget,
+  localCreateTargets,
+  parseBlockerKeyText,
+  toggleBlockerKey,
+  type LocalCreateTarget,
+} from "@t4tools/shared/issueDependencies";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -27,13 +34,6 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
-import {
-  initialCreateTarget,
-  localCreateTargets,
-  parseBlockerKeyText,
-  toggleBlockerKey,
-  type LocalCreateTarget,
-} from "./issueDependencies.logic";
 import { issueCommandError } from "./issuePresentation";
 
 /** A menu's trigger: no pressable of its own, so the native menu receives the tap. */

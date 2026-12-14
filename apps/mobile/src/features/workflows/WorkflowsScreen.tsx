@@ -12,6 +12,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t4tools/client-runtime/workflows";
+import { formatInterrogateSummary } from "@t4tools/client-runtime/dynamic-workflow-card";
 import type { EnvironmentId, WorkflowRunsSnapshot } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -34,7 +35,6 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatInterrogateSummary } from "../threads/dynamicWorkflowCard.logic";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [

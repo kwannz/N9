@@ -1,13 +1,15 @@
 /**
- * 职责：守护 Nitro 端本地 issue 新建与依赖编辑的纯逻辑：key 规范化、候选过滤与可建目标筛选。
+ * 职责：守护本地 issue 新建与依赖编辑的纯逻辑：key 规范化、候选过滤、可建目标筛选与单字段补丁。
  * 边界：只测纯函数；夹具是手写的最小契约值，不经过 RPC、存储或渲染层。
- * 核心不变量：blocker 去自环、去空、大小写无关去重且保序；候选与目标只含当前可见的合法项。
+ * 核心不变量：blocker 去自环、去空、大小写无关去重且保序；候选与目标只含当前可见的合法项；
+ *             单字段补丁只带被编辑的键，`blockedBy` 绝不带 `body` / `title`。
  */
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   blockerCandidates,
+  buildIssueFieldUpdatePatch,
   initialCreateTarget,
   localCreateTargets,
   normalizeBlockerKey,
@@ -16,7 +18,7 @@ import {
   toggleBlockerKey,
   type BlockerSourceRow,
   type LocalCreateProject,
-} from "./issueDependencies.logic.ts";
+} from "./issueDependencies.ts";
 
 const row = (input: {
   readonly key: string;
@@ -97,6 +99,51 @@ describe("normalizeBlockerKeys", () => {
     expect(toggleBlockerKey(["2", "3"], "#3", "1")).toEqual(["2"]);
     expect(toggleBlockerKey(["2"], "1", "1")).toEqual(["2"]);
     expect(toggleBlockerKey(["2"], "  ", "1")).toEqual(["2"]);
+  });
+});
+
+describe("buildIssueFieldUpdatePatch", () => {
+  it("writes only the edited title, trimmed", () => {
+    expect(buildIssueFieldUpdatePatch("title", "  New title ", "1")).toEqual({
+      title: "New title",
+    });
+  });
+
+  it("keeps the body byte for byte, leading spaces included", () => {
+    expect(buildIssueFieldUpdatePatch("body", "\n    code block\n", "1")).toEqual({
+      body: "\n    code block\n",
+    });
+  });
+
+  it("parses blocked by text instead of writing it anywhere else", () => {
+    expect(buildIssueFieldUpdatePatch("blockedBy", "#4, 6\n9; 4", "9")).toEqual({
+      blockedBy: ["4", "6"],
+    });
+  });
+
+  it("∀ field and text: the patch carries exactly one key, and only blockedBy is self-loop free", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("title" as const, "body" as const, "blockedBy" as const),
+        fc.string(),
+        fc.stringMatching(/^[0-9]{1,3}$/u),
+        (field, value, selfKey) => {
+          const patch = buildIssueFieldUpdatePatch(field, value, selfKey);
+          expect(Object.keys(patch)).toEqual([field]);
+          if (field === "blockedBy") {
+            expect(patch).not.toHaveProperty("body");
+            expect(patch).not.toHaveProperty("title");
+            const keys = (patch as { readonly blockedBy: ReadonlyArray<string> }).blockedBy;
+            expect(keys).toEqual(normalizeBlockerKeys(value.split(/[\s,;]+/u), selfKey));
+            expect(new Set(keys.map((key) => key.toLowerCase())).size).toBe(keys.length);
+            for (const key of keys) expect(key.toLowerCase()).not.toBe(selfKey.toLowerCase());
+            // No blank key survives: the tracker would refuse the whole set.
+            for (const key of keys) expect(key.trim()).toBe(key);
+            expect(keys.every((key) => key.length > 0)).toBe(true);
+          }
+        },
+      ),
+    );
   });
 });
 

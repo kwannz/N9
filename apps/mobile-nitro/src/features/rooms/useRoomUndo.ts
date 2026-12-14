@@ -1,12 +1,16 @@
 /**
  * 职责：Nitro 端房间删成员/删置顶/停房的 4s 撤回：先本地隐藏，4s 到点才发一次真 RPC。
- * 边界：只持计时器与三个写命令；状态转移全在 roomUndo.logic（底层 shared/coyoteUndo）。
+ * 边界：只持计时器与三个写命令；状态转移全在 `@t4tools/shared/coyoteUndo` 的通用状态机里。
  * 核心不变量：undo 之后没有任何 RPC；一次 arm 至多提交一次；卸载即撤销计时器。
  */
 import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
 import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
 import { RoomMemberId, type EnvironmentId, type RoomId } from "@t4tools/contracts";
-import type { CoyoteUndoState } from "@t4tools/shared/coyoteUndo";
+import {
+  advanceCoyoteUndo,
+  idleCoyoteUndo,
+  type CoyoteUndoState,
+} from "@t4tools/shared/coyoteUndo";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -15,14 +19,13 @@ import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { roomContextEnvironment, roomEnvironment } from "./roomAtoms.ts";
-import {
-  ROOM_UNDO_GRACE_MS,
-  armRoomUndo,
-  armedRoomUndoAction,
-  elapseRoomUndo,
-  undoRoomUndo,
-  type RoomUndoAction,
-} from "./roomUndo.logic.ts";
+
+const ROOM_UNDO_GRACE_MS = 4_000;
+
+export type RoomUndoAction =
+  | { readonly kind: "removeMember"; readonly id: string }
+  | { readonly kind: "removePin"; readonly id: string }
+  | { readonly kind: "stop"; readonly id: string };
 
 export interface RoomUndoController {
   /** The action the bar is holding; null once committed or undone. */
@@ -76,7 +79,10 @@ export function useRoomUndo(props: {
       }
       const current = held.current;
       if (current === null || current.status !== "armed") return;
-      const elapsed = elapseRoomUndo(current, ROOM_UNDO_GRACE_MS);
+      const elapsed = advanceCoyoteUndo(current, {
+        kind: "elapse",
+        elapsedMs: ROOM_UNDO_GRACE_MS,
+      });
       held.current = null;
       if (elapsed.commit === null) return;
       const latest = commitRef.current;
@@ -102,14 +108,21 @@ export function useRoomUndo(props: {
   const arm = (action: RoomUndoAction) => {
     // One bar at a time: a second destructive tap waits for this one to settle.
     if (held.current !== null) return;
-    const outcome = armRoomUndo(action);
+    const outcome = advanceCoyoteUndo(idleCoyoteUndo<RoomUndoAction>(), {
+      kind: "arm",
+      action,
+      graceMs: ROOM_UNDO_GRACE_MS,
+    });
     held.current = outcome.state;
     setState(outcome.state);
     timer.current = setTimeout(() => {
       timer.current = null;
       const current = held.current;
       if (current === null) return;
-      const elapsed = elapseRoomUndo(current, ROOM_UNDO_GRACE_MS);
+      const elapsed = advanceCoyoteUndo(current, {
+        kind: "elapse",
+        elapsedMs: ROOM_UNDO_GRACE_MS,
+      });
       held.current = null;
       setState(null);
       if (elapsed.commit !== null) void commit(elapsed.commit);
@@ -117,13 +130,16 @@ export function useRoomUndo(props: {
   };
 
   const undo = () => {
-    const current = held.current;
-    if (current === null) return;
-    undoRoomUndo(current);
+    // Undoing sends nothing: the RPC is only ever written by the elapsed grace period.
+    if (held.current === null) return;
     held.current = null;
     clearTimer();
     setState(null);
   };
 
-  return { action: state === null ? null : armedRoomUndoAction(state), arm, undo };
+  return {
+    action: state !== null && state.status === "armed" ? state.action : null,
+    arm,
+    undo,
+  };
 }

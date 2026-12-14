@@ -21,6 +21,10 @@
       "types": "./src/turnFoldReplies.ts",
       "default": "./src/turnFoldReplies.ts"
     },
+    "./dynamic-workflow-card": {
+      "types": "./src/dynamicWorkflowCard.ts",
+      "default": "./src/dynamicWorkflowCard.ts"
+    },
     "./highlighting-extensions": {
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"

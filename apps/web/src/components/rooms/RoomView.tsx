@@ -13,6 +13,7 @@ import type {
 } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomTimelineAfterSequence,
   roomTimelineSignature,
@@ -49,7 +50,6 @@ import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
-  applyRoomTimelineIncrement,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
   roomTimelineTailKey,
@@ -191,6 +191,8 @@ export function RoomView(props: {
         return false;
       }
       if (latestItemsRef.current.roomId !== requestRoomId) {
+        // The window now shows another room: this page belongs to the one the user left.
+        pendingIncrement.current = false;
         incrementInFlight.current = false;
         return false;
       }
@@ -203,7 +205,7 @@ export function RoomView(props: {
         return true;
       }
       const delta = result.value;
-      const nextItems = applyRoomTimelineIncrement(latestItemsRef.current.items, delta.items);
+      const nextItems = mergeRoomTimelineIncrement(latestItemsRef.current.items, delta.items);
       // The trailing pass reads this cursor and baseline, so the ref moves before the render does.
       latestItemsRef.current = {
         roomId: requestRoomId,

@@ -1,18 +1,17 @@
 /**
  * 职责：workflow 审批卡与 interrogate 摘要的纯判定：何时等审批、阶段折叠、按钮门控与摘要文案。
- * 边界：不读 atom、不发 RPC、不碰 react-native；组件只负责订阅与渲染，判定都收在这里。
+ * 边界：不读 atom、不发 RPC、不碰任何 UI 运行时；web/mobile/mobile-nitro 只传自己的 resolver 进来。
  * 核心不变量：Always 只随 canRemember 出现；可点必须同时具备展示性与权限；折叠不丢阶段。
  */
-import type { RuntimeSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
 import type {
   DynamicWorkflowApproval,
   DynamicWorkflowApprovalPhase,
   OrchestrationV2Subagent,
   WorkflowInterrogateSummary,
 } from "@t4tools/contracts";
-import { msg } from "gt-react-native";
+import { mFallback, msg, type M } from "gt-i18n";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { RuntimeSubagentStatus } from "./state/subagentRuntime.ts";
 
 /** 审批卡默认列出的阶段数；超过它就先折叠，展开才列全。 */
 export const APPROVAL_PHASE_LIMIT = 3;
@@ -125,7 +124,7 @@ export function interrogateVendorCount(seats: ReadonlyArray<{ readonly vendor: s
 
 export function formatInterrogateSummary(
   summary: Pick<WorkflowInterrogateSummary, "seats" | "survived" | "dropped">,
-  resolve: MessageResolver = m,
+  resolve: M = mFallback,
 ): string {
   return resolve(
     msg`${{ seats: count(summary.seats.length) }} seats · ${{ vendors: interrogateVendorCount(summary.seats) }} vendors · ${{ survived: count(summary.survived) }} survived · ${{ dropped: count(summary.dropped) }} dropped`,
