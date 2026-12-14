@@ -7,7 +7,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -17,6 +17,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
 import { RoomView } from "../rooms/RoomView";
+import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
 import { Button } from "../ui/button";
@@ -27,6 +28,9 @@ import {
   botModelChoices,
   defaultSelectedBotIds,
   pickHostThreadRoom,
+  preferredRoomIdForThread,
+  rememberDisplayedRoomMembers,
+  rememberPreferredRoom,
   selectPreferredBotModel,
 } from "./threadT4BotsPanel.logic";
 
@@ -37,6 +41,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const roomsLabsEnabled = useRoomsLabsEnabled();
   const shell = useQuietThreadShell(threadRef);
   const settings = useEnvironmentSettings(threadRef.environmentId);
   const providers =
@@ -48,7 +53,9 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const createRoom = useAtomCommand(roomEnvironment.create, { reportFailure: false });
   const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
   const listQuery = useEnvironmentQuery(
-    roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} }),
+    roomsLabsEnabled
+      ? roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} })
+      : null,
   );
   const [selection, setSelection] = useState<{
     readonly threadKey: string;
@@ -89,9 +96,10 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const projectRooms = availableRooms.filter(
     (summary) =>
       (projectId !== null && summary.room.projectId === projectId) ||
-      summary.room.hostThreadId === threadRef.threadId,
+      summary.room.hostThreadId === threadRef.threadId ||
+      summary.members.some((member) => member.threadId === threadRef.threadId),
   );
-  const hostRoom = pickHostThreadRoom(projectRooms, threadRef);
+  const hostRoom = pickHostThreadRoom(projectRooms, threadRef, preferredRoomIdForThread(threadKey));
   const selectedRoom =
     selectedRoomId === null
       ? null
@@ -99,7 +107,9 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const activeRoom = selectedRoom ?? hostRoom;
   const showCard = creating || activeRoom === null;
   const botsQuery = useEnvironmentQuery(
-    showCard ? roomEnvironment.bots({ environmentId: threadRef.environmentId, input: {} }) : null,
+    roomsLabsEnabled && showCard
+      ? roomEnvironment.bots({ environmentId: threadRef.environmentId, input: {} })
+      : null,
   );
   const bots = botsQuery.data?.bots ?? [];
   const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, projectId));
@@ -113,6 +123,14 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const productName = messages(msg("T4 Bots"));
   const defaultRoomName = shell === null ? productName : `${shell.title} · ${productName}`;
   const roomNameValue = roomName.trim().length > 0 ? roomName.trim() : defaultRoomName;
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- mirrors the visible room's members for read-only toast suppression outside React
+  useEffect(() => {
+    rememberDisplayedRoomMembers(
+      threadKey,
+      activeRoom === null ? null : activeRoom.members.map((member) => member.threadId),
+    );
+    return () => rememberDisplayedRoomMembers(threadKey, null);
+  }, [threadKey, activeRoom]);
 
   const updateSelection = (patch: Partial<{ roomId: RoomId | null; creating: boolean }>) =>
     setSelection((current) => {
@@ -134,7 +152,15 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   };
 
   const createGroupChat = async () => {
-    if (shell === null || submitting || checkedBots.length === 0 || !canCreate || !canAddMember)
+    if (
+      !roomsLabsEnabled ||
+      shell === null ||
+      submitting ||
+      checkedBots.length === 0 ||
+      modelChoices.length === 0 ||
+      !canCreate ||
+      !canAddMember
+    )
       return;
     setSubmitting(true);
     setCardError(null);
@@ -157,6 +183,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     }
     const roomId = created.value.room.id;
     setCreatedRoom({ threadKey, summary: created.value });
+    rememberPreferredRoom(threadKey, roomId);
     const failures: Array<string> = [];
     for (const bot of checkedBots) {
       const preferred = selectPreferredBotModel(bot, modelChoices, null);
@@ -165,14 +192,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
         overrideKey === undefined
           ? null
           : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
-      const selectedChoice =
-        overrideChoice ??
-        (preferred === null
-          ? null
-          : (modelChoices.find(
-              (choice) =>
-                choice.instanceId === preferred.instanceId && choice.model === preferred.model,
-            ) ?? null));
+      const selectedChoice = overrideChoice ?? preferred;
       const added = await addMember({
         environmentId: threadRef.environmentId,
         input: {
@@ -198,6 +218,19 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     if (failures.length > 0) setCardError(failures.join(" · "));
   };
 
+  if (!roomsLabsEnabled) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center">
+        <h2 className="font-semibold text-sm">
+          <T>T4 Bots are off</T>
+        </h2>
+        <p className="text-muted-foreground text-xs">
+          <T>Turn on T4 Bots in Labs to use the T4 Bots side chat.</T>
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-3 py-2">
@@ -208,6 +241,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               onValueChange={(value) => {
                 if (typeof value !== "string" || value.length === 0) return;
                 setAddingMember(false);
+                rememberPreferredRoom(threadKey, value);
                 updateSelection({ roomId: value as RoomId, creating: false });
               }}
             >
@@ -287,16 +321,11 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               {bots.map((bot) => {
                 const preferred = selectPreferredBotModel(bot, modelChoices, null);
                 const overrideKey = modelOverrides[bot.id];
-                const selectedKey =
-                  overrideKey !== undefined
-                    ? overrideKey
-                    : preferred === null
-                      ? ""
-                      : (modelChoices.find(
-                          (choice) =>
-                            choice.instanceId === preferred.instanceId &&
-                            choice.model === preferred.model,
-                        )?.key ?? "");
+                const overrideChoice =
+                  overrideKey === undefined
+                    ? null
+                    : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
+                const selectedKey = (overrideChoice ?? preferred)?.key ?? "";
                 const preview = bot.persona.trim().slice(0, 140);
                 return (
                   <li
@@ -391,6 +420,11 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               }}
             />
           </label>
+          {modelChoices.length === 0 ? (
+            <p role="alert" className="text-warning text-xs">
+              <T>Enable at least one available model in Settings before starting a group chat.</T>
+            </p>
+          ) : null}
           {cardError === null ? null : (
             <p role="alert" className="text-destructive text-xs">
               {cardError}
@@ -415,6 +449,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                 submitting ||
                 shell === null ||
                 checkedBots.length === 0 ||
+                modelChoices.length === 0 ||
                 !canCreate ||
                 !canAddMember
               }

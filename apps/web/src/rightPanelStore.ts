@@ -1792,7 +1792,9 @@ useRightPanelStore.subscribe((next, previous) => {
 });
 
 function isConversationSurface(surface: RightPanelSurface) {
-  return surface.kind === "thread" || surface.kind === "linked-thread";
+  return (
+    surface.kind === "thread" || surface.kind === "linked-thread" || surface.kind === "t4-bots"
+  );
 }
 
 /**

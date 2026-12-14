@@ -18,11 +18,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import {
-  botModelChoices,
-  selectPreferredBotModel,
-  type BotModelChoice,
-} from "../chat/threadT4BotsPanel.logic";
+import { botModelChoices, selectPreferredBotModel } from "../chat/threadT4BotsPanel.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -43,18 +39,6 @@ const NEW_BOT = "__new__";
 const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
 
 type MemberThreadMode = "auto" | "existing";
-
-function choiceForSelection(
-  choices: ReadonlyArray<BotModelChoice>,
-  selection: { readonly instanceId: string; readonly model: string } | null,
-): BotModelChoice | null {
-  if (selection === null) return null;
-  return (
-    choices.find(
-      (choice) => choice.instanceId === selection.instanceId && choice.model === selection.model,
-    ) ?? null
-  );
-}
 
 export function AddMemberDialog(props: {
   readonly environmentId: EnvironmentId;
@@ -117,8 +101,7 @@ export function AddMemberDialog(props: {
   const preferredSelection = selectPreferredBotModel(existingBot, modelChoices, null);
   const manualModel =
     modelKey === "" ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
-  const selectedModel =
-    manualModel ?? choiceForSelection(modelChoices, preferredSelection) ?? modelChoices[0] ?? null;
+  const selectedModel = manualModel ?? preferredSelection ?? modelChoices[0] ?? null;
   const valid =
     !submitting &&
     (memberThreadMode === "auto" || (thread !== null && !modeAboveHost)) &&

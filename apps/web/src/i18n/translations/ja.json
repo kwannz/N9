@@ -17257,7 +17257,7 @@
   "6601877529f4e924": "2 行のフォルダー行",
   "4d8fc9313e363b2d": "タイトルのメニューまたは右クリックメニューから、スレッドを別ウィンドウで開けます。",
   "d5955ff43dc976f4": "スレッドのポップアウトウィンドウ",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "OpenAI 互換または Anthropic 互換のエンドポイントを Pi のプロバイダーとして実行します。有効にした後、プロバイダーでエンドポイントを追加してください。",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "ゲストリンク",
@@ -18013,12 +18013,12 @@
   "03061f8b23d9e122": "Google アカウント",
   "acb057fb20f6832a": "Gemini API キー",
   "100e50358fc96dc1": "ローカルコマンド",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "エンドポイント URL",
+  "6714322d2cc16303": "API エンドポイントのベース URL（例: https://api.deepseek.com）。",
+  "90f2431a57a9cb4f": "プロトコル",
+  "b1024eb645d00883": "エンドポイントが話すワイヤプロトコル。記録済みのプロトコルのみ提供されます。",
+  "c0d72f25bfddee42": "このエンドポイントを実行する Pi コーディングエージェントのバイナリのパスです。",
+  "1fa8c8fbcc35fbcb": "ホストに別途保存され、保存先のエンドポイント URL にのみ送信されます。",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -22699,5 +22699,49 @@
   "8a7fde7c3ead39fc": "レビューガイドの準備ができました",
   "6d7f7e9d1c304fbf": "レビューガイドの作成に失敗しました",
   "3c0251c48f1b09b1": "ガイドを開く",
-  "f105ebba00bd4f07": "レビューガイドを開始できませんでした"
+  "f105ebba00bd4f07": "レビューガイドを開始できませんでした",
+  "f05d33376a1600ca": "T4 Bots に戻る",
+  "8dbbee6edcf0335e": "T4 Bots のサイドチャットを使うには、Labs で T4 Bots を有効にしてください。",
+  "cbcf6e42299b26da": "グループチャットを開始する前に、設定で利用可能なモデルを少なくとも 1 つ有効にしてください。",
+  "b845e7c4b60b98a0": "T4 Harness を有効にできませんでした",
+  "5a6566c6fd40da9c": "この環境でプロバイダーを管理する権限がありません。",
+  "fd6b31e6fc7463f7": "保存済み API キーを維持しました",
+  "e159f9ebab9e8bdd": "保存すると、保存済みの API キーは削除されます。",
+  "e7bfb59665bf087a": "保存済みのキーを維持するには、API キーを空のままにしてください。",
+  "32fe8f15072fda2e": "保存済み API キーを維持",
+  "ca4fadb0f9c2acc1": "保存済み API キーをクリア",
+  "dc3a2eb989107c35": "エンドポイントを保存",
+  "0c37dd12f362d349": [
+    "選択したモデルを適用 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "リレーのエンドポイント URL",
+  "a804f735ce175f83": "リレーまたはカスタム API エンドポイントのベース URL（例: https://api.deepseek.com/v1）。モデル検出はここから /models アドレスを導出します。",
+  "125ba26d36785dc1": "リレーが話すワイヤプロトコル。ドキュメントに記載されているものを選択してください。記録済みのプロトコルのみ提供されます。",
+  "67b9b59156e43acc": "リレーの API キー",
+  "a60a202a4710d2a4": "ホスト上で個別に保存され、保存先のエンドポイント URL にのみ送信されます。キーが不要なリレーでは空のままにしてください。",
+  "b6ce617f35ed7173": "Pi バイナリのパス",
+  "d4fa301372f05a80": "このエンドポイントを実行する Pi バイナリのパス。空のままにすると、サーバーの PATH 上の pi を使用します。",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "表示中 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "モデル"
+  ],
+  "8abd87fbb8f38cd3": "さらに表示 (+100)",
+  "ace3070cbeb32e31": "表示を減らす"
 }

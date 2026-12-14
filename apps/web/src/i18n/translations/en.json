@@ -23432,5 +23432,49 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "f05d33376a1600ca": "Back to T4 Bots",
+  "8dbbee6edcf0335e": "Turn on T4 Bots in Labs to use the T4 Bots side chat.",
+  "cbcf6e42299b26da": "Enable at least one available model in Settings before starting a group chat.",
+  "b845e7c4b60b98a0": "Could not enable T4 Harness",
+  "5a6566c6fd40da9c": "You do not have permission to manage providers on this environment.",
+  "fd6b31e6fc7463f7": "Saved API key kept",
+  "e159f9ebab9e8bdd": "The saved API key will be removed when you save.",
+  "e7bfb59665bf087a": "Leave the API key empty to keep the saved one.",
+  "32fe8f15072fda2e": "Keep saved API key",
+  "ca4fadb0f9c2acc1": "Clear saved API key",
+  "dc3a2eb989107c35": "Save endpoint",
+  "0c37dd12f362d349": [
+    "Apply selected models (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "Relay endpoint URL",
+  "a804f735ce175f83": "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
+  "125ba26d36785dc1": "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
+  "67b9b59156e43acc": "Relay API key",
+  "a60a202a4710d2a4": "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
+  "b6ce617f35ed7173": "Pi binary path",
+  "d4fa301372f05a80": "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "Showing ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "models"
+  ],
+  "8abd87fbb8f38cd3": "Show more (+100)",
+  "ace3070cbeb32e31": "Show fewer"
 }

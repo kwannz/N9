@@ -18170,7 +18170,7 @@
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
   "4d8fc9313e363b2d": "Öffne einen Thread in einem eigenen Fenster, über sein Titel- oder Rechtsklickmenü.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
+  "6017d84b2e16dc27": "Führe einen OpenAI- oder Anthropic-kompatiblen Endpunkt als Anbieter auf Pi aus. Füge Endpunkte nach dem Aktivieren unter Anbieter hinzu.",
   "93367581ec530cd7": "T4 Harness",
   "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
   "8d64869059ad6f90": "Gastlinks",
@@ -18940,12 +18940,12 @@
   "03061f8b23d9e122": "Google-Konto",
   "acb057fb20f6832a": "Gemini-API-Schlüssel",
   "100e50358fc96dc1": "Lokaler Befehl",
-  "f5b1b8a844c0bd76": "Endpoint URL",
-  "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
-  "90f2431a57a9cb4f": "Protocol",
-  "b1024eb645d00883": "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-  "c0d72f25bfddee42": "Path to the Pi coding agent binary that runs this endpoint.",
-  "1fa8c8fbcc35fbcb": "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+  "f5b1b8a844c0bd76": "Endpunkt-URL",
+  "6714322d2cc16303": "Basis-URL des API-Endpunkts, z. B. https://api.deepseek.com.",
+  "90f2431a57a9cb4f": "Protokoll",
+  "b1024eb645d00883": "Wire-Protokoll, das der Endpunkt spricht. Nur aufgezeichnete Protokolle werden angeboten.",
+  "c0d72f25bfddee42": "Pfad zur Binärdatei des Pi-Coding-Agenten, die diesen Endpunkt ausführt.",
+  "1fa8c8fbcc35fbcb": "Wird separat auf dem Host gespeichert und nur an die Endpunkt-URL gesendet, für die er gespeichert wurde.",
   "f764a8f82953c36f": "OpenAI Chat Completions",
   "750fa4be77a01f04": "Anthropic Messages",
   "fbacf4dd4b41e567": "OpenAI Responses",
@@ -23771,5 +23771,49 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "f05d33376a1600ca": "Zurück zu T4 Bots",
+  "8dbbee6edcf0335e": "Aktiviere T4 Bots in Labs, um den T4 Bots-Seitenchat zu verwenden.",
+  "cbcf6e42299b26da": "Aktiviere mindestens ein verfügbares Modell in den Einstellungen, bevor du einen Gruppenchat startest.",
+  "b845e7c4b60b98a0": "T4 Harness konnte nicht aktiviert werden",
+  "5a6566c6fd40da9c": "Du hast keine Berechtigung, Anbieter in dieser Umgebung zu verwalten.",
+  "fd6b31e6fc7463f7": "Gespeicherter API-Schlüssel beibehalten",
+  "e159f9ebab9e8bdd": "Der gespeicherte API-Schlüssel wird beim Speichern entfernt.",
+  "e7bfb59665bf087a": "Lass das API-Schlüssel-Feld leer, um den gespeicherten Schlüssel zu behalten.",
+  "32fe8f15072fda2e": "Gespeicherten API-Schlüssel behalten",
+  "ca4fadb0f9c2acc1": "Gespeicherten API-Schlüssel löschen",
+  "dc3a2eb989107c35": "Endpunkt speichern",
+  "0c37dd12f362d349": [
+    "Ausgewählte Modelle übernehmen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "e9ba43b1eaa7a2aa": "Relay-Endpunkt-URL",
+  "a804f735ce175f83": "Basis-URL des Relays oder benutzerdefinierten API-Endpunkts, z. B. https://api.deepseek.com/v1. Die Modellerkennung leitet daraus ihre /models-Adresse ab.",
+  "125ba26d36785dc1": "Wire-Protokoll, das der Relay spricht. Wähle das in seiner Dokumentation genannte; nur aufgezeichnete Protokolle werden angeboten.",
+  "67b9b59156e43acc": "Relay-API-Schlüssel",
+  "a60a202a4710d2a4": "Separat auf dem Host gespeichert und nur an die Endpunkt-URL gesendet, für die er gespeichert wurde. Leer lassen für ein Relay ohne Schlüssel.",
+  "b6ce617f35ed7173": "Pfad zur Pi-Binärdatei",
+  "d4fa301372f05a80": "Pfad zur Pi-Binärdatei, die diesen Endpunkt ausführt. Leer lassen, um das pi aus dem PATH des Servers zu verwenden.",
+  "bf81a5123776ec69": "pi",
+  "879f8ca8c7b0618b": "Google Generative AI",
+  "2906c89526960caa": [
+    "Anzeige von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "Modellen"
+  ],
+  "8abd87fbb8f38cd3": "Mehr anzeigen (+100)",
+  "ace3070cbeb32e31": "Weniger anzeigen"
 }

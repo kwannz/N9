@@ -566,6 +566,7 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
+  const isServerThread = activeThread !== null && paletteRouteTarget?.kind !== "draft";
   const projects = useProjects();
   const savedWorkflowCommands = useSavedWorkflowCommands({
     environmentId: activeThread?.environmentId ?? null,
@@ -1811,7 +1812,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread != null && roomsLabsEnabled) {
+  if (activeThread != null && isServerThread && roomsLabsEnabled) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",

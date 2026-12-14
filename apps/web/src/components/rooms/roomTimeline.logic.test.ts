@@ -342,6 +342,48 @@ describe("mentionCandidates", () => {
   it("shows no bot whose name cannot match", () => {
     expect(mentionCandidates([host, red], "zzz")).toEqual([]);
   });
+
+  it("∀ 服务端末尾标点：查询附带标点仍精确匹配候选", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("、", "”", "’", "…", "—", "～", ".", "!", "。", "）", "】"),
+        (punctuation) => {
+          expect(mentionCandidates([host, red, blue], `red${punctuation}`)).toEqual([
+            { kind: "bot", name: "red", memberId: red.memberId },
+          ]);
+          expect(mentionCandidates([host, red, blue], `EV${punctuation}`)).toEqual([
+            { kind: "everyone", name: "everyone", memberId: null },
+          ]);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("∀ NFD/NFC 名称：候选、查询与补全统一为 NFC", () => {
+    fc.assert(
+      fc.property(fc.constantFrom("café", "naïve", "résumé"), (base) => {
+        const nfc = base.normalize("NFC");
+        const nfd = base.normalize("NFD");
+        expect(nfd).not.toBe(nfc);
+        const bot = member({
+          memberId: `bot:${nfc}`,
+          kind: "bot",
+          threadId: `thread:${nfc}`,
+          name: nfd,
+        });
+        const candidates = mentionCandidates([host, bot], nfc);
+        expect(candidates).toEqual([{ kind: "bot", name: nfc, memberId: bot.memberId }]);
+        const token = mentionTokenAt(`@${nfd}`, 1 + nfd.length);
+        expect(token?.query).toBe(nfc);
+        expect(completeMention(`@${nfd}`, token!, candidates[0]!.name)).toEqual({
+          text: `@${nfc} `,
+          caret: nfc.length + 2,
+        });
+      }),
+      { numRuns: 200 },
+    );
+  });
 });
 
 describe("mentionTokenAt", () => {
@@ -353,6 +395,18 @@ describe("mentionTokenAt", () => {
 
   it("does not treat an email-like @ as a mention", () => {
     expect(mentionTokenAt("mail me at a@red", 15)).toBeNull();
+  });
+
+  it("∀ 服务端前导边界 [A-Za-z0-9._+-]：紧贴 @ 前时不触发点名", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...Array.from("AZaz09._+-")), (character) => {
+        const text = `${character}@red`;
+        expect(mentionTokenAt(text, text.length)).toBeNull();
+        expect(mentionTokenAt(` ${text}`, text.length + 1)).toBeNull();
+      }),
+      { numRuns: 200 },
+    );
+    expect(mentionTokenAt("@red", 4)).toEqual({ start: 0, end: 4, query: "red" });
   });
 
   it("is not a mention outside a token", () => {

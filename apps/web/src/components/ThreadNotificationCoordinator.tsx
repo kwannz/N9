@@ -8,11 +8,12 @@ import {
 import { isShownUnderParent } from "@t4tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t4tools/client-runtime/state/entities";
+import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t4tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t4tools/contracts/settings";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -54,6 +55,17 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { roomEnvironment } from "./rooms/roomAtoms";
+import {
+  displayedRoomMembersForThread,
+  pickHostThreadRoom,
+  preferredRoomIdForThread,
+} from "./chat/threadT4BotsPanel.logic";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -139,6 +151,41 @@ export function startThreadNotifications(
       environmentId?: EnvironmentId;
       threadId?: ThreadId;
     };
+  const isThreadVisibleInActiveRightPanel = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    active: { environmentId?: EnvironmentId; threadId?: ThreadId },
+  ): boolean => {
+    if (active.environmentId === undefined || active.threadId === undefined) return false;
+    if (active.environmentId !== environmentId) return false;
+    const hostRef = rightPanelHostRef(scopeThreadRef(active.environmentId, active.threadId));
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, hostRef);
+    if (!panel.isOpen) return false;
+    const surface = panel.surfaces.find((entry) => entry.id === panel.activeSurfaceId) ?? null;
+    if (surface === null) return false;
+    if (surface.kind === "thread") return surface.threadId === threadId;
+    if (surface.kind !== "t4-bots") return false;
+    const hostKey = scopedThreadKey(hostRef);
+    const displayedMembers = displayedRoomMembersForThread(hostKey);
+    if (displayedMembers !== null) return displayedMembers.includes(threadId);
+    try {
+      const result = registry.get(
+        roomEnvironment.list({ environmentId: hostRef.environmentId, input: {} }),
+      );
+      const rooms = AsyncResult.getOrElse(result, () => null)?.rooms ?? [];
+      const hostShell = registry.get(environmentThreadShells.threadShellAtom(hostRef));
+      const projectRooms = rooms.filter(
+        (summary) =>
+          (hostShell !== null && summary.room.projectId === hostShell.projectId) ||
+          summary.room.hostThreadId === hostRef.threadId ||
+          summary.members.some((member) => member.threadId === hostRef.threadId),
+      );
+      const room = pickHostThreadRoom(projectRooms, hostRef, preferredRoomIdForThread(hostKey));
+      return room?.members.some((member) => member.threadId === threadId) ?? false;
+    } catch {
+      return false;
+    }
+  };
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -211,6 +258,13 @@ export function startThreadNotifications(
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
+    if (
+      kind === "completion" &&
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      isThreadVisibleInActiveRightPanel(environmentId, thread.id, active)
+    )
+      return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&

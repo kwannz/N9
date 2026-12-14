@@ -83,6 +83,9 @@ export function TimelineMinimap({
     resolvedActiveIndex === null
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
+  // A strip narrower than 14px means the gutter is under 46px (such as an embedded side pane),
+  // where the wide preview card would overflow the right edge.
+  const showPreview = activeItem !== null && hitStripWidth >= 14;
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
   const previousItem =
@@ -260,7 +263,7 @@ export function TimelineMinimap({
                 />
               );
             })}
-            {activeItem ? (
+            {showPreview ? (
               // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
               <span
                 className="pointer-events-none absolute left-8 w-80 -translate-y-1/2"

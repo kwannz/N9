@@ -4,9 +4,10 @@ import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
+  preloadThreadT4BotsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import { m, type MessageResolver } from "../i18n/messages";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -120,7 +121,7 @@ import {
   pullRequestObservationReference,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
@@ -137,6 +138,13 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { roomEnvironment } from "./rooms/roomAtoms";
+import {
+  pickHostThreadRoom,
+  preferredRoomIdForThread,
+  roomBotActivityStatus,
+  summarizeRoomBotActivity,
+} from "./chat/threadT4BotsPanel.logic";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -204,7 +212,6 @@ export interface RightPanelTabsProps {
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   t4BotsAvailable?: boolean;
-  t4BotsStatus?: "approval" | "running" | null | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -328,13 +335,13 @@ type SurfaceShortcutEvent = Pick<
   Partial<Pick<KeyboardEvent, "code" | "getModifierState">>;
 
 export function surfaceShortcutActionForKey<
-  const Action extends { available: boolean; shortcut: string },
+  const Action extends { available: boolean; shortcut?: string | undefined },
 >(actions: readonly Action[], event: SurfaceShortcutEvent): Action | null {
   if (event.defaultPrevented || event.isComposing) return null;
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
   return (
-    actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
+    actions.find((action) => action.available && action.shortcut?.toLowerCase() === key) ?? null
   );
 }
 
@@ -355,7 +362,7 @@ function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement })
 function SurfaceMenuItem(props: {
   available: boolean;
   disabledReason?: string;
-  shortcut: string;
+  shortcut?: string | undefined;
   onPreload?: () => void;
   onClick: () => void;
   children: ReactNode;
@@ -370,7 +377,7 @@ function SurfaceMenuItem(props: {
       aria-keyshortcuts={props.shortcut}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
+      {props.shortcut ? <MenuShortcut>{props.shortcut}</MenuShortcut> : null}
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -503,9 +510,9 @@ function RightPanelEmptyState(props: {
             label: msg("T4 Bots"),
             description: msg("Chat with this thread's T4 Bots side by side."),
             icon: MessagesSquare,
-            shortcut: "G",
             available: props.t4BotsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.t4Bots),
+            onPreload: preloadThreadT4BotsPanel,
             onClick: props.onAddT4Bots,
           },
         ]
@@ -583,7 +590,14 @@ function RightPanelEmptyState(props: {
       onKeyDown={handleKeyDown}
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
-        props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
+        props.open
+          ? availableActions
+              .flatMap((action) => {
+                const shortcut = "shortcut" in action ? action.shortcut : undefined;
+                return shortcut ? [shortcut] : [];
+              })
+              .join("")
+          : undefined
       }
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
@@ -627,7 +641,7 @@ function RightPanelEmptyState(props: {
                   >
                     {messages(action.label)}
                   </span>
-                  <Kbd>{action.shortcut}</Kbd>
+                  {"shortcut" in action && action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                 </button>
                 {action.label === "Browser" && props.browserProfiles.length > 1 ? (
                   <Menu>
@@ -668,7 +682,7 @@ function RightPanelEmptyState(props: {
                   >
                     {actionIcon(action, "size-4")}
                     <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
-                    <Kbd>{action.shortcut}</Kbd>
+                    {"shortcut" in action && action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                   </div>
                 }
               />
@@ -773,7 +787,6 @@ function SurfaceIcon({
   environmentId,
   pullRequestStatusSeed,
   subagentsStatus,
-  t4BotsStatus,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -782,7 +795,6 @@ function SurfaceIcon({
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
-  t4BotsStatus?: "approval" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -828,20 +840,7 @@ function SurfaceIcon({
         </>
       );
     case "t4-bots":
-      return (
-        <>
-          <MessagesSquare className="size-3 shrink-0" />
-          {t4BotsStatus ? (
-            <span
-              className={cn(
-                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-                t4BotsStatus === "running" ? "bg-muted-foreground" : "bg-info",
-              )}
-              aria-hidden
-            />
-          ) : null}
-        </>
-      );
+      return <MessagesSquare className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1025,6 +1024,60 @@ function PullRequestSurfaceIcon({
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
+function T4BotsTabIcon(props: {
+  environmentId: EnvironmentId | null;
+  selectionScope?: string | null | undefined;
+}) {
+  const threadRef =
+    props.environmentId !== null && props.selectionScope
+      ? parseScopedThreadKey(props.selectionScope)
+      : null;
+  const rooms = useEnvironmentQueryData(
+    threadRef === null
+      ? null
+      : roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} }),
+  );
+  const shells = useThreadShells(threadRef !== null);
+  const hostShell =
+    threadRef === null
+      ? null
+      : (shells.find(
+          (shell) =>
+            shell.environmentId === threadRef.environmentId && shell.id === threadRef.threadId,
+        ) ?? null);
+  const projectRooms = (rooms?.rooms ?? []).filter(
+    (summary) =>
+      (hostShell !== null && summary.room.projectId === hostShell.projectId) ||
+      summary.room.hostThreadId === threadRef?.threadId ||
+      (threadRef !== null &&
+        summary.members.some((member) => member.threadId === threadRef.threadId)),
+  );
+  const room = pickHostThreadRoom(
+    projectRooms,
+    threadRef,
+    props.selectionScope ? preferredRoomIdForThread(props.selectionScope) : null,
+  );
+  const environmentShells =
+    threadRef === null
+      ? []
+      : shells.filter((shell) => shell.environmentId === threadRef.environmentId);
+  const status = roomBotActivityStatus(summarizeRoomBotActivity(room, environmentShells));
+  return (
+    <>
+      <MessagesSquare className="size-3 shrink-0" />
+      {status ? (
+        <span
+          className={cn(
+            "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+            status === "running" ? "bg-muted-foreground" : "bg-info",
+          )}
+          aria-hidden
+        />
+      ) : null}
+    </>
+  );
+}
+
 function tabSortingStrategy(selectionStart: number, selectionLength: number): SortingStrategy {
   if (selectionLength < 2) return horizontalListSortingStrategy;
   const selectionEnd = selectionStart + selectionLength - 1;
@@ -1128,7 +1181,7 @@ function RightPanelTab(
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
-    t4BotsStatus?: "approval" | "running" | null | undefined;
+    selectionScope?: string | null | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1189,26 +1242,26 @@ function RightPanelTab(
         : props.subagentsStatus === "user_input"
           ? "needs input"
           : "running";
-  const t4BotsTabState =
-    surface.kind !== "t4-bots" || props.t4BotsStatus === null || props.t4BotsStatus === undefined
-      ? null
-      : props.t4BotsStatus === "approval"
-        ? "needs approval"
-        : "running";
-  const tabActivityState = sideChatState ?? subagentsTabState ?? t4BotsTabState;
+  const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
-        <SurfaceIcon
-          surface={surface}
-          previewUrl={props.previewUrl}
-          previewCapturedUrl={props.previewCapturedUrl}
-          theme={props.theme}
-          environmentId={props.environmentId}
-          pullRequestStatusSeed={props.pullRequestStatusSeed}
-          subagentsStatus={props.subagentsStatus}
-          t4BotsStatus={props.t4BotsStatus}
-        />
+        {surface.kind === "t4-bots" ? (
+          <T4BotsTabIcon
+            environmentId={props.environmentId}
+            selectionScope={props.selectionScope}
+          />
+        ) : (
+          <SurfaceIcon
+            surface={surface}
+            previewUrl={props.previewUrl}
+            previewCapturedUrl={props.previewCapturedUrl}
+            theme={props.theme}
+            environmentId={props.environmentId}
+            pullRequestStatusSeed={props.pullRequestStatusSeed}
+            subagentsStatus={props.subagentsStatus}
+          />
+        )}
         {props.pending ? (
           <span
             className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
@@ -1508,9 +1561,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           {
             label: msg("T4 Bots"),
             icon: MessagesSquare,
-            shortcut: "G",
             available: props.t4BotsAvailable === true,
             disabledReason: messages(SURFACE_DISABLED_REASONS.t4Bots),
+            onPreload: preloadThreadT4BotsPanel,
             onClick: props.onAddT4Bots,
           },
         ]
@@ -1813,7 +1866,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !props.layoutControls ? "pr-36" : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1879,7 +1932,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
-                      t4BotsStatus={props.t4BotsStatus}
+                      selectionScope={props.selectionScope}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -1933,7 +1986,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           <MenuSub key={action.label}>
                             <MenuSubTrigger
                               className="[&>svg:last-child]:ms-0"
-                              aria-keyshortcuts={action.shortcut}
+                              aria-keyshortcuts={"shortcut" in action ? action.shortcut : undefined}
                               onClick={(event) => {
                                 const pointerType =
                                   "pointerType" in event.nativeEvent &&
@@ -1948,7 +2001,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                             >
                               <Icon />
                               {messages(action.label)}
-                              <MenuShortcut>{action.shortcut}</MenuShortcut>
+                              {"shortcut" in action && action.shortcut ? (
+                                <MenuShortcut>{action.shortcut}</MenuShortcut>
+                              ) : null}
                             </MenuSubTrigger>
                             <MenuSubPopup className="max-w-56">
                               {browserProfiles.map((profile) => (
@@ -1968,7 +2023,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           key={action.label}
                           available={action.available}
                           disabledReason={action.disabledReason}
-                          shortcut={action.shortcut}
+                          shortcut={"shortcut" in action ? action.shortcut : undefined}
                           {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                           onClick={action.onClick}
                         >
@@ -2038,7 +2093,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-36 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>

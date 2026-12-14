@@ -1,6 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import * as Schema from "effect/Schema";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
+import { readLocalStorageValue } from "./hooks/useLocalStorage";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
@@ -10,6 +12,12 @@ import {
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
+
+const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
+
+function roomsLabsEnabled(): boolean {
+  return readLocalStorageValue(ROOMS_LABS_STORAGE_KEY, true, Schema.Boolean);
+}
 
 export interface ReopenOwnerState {
   environmentKnown: boolean;
@@ -27,6 +35,10 @@ export function planNextReopen(
 ): { drop: ClosedViewEntry[]; restore: ClosedViewEntry | null } {
   const drop: ClosedViewEntry[] = [];
   for (const entry of entries) {
+    if (entry.kind === "panel-tab" && entry.surface.kind === "t4-bots" && !roomsLabsEnabled()) {
+      drop.push(entry);
+      continue;
+    }
     const owner = ownerState(entry);
     if (!owner.environmentKnown) {
       if (!owner.catalogReady) break;
@@ -164,6 +176,7 @@ export async function reopenClosedView(
       panels.openLinkedThread(ref, surface);
       break;
     case "t4-bots":
+      if (!roomsLabsEnabled()) return false;
       panels.open(ref, "t4-bots");
       break;
     case "workflow-run":

@@ -9,28 +9,121 @@ import {
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
+import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import type { ProjectId, ScopedThreadRef } from "@t4tools/contracts";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
+import { useThreadShells } from "../../state/entities";
+import { useEnvironmentQueryData } from "../../state/query";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { useRoomsLabsEnabled } from "../rooms/roomLabs";
+import { roomEnvironment } from "../rooms/roomAtoms";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import { preloadThreadT4BotsPanel } from "./rightPanelSurfacePreload";
+import {
+  pickHostThreadRoom,
+  preferredRoomIdForThread,
+  roomBotActivityStatus,
+  summarizeRoomBotActivity,
+} from "./threadT4BotsPanel.logic";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
+
+interface T4BotsHeaderControlProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}
+
+/** Leaf header control: stays independent of ChatView so room/shell ticks never rerender the chat tree. */
+const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
+  threadRef,
+  projectId,
+  open,
+  onToggle,
+}: T4BotsHeaderControlProps) {
+  const gt = useGT();
+  const roomsLabsEnabled = useRoomsLabsEnabled();
+  const rooms = useEnvironmentQueryData(
+    roomsLabsEnabled
+      ? roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} })
+      : null,
+  );
+  const threadShells = useThreadShells(roomsLabsEnabled);
+  if (!roomsLabsEnabled) return null;
+  const projectRooms = (rooms?.rooms ?? []).filter(
+    (summary) =>
+      summary.room.projectId === projectId ||
+      summary.room.hostThreadId === threadRef.threadId ||
+      summary.members.some((member) => member.threadId === threadRef.threadId),
+  );
+  const hostRoom = pickHostThreadRoom(
+    projectRooms,
+    threadRef,
+    preferredRoomIdForThread(scopedThreadKey(threadRef)),
+  );
+  const environmentShells = threadShells.filter(
+    (shell) => shell.environmentId === threadRef.environmentId,
+  );
+  const activity = summarizeRoomBotActivity(hostRoom, environmentShells);
+  const status = roomBotActivityStatus(activity);
+  const badgeCount = activity.total;
+  return (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" data-t4-bots-toggle-wrapper />}
+      label={
+        badgeCount > 0
+          ? gt`Toggle T4 Bots side chat (${{ count: badgeCount }} active)`
+          : gt`Toggle T4 Bots side chat`
+      }
+      side="bottom"
+    >
+      <Toggle
+        className="relative shrink-0 [-webkit-app-region:no-drag]"
+        pressed={open}
+        onPointerEnter={preloadThreadT4BotsPanel}
+        onFocus={preloadThreadT4BotsPanel}
+        onPressedChange={onToggle}
+        aria-label={gt`Toggle T4 Bots side chat`}
+        data-t4-bots-toggle
+        variant="ghost"
+        size="sm"
+      >
+        <MessagesSquare className="size-4" />
+        {badgeCount > 0 ? (
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-medium text-3xs tabular-nums",
+              status === "approval"
+                ? "bg-warning text-warning-foreground"
+                : "bg-info text-info-foreground",
+            )}
+          >
+            {badgeCount > 99 ? "99+" : badgeCount}
+          </span>
+        ) : null}
+      </Toggle>
+    </SharedTooltipTrigger>
+  );
+});
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
   showT4BotsControl?: boolean;
+  t4BotsThreadRef?: ScopedThreadRef | null;
+  t4BotsProjectId?: ProjectId | null;
   t4BotsOpen?: boolean;
-  t4BotsBadgeCount?: number;
-  t4BotsStatus?: "approval" | "running" | null;
   onToggleT4Bots?: () => void;
   terminalAvailable: boolean;
   terminalOpen: boolean;
@@ -53,9 +146,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showTerminalControl = true,
   showRightPanelControl = true,
   showT4BotsControl = false,
+  t4BotsThreadRef = null,
+  t4BotsProjectId = null,
   t4BotsOpen = false,
-  t4BotsBadgeCount = 0,
-  t4BotsStatus = null,
   onToggleT4Bots,
   terminalAvailable,
   terminalOpen,
@@ -111,41 +204,13 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
-      {showT4BotsControl && onToggleT4Bots ? (
-        <SharedTooltipTrigger
-          render={<span className="flex shrink-0" data-t4-bots-toggle-wrapper />}
-          label={
-            t4BotsBadgeCount > 0
-              ? gt`Toggle T4 Bots side chat (${{ count: t4BotsBadgeCount }} active)`
-              : gt`Toggle T4 Bots side chat`
-          }
-          side="bottom"
-        >
-          <Toggle
-            className="relative shrink-0 [-webkit-app-region:no-drag]"
-            pressed={t4BotsOpen}
-            onPressedChange={onToggleT4Bots}
-            aria-label={gt`Toggle T4 Bots side chat`}
-            data-t4-bots-toggle
-            variant="ghost"
-            size="sm"
-          >
-            <MessagesSquare className="size-4" />
-            {t4BotsBadgeCount > 0 ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-medium text-3xs tabular-nums",
-                  t4BotsStatus === "approval"
-                    ? "bg-warning text-warning-foreground"
-                    : "bg-info text-info-foreground",
-                )}
-              >
-                {t4BotsBadgeCount > 99 ? "99+" : t4BotsBadgeCount}
-              </span>
-            ) : null}
-          </Toggle>
-        </SharedTooltipTrigger>
+      {showT4BotsControl && t4BotsThreadRef && t4BotsProjectId && onToggleT4Bots ? (
+        <T4BotsHeaderControl
+          threadRef={t4BotsThreadRef}
+          projectId={t4BotsProjectId}
+          open={t4BotsOpen}
+          onToggle={onToggleT4Bots}
+        />
       ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger

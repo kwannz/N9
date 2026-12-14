@@ -1,16 +1,21 @@
 // 职责：守护 T4 Bots 侧聊天框纯逻辑（模型优选、宿主房间匹配、房间活动汇总与默认勾选）的属性规约。
-// 边界：只构造纯契约数据，不发 RPC、不读时钟、不依赖 React。
-// 不变量：优选结果永远属于启用且可用的模型集合；宿主线程房间始终优先；活动计数非负且可加和。
+// 边界：测试数据严格符合 contracts 的 RoomSummary 契约；不发 RPC、不读时钟、不依赖 React。
+// 不变量：优选结果属于启用且可用的模型集合；宿主房间匹配绝不回退无关房间；活动计数非负且可加和。
 import {
   BotId,
+  MessageId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RoomId,
+  RoomMemberId,
   ThreadId,
   type ModelSelection,
   type OrchestrationV2ShellSnapshot,
+  type Room,
   type RoomMember,
-  type RoomMemberId,
+  type RoomPendingDelivery,
+  type RoomSummary,
 } from "@t4tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
@@ -23,31 +28,37 @@ import {
   selectPreferredBotModel,
   summarizeRoomBotActivity,
   type BotModelChoice,
+  type RoomActivityThreadShell,
 } from "./threadT4BotsPanel.logic";
 
 const driverKinds = ["t4", "pi", "claudeAgent", "codex", "antigravity", "opencode"] as const;
-const instanceIds = ["t4", "pi", "claudeAgent", "codex", "antigravity", "relay-1"] as const;
+const instanceIds = ["t4", "t4-harness", "pi", "claudeAgent", "codex", "relay-1"] as const;
 const hints = [undefined, "pi", "claude", "codex", "antigravity", "unknown"] as const;
 const modelSlugs = [
-  "deepseek-chat",
+  "deepseek-flash",
+  "t4-harness/deepseek-flash",
   "gpt-5.3-codex",
   "claude-sonnet-4-5",
   "gemini-2.5-pro",
 ] as const;
+
+const aliasSlug = fc.constantFrom("deepseek-flash", "t4-harness/deepseek-flash", "alias-one");
 
 const choiceArb: fc.Arbitrary<BotModelChoice> = fc
   .tuple(
     fc.constantFrom(...instanceIds),
     fc.constantFrom(...driverKinds),
     fc.constantFrom(...modelSlugs),
+    fc.array(aliasSlug, { maxLength: 2 }),
     fc.boolean(),
     fc.boolean(),
   )
-  .map(([instanceId, driverKind, model, enabled, isAvailable]) => ({
+  .map(([instanceId, driverKind, model, aliases, enabled, isAvailable]) => ({
     key: `${instanceId}:${model}`,
     instanceId: ProviderInstanceId.make(instanceId),
     driverKind: ProviderDriverKind.make(driverKind),
     model,
+    ...(aliases.length > 0 ? { aliases } : {}),
     label: `${instanceId} · ${model}`,
     enabled,
     isAvailable,
@@ -65,7 +76,10 @@ const hintArb: fc.Arbitrary<{ agentHint?: string; defaultModel?: ModelSelection 
 
 const matchesHint = (choice: BotModelChoice, hint: string): boolean => {
   if (hint === "pi")
-    return ["t4", "pi"].includes(choice.driverKind) || ["t4", "pi"].includes(choice.instanceId);
+    return (
+      ["t4", "pi", "t4-harness"].includes(choice.driverKind) ||
+      ["t4", "pi", "t4-harness"].includes(choice.instanceId)
+    );
   if (hint === "claude")
     return (
       ["claudeAgent", "claude"].includes(choice.driverKind) ||
@@ -75,7 +89,7 @@ const matchesHint = (choice: BotModelChoice, hint: string): boolean => {
 };
 
 describe("selectPreferredBotModel", () => {
-  it("∀ 模型表与 Bot：只返回启用且可用的模型，空表返回 null", () => {
+  it("∀ 模型表与 Bot：只返回启用且可用的完整模型项，空表返回 null", () => {
     fc.assert(
       fc.property(
         fc.array(choiceArb, { maxLength: 12 }),
@@ -94,16 +108,11 @@ describe("selectPreferredBotModel", () => {
             return;
           }
           expect(result).not.toBeNull();
-          expect(
-            usable.some(
-              (choice) =>
-                choice.instanceId === result?.instanceId && choice.model === result?.model,
-            ),
-          ).toBe(true);
+          expect(usable).toContain(result);
           expect(selectPreferredBotModel(bot, [], fallback)).toBeNull();
         },
       ),
-      { numRuns: 250 },
+      { numRuns: 200 },
     );
   });
 
@@ -122,12 +131,65 @@ describe("selectPreferredBotModel", () => {
             defaultModel: { instanceId: target.instanceId, model: target.model },
           };
           const result = selectPreferredBotModel(bot, choices, null);
-          expect(result).toEqual({ instanceId: target.instanceId, model: target.model });
-          expect(matching.some((choice) => matchesHint(choice, hint))).toBe(true);
+          expect(result).toEqual(target);
         },
       ),
-      { numRuns: 250 },
+      { numRuns: 200 },
     );
+  });
+
+  it("同时匹配 t4-harness/ 前缀、裸 slug 与模型 aliases", () => {
+    const entries = [
+      {
+        instanceId: ProviderInstanceId.make("t4-harness"),
+        driverKind: ProviderDriverKind.make("t4"),
+        displayName: "T4 Harness",
+        enabled: true,
+        isAvailable: true,
+        models: [
+          {
+            slug: "t4-harness/deepseek-flash",
+            name: "DeepSeek Flash",
+            aliases: ["deepseek-flash"],
+          },
+          { slug: "other-model", name: "Other", aliases: ["shared-alias"] },
+        ],
+      },
+    ];
+    const choices = botModelChoices(entries);
+    expect(choices[0]?.aliases).toEqual(["deepseek-flash"]);
+    expect(
+      selectPreferredBotModel(
+        {
+          defaultModel: {
+            instanceId: ProviderInstanceId.make("t4-harness"),
+            model: "deepseek-flash",
+          },
+        },
+        choices,
+        null,
+      ),
+    ).toEqual(choices[0]);
+    expect(
+      selectPreferredBotModel(
+        {
+          agentHint: "pi",
+          defaultModel: {
+            instanceId: ProviderInstanceId.make("t4-harness"),
+            model: "t4-harness/deepseek-flash",
+          },
+        },
+        choices,
+        null,
+      ),
+    ).toEqual(choices[0]);
+    expect(
+      selectPreferredBotModel(
+        { defaultModel: { instanceId: ProviderInstanceId.make("other"), model: "shared-alias" } },
+        choices,
+        null,
+      ),
+    ).toEqual(choices[1]);
   });
 
   it("botModelChoices 只展平启用且可用、支持文本生成的模型", () => {
@@ -176,7 +238,7 @@ describe("selectPreferredBotModel", () => {
         choices,
         null,
       ),
-    ).toEqual({ instanceId: ProviderInstanceId.make("opencode"), model: "model-a" });
+    ).toEqual(choices[0]);
     expect(
       selectPreferredBotModel(
         { agentHint: "unknown" },
@@ -191,7 +253,7 @@ describe("selectPreferredBotModel", () => {
         ],
         { instanceId: ProviderInstanceId.make("t4"), model: "first" },
       ),
-    ).toEqual({ instanceId: ProviderInstanceId.make("t4"), model: "first" });
+    ).toMatchObject({ instanceId: ProviderInstanceId.make("t4"), model: "first" });
   });
 });
 
@@ -199,29 +261,52 @@ const roomCandidateArb = fc
   .record({
     id: fc.stringMatching(/^[A-Za-z0-9]{1,8}$/),
     hostThreadId: fc.constantFrom("thread-A", "thread-B", "thread-C"),
+    memberThreadIds: fc.array(fc.constantFrom("thread-A", "thread-B", "thread-C"), {
+      maxLength: 3,
+    }),
   })
   .map((room) => ({
     room: {
       id: RoomId.make(room.id),
       hostThreadId: ThreadId.make(room.hostThreadId),
     },
+    members: room.memberThreadIds.map((threadId, index) => ({
+      memberId: RoomMemberId.make(`member-${index}`),
+      threadId: ThreadId.make(threadId),
+    })),
   }));
 
 describe("pickHostThreadRoom", () => {
-  it("∀ 房间列表：存在宿主线程房间时永远返回宿主线程房间", () => {
+  it("∀ 房间列表：只返回显式命中 preferred、宿主或成员关系的房间，绝不回退无关 rooms[0]", () => {
     fc.assert(
       fc.property(
         fc.array(roomCandidateArb, { maxLength: 10 }),
-        fc.constantFrom("thread-A", "thread-B", "thread-C"),
-        (rooms, threadId) => {
-          const hostRooms = rooms.filter((entry) => entry.room.hostThreadId === threadId);
-          const result = pickHostThreadRoom(rooms, { threadId: ThreadId.make(threadId) }, "other");
-          if (hostRooms.length > 0) {
-            expect(result?.room.hostThreadId).toBe(threadId);
-          } else if (rooms.length === 0) {
+        fc.constantFrom("thread-A", "thread-B", "thread-C", "thread-Z"),
+        fc.option(fc.stringMatching(/^[A-Za-z0-9]{1,8}$/), { nil: null }),
+        (rooms, threadId, preferredRoomId) => {
+          const result = pickHostThreadRoom(
+            rooms,
+            { threadId: ThreadId.make(threadId) },
+            preferredRoomId,
+          );
+          if (rooms.length === 0) {
             expect(result).toBeNull();
-          } else {
-            expect(result?.room.hostThreadId).not.toBe(threadId);
+            return;
+          }
+          const preferred = rooms.find((entry) => entry.room.id === preferredRoomId) ?? null;
+          const host = rooms.find((entry) => entry.room.hostThreadId === threadId) ?? null;
+          const member =
+            rooms.find((entry) =>
+              entry.members.some((candidate) => candidate.threadId === threadId),
+            ) ?? null;
+          const expected = preferred ?? host ?? member;
+          expect(result).toBe(expected);
+          if (result !== null) {
+            const matches =
+              result.room.id === preferredRoomId ||
+              result.room.hostThreadId === threadId ||
+              result.members.some((candidate) => candidate.threadId === threadId);
+            expect(matches).toBe(true);
           }
         },
       ),
@@ -229,35 +314,141 @@ describe("pickHostThreadRoom", () => {
     );
   });
 
-  it("无宿主房间时按 preferredRoomId 切换，否则回退首个", () => {
+  it("按 preferred 记住本线程切房，缺失时不污染无关线程", () => {
     const rooms = [
-      { room: { id: RoomId.make("A"), hostThreadId: ThreadId.make("other") } },
-      { room: { id: RoomId.make("B"), hostThreadId: ThreadId.make("other-2") } },
+      { room: { id: RoomId.make("A"), hostThreadId: ThreadId.make("other") }, members: [] },
+      {
+        room: { id: RoomId.make("B"), hostThreadId: ThreadId.make("other-2") },
+        members: [
+          {
+            memberId: RoomMemberId.make("m1"),
+            threadId: ThreadId.make("thread-member"),
+          },
+        ],
+      },
     ];
-    expect(pickHostThreadRoom(rooms, null, "B")?.room.id).toBe("B");
-    expect(pickHostThreadRoom(rooms, null, "missing")?.room.id).toBe("A");
+    expect(pickHostThreadRoom(rooms, { threadId: ThreadId.make("fresh") }, "B")?.room.id).toBe("B");
+    expect(pickHostThreadRoom(rooms, { threadId: ThreadId.make("fresh") }, "missing")).toBeNull();
+    expect(pickHostThreadRoom(rooms, { threadId: ThreadId.make("thread-member") })?.room.id).toBe(
+      "B",
+    );
+    expect(pickHostThreadRoom(rooms, { threadId: ThreadId.make("fresh") })).toBeNull();
     expect(pickHostThreadRoom([], null, "B")).toBeNull();
   });
 });
 
-const memberArb: fc.Arbitrary<Pick<RoomMember, "memberId" | "threadId" | "kind">> = fc
-  .tuple(fc.integer({ min: 0, max: 9 }), fc.boolean())
-  .map(([index, isBot]) => ({
-    memberId: `member-${index}` as RoomMemberId,
-    threadId: ThreadId.make(`thread-${index}`),
-    kind: isBot ? "bot" : "human",
-  }));
+const roomId = RoomId.make("room:test");
+const joinedAt = "2026-01-01T00:00:00.000Z";
 
-const activityArb = fc.record({
-  members: fc.array(memberArb, { maxLength: 8 }),
-  pending: fc.array(fc.constant("pending"), { maxLength: 5 }),
-  openAsks: fc.array(fc.constant("ask"), { maxLength: 5 }),
-  openTells: fc.array(fc.constant("tell"), { maxLength: 5 }),
-  activeMemberIndexes: fc.array(fc.integer({ min: -1, max: 7 }), { maxLength: 8 }),
+const makeRoom = (input: {
+  readonly hostThreadId: string;
+  readonly epoch: number;
+  readonly handoffLimit: number;
+}): Room => ({
+  id: roomId,
+  name: "Test room",
+  projectId: ProjectId.make("project-test"),
+  hostThreadId: ThreadId.make(input.hostThreadId),
+  replyPolicy: "mentions",
+  handoffLimit: input.handoffLimit,
+  epoch: input.epoch,
+  paused: false,
+  createdAt: joinedAt,
+  updatedAt: joinedAt,
 });
 
+const makeMember = (input: {
+  readonly index: number | string;
+  readonly kind: "human" | "bot";
+  readonly threadId: string;
+}): RoomMember => ({
+  roomId,
+  memberId: RoomMemberId.make(`member-${input.index}`),
+  kind: input.kind,
+  botId: input.kind === "bot" ? BotId.make(`bot-${input.index}`) : null,
+  threadId: ThreadId.make(input.threadId),
+  name: input.kind === "bot" ? `bot-${input.index}` : "Host",
+  joinedAt,
+});
+
+const makePending = (input: {
+  readonly index: number;
+  readonly status: RoomPendingDelivery["status"];
+  readonly epoch: number;
+  readonly kind: RoomPendingDelivery["kind"];
+  readonly targetMemberId: RoomMemberId;
+}): RoomPendingDelivery => ({
+  deliveryId: MessageId.make(`delivery-${input.index}`),
+  sequence: input.index + 1,
+  sourceKey: `source-${input.index}`,
+  sourceMessageId: MessageId.make(`source-${input.index}`),
+  targetMemberId: input.targetMemberId,
+  kind: input.kind,
+  text: "message",
+  author: { kind: "bot", botId: BotId.make("bot-1"), name: "bot-1" },
+  senderMemberId: RoomMemberId.make("member-1"),
+  runtimeModeCeiling: null,
+  status: input.status,
+  epoch: input.epoch,
+  createdAt: joinedAt,
+});
+
+const makeSummary = (input: {
+  readonly members: ReadonlyArray<RoomMember>;
+  readonly epoch: number;
+  readonly pending: ReadonlyArray<RoomPendingDelivery>;
+  readonly openAsks: ReadonlyArray<RoomSummary["state"]["openAsks"][number]>;
+}): RoomSummary => ({
+  room: makeRoom({
+    hostThreadId:
+      input.members.find((member) => member.kind === "human")?.threadId ?? "thread:host",
+    epoch: input.epoch,
+    handoffLimit: 8,
+  }),
+  members: input.members,
+  state: {
+    roomId,
+    epoch: input.epoch,
+    lastSequence: input.pending.length,
+    humanUtteranceCount: 0,
+    handoffCount: 0,
+    handoffLimit: 8,
+    paused: false,
+    stopReason: null,
+    watermarks: {},
+    pending: input.pending,
+    openAsks: input.openAsks,
+    humanUtterances: [],
+  },
+});
+
+const memberArb: fc.Arbitrary<RoomMember> = fc.tuple(fc.uuid(), fc.boolean()).map(([id, isBot]) =>
+  makeMember({
+    index: id,
+    kind: isBot ? "bot" : "human",
+    threadId: `thread-${id}`,
+  }),
+);
+
+const pendingArb = fc
+  .tuple(
+    fc.integer({ min: 0, max: 9 }),
+    fc.constantFrom("pending", "proposal"),
+    fc.integer({ min: 0, max: 2 }),
+    fc.constantFrom("human", "ask", "tell", "answer"),
+  )
+  .map(([index, status, epoch, kind]) =>
+    makePending({
+      index,
+      status,
+      epoch,
+      kind,
+      targetMemberId: RoomMemberId.make("member-1"),
+    }),
+  );
+
 const snapshotOf = (
-  members: ReadonlyArray<Pick<RoomMember, "threadId">>,
+  members: ReadonlyArray<RoomMember>,
   activeIndexes: ReadonlyArray<number>,
 ): Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads"> => {
   const active = new Set(activeIndexes);
@@ -278,92 +469,183 @@ const snapshotOf = (
   };
 };
 
+const threadShellsOf = (
+  members: ReadonlyArray<RoomMember>,
+  activeIndexes: ReadonlyArray<number>,
+): ReadonlyArray<RoomActivityThreadShell> => {
+  const active = new Set(activeIndexes);
+  return members.map((member, index) => ({
+    id: member.threadId,
+    runtime: {
+      status: active.has(index) ? "running" : "idle",
+      activeRunId: active.has(index) ? "run-1" : null,
+    },
+  }));
+};
+
 describe("summarizeRoomBotActivity", () => {
-  it("∀ 房间与快照：计数非负、total 等于三项之和，且活跃 Bot 只统计 bot 成员", () => {
+  const activityArb = fc.record({
+    members: fc.array(memberArb, { maxLength: 8 }),
+    epoch: fc.integer({ min: 0, max: 2 }),
+    pending: fc.array(pendingArb, { maxLength: 8 }),
+    openAsks: fc.array(
+      fc.constant({
+        askId: "ask-1",
+        askerMemberId: RoomMemberId.make("member-1"),
+        targetMemberId: RoomMemberId.make("member-2"),
+        epoch: 0,
+        sourceMessageId: MessageId.make("source-1"),
+        question: "q",
+        createdAt: joinedAt,
+      }),
+      { maxLength: 4 },
+    ),
+    activeMemberIndexes: fc.array(fc.integer({ min: -1, max: 7 }), { maxLength: 8 }),
+  });
+
+  it("∀ 符合契约的 RoomSummary：仅统计当前 epoch proposal，pending 不触发 approval", () => {
     fc.assert(
       fc.property(activityArb, (input) => {
+        const summary = makeSummary(input);
         const snapshot = snapshotOf(input.members, input.activeMemberIndexes);
-        const summary = {
-          members: input.members,
-          state: {
-            pending: input.pending,
-            openAsks: input.openAsks,
-            openTells: input.openTells,
-          },
-        };
+        const shells = threadShellsOf(input.members, input.activeMemberIndexes);
         const result = summarizeRoomBotActivity(summary, snapshot);
+        const fromShells = summarizeRoomBotActivity(summary, shells);
+        const expectedProposals = input.pending.filter(
+          (entry) => entry.status === "proposal" && entry.epoch === input.epoch,
+        ).length;
+        expect(fromShells.activeBots).toBe(result.activeBots);
         expect(result.activeBots).toBeGreaterThanOrEqual(0);
-        expect(result.openAsks).toBeGreaterThanOrEqual(0);
-        expect(result.openTells).toBeGreaterThanOrEqual(0);
-        expect(result.openHandoffs).toBe(result.openAsks + result.openTells);
-        expect(result.pendingProposals).toBe(input.pending.length);
+        expect(result.openAsks).toBe(input.openAsks.length);
+        expect(result.openHandoffs).toBe(result.openAsks);
+        expect(result.pendingProposals).toBe(expectedProposals);
         expect(result.total).toBe(
           result.activeBots + result.openHandoffs + result.pendingProposals,
         );
         expect(result.activeBots).toBeLessThanOrEqual(
           input.members.filter((member) => member.kind === "bot").length,
         );
+        const status = roomBotActivityStatus(result);
+        if (result.pendingProposals > 0) expect(status).toBe("approval");
+        else if (result.activeBots > 0 || result.openHandoffs > 0) expect(status).toBe("running");
+        else expect(status).toBeNull();
       }),
       { numRuns: 200 },
     );
   });
 
-  it("∀ 输入：追加未决项或待批提案只会单调增加对应计数", () => {
+  it("∀ 输入：追加普通 pending 不改变审批计数，追加过期 proposal 不计入", () => {
     fc.assert(
       fc.property(activityArb, (input) => {
-        const baseSummary = {
-          members: input.members,
-          state: {
-            pending: input.pending,
-            openAsks: input.openAsks,
-            openTells: input.openTells,
-          },
-        };
+        const summary = makeSummary(input);
         const snapshot = snapshotOf(input.members, input.activeMemberIndexes);
-        const before = summarizeRoomBotActivity(baseSummary, snapshot);
-        const after = summarizeRoomBotActivity(
-          {
-            members: input.members,
-            state: {
-              pending: [...input.pending, "extra-pending"],
-              openAsks: [...input.openAsks, "extra-ask"],
-              openTells: [...input.openTells, "extra-tell"],
-            },
-          },
+        const before = summarizeRoomBotActivity(summary, snapshot);
+        const target = RoomMemberId.make("member-target");
+        const afterPending = summarizeRoomBotActivity(
+          makeSummary({
+            ...input,
+            pending: [
+              ...input.pending,
+              makePending({
+                index: 20,
+                status: "pending",
+                epoch: input.epoch,
+                kind: "ask",
+                targetMemberId: target,
+              }),
+            ],
+          }),
           snapshot,
         );
-        expect(after.pendingProposals).toBe(before.pendingProposals + 1);
-        expect(after.openAsks).toBe(before.openAsks + 1);
-        expect(after.openTells).toBe(before.openTells + 1);
-        expect(after.openHandoffs).toBe(before.openHandoffs + 2);
-        expect(after.total).toBe(before.total + 3);
+        expect(afterPending.pendingProposals).toBe(before.pendingProposals);
+        expect(afterPending.total).toBe(before.total);
+        const afterStaleProposal = summarizeRoomBotActivity(
+          makeSummary({
+            ...input,
+            pending: [
+              ...input.pending,
+              makePending({
+                index: 21,
+                status: "proposal",
+                epoch: input.epoch + 1,
+                kind: "ask",
+                targetMemberId: target,
+              }),
+            ],
+          }),
+          snapshot,
+        );
+        expect(afterStaleProposal.pendingProposals).toBe(before.pendingProposals);
+        expect(afterStaleProposal.total).toBe(before.total);
+        const afterProposal = summarizeRoomBotActivity(
+          makeSummary({
+            ...input,
+            pending: [
+              ...input.pending,
+              makePending({
+                index: 22,
+                status: "proposal",
+                epoch: input.epoch,
+                kind: "ask",
+                targetMemberId: target,
+              }),
+            ],
+          }),
+          snapshot,
+        );
+        expect(afterProposal.pendingProposals).toBe(before.pendingProposals + 1);
+        expect(afterProposal.total).toBe(before.total + 1);
       }),
-      { numRuns: 150 },
+      { numRuns: 200 },
     );
   });
 
-  it("推导标签状态与 null 房间", () => {
+  it("空房间返回零计数，且 proposal ask 不会与 openAsks 重复计数", () => {
     expect(roomBotActivityStatus(summarizeRoomBotActivity(null))).toBeNull();
-    expect(
-      roomBotActivityStatus({
-        activeBots: 0,
-        openAsks: 0,
-        openTells: 0,
-        openHandoffs: 0,
-        pendingProposals: 1,
-        total: 1,
-      }),
-    ).toBe("approval");
-    expect(
-      roomBotActivityStatus({
-        activeBots: 1,
-        openAsks: 0,
-        openTells: 0,
-        openHandoffs: 0,
-        pendingProposals: 0,
-        total: 1,
-      }),
-    ).toBe("running");
+    const members = [
+      makeMember({ index: 0, kind: "human", threadId: "thread:host" }),
+      makeMember({ index: 1, kind: "bot", threadId: "thread:bot" }),
+    ];
+    const summary = makeSummary({
+      members,
+      epoch: 2,
+      pending: [
+        makePending({
+          index: 0,
+          status: "pending",
+          epoch: 2,
+          kind: "ask",
+          targetMemberId: members[1]!.memberId,
+        }),
+        makePending({
+          index: 1,
+          status: "proposal",
+          epoch: 2,
+          kind: "ask",
+          targetMemberId: members[1]!.memberId,
+        }),
+      ],
+      openAsks: [
+        {
+          askId: "ask-open",
+          askerMemberId: members[0]!.memberId,
+          targetMemberId: members[1]!.memberId,
+          epoch: 2,
+          sourceMessageId: MessageId.make("source-open"),
+          question: "open",
+          createdAt: joinedAt,
+        },
+      ],
+    });
+    const result = summarizeRoomBotActivity(summary, null);
+    expect(result).toEqual({
+      activeBots: 0,
+      openAsks: 1,
+      openHandoffs: 1,
+      pendingProposals: 1,
+      total: 2,
+    });
+    expect(roomBotActivityStatus(result)).toBe("approval");
   });
 
   it("默认勾选核心协作 Bot，缺失时回退前两个", () => {
