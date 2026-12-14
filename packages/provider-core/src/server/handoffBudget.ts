@@ -1,3 +1,7 @@
+// 职责：提供上下文 handoff 的 token/字节预算、历史选择与摘要/历史渲染。
+// 边界与依赖：纯计算模块，依赖 contracts 类型与 @t4tools/shared/tokenEstimate，不执行 I/O。
+// 核心不变量：估算统一用保守 token 单位，预算非负且不超过字节上限，fork 摘要按 UTF-8/grapheme 严格有界。
+
 import type {
   ChatAttachment,
   ModelSelection,
@@ -9,6 +13,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t4tools/contracts";
 import { withMessageSenderNote } from "@t4tools/contracts";
+import { estimateTokens } from "@t4tools/shared/tokenEstimate";
 
 import * as Config from "effect/Config";
 
@@ -101,16 +106,15 @@ export function attachmentTokenAllowance(attachments: ReadonlyArray<ChatAttachme
   );
 }
 
-// Stored history is mostly prose and tool output, about four UTF-8 bytes per token.
+// Stored history is mostly prose and tool output; use the shared conservative token estimate.
 export function estimateTextTokens(text: string): number {
-  return Math.ceil(Buffer.byteLength(text) / 4);
+  return estimateTokens(text);
 }
 
 export function handoffByteCap(tokenCap: number): number {
-  return Math.min(HANDOFF_BYTE_CAP, tokenCap * 4);
+  return Math.min(HANDOFF_BYTE_CAP, Math.max(0, Math.floor(tokenCap)) * 4);
 }
 
-// One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
 export function handoffBudget(input: {
   readonly tokenCap: number;
   readonly userText: string;
@@ -127,20 +131,37 @@ export function handoffBudget(input: {
   );
   const native = usage?.usedTokens ?? input.nativeContextEstimate;
   const current =
-    Buffer.byteLength(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
+    estimateTokens(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
   // A measured native session keeps compacting on its own, so it needs room for one turn, not a
   // quarter of its window. Small windows would otherwise reserve all of themselves for work.
   const workReserve = Math.min(
     Math.max(16_000, usage == null ? Math.ceil(window / 4) : 0),
     Math.ceil(window / 2),
   );
-  return Math.max(
-    0,
-    Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
-  );
+  // All subtraction is in estimated tokens. One UTF-8 byte per remaining token keeps the
+  // native context window reservation pessimistic without mixing units.
+  const remainingTokens = window - native - current - workReserve;
+  return Math.max(0, Math.min(handoffByteCap(input.tokenCap), Math.floor(remainingTokens)));
 }
 
 const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+const HANDOFF_SUMMARY_ITEM_CHARS = 2_000;
+
+function limitHeadText(text: string, maxChars = HANDOFF_SUMMARY_ITEM_CHARS): string {
+  if (text.length <= maxChars) return text;
+  const last = text.charCodeAt(maxChars - 1);
+  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars)}…`;
+}
+
+function compactToolValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === undefined) return "";
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
 
 // Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
 export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -179,6 +200,28 @@ export function historicalMessage(
       break;
     case "proposed_plan":
       text = item.markdown;
+      break;
+    case "dynamic_tool": {
+      const toolName = item.toolName ?? item.title ?? "tool";
+      const input = limitHeadText(compactToolValue(item.input));
+      const output = limitHeadText(compactToolValue(item.output));
+      text = [
+        `Dynamic tool: ${toolName}`,
+        ...(input === "" ? [] : [`Input: ${input}`]),
+        ...(output === "" ? [] : [`Output: ${output}`]),
+      ].join("\n");
+      break;
+    }
+    case "subagent": {
+      const result = item.result ?? item.progress ?? "";
+      text = [
+        `Subagent (${item.origin}, ${item.driver}): ${limitHeadText(item.prompt)}`,
+        ...(result === "" ? [] : [`Result: ${limitHeadText(result)}`]),
+      ].join("\n");
+      break;
+    }
+    case "compaction":
+      text = `Compaction (${item.status}): ${limitHeadText(item.summary ?? item.title ?? item.driver ?? "")}`;
       break;
     default:
       return null;

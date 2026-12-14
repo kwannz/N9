@@ -1,3 +1,7 @@
+// 职责：启动 provider 回合，处理上下文交接、后台压缩应用与运行投影写入。
+// 边界与依赖：通过 EventSink 持久化事件，经 provider session runtime 驱动适配器。
+// 核心不变量：后台压缩 applying 期间会话切换与投影提交一次性成功；compaction 摘要与来源一致写入。
+
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t4tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t4tools/shared/model";
@@ -80,6 +84,7 @@ import * as EventSink from "./EventSink.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  preparedCompactionSummary,
   providerThreadUsageByRun,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
@@ -718,8 +723,6 @@ export const layer: Layer.Layer<
               "type" | "title" | "input" | "output" | "exitCode"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
-        /** Checked right before the write; false leaves the run as it is. */
-        readonly beforeWrite?: Effect.Effect<boolean>;
         readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
@@ -782,8 +785,6 @@ export const layer: Layer.Layer<
             } satisfies OrchestrationV2DomainEvent;
           }),
         );
-        if (input.beforeWrite !== undefined && !(yield* input.beforeWrite))
-          return "unused" as const;
         const written = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
@@ -907,10 +908,26 @@ export const layer: Layer.Layer<
           contextUsage: null,
           updatedAt: now,
         };
+        const summary =
+          compaction.summary !== undefined || compaction.summarySource !== undefined
+            ? {
+                ...(compaction.summary === undefined ? {} : { summary: compaction.summary }),
+                ...(compaction.summarySource === undefined
+                  ? {}
+                  : { summarySource: compaction.summarySource }),
+              }
+            : preparedCompactionSummary(compaction.prepared);
         const item = {
           type: "compaction" as const,
           title: "Context compacted",
           driver: input.driver,
+          ...(summary.summary === undefined ? {} : { summary: summary.summary }),
+          ...(summary.summarySource === undefined
+            ? {}
+            : {
+                source: summary.summarySource,
+                summarySource: summary.summarySource,
+              }),
         };
         const signal = "background-compaction";
         // The copy holds everything the source session did, so history delivered to the source
@@ -955,16 +972,15 @@ export const layer: Layer.Layer<
           itemProviderThreadId: providerThread.id,
           item,
           providerThreadUpdate: command ? { ...switched, status: "idle" } : switched,
-          beforeWrite: enabled.pipe(
-            Effect.flatMap((on) =>
-              on ? backgroundCompactions.release(compaction) : Effect.succeed(false),
-            ),
-          ),
           additionalEvents: carriedHandoffs,
         }).pipe(
-          Effect.tap((outcome) =>
-            Effect.sync(() => {
-              committed = outcome === "switched" || outcome === "settled";
+          Effect.flatMap((outcome) =>
+            Effect.gen(function* () {
+              if (outcome === "switched" || outcome === "settled") {
+                committed = true;
+                yield* backgroundCompactions.release(compaction);
+              }
+              return outcome;
             }),
           ),
           Effect.uninterruptible,

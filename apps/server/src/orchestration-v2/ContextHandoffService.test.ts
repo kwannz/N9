@@ -1,9 +1,15 @@
+// 职责：验证 handoff 准备流程与 fork delta 摘要的内容保留和字节边界。
+// 边界与依赖：调用真实 ContextHandoffService 与纯摘要函数，不依赖网络或 provider。
+// 核心不变量：摘要保留关键项且在 UTF-8 字节上限内，不拆分 grapheme/代理对或残留孤立代理项。
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   ContextTransferId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -12,9 +18,11 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2TurnItem,
 } from "@t4tools/contracts";
+import { utf8ByteLength } from "@t4tools/shared/tokenEstimate";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as fc from "fast-check";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
@@ -422,3 +430,177 @@ it.effect("portable fork history stops at /clear (freshContext) and drops ancest
     assert.deepEqual(texts, ["after clear"]);
   }),
 );
+
+describe("makeForkDeltaSummary", () => {
+  const baseItem = (id: string, ordinal: number) => {
+    const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    return {
+      id: TurnItemId.make(`turn-item:${id}`),
+      threadId: ThreadId.make("thread:fork-delta"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+  };
+  const messageItem = (
+    id: string,
+    ordinal: number,
+    role: "user" | "assistant",
+    text: string,
+  ): OrchestrationV2TurnItem =>
+    role === "user"
+      ? {
+          ...baseItem(id, ordinal),
+          type: "user_message",
+          messageId: MessageId.make(`message:${id}`),
+          text,
+          attachments: [],
+          inputIntent: "turn_start",
+          createdBy: "user",
+          creationSource: "web",
+        }
+      : {
+          ...baseItem(id, ordinal),
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${id}`),
+          text,
+          streaming: false,
+        };
+
+  it("keeps dynamic tool, subagent, and compaction summaries", () => {
+    const summary = ContextHandoffService.makeForkDeltaSummary({
+      sourceThreadId: ThreadId.make("thread:source"),
+      targetThreadId: ThreadId.make("thread:target"),
+      coveredRunOrdinals: { from: 1, to: 2 },
+      deltaItems: [
+        {
+          ...baseItem("tool", 1),
+          type: "dynamic_tool",
+          toolName: "delegate_task",
+          input: { target: "codex", prompt: "Review src/a.ts" },
+          output: "done",
+        },
+        {
+          ...baseItem("subagent", 2),
+          type: "subagent",
+          subagentId: NodeId.make("subagent:1"),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: null,
+          prompt: "Investigate failing test",
+          result: "Root cause found",
+        },
+        {
+          ...baseItem("compaction", 3),
+          type: "compaction",
+          driver: ProviderDriverKind.make("codex"),
+          summary: "Kept decisions and next steps",
+        },
+      ],
+    });
+    assert.include(summary, "- Tool: delegate_task:");
+    assert.include(summary, "- Subagent: Investigate failing test -> Root cause found");
+    assert.include(summary, "- Compaction: Kept decisions and next steps");
+  });
+
+  it("caps UTF-8 bytes without splitting graphemes or surrogate pairs", () => {
+    const family = "👨‍👩‍👧‍👦";
+    const summary = ContextHandoffService.makeForkDeltaSummary({
+      sourceThreadId: ThreadId.make("thread:source"),
+      targetThreadId: ThreadId.make("thread:target"),
+      coveredRunOrdinals: { from: 1, to: 9 },
+      deltaItems: [
+        messageItem("huge", 1, "assistant", family.repeat(2_000)),
+        messageItem("cjk", 2, "user", "中文测试".repeat(2_000)),
+      ],
+    });
+    assert.isAtMost(utf8ByteLength(summary), ContextHandoffService.FORK_DELTA_SUMMARY_MAX_BYTES);
+    assert.isTrue(summary.isWellFormed());
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    for (const { segment } of segmenter.segment(summary)) {
+      if (segment.includes("👨")) assert.equal(segment, family);
+    }
+  });
+
+  it("bounds every property-generated summary with mixed scripts and lone surrogates", () => {
+    const join = (parts: ReadonlyArray<string>) => parts.join("");
+    const ascii = fc.string({ unit: "grapheme-ascii", maxLength: 16 });
+    const cjk = fc
+      .array(fc.constantFrom(..."中文测试漢字かなカナ한글，。！？".split("")), { maxLength: 12 })
+      .map(join);
+    const emoji = fc.array(fc.constantFrom("😀", "🚀", "👨‍👩‍👧‍👦", "𠀀"), { maxLength: 8 }).map(join);
+    const binary = fc.string({ unit: "binary", maxLength: 16 });
+    const text = fc.oneof(
+      { weight: 2, arbitrary: ascii },
+      { weight: 2, arbitrary: cjk },
+      { weight: 2, arbitrary: emoji },
+      { weight: 2, arbitrary: binary },
+    );
+    const itemArb = fc
+      .tuple(
+        fc.constantFrom("user", "assistant", "tool", "subagent", "compaction"),
+        text,
+        fc.integer({ min: 1, max: 40 }),
+      )
+      .map(([kind, value, ordinal]): OrchestrationV2TurnItem => {
+        if (kind === "tool") {
+          return {
+            ...baseItem(`tool-${ordinal}`, ordinal),
+            type: "dynamic_tool",
+            toolName: "delegate_task",
+            input: value,
+            output: value,
+          };
+        }
+        if (kind === "subagent") {
+          return {
+            ...baseItem(`subagent-${ordinal}`, ordinal),
+            type: "subagent",
+            subagentId: NodeId.make(`subagent:${ordinal}`),
+            origin: "app_owned",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            childThreadId: null,
+            prompt: value,
+            result: null,
+          };
+        }
+        if (kind === "compaction") {
+          return {
+            ...baseItem(`compaction-${ordinal}`, ordinal),
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            summary: value,
+          };
+        }
+        return messageItem(`${kind}-${ordinal}`, ordinal, kind as "user" | "assistant", value);
+      });
+    fc.assert(
+      fc.property(fc.array(itemArb, { maxLength: 24 }), (deltaItems) => {
+        const summary = ContextHandoffService.makeForkDeltaSummary({
+          sourceThreadId: ThreadId.make("thread:source"),
+          targetThreadId: ThreadId.make("thread:target"),
+          coveredRunOrdinals: { from: 1, to: 24 },
+          deltaItems,
+        });
+        assert.isAtMost(
+          utf8ByteLength(summary),
+          ContextHandoffService.FORK_DELTA_SUMMARY_MAX_BYTES,
+        );
+        assert.equal(Buffer.byteLength(summary, "utf8"), utf8ByteLength(summary));
+        assert.isTrue(summary.isWellFormed());
+      }),
+      { numRuns: 100 },
+    );
+  });
+});

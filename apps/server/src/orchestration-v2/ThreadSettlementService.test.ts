@@ -1,3 +1,7 @@
+// 职责：覆盖自动结算候选判定、worker sweep 并发状态机与服务级清理路径。
+// 边界与依赖：通过内存替身驱动真实 ThreadSettlementService，不改被测状态机逻辑。
+// 核心不变量：中断/异常后槽位必清理并驱动 rerun；属性测试覆盖任意 enqueue/finish 交错。
+
 import { SourceControlProviderKind } from "@t4tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +30,7 @@ import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -1956,5 +1961,145 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("ThreadSettlementServiceV2 sweep state machine", () => {
+  const sweepEvent = (id: string, threadId: ThreadId): OrchestrationV2DomainEvent => ({
+    type: "run.background-work-cancelled",
+    id: EventId.make(id),
+    threadId,
+    occurredAt: DateTime.makeUnsafe(NOW),
+    payload: { runId: RunId.make(`run:${id}`), restartCancelledBackgroundWork: [] },
+  });
+
+  const makeInterruptibleHarness = (thread: SettlementShell) =>
+    Effect.gen(function* () {
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const secondStarted = yield* Deferred.make<void>();
+      const reads = yield* Ref.make(0);
+      const projections = {
+        getSettlementCandidates: (threadId?: ThreadId) =>
+          Effect.gen(function* () {
+            if (threadId !== thread.id) return [thread];
+            const count = yield* Ref.updateAndGet(reads, (value) => value + 1);
+            if (count === 1) {
+              yield* Deferred.succeed(firstStarted, undefined);
+              yield* Deferred.await(releaseFirst);
+              return yield* Effect.interrupt;
+            }
+            yield* Deferred.succeed(secondStarted, undefined);
+            return [thread];
+          }),
+      } as unknown as ProjectionStore.ProjectionStoreV2Shape;
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([thread]),
+        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        projections,
+      });
+      return { fixture, firstStarted, releaseFirst, secondStarted };
+    });
+
+  it.effect("drives a queued rerun after its sweep fiber is interrupted", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const thread = makeThread("interrupted-with-rerun", {
+        latestUserMessageAt: DateTime.makeUnsafe(NOW),
+      });
+      const harness = yield* makeInterruptibleHarness(thread);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, harness.fixture.activation, harness.fixture.snapshotReads);
+        yield* harness.fixture.publishEvent(sweepEvent("first", thread.id));
+        yield* Deferred.await(harness.firstStarted);
+        yield* harness.fixture.publishEvent(sweepEvent("second", thread.id));
+        yield* Deferred.succeed(harness.releaseFirst, undefined);
+        yield* Deferred.await(harness.secondStarted);
+        yield* service.drain;
+      }).pipe(Effect.provide(harness.fixture.layer));
+    }),
+  );
+
+  it.effect("clears the slot after an interrupted sweep so a later event still sweeps", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const thread = makeThread("interrupted-without-rerun", {
+        latestUserMessageAt: DateTime.makeUnsafe(NOW),
+      });
+      const harness = yield* makeInterruptibleHarness(thread);
+      const laterStarted = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, harness.fixture.activation, harness.fixture.snapshotReads);
+        yield* harness.fixture.publishEvent(sweepEvent("first", thread.id));
+        yield* Deferred.await(harness.firstStarted);
+        yield* Deferred.succeed(harness.releaseFirst, undefined);
+        yield* service.drain;
+        // The next event must enqueue a fresh fiber rather than coalescing into a dead slot.
+        const another = makeThread("interrupted-without-rerun", {
+          latestUserMessageAt: DateTime.makeUnsafe(NOW),
+        });
+        yield* harness.fixture.publishEvent(sweepEvent("second", another.id));
+        yield* Deferred.await(harness.secondStarted);
+        yield* Deferred.succeed(laterStarted, undefined);
+        yield* service.drain;
+        yield* Deferred.await(laterStarted);
+      }).pipe(Effect.provide(harness.fixture.layer));
+    }),
+  );
+
+  it("never leaves a thread slot stranded across enqueue and finish transitions", () => {
+    const threadId = ThreadId.make("state-machine-thread");
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom("enqueue", "begin", "finish", "interrupt"), { maxLength: 30 }),
+        (operations) => {
+          const states = new Map<ThreadId, ThreadSettlementService.ThreadSweepState>();
+          let active = false;
+          let sweepCount = 0;
+          for (const operation of operations) {
+            if (operation === "enqueue") {
+              const shouldStart = ThreadSettlementService.requestThreadSweep(states, threadId);
+              expect(shouldStart).toBe(!active);
+              if (shouldStart) {
+                active = true;
+                sweepCount += 1;
+                ThreadSettlementService.beginThreadSweep(states, threadId);
+              }
+            } else if (operation === "begin") {
+              if (!active) continue;
+              ThreadSettlementService.beginThreadSweep(states, threadId);
+            } else if ((operation === "finish" || operation === "interrupt") && active) {
+              const outcome = ThreadSettlementService.finishThreadSweep(states, threadId);
+              if (outcome === "rerun") {
+                active = true;
+                sweepCount += 1;
+                ThreadSettlementService.beginThreadSweep(states, threadId);
+              } else {
+                active = false;
+              }
+            }
+            expect(states.has(threadId)).toBe(active);
+            if (active) expect(sweepCount).toBeGreaterThan(0);
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("re-arms a rerun after completion and clears after a clean finish", () => {
+    const states = new Map<ThreadId, ThreadSettlementService.ThreadSweepState>();
+    const threadId = ThreadId.make("state-machine-helper");
+    expect(ThreadSettlementService.requestThreadSweep(states, threadId)).toBe(true);
+    ThreadSettlementService.beginThreadSweep(states, threadId);
+    expect(ThreadSettlementService.requestThreadSweep(states, threadId)).toBe(false);
+    expect(ThreadSettlementService.finishThreadSweep(states, threadId)).toBe("rerun");
+    expect(states.get(threadId)).toBe("queued");
+    ThreadSettlementService.beginThreadSweep(states, threadId);
+    expect(states.get(threadId)).toBe("running");
+    expect(ThreadSettlementService.finishThreadSweep(states, threadId)).toBe("clear");
+    expect(states.has(threadId)).toBe(false);
   });
 });

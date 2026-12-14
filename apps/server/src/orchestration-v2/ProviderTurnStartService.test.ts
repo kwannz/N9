@@ -26,6 +26,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -53,6 +54,7 @@ import {
 import { writeDynamicWorkflowAdmission } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import { dynamicWorkflowEndpointIdentityFromConfig } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import { dynamicWorkflowAdmissionCachePath } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
+import type { PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -315,6 +317,14 @@ interface StartFixture {
   };
   readonly currentSteers?: ReadonlyArray<SteerSpec> | undefined;
   readonly chainSteers?: ReadonlyArray<SteerSpec> | undefined;
+  readonly backgroundCompaction?:
+    | (PreparedBackgroundCompaction & {
+        readonly owner: Pick<
+          ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          "discardPreparedCompaction" | "applyPreparedCompaction"
+        >;
+      })
+    | undefined;
 }
 
 const projectedRun = (input: {
@@ -503,6 +513,7 @@ interface HarnessControl {
   readonly captured: Ref.Ref<
     ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
   >;
+  readonly capturedEvents?: Ref.Ref<ReadonlyArray<OrchestrationV2DomainEvent>>;
 }
 
 const testLayer = (control: HarnessControl) => {
@@ -527,6 +538,7 @@ const testLayer = (control: HarnessControl) => {
         ServerSettings.layerTest({
           workflowsEnabled: control.fixture.workflowsEnabled ?? true,
           dynamicWorkflowKeywordEnabled: control.fixture.keywordEnabled ?? true,
+          backgroundCompactionEnabled: control.fixture.backgroundCompaction !== undefined,
           providerInstances,
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -562,15 +574,23 @@ const testLayer = (control: HarnessControl) => {
           getTurnItem: () => Effect.succeed(null),
         }),
         Layer.mock(EventSink.EventSinkV2)({
-          writeIfRunCurrent: () =>
+          writeIfRunCurrent: (input) =>
             Effect.map(Ref.set(control.started, true), () => ({
               committed: true,
               storedEvents: [],
-            })),
+            })).pipe(
+              Effect.tap(() =>
+                control.capturedEvents === undefined
+                  ? Effect.void
+                  : Ref.update(control.capturedEvents, (events) => [...events, ...input.events]),
+              ),
+            ),
           write: () => Effect.succeed([]),
         }),
         Layer.mock(BackgroundCompactionService.BackgroundCompactions)({
-          ready: () => Effect.undefined,
+          ready: () => Effect.succeed(control.fixture.backgroundCompaction),
+          take: () => Effect.succeed(true),
+          release: () => Effect.succeed(true),
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         IdAllocator.layer.pipe(Layer.provide(layerSecureRandom)),
@@ -608,7 +628,9 @@ const testLayer = (control: HarnessControl) => {
           getById: () => Effect.succeedNone,
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-        Layer.mock(ProviderAuthService.ProviderAuthService)({}),
+        Layer.mock(ProviderAuthService.ProviderAuthService)({
+          tryHandlePromptCommand: () => Effect.succeed(false),
+        }),
       ),
     ),
     Layer.provideMerge(NodeServices.layer),
@@ -650,6 +672,12 @@ const fakeSession = (fixture: StartFixture): ProviderAdapter.ProviderAdapterV2Se
         runtimeRequests: [],
       }),
     forkThread: () => Effect.succeed(providerThread(instanceId, "native-thread")),
+    ...(fixture.backgroundCompaction === undefined
+      ? {}
+      : {
+          applyPreparedCompaction: () =>
+            Effect.succeed(providerThread(instanceId, "native-thread-copy")),
+        }),
   };
 };
 
@@ -1157,6 +1185,62 @@ describe("provider turn start workflow context", () => {
           }),
         ),
       );
+    }),
+  );
+});
+
+describe("ProviderTurnStartService background compaction projection", () => {
+  it.effect("writes compaction summary and provenance into the turn item projection", () =>
+    Effect.gen(function* () {
+      const modelSelection = {
+        instanceId: codexInstanceId,
+        model: "gpt-5.4",
+      };
+      const backgroundCompaction: NonNullable<StartFixture["backgroundCompaction"]> = {
+        appThreadId: threadId,
+        providerThreadId,
+        providerSessionId,
+        providerInstanceId: codexInstanceId,
+        sourceNativeThreadId: "native-thread",
+        modelSelection,
+        requiresUnpinnedHead: true,
+        usedTokensAtCut: 60_000,
+        prepared: {
+          nativeThreadId: "native-thread-copy",
+          sourceNativeThreadId: "native-thread",
+          cutPoint: "cut",
+          summary: "## Goal\nKeep it.\n## Next steps\nShip.",
+          summarySource: "model",
+        } as unknown as ProviderAdapter.ProviderAdapterV2PreparedCompaction,
+        owner: {},
+      };
+      const fixture: StartFixture = {
+        driver: "codex",
+        trigger: { text: "/compact" },
+        backgroundCompaction,
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      const events = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured, capturedEvents: events })));
+      const compactions = (yield* Ref.get(events)).flatMap((event) =>
+        event.type === "turn-item.updated" && event.payload.type === "compaction"
+          ? [event.payload]
+          : [],
+      );
+      expect(compactions).toHaveLength(1);
+      expect(compactions[0]?.summary).toBe("## Goal\nKeep it.\n## Next steps\nShip.");
+      expect(compactions[0]?.driver).toBe("codex");
+      const provenance = compactions[0] as
+        | { readonly source?: string; readonly summarySource?: string }
+        | undefined;
+      expect(provenance?.source).toBe("model");
+      expect(provenance?.summarySource).toBe("model");
     }),
   );
 });

@@ -1,3 +1,7 @@
+// 职责：后台压缩的来源、失效判断与适用原因的纯逻辑模型。
+// 边界与依赖：只处理 contracts 类型与 ProviderAdapter 结果形状，不执行 I/O 或持久化。
+// 核心不变量：会话/模型/头部移动即失效；压缩副本只能匹配同一原生会话与选择后才可应用。
+
 import type {
   ModelSelection,
   OrchestrationV2DomainEvent,
@@ -37,8 +41,42 @@ export interface BackgroundCompactionStart {
   readonly providerThreadId: ProviderThreadId;
 }
 
+export type BackgroundCompactionSummarySource = "model" | "deterministic";
+
 export interface PreparedBackgroundCompaction extends BackgroundCompactionSource {
   readonly prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+  readonly summary?: string;
+  readonly summarySource?: BackgroundCompactionSummarySource;
+}
+
+/** Reads optional summary provenance a provider may attach to a prepared copy. */
+export function preparedCompactionSummary(
+  prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
+): {
+  readonly summary?: string;
+  readonly summarySource?: BackgroundCompactionSummarySource;
+} {
+  const record = prepared as unknown as {
+    readonly summary?: unknown;
+    readonly summarySource?: unknown;
+    readonly details?: unknown;
+  };
+  const summary = typeof record.summary === "string" ? record.summary : undefined;
+  const details =
+    typeof record.details === "object" && record.details !== null
+      ? (record.details as { readonly t4Compaction?: unknown })
+      : undefined;
+  const t4Compaction =
+    typeof details?.t4Compaction === "object" && details.t4Compaction !== null
+      ? (details.t4Compaction as { readonly summarySource?: unknown })
+      : undefined;
+  const rawSource = record.summarySource ?? t4Compaction?.summarySource;
+  const summarySource =
+    rawSource === "model" || rawSource === "deterministic" ? rawSource : undefined;
+  return {
+    ...(summary === undefined ? {} : { summary }),
+    ...(summarySource === undefined ? {} : { summarySource }),
+  };
 }
 
 /**

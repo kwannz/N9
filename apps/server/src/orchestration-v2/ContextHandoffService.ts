@@ -1,3 +1,7 @@
+// 职责：构建 legacy 导入、fork delta、provider 切换与侧聊上下文 handoff。
+// 边界与依赖：依赖投影读取、handoffBudget 预算选择与 IdAllocator，不直接注入 provider。
+// 核心不变量：摘要渲染确定且有严格字节上限；关键工具/子代理/压缩摘要不被摘要流程丢弃。
+
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
@@ -9,6 +13,7 @@ import {
   RunId,
   ThreadId,
 } from "@t4tools/contracts";
+import { utf8ByteLength } from "@t4tools/shared/tokenEstimate";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -109,14 +114,43 @@ export class ContextHandoffServiceV2 extends Context.Service<
   ContextHandoffServiceV2Shape
 >()("t4/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
 
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function wellFormedText(text: string): string {
+  let normalized = "";
+  for (const character of text) {
+    const codePoint = character.codePointAt(0);
+    normalized +=
+      codePoint !== undefined && codePoint >= 0xd800 && codePoint <= 0xdfff ? "\uFFFD" : character;
+  }
+  return normalized;
+}
+
+function takeGraphemePrefix(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let result = "";
+  let bytes = 0;
+  for (const { segment } of textGraphemes.segment(text)) {
+    const segmentBytes = utf8ByteLength(segment);
+    if (bytes + segmentBytes > maxBytes) break;
+    result += segment;
+    bytes += segmentBytes;
+  }
+  return result;
+}
+
 function compactText(text: string, maxLength = 240): string {
-  const compacted = text.replace(/\s+/g, " ").trim();
+  const compacted = wellFormedText(text).replace(/\s+/g, " ").trim();
   if (compacted.length <= maxLength) {
     return compacted;
   }
   const end = maxLength - 3;
-  const last = compacted.charCodeAt(end - 1);
-  return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
+  let prefix = "";
+  for (const { segment } of textGraphemes.segment(compacted)) {
+    if (prefix.length + segment.length > end) break;
+    prefix += segment;
+  }
+  return `${prefix}...`;
 }
 
 export function visibleDeltaRunOrdinals(
@@ -232,6 +266,16 @@ export const readForkHistoryItems = Effect.fn(
   return [...(yield* readInheritedHandoffItems(projectionStore, source.thread)), ...own.items];
 });
 
+function compactUnknown(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === undefined) return "";
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
@@ -246,30 +290,96 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
       return `- Checkpoint: ${item.files.length} files`;
     case "handoff":
       return `- Handoff: ${compactText(item.summary ?? item.strategy)}`;
+    case "dynamic_tool": {
+      const toolName = compactText(item.toolName ?? item.title ?? "Tool");
+      const input = compactText(compactUnknown(item.input));
+      const output = compactText(compactUnknown(item.output));
+      return `- Tool: ${toolName}: ${input}${output === "" ? "" : ` -> ${output}`}`;
+    }
+    case "subagent": {
+      const detail = compactText(item.result ?? item.progress ?? "");
+      return `- Subagent: ${compactText(item.prompt)}${detail === "" ? "" : ` -> ${detail}`}`;
+    }
+    case "compaction":
+      return `- Compaction: ${compactText(item.summary ?? item.title ?? item.status)}`;
     default:
       return null;
   }
 }
 
-function makeForkDeltaSummary(input: {
+export const FORK_DELTA_SUMMARY_MAX_BYTES = 8_000;
+
+function packNewestLines(
+  itemLines: ReadonlyArray<string>,
+  maxBytes: number,
+): { readonly lines: ReadonlyArray<string>; readonly bytes: number; readonly omitted: boolean } {
+  const kept: Array<string> = [];
+  let bytes = 0;
+  for (let index = itemLines.length - 1; index >= 0; index--) {
+    const line = wellFormedText(itemLines[index]!);
+    const lineBytes = utf8ByteLength(line);
+    const separatorBytes = kept.length === 0 ? 0 : 1;
+    if (bytes + separatorBytes + lineBytes > maxBytes) break;
+    kept.push(line);
+    bytes += separatorBytes + lineBytes;
+  }
+  if (kept.length === 0 && itemLines.length > 0 && maxBytes > 0) {
+    const truncated = takeGraphemePrefix(wellFormedText(itemLines.at(-1)!), maxBytes);
+    if (truncated !== "") {
+      kept.push(truncated);
+      bytes = utf8ByteLength(truncated);
+    }
+  }
+  kept.reverse();
+  return { lines: kept, bytes, omitted: kept.length < itemLines.length };
+}
+
+/** Deterministic merge-back summary bounded to a strict UTF-8 byte cap, cut at grapheme boundaries. */
+export function makeForkDeltaSummary(input: {
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): string {
+  const maxBytes = FORK_DELTA_SUMMARY_MAX_BYTES;
+  const base = wellFormedText(
+    [
+      "Merge-back context from forked conversation.",
+      `Source thread: ${input.sourceThreadId}`,
+      `Target thread: ${input.targetThreadId}`,
+      `Covered fork runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}`,
+      "",
+      "Fork delta:",
+    ].join("\n"),
+  );
+  const baseBytes = utf8ByteLength(base);
+  if (baseBytes >= maxBytes) return takeGraphemePrefix(base, maxBytes);
   const itemLines = input.deltaItems.flatMap((item) => {
     const line = summarizeDeltaItem(item);
     return line === null ? [] : [line];
   });
-  return [
-    "Merge-back context from forked conversation.",
-    `Source thread: ${input.sourceThreadId}`,
-    `Target thread: ${input.targetThreadId}`,
-    `Covered fork runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}`,
-    "",
-    "Fork delta:",
-    ...(itemLines.length === 0 ? ["- No user-visible delta items."] : itemLines),
-  ].join("\n");
+  if (itemLines.length === 0) {
+    const emptyLine = "- No user-visible delta items.";
+    const candidate = `${base}\n${emptyLine}`;
+    return utf8ByteLength(candidate) <= maxBytes
+      ? candidate
+      : takeGraphemePrefix(candidate, maxBytes);
+  }
+  const sectionBudget = maxBytes - baseBytes - 1;
+  const packed = packNewestLines(itemLines, sectionBudget);
+  if (!packed.omitted) {
+    const candidate = `${base}\n${packed.lines.join("\n")}`;
+    if (utf8ByteLength(candidate) <= maxBytes) return candidate;
+  }
+  const marker = "- Earlier items truncated.";
+  const markerBytes = utf8ByteLength(marker);
+  const markerLine = wellFormedText(marker);
+  if (sectionBudget < markerBytes) return base;
+  const budgetWithMarker = sectionBudget - markerBytes - 1;
+  if (budgetWithMarker < 0) return `${base}\n${markerLine}`;
+  const withMarker = packNewestLines(itemLines, budgetWithMarker);
+  if (withMarker.lines.length === 0) return `${base}\n${markerLine}`;
+  return `${base}\n${markerLine}\n${withMarker.lines.join("\n")}`;
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;

@@ -1,3 +1,7 @@
+// 职责：验证后台压缩失效判断、应用原因与状态机在并发 drop 下的不变量。
+// 边界与依赖：直接调用纯函数与 BackgroundCompactions 内存层，不启动真实 provider。
+// 核心不变量：applying 条目不可被 dropWhere 删除，ready 副本保留摘要与来源元数据。
+
 import { describe, expect, it } from "@effect/vitest";
 import {
   EventId,
@@ -19,11 +23,13 @@ import {
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
   invalidatesBackgroundCompaction,
+  preparedCompactionSummary,
   providerThreadUsageByRun,
   type BackgroundCompactionSource,
   type PreparedBackgroundCompaction,
@@ -390,7 +396,7 @@ describe("BackgroundCompactions", () => {
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 
-  it.effect("never commits a compaction dropped while it was being applied", () =>
+  it.effect("keeps an applying compaction through concurrent drops until it commits", () =>
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
       const ready = () =>
@@ -404,14 +410,67 @@ describe("BackgroundCompactions", () => {
       expect(yield* compactions.take(kept)).toBe(true);
       // Still held, so no second copy is prepared beside it.
       expect(yield* compactions.has(providerThreadId)).toBe(true);
-      expect(yield* compactions.release(kept)).toBe(true);
-
-      // Turning the flag off and on again while it applies still drops it.
-      const invalidated = yield* ready();
-      expect(yield* compactions.take(invalidated)).toBe(true);
+      // Turning the flag off and invalidating events cannot silently drop the live switch.
       yield* compactions.dropWhere(() => true);
+      expect(yield* compactions.has(providerThreadId)).toBe(true);
+      expect(yield* compactions.reserve(start)).toBe(false);
+      expect(yield* compactions.release(kept)).toBe(true);
+      expect(yield* compactions.has(providerThreadId)).toBe(false);
       expect(yield* compactions.reserve(start)).toBe(true);
-      expect(yield* compactions.release(invalidated)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+
+  it.effect("carries prepared summary provenance into the ready copy", () =>
+    Effect.gen(function* () {
+      const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+      const preparedWithSummary = {
+        ...compaction.prepared,
+        summary: "## Goal\nKeep the summary.",
+        summarySource: "deterministic",
+      } as unknown as typeof compaction.prepared;
+      expect(preparedCompactionSummary(preparedWithSummary)).toEqual({
+        summary: "## Goal\nKeep the summary.",
+        summarySource: "deterministic",
+      });
+      expect(
+        preparedCompactionSummary({
+          ...compaction.prepared,
+          details: { t4Compaction: { summarySource: "model" } },
+        } as unknown as typeof compaction.prepared),
+      ).toEqual({ summarySource: "model" });
+      expect(yield* compactions.reserve(start)).toBe(true);
+      expect(yield* compactions.begin(start, source)).toBe(true);
+      expect(yield* compactions.finish(source, preparedWithSummary, {})).toBe(true);
+      const ready = yield* compactions.ready(providerThreadId);
+      expect(ready?.summary).toBe("## Goal\nKeep the summary.");
+      expect(ready?.summarySource).toBe("deterministic");
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+
+  it.effect("keeps applying entries alive under arbitrary drop sequences", () =>
+    Effect.gen(function* () {
+      const dropSequences = fc.sample(
+        fc.tuple(fc.boolean(), fc.array(fc.boolean(), { maxLength: 8 })),
+        { numRuns: 40 },
+      );
+      yield* Effect.forEach(dropSequences, ([firstMatches, rest]) =>
+        Effect.gen(function* () {
+          const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+          expect(yield* compactions.reserve(start)).toBe(true);
+          expect(yield* compactions.begin(start, source)).toBe(true);
+          expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(true);
+          const ready = (yield* compactions.ready(providerThreadId))!;
+          expect(yield* compactions.take(ready)).toBe(true);
+          for (const matches of [true, false, firstMatches, ...rest]) {
+            yield* compactions.dropWhere(() => matches);
+            expect(yield* compactions.has(providerThreadId)).toBe(true);
+          }
+          expect(yield* compactions.release(ready)).toBe(true);
+          expect(yield* compactions.has(providerThreadId)).toBe(false);
+          // Releasing after commit/rollback lets a new prepare reserve the thread again.
+          expect(yield* compactions.reserve(start)).toBe(true);
+        }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+      );
+    }),
   );
 });

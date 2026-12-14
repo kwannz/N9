@@ -1,7 +1,12 @@
+// 职责：验证 handoff 预算计算、历史选择与摘要/历史渲染的预算上界。
+// 边界与依赖：测试纯 handoffBudget 模块与上下文交付选择，不调用真实模型。
+// 核心不变量：预算单位一致、字节/估算 token 上界成立，ASCII/CJK/emoji/混合文本均不越界。
+
 import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -15,18 +20,22 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as fc from "fast-check";
 import {
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
+  estimateTextTokens,
   handoffBudget,
   handoffByteCap,
   handoffCoverage,
   historyCost,
   historyResponseItems,
   limitCommandOutput,
+  renderHistory,
   selectHistory,
   historicalMessage,
 } from "@t4tools/provider-core/server/handoffBudget";
+import { estimateTokens } from "@t4tools/shared/tokenEstimate";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 
@@ -170,6 +179,35 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
+    const dynamicTool = historicalMessage({
+      ...base,
+      type: "dynamic_tool",
+      toolName: "delegate_task",
+      input: { prompt: "Review this" },
+      output: { result: "LGTM" },
+    });
+    assert.include(dynamicTool?.text ?? "", "Dynamic tool: delegate_task");
+    assert.include(dynamicTool?.text ?? "", "LGTM");
+    const subagent = historicalMessage({
+      ...base,
+      type: "subagent",
+      subagentId: NodeId.make("subagent:1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "Investigate failure",
+      result: "Found it",
+    });
+    assert.include(subagent?.text ?? "", "Investigate failure");
+    assert.include(subagent?.text ?? "", "Found it");
+    const compaction = historicalMessage({
+      ...base,
+      type: "compaction",
+      driver: ProviderDriverKind.make("codex"),
+      summary: "Kept key decisions",
+    });
+    assert.include(compaction?.text ?? "", "Kept key decisions");
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
@@ -291,7 +329,8 @@ describe("handoff budget", () => {
       nativeContextEstimate: 0,
       modelContextWindow: 32_000,
     };
-    assert.isBelow(handoffBudget(base), 16_000);
+    assert.isAtMost(handoffBudget(base), handoffByteCap(base.tokenCap));
+    assert.isAbove(handoffBudget(base), 0);
     assert.isBelow(handoffBudget({ ...base, nativeContextEstimate: 8_000 }), handoffBudget(base));
     assert.equal(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
     assert.equal(
@@ -336,9 +375,9 @@ describe("handoff budget", () => {
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
     // The work reserve never takes more than half of a small local window.
     for (const [modelContextWindow, nativeContextEstimate, expected] of [
-      [8_192, 0, 4_086],
-      [32_768, 0, 16_758],
-      [131_072, 50_000, 48_294],
+      [8_192, 0, 4_093],
+      [32_768, 0, 16_765],
+      [131_072, 50_000, 48_301],
     ] as const) {
       assert.equal(
         handoffBudget({ ...base, tokenCap: 64_000, modelContextWindow, nativeContextEstimate }),
@@ -440,6 +479,113 @@ describe("handoff budget", () => {
         nativeContextEstimate: 120_000,
       }),
       0,
+    );
+  });
+});
+
+describe("handoff budget property bounds (B1)", () => {
+  const join = (parts: ReadonlyArray<string>) => parts.join("");
+  const asciiTextArb = fc.string({ unit: "grapheme-ascii", maxLength: 24 });
+  const cjkTextArb = fc
+    .array(fc.constantFrom(..."中文测试漢字かなカナ한글，。！？".split("")), { maxLength: 16 })
+    .map(join);
+  const emojiTextArb = fc
+    .array(fc.constantFrom("😀", "🚀", "👨‍👩‍👧‍👦", "𠀀"), { maxLength: 10 })
+    .map(join);
+  const mixedTextArb = fc.oneof(
+    { weight: 2, arbitrary: asciiTextArb },
+    { weight: 2, arbitrary: cjkTextArb },
+    { weight: 2, arbitrary: emojiTextArb },
+    { weight: 2, arbitrary: fc.string({ unit: "binary", maxLength: 16 }) },
+  );
+  const tokenCapArb = fc.constantFrom(1_024, 2_048, 4_096, 8_192, 16_000, 32_000, 64_000);
+  const windowArb = fc.constantFrom(16_384, 32_768, 131_072, 1_000_000);
+
+  it("estimates CJK and emoji with the shared conservative token units", () => {
+    for (const text of ["中文测试", "😀🚀", "hello中", "👨‍👩‍👧‍👦"]) {
+      assert.equal(estimateTextTokens(text), estimateTokens(text));
+    }
+    assert.isAbove(estimateTextTokens("中文测试"), Math.ceil(Buffer.byteLength("中文测试") / 4));
+  });
+
+  it("keeps byte and token bounds for ASCII/CJK/emoji/mixed text", () => {
+    fc.assert(
+      fc.property(
+        mixedTextArb,
+        mixedTextArb,
+        tokenCapArb,
+        windowArb,
+        fc.integer({ min: 0, max: 4_000 }),
+        (userText, messageText, tokenCap, window, native) => {
+          const budget = handoffBudget({
+            tokenCap,
+            userText,
+            attachments: [],
+            providerThread,
+            nativeContextEstimate: native,
+            modelContextWindow: window,
+          });
+          assert.isTrue(Number.isSafeInteger(budget));
+          assert.isAtLeast(budget, 0);
+          assert.isAtMost(budget, handoffByteCap(tokenCap));
+          assert.isAtMost(budget, 64_000);
+
+          const candidates = Array.from({ length: 6 }, (_, index) =>
+            message(`item:${index}`, index % 2 ? "assistant" : "user", messageText),
+          );
+          const coverage = "Retrieve omitted history";
+          const selected = selectHistory({ messages: candidates, coverage, budget });
+          const cost = historyCost(selected.messages, selected.context);
+          assert.isAtMost(cost, budget);
+          assert.isAtMost(
+            estimateTokens(renderHistory(selected.messages, selected.context)),
+            Math.ceil(budget / 2),
+          );
+
+          const heavier = handoffBudget({
+            tokenCap,
+            userText,
+            attachments: [],
+            providerThread,
+            nativeContextEstimate: native + 1_000,
+            modelContextWindow: window,
+          });
+          assert.isAtMost(heavier, budget);
+          const moreText = handoffBudget({
+            tokenCap,
+            userText: `${userText}中文😀`,
+            attachments: [],
+            providerThread,
+            nativeContextEstimate: native,
+            modelContextWindow: window,
+          });
+          assert.isAtMost(moreText, budget);
+        },
+      ),
+      { numRuns: 120 },
+    );
+  });
+
+  it("caps fallback history budgets by both token cap and small windows", () => {
+    fc.assert(
+      fc.property(
+        mixedTextArb,
+        tokenCapArb,
+        fc.integer({ min: 1, max: 8_000 }),
+        (userText, tokenCap, native) => {
+          const budget = handoffBudget({
+            tokenCap,
+            userText,
+            attachments: [],
+            providerThread,
+            nativeContextEstimate: native,
+            modelContextWindow: 16_384,
+          });
+          assert.isAtMost(budget, handoffByteCap(tokenCap));
+          assert.isAtLeast(budget, 0);
+        },
+      ),
+      { numRuns: 60 },
     );
   });
 });

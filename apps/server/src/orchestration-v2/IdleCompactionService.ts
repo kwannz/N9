@@ -1,3 +1,7 @@
+// 职责：在空闲线程缓存过期前或定时任务到期前调度 /compact。
+// 边界与依赖：监听 run.updated 事件并维护内存定时器，不直接写投影或 provider 会话。
+// 核心不变量：同线程最新 completed run 替换旧定时器；checkpoint 未落盘时必须重武装而非丢失调度。
+
 import {
   CommandId,
   IDLE_COMPACTION_TEXT,
@@ -21,10 +25,12 @@ import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
+const CHECKPOINT_CAPTURE_RETRY_MS = 1_000;
+
 /**
- * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting.
+ * Sends `/compact` to an idle thread shortly before its reported prompt cache expires, or right
+ * away when its scheduled task fires again after expiry. Timers live in memory, so a restart
+ * skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -54,6 +60,11 @@ export const make = Effect.gen(function* () {
     return Number.isFinite(nextRunMs) ? nextRunMs : null;
   });
 
+  let scheduleCheckpointCaptureRetry: (
+    threadId: ThreadId,
+    run: { readonly id: RunId; readonly userMessageId: MessageId },
+  ) => Effect.Effect<void> = () => Effect.void;
+
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     function* (
       threadId: ThreadId,
@@ -64,12 +75,8 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
         const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
-          !claudeInstance ||
           mode === "off" ||
           !resolveProjectProviderInstanceEnabled(
             current,
@@ -137,13 +144,16 @@ export const make = Effect.gen(function* () {
         const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
-        // reports the run again, with its checkpoint, before the capture effect settles.
+        // reports the run again with its checkpoint. A failed capture writes no run update, so
+        // re-arm a retry instead of dropping the schedule.
         if (
           compactNow &&
           !latestRun?.checkpointId &&
           (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
-        )
+        ) {
+          yield* scheduleCheckpointCaptureRetry(threadId, run);
           return;
+        }
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
@@ -173,10 +183,31 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    const retries = yield* FiberMap.make<ThreadId>();
+    const enqueue = (
+      threadId: ThreadId,
+      run: { readonly id: RunId; readonly userMessageId: MessageId },
+    ) => FiberMap.run(timers, threadId, compactWhenDue(threadId, run)).pipe(Effect.asVoid);
+    scheduleCheckpointCaptureRetry = (threadId, run) =>
+      FiberMap.run(
+        retries,
+        threadId,
+        Effect.sleep(Duration.millis(CHECKPOINT_CAPTURE_RETRY_MS)).pipe(
+          Effect.andThen(Effect.suspend(() => enqueue(threadId, run))),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("idle compaction checkpoint retry failed", { threadId, cause }),
+          ),
+        ),
+      ).pipe(Effect.asVoid);
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
+          ? FiberMap.remove(retries, event.threadId).pipe(
+              Effect.andThen(
+                FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload)),
+              ),
+              Effect.asVoid,
+            )
           : Effect.void,
       ),
     );

@@ -1,3 +1,7 @@
+// 职责：监听领域事件准备后台压缩副本并维护每线程内存状态机。
+// 边界与依赖：只管理副本生命周期与丢弃副作用，不写投影；会话切换由 ProviderTurnStart 提交。
+// 核心不变量：applying 条目不可被并发 dropWhere 删除，只能由 turn start 在提交或回滚后 release。
+
 import type {
   OrchestrationV2DomainEvent,
   ProviderSessionId,
@@ -21,6 +25,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   invalidatesBackgroundCompaction,
+  preparedCompactionSummary,
   shouldPrepareBackgroundCompaction,
   type BackgroundCompactionSource,
   type BackgroundCompactionStart,
@@ -43,7 +48,8 @@ type Entry =
 /**
  * At most one background compaction per provider thread, in memory: a restart loses them and the
  * thread compacts as it did before. Turn start takes a ready one; the watcher fills and drops them.
- * A taken one stays while turn start applies it, so the watcher can still drop it.
+ * A taken one stays applying until turn start commits the session switch, so the watcher cannot
+ * drop it midway.
  */
 export class BackgroundCompactions extends Context.Service<
   BackgroundCompactions,
@@ -51,7 +57,7 @@ export class BackgroundCompactions extends Context.Service<
     readonly ready: (providerThreadId: ProviderThreadId) => Effect.Effect<Copy | undefined>;
     /** Marks it applying; false when another caller took it or the watcher dropped it first. */
     readonly take: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
-    /** Removes a taken one; false when the watcher dropped it while it was applied. */
+    /** Removes a taken one after commit or rollback; false when it is no longer applying. */
     readonly release: (compaction: PreparedBackgroundCompaction) => Effect.Effect<boolean>;
     /** Registers a prepare before its first read, so every invalidation reaches it. */
     readonly reserve: (start: BackgroundCompactionStart) => Effect.Effect<boolean>;
@@ -123,7 +129,13 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
       Effect.sync(() => {
         const entry = entries.get(source.providerThreadId);
         if (entry?.state !== "preparing" || entry.source !== source) return false;
-        entries.set(source.providerThreadId, { state: "ready", ...source, prepared, owner });
+        entries.set(source.providerThreadId, {
+          state: "ready",
+          ...source,
+          ...preparedCompactionSummary(prepared),
+          prepared,
+          owner,
+        });
         return true;
       }),
     ),
@@ -141,6 +153,8 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
       return yield* Effect.sync(() => {
         const dropped: Entry[] = [];
         for (const [id, entry] of entries) {
+          // Applying owns the live session switch; drop after commit or rollback in turn start.
+          if (entry.state === "applying") continue;
           if (!predicate(sourceOf(entry))) continue;
           entries.delete(id);
           dropped.push(entry);

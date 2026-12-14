@@ -1,3 +1,7 @@
+// 职责：验证空闲压缩窗口判定、调度门控与 checkpoint 未落盘重武装。
+// 边界与依赖：以内存投影/事件层驱动 IdleCompactionService，不触达真实 timer 或 provider。
+// 核心不变量：是否触发仅取决于 promptCacheExpiresAt 与调度条件，与 driver 名无关。
+
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -19,9 +23,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -162,7 +168,12 @@ describe("idleCompactionWindow", () => {
     codex.providerThreads = [
       { ...codex.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
     ];
-    expect(idleCompactionWindow(codex, NOW_MS)).toBeNull();
+    expect(idleCompactionWindow(codex, NOW_MS)?.runId).toBe(runId);
+    const codexWithoutCache = records();
+    codexWithoutCache.providerThreads = [
+      { ...codexWithoutCache.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    expect(idleCompactionWindow(codexWithoutCache, NOW_MS)).toBeNull();
     const switched = records(cache);
     switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
     expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
@@ -196,18 +207,70 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+
+  it("treats any driver with a reported prompt cache expiry the same way", () => {
+    const drivers = ["claudeAgent", "codex", "pi", "opencode", "cursor"] as const;
+    for (const driver of drivers) {
+      for (const offsetMs of [60 * MINUTE_MS, -MINUTE_MS]) {
+        const data = records({ cacheExpiresInMs: offsetMs });
+        data.providerThreads = [
+          {
+            ...data.providerThreads[0]!,
+            driver: ProviderDriverKind.make(driver),
+          },
+        ];
+        const window = idleCompactionWindow(data, NOW_MS);
+        if (offsetMs > 0) expect(window?.runId).toBe(runId);
+        else expect(window).toBeNull();
+      }
+    }
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...drivers),
+        fc.oneof(
+          fc
+            .integer({ min: 1, max: 120 })
+            .map((minutes) => ({ future: true, offsetMs: minutes * MINUTE_MS })),
+          fc
+            .integer({ min: 0, max: 120 })
+            .map((minutes) => ({ future: false, offsetMs: -minutes * MINUTE_MS })),
+        ),
+        (driver, { future, offsetMs }) => {
+          const data = records({ cacheExpiresInMs: offsetMs });
+          data.providerThreads = [
+            {
+              ...data.providerThreads[0]!,
+              driver: ProviderDriverKind.make(driver),
+            },
+          ];
+          const window = idleCompactionWindow(data, NOW_MS);
+          if (future) expect(window?.runId).toBe(runId);
+          else expect(window).toBeNull();
+        },
+      ),
+      { numRuns: 80 },
+    );
+  });
 });
 
 describe("IdleCompactionService", () => {
   it.effect.each([
-    { mode: "onReturn", reads: 0 },
-    { mode: "beforeCacheExpires", reads: 1 },
-    { mode: "beforeCacheExpires", override: "off", reads: 0 },
-    { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
-    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
-    { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "onReturn", reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", reads: 1, dispatches: 1 },
+    { mode: "beforeCacheExpires", override: "off", reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", projectDisabled: true, reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 1, dispatches: 1 },
+    {
+      mode: "beforeCacheExpires",
+      driver: "codex",
+      instance: "codex",
+      noCache: true,
+      reads: 1,
+      dispatches: 0,
+    },
+    { mode: "beforeCacheExpires", unconfigured: true, reads: 1, dispatches: 1 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$noCache",
     (scenario) => {
       const test = {
         override: "default",
@@ -221,7 +284,7 @@ describe("IdleCompactionService", () => {
           "instance" in test ? test.instance : "claudeAgent",
         );
         const driver = ProviderDriverKind.make("driver" in test ? test.driver : "claudeAgent");
-        const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+        const base = records("noCache" in test ? {} : { cacheExpiresInMs: 2 * MINUTE_MS });
         const data: OrchestrationV2ThreadProjection = {
           ...base,
           thread: {
@@ -321,7 +384,7 @@ describe("IdleCompactionService", () => {
           yield* Deferred.await(done);
         }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        expect(dispatches).toBe(test.dispatches);
       });
     },
   );
@@ -537,5 +600,98 @@ describe("IdleCompactionService", () => {
       }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
     }),
+  );
+
+  it.effect(
+    "re-arms a scheduled run blocked by an unsettled checkpoint capture after the capture settles",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const taskId = ScheduledTaskId.make("task-checkpoint-retry");
+        const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const captureSettled = yield* Ref.make(false);
+        const blocked = yield* Deferred.make<void>();
+        const dispatched = yield* Deferred.make<void>();
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.make({
+              id: EventId.make("checkpoint-retry-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
+            dispatch: () =>
+              Effect.sync(() => ({ sequence: 1, storedEvents: [] })).pipe(
+                Effect.tap(() => Deferred.succeed(dispatched, undefined)),
+              ),
+            hasUnsettledCheckpointCapture: () =>
+              Ref.get(captureSettled).pipe(
+                Effect.tap(() => Deferred.succeed(blocked, undefined)),
+                Effect.map((settled) => !settled),
+              ),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: () => Effect.succeed(data.thread),
+            getThreadRecords: () => Effect.succeed(data),
+            getMessagesById: () =>
+              Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            findSettled: () =>
+              Effect.succeed({
+                id: taskId,
+                title: "Daily check",
+                prompt: "Check the build",
+                enabled: true,
+                schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },
+                projectId: data.thread.projectId,
+                threadId,
+                threadMode: "continue",
+                workspaceStrategy: { type: "root" },
+                modelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+                updatedAt: DateTime.formatIso(at()),
+                lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+                nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
+                lastRunStatus: "succeeded",
+                lastRunError: null,
+                runCount: 1,
+              }),
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          // The first due check sees the unsettled capture and schedules a retry instead of
+          // dropping the schedule.
+          yield* Deferred.await(blocked);
+          yield* Ref.set(captureSettled, true);
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(dispatched);
+        }).pipe(Effect.provide(dependencies));
+      }),
   );
 });

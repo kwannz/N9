@@ -1,3 +1,7 @@
+// 职责：根据线程投影与缓存过期时间计算空闲压缩窗口。
+// 边界与依赖：纯函数读取 contracts 投影类型，不触发调度、I/O 或 provider 调用。
+// 核心不变量：仅当 provider 报告 promptCacheExpiresAt 且未过期、上下文达阈值时返回窗口，与 driver 无关。
+
 import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t4tools/contracts";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t4tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
@@ -24,10 +28,9 @@ export type IdleCompactionRecords = Pick<
 >;
 
 /**
- * When an idle Claude thread should compact, or null when it should not. The
- * window ends when the prompt cache of Claude's last request expires (1h on
- * subscriptions, 5m on API keys); compacting after that pays a full uncached
- * read.
+ * When an idle thread should compact, or null when it should not. The window
+ * ends when the provider reports its prompt cache expiry; compacting after
+ * that pays a full uncached read.
  */
 export function idleCompactionWindow(
   {
@@ -87,9 +90,9 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // The thread's current selection receives the /compact, so it must still be this session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
@@ -100,8 +103,8 @@ export function idleCompactionWindow(
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
+  // Only providers that report a cache expiry are eligible; a request served
+  // fully from cache reports no TTL, so treat it as unknown and skip.
   const expiresAt = usages[0]?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;

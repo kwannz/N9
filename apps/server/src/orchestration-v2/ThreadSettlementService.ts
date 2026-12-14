@@ -1,3 +1,7 @@
+// 职责：自动结算线程的并发 sweep 调度、事件合并与结算后清理。
+// 边界与依赖：只编排投影/终端/脚本/PR 读取；不直接改线程状态，结算变更经 Orchestrator 提交。
+// 核心不变量：每线程至多一个活跃 sweep；中断/异常必清理槽位并驱动待处理的 rerun，避免永久失活。
+
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -300,6 +304,41 @@ function autoSettlementSettingsKey(settings: import("@t4tools/contracts").Server
         entry.sidebarAutoSettleKeepPullRequests ?? "inherit",
       ]),
   ]);
+}
+
+export type ThreadSweepState = "queued" | "running" | "rerun";
+
+/** Registers one sweep request and reports whether a new sweep fiber must be started. */
+export function requestThreadSweep(
+  states: Map<ThreadId, ThreadSweepState>,
+  threadId: ThreadId,
+): boolean {
+  if (states.has(threadId)) {
+    states.set(threadId, "rerun");
+    return false;
+  }
+  states.set(threadId, "queued");
+  return true;
+}
+
+export function beginThreadSweep(
+  states: Map<ThreadId, ThreadSweepState>,
+  threadId: ThreadId,
+): void {
+  if (states.get(threadId) !== "rerun") states.set(threadId, "running");
+}
+
+/** Clears or re-arms the thread slot after a sweep exits; `rerun` launches another pass. */
+export function finishThreadSweep(
+  states: Map<ThreadId, ThreadSweepState>,
+  threadId: ThreadId,
+): "clear" | "rerun" {
+  if (states.get(threadId) === "rerun") {
+    states.set(threadId, "queued");
+    return "rerun";
+  }
+  states.delete(threadId);
+  return "clear";
 }
 
 export const make = Effect.gen(function* () {
@@ -750,28 +789,41 @@ export const make = Effect.gen(function* () {
   const threadSweeps = yield* FiberSet.make<void>();
   const threadSweepSlots = yield* Semaphore.make(8);
   // One sweep per thread at a time; events during a running sweep coalesce into one more pass.
-  const threadSweepStates = new Map<ThreadId, "queued" | "running" | "rerun">();
+  const threadSweepStates = new Map<ThreadId, ThreadSweepState>();
+  const startThreadSweep = (
+    threadId: ThreadId,
+  ): Effect.Effect<void, Effect.Error<ReturnType<typeof runSweep>>> =>
+    sweepThread(threadId).pipe(FiberSet.run(threadSweeps), Effect.asVoid);
   const sweepThread = (
     threadId: ThreadId,
   ): Effect.Effect<void, Effect.Error<ReturnType<typeof runSweep>>> =>
-    Effect.sync(() => threadSweepStates.set(threadId, "running")).pipe(
-      Effect.andThen(runSweep(null, threadId)),
-      threadSweepSlots.withPermits(1),
-      Effect.andThen(
-        Effect.suspend(() => {
-          if (threadSweepStates.get(threadId) === "rerun") return sweepThread(threadId);
-          threadSweepStates.delete(threadId);
-          return Effect.void;
-        }),
+    Effect.suspend(() => {
+      beginThreadSweep(threadSweepStates, threadId);
+      return runSweep(null, threadId).pipe(threadSweepSlots.withPermits(1));
+    }).pipe(
+      Effect.ensuring(
+        Effect.uninterruptible(
+          Effect.suspend(() => {
+            if (finishThreadSweep(threadSweepStates, threadId) === "rerun") {
+              return startThreadSweep(threadId).pipe(
+                Effect.catchCause(() =>
+                  Effect.sync(() => {
+                    if (threadSweepStates.get(threadId) === "queued") {
+                      threadSweepStates.delete(threadId);
+                    }
+                  }),
+                ),
+              );
+            }
+            return Effect.void;
+          }),
+        ),
       ),
     );
   const enqueueThread = (threadId: ThreadId) =>
     Effect.suspend(() => {
-      const state = threadSweepStates.get(threadId);
-      if (state === "running") threadSweepStates.set(threadId, "rerun");
-      if (state !== undefined) return Effect.void;
-      threadSweepStates.set(threadId, "queued");
-      return sweepThread(threadId).pipe(FiberSet.run(threadSweeps), Effect.asVoid);
+      if (!requestThreadSweep(threadSweepStates, threadId)) return Effect.void;
+      return startThreadSweep(threadId);
     });
 
   // Settle scripts run one at a time: a script may clean up across the repository, and a burst of
