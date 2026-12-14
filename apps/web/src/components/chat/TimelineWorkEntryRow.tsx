@@ -1,3 +1,6 @@
+// 职责：渲染时间线中的工作条目行与工具输出详情，并解析可跳转的线程读取目标。
+// 边界：只展示工作日志行与只读详情；线程数据读取、导航与媒体资源由外部状态服务提供。
+// 不变量：读取线程壳层时使用 quiet shell，避免流式 tick 触发工作条目行重渲染。
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -30,7 +33,7 @@ import {
 } from "@t4tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t4tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -56,7 +59,7 @@ import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -112,7 +115,7 @@ export function useThreadReadTarget(
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
-  const shell = useThreadShell(canNavigate ? ref : null);
+  const shell = useQuietThreadShell(canNavigate ? ref : null);
   const titles = useEnvironmentQuerySelector(
     canNavigate && ref && shell === null && (!remote || connected)
       ? orchestrationEnvironment.threadTitles({
@@ -345,7 +348,7 @@ type WorkEntryRowProps = {
   groupAnchorKey?: string;
 };
 
-export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
+export function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
@@ -365,7 +368,7 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       fallback={<WorkEntryLogRow {...props} />}
     />
   );
-});
+}
 
 export function ViewedImagesTimelineRow({
   row,

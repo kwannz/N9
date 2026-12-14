@@ -1,14 +1,13 @@
+// 职责：将大 Markdown 文件按块虚拟化渲染，并处理片段跳转、查找与复制。
+// 边界：只负责分块渲染与交互；分块规则在 markdownChunks，锚点片段扫描在 ChunkedMarkdown.fragments。
+// 不变量：文档内标题/HTML/脚注锚点跳转必须与整篇渲染一致，且不得在主线程同步编译全文件 wordsHast。
 import type { ScopedThreadRef } from "@t4tools/contracts";
 import { classifyMarkdownImageSource } from "@t4tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 
-import {
-  githubHeadingSlug,
-  normalizeMarkdownFragmentId,
-} from "~/components/chat/markdownFragments";
-import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
+import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -31,6 +30,7 @@ import {
 } from "@t4tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t4tools/shared/mediaPreview";
 import { THREAD_FIND_BLOCK_TAGS } from "@t4tools/shared/threadFindBlockTags";
+import { collectMarkdownFragments } from "./ChunkedMarkdown.fragments";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
@@ -43,6 +43,7 @@ import {
 } from "@t4tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
+const HEADING_TAG = /^h[1-6]$/;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
@@ -186,33 +187,7 @@ export function renderedMarkdownText(
 // A piece's shown text for find and its fragment ids, parsed once. Splitting a file again makes
 // new chunk and footnote objects, so entries for old text are dropped with them.
 const findTextByPiece = new WeakMap<object, string>();
-const fragmentsByPiece = new WeakMap<object, readonly PieceFragment[]>();
-
-/** An id a piece renders; `slug` is set when a heading's id was derived from its text. */
-interface PieceFragment {
-  readonly id: string;
-  readonly slug: string | null;
-}
-
-const HEADING_TAG = /^h[1-6]$/;
-
-function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFragment[] {
-  if (node.type !== "element" && node.type !== "root") return fragments;
-  const rawId = node.type === "element" ? node.properties.id : undefined;
-  if (typeof rawId === "string") {
-    const id = normalizeMarkdownFragmentId(rawId);
-    const slug =
-      node.type === "element" && HEADING_TAG.test(node.tagName)
-        ? githubHeadingSlug(hastPlainTextDeep(node))
-        : "";
-    const derived =
-      slug !== "" &&
-      (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));
-    fragments.push({ id, slug: derived ? slug : null });
-  }
-  for (const child of node.children) collectFragments(child, fragments);
-  return fragments;
-}
+const fragmentsByPiece = new WeakMap<object, ReturnType<typeof collectMarkdownFragments>>();
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -334,15 +309,10 @@ export function ChunkedMarkdown(props: {
       props.definitions,
       props.footnotes,
     );
-    fragments = collectFragments(
-      wordsHast(maskMarkdownFrontmatter(text), {
-        math,
-        breaks: false,
-        escapeHtml: false,
-        insights: false,
-        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
-      }),
-    );
+    fragments = collectMarkdownFragments(maskMarkdownFrontmatter(text), {
+      math,
+      ...(footnotesMode ? { footnotes: footnotesMode } : {}),
+    });
     fragmentsByPiece.set(item.chunk, fragments);
     return fragments;
   };

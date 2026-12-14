@@ -1,6 +1,9 @@
+// 职责：把高亮后的 HAST 代码树渲染为 React，并保留已完成行的 DOM 以支持流式更新。
+// 边界：只负责代码块行级渲染；高亮缓存与增量分析在上游 highlighter 模块。
+// 不变量：文本节点直接输出字符串，元素节点保持行位置与既有 DOM 实例稳定。
 import { toHtml } from "hast-util-to-html";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { cloneElement, isValidElement, memo, type DOMAttributes } from "react";
+import { cloneElement, isValidElement, type DOMAttributes } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import type { highlightCodeToHast } from "../../lib/incrementalHighlighting";
@@ -17,12 +20,12 @@ function elementShell(node: Extract<HighlightedNode, { type: "element" }>) {
   return element;
 }
 
-const HighlightedLine = memo(function HighlightedLine({ node }: { node: HighlightedNode }) {
+function HighlightedLine({ node }: { node: HighlightedNode }) {
   if (node.type !== "element") return toJsxRuntime(node, runtime);
   return cloneElement(elementShell(node), {
     dangerouslySetInnerHTML: { __html: toHtml({ type: "root", children: node.children }) },
   });
-});
+}
 
 /** Preserve completed lines' DOM to avoid reparsing unchanged tokens. */
 export function HighlightedCodeLines({ root }: { root: HighlightedRoot }) {
@@ -36,11 +39,15 @@ export function HighlightedCodeLines({ root }: { root: HighlightedRoot }) {
     cloneElement(
       elementShell(code),
       undefined,
-      code.children.map((node, index) => (
-        // Appending tokens and lines preserves line positions.
-        // oxlint-disable-next-line react/no-array-index-key
-        <HighlightedLine key={index} node={node} />
-      )),
+      code.children.map((node, index) =>
+        node.type === "text" ? (
+          node.value
+        ) : (
+          // Appending tokens and lines preserves line positions.
+          // oxlint-disable-next-line react/no-array-index-key
+          <HighlightedLine key={index} node={node} />
+        ),
+      ),
     ),
   );
 }

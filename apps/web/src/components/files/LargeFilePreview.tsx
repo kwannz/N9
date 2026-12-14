@@ -1,3 +1,6 @@
+// 职责：展示大文件完整预览，按大小/类型分流到高亮源码、分块 Markdown 或 Worker 纯文本查看器。
+// 边界：只协调预览分支与加载状态；下载统计在 fullFileText，分块与虚拟化在 ChunkedMarkdown。
+// 不变量：预览字节/行数估算必须缓存，避免每次渲染重复编码；Markdown 分块必须异步下发 Worker 并提供回退。
 import type { ScopedThreadRef } from "@t4tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
@@ -6,7 +9,12 @@ import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import {
+  countLineBreaks,
+  useFullFileMarkdown,
+  useFullFileText,
+  utf8ByteLength,
+} from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
@@ -45,10 +53,27 @@ export default function LargeFilePreview(props: {
 // Pierre keeps every token of a highlighted file in memory: a 320k-line log took about 280 MB.
 const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
+const previewStatsCache = new Map<string, { readonly lines: number; readonly bytes: number }>();
+const MAX_PREVIEW_STATS_CACHE = 4;
+
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 function estimatedLines(preview: string, sizeBytes: number): number {
-  const lines = 1 + countLineBreaks(preview);
-  return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
+  let stats = previewStatsCache.get(preview);
+  if (stats !== undefined) {
+    previewStatsCache.delete(preview);
+  } else {
+    stats = {
+      lines: 1 + countLineBreaks(preview),
+      bytes: Math.max(1, utf8ByteLength(preview)),
+    };
+  }
+  previewStatsCache.set(preview, stats);
+  while (previewStatsCache.size > MAX_PREVIEW_STATS_CACHE) {
+    const oldest = previewStatsCache.keys().next().value;
+    if (oldest === undefined) break;
+    previewStatsCache.delete(oldest);
+  }
+  return (stats.lines / stats.bytes) * sizeBytes;
 }
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
@@ -81,10 +106,11 @@ function MarkdownText(
     readonly file: { readonly text: string; readonly done: boolean };
   },
 ) {
+  const { pending, ...markdown } = useFullFileMarkdown(props.src, props.file.text);
   return (
     <ChunkedMarkdown
-      {...useFullFileMarkdown(props.src, props.file.text)}
-      loading={!props.file.done}
+      {...markdown}
+      loading={!props.file.done || pending === true}
       cwd={props.markdownCwd}
       relativePath={props.name}
       threadRef={props.threadRef}

@@ -1,4 +1,5 @@
 import { parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
+import { splitMarkdown } from "@t4tools/shared/markdownChunks";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -101,6 +102,50 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
       ["배정번호", "건조 1존 OP"],
       ["102410", "75.6648"],
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("pages plain text with a BOM, lone CRs and control bytes the same way as splitting it whole", async () => {
+  const lines = `${"a\rb\nc\r\nd\te\n".repeat(PREVIEW_PAGE_ROWS)}last`;
+  try {
+    const page = await openWorker({ text: `\uFEFF${lines}`, delimiter: null });
+    const expected = lines.split(/\r\n|\n|\r/).map((line) => [line]);
+    expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
+    expect(await page(1)).toEqual(expected.slice(PREVIEW_PAGE_ROWS, PREVIEW_PAGE_ROWS * 2));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("splits markdown in the worker and returns markdown chunks", async () => {
+  const worker = new EventTarget();
+  const replies: Array<Record<string, unknown>> = [];
+  vi.stubGlobal(
+    "self",
+    Object.assign(worker, {
+      postMessage: (result: Record<string, unknown>) => {
+        replies.push(result);
+      },
+    }),
+  );
+  try {
+    vi.resetModules();
+    await import("./largeText.worker");
+    const text = "# One\n\n" + "x".repeat(9000) + "\n\nPara";
+    const expected = splitMarkdown(text, undefined, { math: false, mathHtmlBlocks: true });
+    worker.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "splitMarkdown", id: 7, text, math: false },
+      }),
+    );
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({
+      type: "markdownChunks",
+      id: 7,
+      definitions: expected.definitions,
+    });
+    expect(replies[0]!.chunks).toEqual(expected.chunks);
   } finally {
     vi.unstubAllGlobals();
   }

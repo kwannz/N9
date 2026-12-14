@@ -1,3 +1,6 @@
+// 职责：移动端线程工作日志列表与可展开工具行渲染。
+// 边界：仅负责工作日志 UI 组合与交互；线程状态与查询来自 state 层。
+// 不变量：读取标题使用 quiet shell，流式时间戳变化不得触发日志行重渲染。
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -28,7 +31,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -123,7 +125,7 @@ import Animated, {
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -916,10 +918,7 @@ function CommandCodeText({
   readonly theme: "light" | "dark";
 }) {
   const code = withVisibleControlCharacters(command.trim());
-  const lines = useMemo(
-    () => highlightCommand(code, commandHighlightLanguage(code), theme),
-    [code, theme],
-  );
+  const lines = highlightCommand(code, commandHighlightLanguage(code), theme);
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
@@ -1031,7 +1030,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (environment) => environment?.connection.phase ?? null,
   );
   const targetConnected = targetConnectionPhase === "connected";
-  const readShell = useThreadShell(readRef);
+  const readShell = useQuietThreadShell(readRef);
   const readTitleLookup = useEnvironmentQuery(
     readRef && readShell === null && (!remoteRead || targetConnected)
       ? orchestrationEnvironment.threadTitles({

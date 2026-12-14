@@ -1,3 +1,6 @@
+// 职责：渲染聊天 Markdown，流式时按增量的块与标题/链接计划复用稳定前缀，仅重渲染尾部块。
+// 边界：只处理 Markdown 展示、上下文与交互；块切分状态机在 markdownStreamBlocks，标题 id 规划在 markdownStreamBlocks.headings。
+// 不变量：流式分块渲染结果必须与整篇渲染等价；稳定块不得因尾部追加而重解析或重建标题/链接映射。
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -84,7 +87,6 @@ import React, {
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
   use,
-  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -224,10 +226,24 @@ import {
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
 import { matchInlineSkills } from "@t4tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import {
+  splitMarkdownBlocksDocument,
+  type FinishedBlockPrefix,
+  type MarkdownStreamDocument,
+} from "./chat/markdownStreamBlocks";
+import {
+  assignBlockHeadingIds,
+  assignHeadingIdsForBlocks,
+  cloneHeadingIdState,
+  createHeadingIdState,
+  inspectMarkdownBlockHeadings,
+  type BlockHeadingAssignment,
+  type BlockHeadingInfo,
+  type HeadingIdState,
+} from "./chat/markdownStreamBlocks.headings";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -539,51 +555,108 @@ function blockFileLinkSources(
   return { hrefs, spans };
 }
 
-// Links and code spans never cross blocks: a streamed reply rescans only its open last block.
-const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
-let cachedBlockChars = 0;
+// Links and code spans never cross blocks: finished blocks aggregate once into their prefix token.
+interface LinkSourceAggregate {
+  readonly hrefs: ReadonlyArray<string>;
+  readonly spans: ReadonlyArray<string>;
+  readonly key: string;
+}
+
+const EMPTY_LINK_SOURCES: LinkSourceAggregate = {
+  hrefs: [],
+  spans: [],
+  key: JSON.stringify([[], []]),
+};
+const linkSourcesByPrefix = new WeakMap<object, Map<string, LinkSourceAggregate>>();
+
+function extendLinkSourceAggregate(
+  previous: LinkSourceAggregate,
+  sources: BlockFileLinkSources,
+): LinkSourceAggregate {
+  if (sources.hrefs.length === 0 && sources.spans.length === 0) return previous;
+  const hrefSet = new Set(previous.hrefs);
+  let hrefs: string[] | null = null;
+  for (const href of sources.hrefs) {
+    if (hrefSet.has(href)) continue;
+    hrefSet.add(href);
+    hrefs ??= [...previous.hrefs];
+    hrefs.push(href);
+  }
+  const spanSet = new Set(previous.spans);
+  let spans: string[] | null = null;
+  for (const span of sources.spans) {
+    if (spanSet.has(span)) continue;
+    spanSet.add(span);
+    spans ??= [...previous.spans];
+    spans.push(span);
+  }
+  if (hrefs === null && spans === null) return previous;
+  const nextHrefs = hrefs ?? previous.hrefs;
+  const nextSpans = spans ?? previous.spans;
+  return { hrefs: nextHrefs, spans: nextSpans, key: JSON.stringify([nextHrefs, nextSpans]) };
+}
+
+function linkSourcesForPrefix(
+  prefix: FinishedBlockPrefix | null,
+  config: string,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+): LinkSourceAggregate {
+  if (prefix === null) return EMPTY_LINK_SOURCES;
+  let byConfig = linkSourcesByPrefix.get(prefix);
+  if (byConfig === undefined) {
+    byConfig = new Map();
+    linkSourcesByPrefix.set(prefix, byConfig);
+  }
+  const cached = byConfig.get(config);
+  if (cached !== undefined) return cached;
+  const parent = linkSourcesForPrefix(prefix.parent, config, cwd, imageBaseDir);
+  const next = extendLinkSourceAggregate(
+    parent,
+    blockFileLinkSources(prefix.text, cwd, imageBaseDir),
+  );
+  byConfig.set(config, next);
+  return next;
+}
 
 function fileLinkSourcesKey(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
-  streamingBlocks: ReadonlyArray<string> | null,
+  streamingDocument: MarkdownStreamDocument | null,
 ): string {
-  if (!streamingBlocks) {
+  if (!streamingDocument) {
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
-  const hrefs = new Set<string>();
-  const spans = new Set<string>();
-  const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
-    // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
-    }
-    for (const href of sources.hrefs) hrefs.add(href);
-    for (const span of sources.spans) spans.add(span);
-  }
-  return JSON.stringify([[...hrefs], [...spans]]);
+  const prefix = linkSourcesForPrefix(streamingDocument.finishedPrefix, config, cwd, imageBaseDir);
+  const last = streamingDocument.blocks[streamingDocument.blocks.length - 1] ?? "";
+  return extendLinkSourceAggregate(prefix, blockFileLinkSources(last, cwd, imageBaseDir)).key;
 }
+
+const resolvedFileLinkSourcesCache = new Map<
+  string,
+  {
+    readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
+    readonly inlineCodeFileLinkMetaByText: Map<string, MarkdownFileLinkMeta>;
+    readonly fileLinkParentSuffixByPath: ReadonlyMap<string, string>;
+  }
+>();
+const MAX_RESOLVED_FILE_LINK_CACHE = 32;
 
 function resolveFileLinkSources(
   key: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
 ) {
+  const cacheKey = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${key}`;
+  const cached = resolvedFileLinkSourcesCache.get(cacheKey);
+  if (cached !== undefined) {
+    resolvedFileLinkSourcesCache.delete(cacheKey);
+    resolvedFileLinkSourcesCache.set(cacheKey, cached);
+    return cached;
+  }
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
@@ -599,7 +672,17 @@ function resolveFileLinkSources(
     ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
     ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
   ]);
-  return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
+  const resolved = {
+    markdownFileLinkMetaByHref,
+    inlineCodeFileLinkMetaByText,
+    fileLinkParentSuffixByPath,
+  };
+  if (resolvedFileLinkSourcesCache.size >= MAX_RESOLVED_FILE_LINK_CACHE) {
+    const oldest = resolvedFileLinkSourcesCache.keys().next().value;
+    if (oldest !== undefined) resolvedFileLinkSourcesCache.delete(oldest);
+  }
+  resolvedFileLinkSourcesCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 function useChatMarkdownState(
@@ -625,7 +708,7 @@ function useChatMarkdownState(
     sourceControlMedia = false,
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
-  streamingBlocks: ReadonlyArray<string> | null,
+  streamingDocument: MarkdownStreamDocument | null,
 ) {
   const gt = useGT();
   const messages = useMessages();
@@ -847,7 +930,12 @@ function useChatMarkdownState(
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(
+    text,
+    cwd,
+    imageBaseDir,
+    isStreaming ? streamingDocument : null,
+  )}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const resolveThreadPullRequest = (
@@ -2318,15 +2406,169 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   return options;
 }
 
-const MarkdownSource = memo(function MarkdownSource({
+type HeadingRenderer = ReturnType<typeof createMarkdownRenderer>;
+
+interface FinishedHeadingPlan {
+  readonly blockCount: number;
+  readonly state: HeadingIdState;
+  readonly authoredIds: ReadonlySet<string>;
+  readonly assignments: ReadonlyArray<BlockHeadingAssignment>;
+}
+
+const EMPTY_HEADING_PLAN: FinishedHeadingPlan = {
+  blockCount: 0,
+  state: createHeadingIdState([]),
+  authoredIds: new Set(),
+  assignments: [],
+};
+const finishedHeadingPlans = new WeakMap<object, WeakMap<HeadingRenderer, FinishedHeadingPlan>>();
+const blockHeadingInfos = new WeakMap<HastRoot, BlockHeadingInfo>();
+
+function blockHeadingInfo(render: HeadingRenderer, text: string): BlockHeadingInfo {
+  const tree = render.parse(text).tree;
+  let info = blockHeadingInfos.get(tree);
+  if (info === undefined) {
+    info = inspectMarkdownBlockHeadings(tree);
+    blockHeadingInfos.set(tree, info);
+  }
+  return info;
+}
+
+function prefixBlockTexts(prefix: FinishedBlockPrefix | null): string[] {
+  const texts: string[] = [];
+  for (let node = prefix; node !== null; node = node.parent) texts.push(node.text);
+  texts.reverse();
+  return texts;
+}
+
+function recomputeHeadingPlan(
+  render: HeadingRenderer,
+  texts: ReadonlyArray<string>,
+): FinishedHeadingPlan {
+  const infos = texts.map((text) => blockHeadingInfo(render, text));
+  const snapshot = assignHeadingIdsForBlocks(infos);
+  const authoredIds = new Set<string>();
+  for (const info of infos) for (const id of info.authoredIds) authoredIds.add(id);
+  return {
+    blockCount: texts.length,
+    state: snapshot.state,
+    authoredIds,
+    assignments: snapshot.assignments,
+  };
+}
+
+function headingPlanForPrefix(
+  render: HeadingRenderer,
+  prefix: FinishedBlockPrefix | null,
+): FinishedHeadingPlan {
+  if (prefix === null) return EMPTY_HEADING_PLAN;
+  let byRenderer = finishedHeadingPlans.get(prefix);
+  if (byRenderer === undefined) {
+    byRenderer = new WeakMap();
+    finishedHeadingPlans.set(prefix, byRenderer);
+  }
+  const cached = byRenderer.get(render);
+  if (cached !== undefined) return cached;
+  const parent = headingPlanForPrefix(render, prefix.parent);
+  const info = blockHeadingInfo(render, prefix.text);
+  const authoredCollision = info.authoredIds.some((id) => parent.state.generatedIds.has(id));
+  let plan: FinishedHeadingPlan;
+  if (authoredCollision || parent.blockCount !== prefix.blockIndex) {
+    plan = recomputeHeadingPlan(render, prefixBlockTexts(prefix));
+  } else {
+    const state = cloneHeadingIdState(parent.state);
+    for (const id of info.authoredIds) state.taken.add(id);
+    const assignment = assignBlockHeadingIds(state, info);
+    const authoredIds = new Set(parent.authoredIds);
+    for (const id of info.authoredIds) authoredIds.add(id);
+    plan = {
+      blockCount: parent.blockCount + 1,
+      state,
+      authoredIds,
+      assignments: [...parent.assignments, assignment],
+    };
+  }
+  byRenderer.set(render, plan);
+  return plan;
+}
+
+interface StreamHeadingPlan {
+  readonly finishedAssignments: ReadonlyArray<BlockHeadingAssignment>;
+  readonly lastAssignment: BlockHeadingAssignment;
+}
+
+function planStreamMarkdownHeadings(
+  document: MarkdownStreamDocument,
+  blocks: ReadonlyArray<string>,
+  markdown: WordsHastOptions,
+): StreamHeadingPlan {
+  const render = markdownRenderer(markdown);
+  const prefixPlan = headingPlanForPrefix(render, document.finishedPrefix);
+  const splitRecomputed = (plan: FinishedHeadingPlan): StreamHeadingPlan => {
+    const offset = Math.max(0, blocks.length - 1);
+    return {
+      finishedAssignments: plan.assignments.slice(0, offset),
+      lastAssignment: plan.assignments[offset]!,
+    };
+  };
+  if (prefixPlan.blockCount !== document.finishedCount) {
+    return splitRecomputed(recomputeHeadingPlan(render, blocks));
+  }
+  const lastText = blocks[blocks.length - 1] ?? "";
+  const lastInfo = blockHeadingInfo(render, lastText);
+  const authoredCollision = lastInfo.authoredIds.some((id) =>
+    prefixPlan.state.generatedIds.has(id),
+  );
+  if (authoredCollision) return splitRecomputed(recomputeHeadingPlan(render, blocks));
+  const state = cloneHeadingIdState(prefixPlan.state);
+  for (const id of lastInfo.authoredIds) state.taken.add(id);
+  const lastAssignment = assignBlockHeadingIds(state, lastInfo);
+  return { finishedAssignments: prefixPlan.assignments, lastAssignment };
+}
+
+const headingIslandOptionsCache = new WeakMap<
+  MarkdownIslandOptions,
+  WeakMap<BlockHeadingAssignment, MarkdownIslandOptions>
+>();
+
+function markdownIslandOptionsForHeadings(
+  base: MarkdownIslandOptions,
+  assignment: BlockHeadingAssignment,
+): MarkdownIslandOptions {
+  if (assignment.overrides.size === 0) return base;
+  let byAssignment = headingIslandOptionsCache.get(base);
+  if (byAssignment === undefined) {
+    byAssignment = new WeakMap();
+    headingIslandOptionsCache.set(base, byAssignment);
+  }
+  const cached = byAssignment.get(assignment);
+  if (cached !== undefined) return cached;
+  const staticElement = base.staticElement;
+  const options: MarkdownIslandOptions = {
+    ...base,
+    variant: `${base.variant}\u0000${assignment.signature}`,
+    staticElement: (node) => {
+      const mapped = staticElement(node);
+      const oldId = typeof mapped.properties.id === "string" ? mapped.properties.id : undefined;
+      const nextId = oldId === undefined ? undefined : assignment.overrides.get(oldId);
+      return nextId === undefined ? mapped : withProperties(mapped, { id: nextId });
+    },
+  };
+  byAssignment.set(assignment, options);
+  return options;
+}
+
+function MarkdownSource({
   text,
   markdown,
   cache,
+  headingAssignment,
 }: {
   text: string;
   markdown: WordsHastOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
+  headingAssignment?: BlockHeadingAssignment | undefined;
 }) {
   const render = markdownRenderer(markdown);
   const entry = render.parse(text);
@@ -2335,14 +2577,43 @@ const MarkdownSource = memo(function MarkdownSource({
     if (cache) render.remember(text, entry);
   }, [render, text, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
+  const options =
+    islandState === null
+      ? null
+      : headingAssignment === undefined
+        ? markdownIslandOptions(islandState)
+        : markdownIslandOptionsForHeadings(markdownIslandOptions(islandState), headingAssignment);
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      {options !== null ? renderHastWithIslands(entry.tree, options) : render.element(entry)}
     </ChatMarkdownTextContext>
   );
-});
+}
+
+function FinishedMarkdownBlocks({
+  blocks,
+  headingAssignments,
+  markdown,
+}: {
+  blocks: ReadonlyArray<string>;
+  headingAssignments: ReadonlyArray<BlockHeadingAssignment>;
+  markdown: WordsHastOptions;
+}) {
+  return (
+    <>
+      {blocks.map((source, index) => (
+        <MarkdownSource
+          // oxlint-disable-next-line react/no-array-index-key -- finished streamed blocks only append
+          key={index}
+          text={source}
+          markdown={markdown}
+          cache
+          headingAssignment={headingAssignments[index]}
+        />
+      ))}
+    </>
+  );
+}
 
 function ChatMarkdown({
   text,
@@ -2365,12 +2636,13 @@ function ChatMarkdown({
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
-  const streamingBlocks =
+  const streamingDocument =
     props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
-      ? (splitMarkdownBlocks(text) ?? [text])
+      ? splitMarkdownBlocksDocument(text)
       : null;
+  const streamingBlocks = streamingDocument === null ? null : streamingDocument.blocks;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text, inline, ...props }, streamingDocument);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2382,6 +2654,10 @@ function ChatMarkdown({
     insights: renderInsights && text.includes("★ Insight"),
   });
   const blocks = streamingBlocks ?? [text];
+  const headingPlan =
+    streamingDocument !== null && blocks.length > 1
+      ? planStreamMarkdownHeadings(streamingDocument, blocks, markdown)
+      : null;
 
   return (
     <Root
@@ -2398,16 +2674,33 @@ function ChatMarkdown({
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          <MarkdownSource
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            key={index}
-            text={source}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming || index < blocks.length - 1}
-          />
-        ))}
+        {headingPlan !== null && streamingDocument !== null ? (
+          <>
+            <FinishedMarkdownBlocks
+              blocks={streamingDocument.finishedBlocks}
+              headingAssignments={headingPlan.finishedAssignments}
+              markdown={markdown}
+            />
+            <MarkdownSource
+              key={blocks.length - 1}
+              text={blocks[blocks.length - 1] ?? ""}
+              markdown={markdown}
+              cache={!props.isStreaming}
+              headingAssignment={headingPlan.lastAssignment}
+            />
+          </>
+        ) : (
+          blocks.map((source, index) => (
+            <MarkdownSource
+              // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+              key={index}
+              text={source}
+              markdown={markdown}
+              // Every block before the last is finished, so its parse can be reused.
+              cache={!props.isStreaming || index < blocks.length - 1}
+            />
+          ))
+        )}
       </ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
@@ -2416,4 +2709,4 @@ function ChatMarkdown({
   );
 }
 
-export default memo(ChatMarkdown);
+export default ChatMarkdown;

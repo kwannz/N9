@@ -1,3 +1,6 @@
+// 职责：解析与扫描 Markdown 中的文件/线程链接，提供路径与定位信息。
+// 边界：纯文本扫描与共享路径解析；不处理 Markdown 渲染、UI 跳转或远程请求。
+// 不变量：无 `](` 目标起点时直接返回空结果，扫描结果必须与完整解析一致。
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1052,6 +1055,7 @@ function visitLinkTails(
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {

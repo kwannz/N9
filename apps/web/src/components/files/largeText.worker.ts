@@ -1,5 +1,9 @@
+// 职责：在 Worker 内流式解码与索引大文本/CSV 预览，并异步执行大文本 splitMarkdown。
+// 边界：仅处理本地扩展消息与字节扫描；预览协议类型兼容 largeTextProtocol 且不修改该文件。
+// 不变量：普通文本快速跳过连续字节时不得遗漏 BOM、CR/LF、NUL 与超长行检查；markdownChunks 响应需带请求 id。
 import { filePreviewResponseSize } from "@t4tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
+import { splitMarkdown, type SplitMarkdown } from "@t4tools/shared/markdownChunks";
 import {
   createLegacyTextEncodingDetector,
   type LegacyTextEncoding,
@@ -14,6 +18,25 @@ import {
 } from "./largeTextProtocol";
 import { PreviewError, previewFailure } from "./previewFailure";
 
+interface SplitMarkdownWorkerRequest {
+  readonly type: "splitMarkdown";
+  readonly id: number;
+  readonly text: string;
+  readonly math?: boolean;
+}
+
+interface MarkdownChunksWorkerResult {
+  readonly type: "markdownChunks";
+  readonly id: number;
+  readonly chunks?: SplitMarkdown["chunks"];
+  readonly definitions?: string;
+  readonly footnotes?: SplitMarkdown["footnotes"];
+  readonly error?: string;
+}
+
+type WorkerRequest = TextPreviewRequest | SplitMarkdownWorkerRequest;
+type WorkerResult = TextPreviewResult | MarkdownChunksWorkerResult;
+
 const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Float64Array[] = [new Float64Array(65536)];
 let entries = 1;
@@ -27,7 +50,7 @@ let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
 // Sent or asked for so far; they are sent again when more bytes change the encoding.
 const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
-function reply(value: TextPreviewResult) {
+function reply(value: WorkerResult) {
   self.postMessage(value, { transfer: [] });
 }
 function meta() {
@@ -170,6 +193,13 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
+        // Plain text past the BOM: skip a run of ordinary bytes, checking its length once.
+        if (!delimiter && !cr && size + i >= 3 && value[i]! > 13) {
+          const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
+          while (i < value.length && value[i]! > 13) i++;
+          if (i - 1 > lastAllowed) throw new PreviewError({ code: "text-line-too-long" });
+          if (i === value.length) break;
+        }
         const byte = value[i]!;
         const pos = size + i;
         if (pos === bom && byte === [239, 187, 191][pos]) {
@@ -253,8 +283,30 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     await reader.cancel();
   }
 }
-self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
+self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
   const input = event.data;
+  if (input.type === "splitMarkdown") {
+    try {
+      const result = splitMarkdown(input.text, undefined, {
+        math: input.math === true,
+        mathHtmlBlocks: true,
+      });
+      reply({
+        type: "markdownChunks",
+        id: input.id,
+        chunks: result.chunks,
+        definitions: result.definitions,
+        ...(result.footnotes === undefined ? {} : { footnotes: result.footnotes }),
+      });
+    } catch (cause) {
+      reply({
+        type: "markdownChunks",
+        id: input.id,
+        error: cause instanceof Error ? cause.message : "split-markdown-failed",
+      });
+    }
+    return;
+  }
   void (
     input.type === "open"
       ? open(input)

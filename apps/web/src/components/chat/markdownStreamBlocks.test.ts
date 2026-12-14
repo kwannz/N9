@@ -1,8 +1,16 @@
+import type { Root } from "hast";
 import { toHtml } from "hast-util-to-html";
-import { describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { extractMarkdownLinkHrefs } from "@t4tools/shared/markdownLinks";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks, splitMarkdownBlocksDocument } from "./markdownStreamBlocks";
+import {
+  applyHeadingIdOverrides,
+  assignHeadingIdsForBlocks,
+  inspectMarkdownBlockHeadings,
+} from "./markdownStreamBlocks.headings";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -20,7 +28,29 @@ const renderMarkdown = (source: string, math = false) =>
 
 const html = (source: string) => renderMarkdown(source);
 
-const punctuatedHeadings = ["Step 1: Install"];
+const markdownOptions = (math: boolean, insights: boolean) => ({
+  math,
+  breaks: false,
+  escapeHtml: false,
+  insights,
+  extensions: {},
+});
+
+function renderBlocks(blocks: ReadonlyArray<string>, math = false): string {
+  const trees: Root[] = blocks.map((block) =>
+    wordsHast(block, markdownOptions(math, block.includes("★ Insight"))),
+  );
+  const { assignments } = assignHeadingIdsForBlocks(trees.map(inspectMarkdownBlockHeadings));
+  return trees
+    .map((tree, index) =>
+      toHtml(applyHeadingIdOverrides(tree, assignments[index]!.overrides))
+        .replace(/>\s+</g, "><")
+        .trim(),
+    )
+    .join("");
+}
+
+const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -41,15 +71,18 @@ describe("splitMarkdownBlocks", () => {
     "Hi <center>x\n\nb</center> c",
     "See \\\\`a` <details>x `b`\n\nbody</details>",
     "See \\``a` <details>x `b`\n\nbody</details>",
+    "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
+    "a ` b\nUse `<details>` x\n\nbody</details>",
+    "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
       const blocks = splitMarkdownBlocks(source) ?? [source];
       expect(blocks.join("")).toBe(source);
-      expect(blocks.map(html).join("")).toBe(html(source));
-      expect(blocks.map((block) => renderMarkdown(block, true)).join("")).toBe(
-        renderMarkdown(source, true),
-      );
+      expect(renderBlocks(blocks)).toBe(html(source));
+      expect(renderBlocks(blocks, true)).toBe(renderMarkdown(source, true));
     }
   });
 
@@ -70,10 +103,144 @@ describe("splitMarkdownBlocks", () => {
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
   });
 
+  it("keeps splitting when a later chunk resumes from the last finished block", () => {
+    splitMarkdownBlocks("# One\n\n## Two\n\n");
+    expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+      "# One\n\n",
+      "## Two\n\n",
+      "Para",
+    ]);
+  });
+
+  it("splits headings with code, links, emphasis and duplicate slugs without whole-message fallback", () => {
+    const text =
+      '## Step: `code` [link](u) *em*\n\n## Step: `code` [link](u) *em*\n\nSee <a id="step-code-link-1">x</a>\n\nBody';
+    const blocks = splitMarkdownBlocks(text);
+    expect(blocks).not.toBeNull();
+    expect(blocks!.join("")).toBe(text);
+    expect(blocks!.length).toBeGreaterThan(1);
+    expect(renderBlocks(blocks!)).toBe(html(text));
+  });
+
+  it("keeps the finished prefix token stable while only the last block grows", () => {
+    const first = splitMarkdownBlocksDocument("# One\n\n## Two\n\nPara");
+    const second = splitMarkdownBlocksDocument("# One\n\n## Two\n\nParagraph");
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(second!.finishedPrefix).toBe(first!.finishedPrefix);
+    expect(second!.finishedBlocks).toBe(first!.finishedBlocks);
+    expect(second!.blocks).toEqual(["# One\n\n", "## Two\n\n", "Paragraph"]);
+  });
+
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
     "keeps text with document-wide syntax whole: %j",
     (text) => {
       expect(splitMarkdownBlocks(text)).toBeNull();
     },
   );
+});
+
+function collectElementIds(tree: Root): string[] {
+  const ids: string[] = [];
+  const visit = (node: Root | Root["children"][number]): void => {
+    if (node.type !== "root" && node.type !== "element") return;
+    if (node.type === "element" && typeof node.properties.id === "string") {
+      ids.push(`${node.tagName}:${node.properties.id}`);
+    }
+    for (const child of node.children) visit(child);
+  };
+  visit(tree);
+  return ids;
+}
+
+describe("splitMarkdownBlocks properties", () => {
+  const headingArb = fc.constantFrom(
+    "# Alpha",
+    "## Step: `code` *em*",
+    "## Step: `code` *em*",
+    "### `markdown-stream.ts` and **bold**",
+    "## C#: *star* & [link](https://example.com/heading)",
+    "#### Title: `a` `b`",
+  );
+  const blockArb = fc.oneof(
+    headingArb,
+    fc
+      .tuple(
+        fc.constantFrom("alpha", "step-code-em", "code", "custom-1", "title-a-b"),
+        fc.constantFrom("anchor", "text"),
+        fc.constantFrom("https://example.com/a", "https://example.com/b"),
+      )
+      .map(([id, text, href]) => `See <a id="${id}">${text}</a> and [docs](${href})`),
+    fc.constantFrom(
+      "```ts\nconst value = `x`;\n\n# not a heading\n```",
+      "~~~md\n## hidden: `code`\n~~~",
+      "Paragraph with *em* and [notes](https://example.com/notes).\nStill same block.",
+    ),
+  );
+  const docArb = fc
+    .array(blockArb, { minLength: 1, maxLength: 5 })
+    .map((blocks) => `${blocks.join("\n\n")}\n`);
+  const cutsArb = fc.array(fc.integer({ min: 1, max: 28 }), {
+    minLength: 1,
+    maxLength: 20,
+  });
+
+  const splitIntoPrefixes = (text: string, cuts: ReadonlyArray<number>): string[] => {
+    const prefixes: string[] = [];
+    let offset = 0;
+    for (const cut of cuts) {
+      if (offset >= text.length) break;
+      offset = Math.min(text.length, offset + cut);
+      prefixes.push(text.slice(0, offset));
+    }
+    if (prefixes.at(-1) !== text) prefixes.push(text);
+    return prefixes;
+  };
+
+  it("incremental prefixes match one-shot blocks, heading/anchor ids and links", async () => {
+    await fc.assert(
+      fc.asyncProperty(docArb, cutsArb, async (fullText, cuts) => {
+        let finalDocument: ReturnType<typeof splitMarkdownBlocksDocument> = null;
+        for (const prefix of splitIntoPrefixes(fullText, cuts)) {
+          const document = splitMarkdownBlocksDocument(prefix);
+          expect(document).not.toBeNull();
+          expect(document!.blocks.join("")).toBe(prefix);
+          if (prefix === fullText) finalDocument = document;
+        }
+        expect(finalDocument).not.toBeNull();
+        const blocks = [...finalDocument!.blocks];
+
+        vi.resetModules();
+        const fresh = await import("./markdownStreamBlocks");
+        const oneShot = fresh.splitMarkdownBlocksDocument(fullText);
+        expect(oneShot).not.toBeNull();
+        expect(oneShot!.blocks).toEqual(blocks);
+        expect(fresh.splitMarkdownBlocks(fullText)).toEqual(blocks);
+
+        const options = {
+          math: false,
+          breaks: false,
+          escapeHtml: false,
+          insights: false,
+          extensions: {},
+        };
+        const trees = blocks.map((block) => wordsHast(block, options));
+        const assignments = assignHeadingIdsForBlocks(
+          trees.map(inspectMarkdownBlockHeadings),
+        ).assignments;
+        const blockIds = trees.flatMap((tree, index) =>
+          collectElementIds(applyHeadingIdOverrides(tree, assignments[index]!.overrides)),
+        );
+        const wholeIds = collectElementIds(wordsHast(fullText, options));
+        expect(blockIds).toEqual(wholeIds);
+
+        const blockLinks = [
+          ...new Set(blocks.flatMap((block) => extractMarkdownLinkHrefs(block))),
+        ].sort();
+        const wholeLinks = [...new Set(extractMarkdownLinkHrefs(fullText))].sort();
+        expect(blockLinks).toEqual(wholeLinks);
+      }),
+      { numRuns: 35 },
+    );
+  });
 });

@@ -1,3 +1,6 @@
+// 职责：共享路径规范化、比较、搜索折叠与路径片段提取。
+// 边界：纯字符串路径逻辑；不访问文件系统或宿主平台 API。
+// 不变量：ASCII 搜索文本只做小写化；Unicode 折叠仅处理 Latin 变音符且保持其他文字不变。
 export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:([/\\]|$)/.test(value);
 }
@@ -126,6 +129,7 @@ export function foldLatinDiacritics(text: string): string {
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldSearchText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")

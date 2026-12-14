@@ -1,3 +1,6 @@
+// 职责：管理 composer 草稿的持久化、模型/附件状态、发送提升与跨标签页同步。
+// 边界：只存储与协调草稿状态；编辑历史缓存和协议编解码位于独立模块。
+// 不变量：历史清理通过轻量缓存模块执行，不得反向加载 TipTap 或引入循环依赖。
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -7,7 +10,7 @@ import {
   clearComposerDraftHistory,
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
-} from "./components/chat/composerDraftHistory";
+} from "./components/chat/composerDraftHistoryCache";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ResponseContextRecord,

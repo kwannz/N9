@@ -1,3 +1,6 @@
+// 职责：设置页快捷键列表、搜索过滤、行编辑与冲突校验。
+// 边界：只处理设置 UI 与命令式保存；服务端配置合并与快捷键解析由共享模块负责。
+// 不变量：搜索键击仅重算可见行并保持已缓存行组件稳定，anchorId 由分组内行现算。
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
@@ -1435,13 +1438,13 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
 
 interface KeybindingsGroupsProps extends KeybindingRowActions {
   groups: ReadonlyArray<KeybindingGroup>;
-  anchorIds: ReadonlyMap<string, string>;
   savingCommand: KeybindingCommand | null;
 }
 
 function KeybindingsGroups(props: KeybindingsGroupsProps) {
-  const { groups, anchorIds, savingCommand, ...rowActions } = props;
+  const { groups, savingCommand, ...rowActions } = props;
   const m = useMessages();
+  const anchorIds = keybindingAnchorIds(groups.flatMap((group) => group.rows));
   return groups.map((group) => (
     <SettingsSection key={group.id} id={`keybindings-${group.id}`} title={m(group.title)}>
       {group.rows.map((row) => (
@@ -1507,8 +1510,8 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   const m = useMessages();
+  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),
     allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
@@ -1551,14 +1554,13 @@ export function KeybindingsSettingsPanel() {
     setHandledSearchTargetId(searchTargetId);
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
-  const whenVariables = buildWhenVariableOptions();
+  const [whenVariables] = useState(buildWhenVariableOptions);
   const { commandOptions, allRows } = useKeybindingCatalog();
   const rows = filterKeybindingRows(allRows, query, m);
   const groups = groupKeybindingRows(rows);
   // Building every row takes a long frame, so the page opens at once and the list fills in
   // without blocking input. A search the user types renders the same way.
   const shownGroups = useDeferredValue(groups, null);
-  const anchorIds = keybindingAnchorIds(rows);
 
   const openKeybindingsFile = () => {
     if (
@@ -1758,12 +1760,7 @@ export function KeybindingsSettingsPanel() {
         {shownGroups === null ? (
           <KeybindingsGroupsSkeleton />
         ) : shownGroups.length > 0 ? (
-          <KeybindingsGroups
-            groups={shownGroups}
-            anchorIds={anchorIds}
-            savingCommand={savingCommand}
-            {...rowActions}
-          />
+          <KeybindingsGroups groups={shownGroups} savingCommand={savingCommand} {...rowActions} />
         ) : (
           <SettingsGroup>
             <div className="px-4 py-12 text-center text-sm text-muted-foreground">

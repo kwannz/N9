@@ -1,3 +1,6 @@
+// 职责：富文本/纯文本 composer 编辑器（TipTap）的节点、快捷键、粘贴与草稿历史集成。
+// 边界：只负责编辑器交互与内容序列化；草稿存储、查询与撤销缓存在独立模块。
+// 不变量：模式类型从轻量缓存模块导入，避免欢迎页路径一并加载重型编辑器代码。
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -143,10 +146,10 @@ import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
-  type ComposerEditorMode,
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
+import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";

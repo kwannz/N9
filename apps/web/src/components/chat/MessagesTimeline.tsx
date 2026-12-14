@@ -1,3 +1,6 @@
+// 职责：虚拟化渲染消息时间线，并维护滚动锚点、查找与 minimap 派生。
+// 边界：只组合时间线行与交互；行数据推导在 MessagesTimeline.logic，minimap 条目渲染在 TimelineMinimap。
+// 不变量：流式更新仅重建变化回合的 minimap 条目与索引数组，未变化条目与数组引用必须复用。
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -26,7 +29,8 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t4tools/contracts";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import type { TimelineMinimapItem } from "./timelineMinimapItems";
+import { isAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -53,7 +57,6 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 import { resolveChatListAnchoredEndSpace } from "@t4tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
-  memo,
   use,
   useContext,
   useLayoutEffect,
@@ -394,7 +397,191 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
 }
 
-const ConversationTimeline = memo(function ConversationTimeline({
+interface MinimapTurn {
+  readonly userRow: Extract<MessagesTimelineRow, { kind: "message" }>;
+  readonly userRowIndex: number;
+  readonly finalAssistantRow: Extract<MessagesTimelineRow, { kind: "message" }> | null;
+}
+
+interface MinimapProjection {
+  readonly identity: string;
+  readonly source: ReadonlyArray<MessagesTimelineRow>;
+  readonly items: ReadonlyArray<TimelineMinimapItem>;
+  readonly rowIndices: ReadonlyArray<number>;
+  readonly turns: ReadonlyArray<MinimapTurn>;
+}
+
+const EMPTY_MINIMAP_ITEMS: ReadonlyArray<TimelineMinimapItem> = [];
+const EMPTY_MINIMAP_INDICES: ReadonlyArray<number> = [];
+const EMPTY_MINIMAP_TURNS: ReadonlyArray<MinimapTurn> = [];
+const EMPTY_MINIMAP_SOURCE: ReadonlyArray<MessagesTimelineRow> = [];
+const EMPTY_MINIMAP_PROJECTION: MinimapProjection = {
+  identity: "",
+  source: EMPTY_MINIMAP_SOURCE,
+  items: EMPTY_MINIMAP_ITEMS,
+  rowIndices: EMPTY_MINIMAP_INDICES,
+  turns: EMPTY_MINIMAP_TURNS,
+};
+
+function createTimelineMinimapProjector() {
+  let previous = EMPTY_MINIMAP_PROJECTION;
+  return (rows: ReadonlyArray<MessagesTimelineRow>, identity: string): MinimapProjection => {
+    if (previous.identity !== identity) previous = { ...EMPTY_MINIMAP_PROJECTION, identity };
+    if (previous.source === rows) return previous;
+    const rowCount = rows.length;
+    const lastIndex = rowCount - 1;
+    // Streaming changes only the last assistant message; keep every earlier item and index array.
+    if (
+      rowCount === previous.source.length &&
+      rowCount > 0 &&
+      rows[lastIndex] !== previous.source[lastIndex] &&
+      previous.turns.length > 0
+    ) {
+      let prefixUnchanged = true;
+      for (let index = 0; index < lastIndex; index += 1) {
+        if (rows[index] !== previous.source[index]) {
+          prefixUnchanged = false;
+          break;
+        }
+      }
+      const lastRow = rows[lastIndex]!;
+      const lastTurn = previous.turns[previous.turns.length - 1]!;
+      if (
+        prefixUnchanged &&
+        lastRow.kind === "message" &&
+        lastRow.message.role === "assistant" &&
+        /\S/.test(lastRow.message.text) &&
+        lastTurn.userRowIndex < lastIndex
+      ) {
+        const previousItem = previous.items[previous.items.length - 1]!;
+        const assistantText = lastRow.message.text;
+        const items =
+          previousItem.assistantText === assistantText
+            ? previous.items
+            : previous.items.map((item, index) =>
+                index === previous.items.length - 1 ? { ...item, assistantText } : item,
+              );
+        const turns = previous.turns.slice();
+        turns[turns.length - 1] = { ...lastTurn, finalAssistantRow: lastRow };
+        const next = {
+          identity,
+          source: rows,
+          items,
+          rowIndices: previous.rowIndices,
+          turns,
+        };
+        previous = next;
+        return next;
+      }
+    }
+    const userRows: Array<Extract<MessagesTimelineRow, { kind: "message" }>> = [];
+    const userRowIndices: number[] = [];
+    const finalAssistantRows: Array<Extract<MessagesTimelineRow, { kind: "message" }> | null> = [];
+    for (let index = 0; index < rowCount; index += 1) {
+      const row = rows[index]!;
+      if (row.kind === "message" && row.message.role === "user") {
+        userRows.push(row);
+        userRowIndices.push(index);
+        finalAssistantRows.push(null);
+      } else if (
+        userRows.length > 0 &&
+        row.kind === "message" &&
+        row.message.role === "assistant" &&
+        /\S/.test(row.message.text)
+      ) {
+        finalAssistantRows[finalAssistantRows.length - 1] = row;
+      }
+    }
+    const itemCount = userRows.length;
+    if (itemCount === 0) {
+      const next = {
+        identity,
+        source: rows,
+        items: EMPTY_MINIMAP_ITEMS,
+        rowIndices: EMPTY_MINIMAP_INDICES,
+        turns: EMPTY_MINIMAP_TURNS,
+      };
+      previous = next;
+      return next;
+    }
+    const items: Array<TimelineMinimapItem> = [];
+    const rowIndices: number[] = [];
+    const turns: Array<MinimapTurn> = [];
+    let itemsChanged = itemCount !== previous.items.length;
+    let indicesChanged = itemCount !== previous.rowIndices.length;
+    let turnsChanged = itemCount !== previous.turns.length;
+    for (let index = 0; index < itemCount; index += 1) {
+      const userRow = userRows[index]!;
+      const rowIndex = userRowIndices[index]!;
+      const finalAssistantRow = finalAssistantRows[index]!;
+      const previousItem = previous.items[index];
+      const previousTurn = previous.turns[index];
+      let item: TimelineMinimapItem;
+      if (
+        previousItem !== undefined &&
+        previousTurn !== undefined &&
+        previousTurn.userRow === userRow &&
+        previousTurn.finalAssistantRow === finalAssistantRow &&
+        previousItem.rowIndex === rowIndex
+      ) {
+        item = previousItem;
+      } else if (
+        previousItem !== undefined &&
+        previousTurn !== undefined &&
+        previousTurn.userRow === userRow &&
+        previousTurn.finalAssistantRow === finalAssistantRow
+      ) {
+        item = { ...previousItem, rowIndex };
+      } else {
+        item = {
+          id: userRow.id,
+          rowIndex,
+          userText: isAttachmentOnlyBootstrapPrompt(userRow.message.text)
+            ? ""
+            : userRow.message.text,
+          assistantText: finalAssistantRow?.message.text ?? null,
+        };
+      }
+      if (item !== previousItem) itemsChanged = true;
+      if (previous.rowIndices[index] !== rowIndex) indicesChanged = true;
+      items.push(item);
+      rowIndices.push(rowIndex);
+      if (
+        previousTurn !== undefined &&
+        previousTurn.userRow === userRow &&
+        previousTurn.finalAssistantRow === finalAssistantRow &&
+        previousTurn.userRowIndex === rowIndex
+      ) {
+        turns.push(previousTurn);
+      } else {
+        turns.push({ userRow, userRowIndex: rowIndex, finalAssistantRow });
+        turnsChanged = true;
+      }
+    }
+    if (!itemsChanged && !indicesChanged && !turnsChanged) {
+      const next = {
+        identity,
+        source: rows,
+        items: previous.items,
+        rowIndices: previous.rowIndices,
+        turns: previous.turns,
+      };
+      previous = next;
+      return next;
+    }
+    const next = {
+      identity,
+      source: rows,
+      items: itemsChanged ? items : previous.items,
+      rowIndices: indicesChanged ? rowIndices : previous.rowIndices,
+      turns: turnsChanged ? turns : previous.turns,
+    };
+    previous = next;
+    return next;
+  };
+}
+
+function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -547,6 +734,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const [projectTimelineMinimap] = useState(createTimelineMinimapProjector);
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
@@ -819,8 +1007,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
-  const minimapItems = deriveTimelineMinimapItems(rows);
-  const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  const minimap = projectTimelineMinimap(rows, listIdentityKey);
+  const minimapItems = minimap.items;
+  const minimapRowIndices = minimap.rowIndices;
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
       ? rows.findIndex((row) => row.id === rememberedPosition.rowId)
@@ -1815,7 +2004,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </MarkdownFindContext>
     </TooltipProvider>
   );
-});
+}
 
 function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
   const gt = useGT();
@@ -1964,7 +2153,7 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+function TimelineRowContent({ row }: { row: TimelineRow }) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2054,7 +2243,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
     </div>
   );
-});
+}
 
 function WorktreeSetupTimelineRow({
   row,

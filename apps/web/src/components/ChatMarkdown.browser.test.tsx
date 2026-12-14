@@ -718,6 +718,26 @@ describe("ChatMarkdown streaming", () => {
     }
   });
 
+  it("keeps cross-block heading ids and raw anchors consistent while streaming", async () => {
+    setup();
+    const text =
+      '## Step: `code` [link](u)\n\n## Step: `code` [link](u)\n\nSee <a id="step-code-link">x</a>\n\nBody';
+    const message = (isStreaming: boolean) => (
+      <ChatMarkdown cwd="/work/project" text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await render(message(true));
+    const headingIds = () =>
+      [...screen.container.querySelectorAll("h2")].map((heading) => heading.id);
+    expect(headingIds()).toEqual([
+      "user-content-step-code-link-1",
+      "user-content-step-code-link-2",
+    ]);
+    expect(screen.container.querySelector('a[id="user-content-step-code-link"]')).not.toBeNull();
+    const streamingIds = headingIds();
+    await screen.rerender(message(false));
+    expect(headingIds()).toEqual(streamingIds);
+  });
+
   it("edits the current task text and marker after reusing a renderer", async () => {
     setup();
     let editedText: string | undefined;

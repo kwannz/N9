@@ -1,3 +1,6 @@
+// 职责：移动端实体与链接解析的 atom 绑定 hook 与解析辅助。
+// 边界：只桥接 client-runtime 状态与移动端查询；不包含 UI 渲染逻辑。
+// 不变量：链接解析优先使用 quiet shell，避免流式壳层更新影响链接定位。
 import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t4tools/client-runtime/state/thread-execution";
 
@@ -279,7 +282,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,

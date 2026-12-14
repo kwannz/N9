@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
-import { downloadText } from "./fullFileText";
+import { countLineBreaks, downloadText, utf8ByteLength } from "./fullFileText";
 import { RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 const encoder = new TextEncoder();
@@ -32,6 +32,22 @@ const downloadChunks = (chunks: ReadonlyArray<Uint8Array>) =>
   );
 
 const download = (file: Uint8Array) => downloadChunks([file]);
+
+describe("utf8ByteLength", () => {
+  it("matches TextEncoder for ASCII, multi-byte and surrogate pairs", () => {
+    const encoder = new TextEncoder();
+    for (const text of ["", "abc", "é中", "😀́", "a\u0000b"]) {
+      expect(utf8ByteLength(text)).toBe(encoder.encode(text).length);
+    }
+  });
+});
+
+describe("countLineBreaks", () => {
+  it("counts a CRLF split across chunks once", () => {
+    expect(countLineBreaks("a\r") + countLineBreaks("\nb\nc", true)).toBe(2);
+    expect(countLineBreaks("a\r\nb\rc\n")).toBe(3);
+  });
+});
 
 describe("downloadText", () => {
   it.effect("stops at the first text past the lines the main thread can lay out", () =>

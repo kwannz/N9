@@ -1,3 +1,6 @@
+// 职责：在 composer 撤销/重做与附件引用变化时保留或恢复上下文载荷。
+// 边界：只协调引用集合与保留载荷；草稿缓存的存取由 composerDraftHistoryCache 提供。
+// 不变量：已删除 chip 的载荷在草稿历史结束前保持可撤销恢复，卸载时清理匿名载荷。
 import type {
   ChatAttachment,
   ComposerContextId,
@@ -11,7 +14,10 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { getOrCreateComposerDraftPayloads, markComposerDraftMounted } from "./composerDraftHistory";
+import {
+  getOrCreateComposerDraftPayloads,
+  markComposerDraftMounted,
+} from "./composerDraftHistoryCache";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {

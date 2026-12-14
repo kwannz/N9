@@ -1,3 +1,6 @@
+// 职责：渲染线程上下文 chip，链接到目标线程并展示项目与标题。
+// 边界：只读取线程/项目元数据与路由；不负责右侧面板内容渲染。
+// 不变量：列表与链接使用 quiet shell，避免流式时间戳变化触发无效重渲染。
 import { scopeProjectRef } from "@t4tools/client-runtime/environment";
 import type { ThreadContextRecord, ProjectId } from "@t4tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -8,7 +11,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
@@ -25,7 +28,7 @@ export function ThreadContextChip(props: {
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
-  const shell = useThreadShell({ environmentId, threadId });
+  const shell = useQuietThreadShell({ environmentId, threadId });
   const lookup = useEnvironmentQuery(
     shell === null && props.projectId === undefined
       ? orchestrationEnvironment.threadLinkMetadata({

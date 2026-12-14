@@ -1,3 +1,6 @@
+// 职责：解析并渲染 Markdown 中的线程链接 chip，处理已连接/链接机/未解析状态。
+// 边界：只消费线程链接与元数据查询结果；路由打开与侧栏面板交互委托外部模块。
+// 不变量：线程标题读取使用 quiet shell，流式壳层 tick 不应触发表格/行重渲染。
 import type { EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
@@ -12,7 +15,7 @@ import { unknownThreadLinkLabel } from "@t4tools/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t4tools/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
-import { useThreadRefs, useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
@@ -39,7 +42,7 @@ export function MarkdownThreadLink(props: {
   const panelRef = props.threadRef ?? null;
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
-  const written = useThreadShell(writtenRef);
+  const written = useQuietThreadShell(writtenRef);
   const saved = useEnvironmentIdentities().some(
     (environment) => environment.environmentId === writtenRef.environmentId,
   );
@@ -83,7 +86,7 @@ export function MarkdownThreadLink(props: {
         refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
       )
     : null;
-  const remote = useThreadShell(remoteRef);
+  const remote = useQuietThreadShell(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
