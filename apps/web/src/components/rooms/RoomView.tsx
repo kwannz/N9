@@ -170,7 +170,8 @@ export function RoomView(props: {
       return true;
     }
     incrementInFlight.current = true;
-    for (;;) {
+    // Every pass exits by returning, so the flag is the loop's own condition.
+    while (incrementInFlight.current) {
       pendingIncrement.current = false;
       const latest = latestItemsRef.current;
       const requestRoomId = latest.roomId;
@@ -224,6 +225,8 @@ export function RoomView(props: {
         return true;
       }
     }
+    // Unreachable while the flag is only cleared on the returns above; a cleared read is owed one.
+    return false;
   };
 
   // The server pushes events into member threads, not into rooms: a room re-reads when the shell

@@ -352,7 +352,8 @@ function RoomTimelineScreen(props: {
         return;
       }
       incrementInFlight.current = true;
-      for (;;) {
+      // 每一轮都以 return 收口，所以进行标志本身就是循环条件。
+      while (incrementInFlight.current) {
         pendingIncrement.current = false;
         const latest = latestCommittedRef.current;
         const requestRoomId = latest.roomId;
