@@ -1,3 +1,8 @@
+/**
+ * 职责：单环境 shell 状态机：缓存/HTTP/WS 快照合并、延迟 PR 链接填充、状态发布与持久化。
+ * 边界：通过 Persistence.EnvironmentCacheStore 与 ShellSnapshotLoader 交互；不直接持有 React 状态。
+ * 不变量：不完整快照不得标记 live；pendingLinkRows 保护写盘且失败/中断必须按代际清理。
+ */
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -120,6 +125,12 @@ function shellStatusForSnapshot(
   snapshot: Option.Option<OrchestrationV2ShellSnapshot>,
 ): EnvironmentShellStatus {
   return Option.isSome(snapshot) ? "cached" : "empty";
+}
+
+export function statusAfterSnapshotRequired(
+  status: EnvironmentShellStatus,
+): EnvironmentShellStatus {
+  return status === "live" ? "synchronizing" : status;
 }
 
 function withoutDeferredPullRequests(value: DeferredShellSnapshot): OrchestrationV2ShellSnapshot {
@@ -703,6 +714,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (snapshotRequired) {
       // The rows stay on screen but reload before the next resume; the cache keeps the old
       // origin until that reload saves, which costs at most one more refusal.
+      const requiredStatus = statusAfterSnapshotRequired(next.status);
+      if (requiredStatus !== next.status) {
+        next = { ...next, status: requiredStatus, error: Option.none() };
+      }
       yield* replaceActiveSubscription(null);
       nextOrigin = undefined;
       yield* Ref.set(origin, nextOrigin);
@@ -797,10 +812,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // not land on rows a newer snapshot reused.
 
   let activeFill: Fiber.Fiber<void> | undefined;
+  let activeFillToken = 0;
   const cancelActiveFill = Effect.suspend(() => {
+    const token = ++activeFillToken;
     const fill = activeFill;
     activeFill = undefined;
-    return fill === undefined ? Effect.void : Fiber.interrupt(fill);
+    return (fill === undefined ? Effect.void : Fiber.interrupt(fill)).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (activeFillToken === token) pendingLinkRows = new Set();
+        }),
+      ),
+    );
   });
   const fillDeferredPullRequests = Effect.fnUntraced(function* (
     source: DeferredShellSnapshot,
@@ -810,19 +833,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (source.loadPullRequests === undefined) return;
     const arrivedRows = new Set(applied.threads);
     const arrivedIds = new Set(source.threads.map((thread) => thread.id));
+    const token = ++activeFillToken;
     pendingLinkRows = new Set(applied.threads.filter((thread) => arrivedIds.has(thread.id)));
-    activeFill = yield* source.loadPullRequests.pipe(
+    const fill = source.loadPullRequests.pipe(
       Effect.flatMap((linksByThreadId) =>
-        writeFilledLinks(linksByThreadId, arrivedRows, arrivedIds),
+        writeFilledLinks(linksByThreadId, arrivedRows, arrivedIds, token),
+      ),
+      Effect.onExit(() =>
+        Effect.sync(() => {
+          if (activeFillToken === token) pendingLinkRows = new Set();
+        }),
       ),
       Effect.forkIn(stateScope),
     );
+    activeFill = yield* fill;
   });
   const writeFilledLinks = Effect.fnUntraced(
     function* (
       linksByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<ThreadPullRequestLink>>,
       arrivedRows: ReadonlySet<OrchestrationV2ThreadShell>,
       arrivedIds: ReadonlySet<ThreadId>,
+      token: number,
     ) {
       const filled = yield* SubscriptionRef.modify(
         state,
@@ -846,7 +877,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [Option.some(next), { ...current, snapshot: Option.some(next) }];
         },
       );
-      pendingLinkRows = new Set();
+      if (activeFillToken === token) pendingLinkRows = new Set();
       const live = yield* Ref.get(latestLive);
       if (Option.isNone(live)) return;
       const latest = Option.isSome(filled) ? filled.value : live.value.snapshot;

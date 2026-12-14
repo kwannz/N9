@@ -1,3 +1,8 @@
+/**
+ * 职责：线程行命令的乐观更新生命周期：先展示预期状态，回复后等待快照收敛或重放失效再清理。
+ * 边界：只读写客户端原子状态与 registry 订阅；不发起 RPC，不持久化。
+ * 不变量：pendingAtom 条目与 source/history 订阅必须成对创建并在收敛、失效或作用域结束时清理。
+ */
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
@@ -7,9 +12,12 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import { Atom } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
+import { sameData } from "./sameData.ts";
 import {
   type EnvironmentShellState,
   type ShellCommandReceipt,
@@ -20,6 +28,58 @@ interface PendingThreadUpdate {
   readonly threadId: ThreadId;
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
   sequence?: number;
+}
+
+export interface PendingUpdateSettleInput {
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly sequence: number;
+  readonly latestSequence: number;
+  readonly historyDefined: boolean;
+  readonly historyInvalidated: boolean;
+  readonly converged: boolean;
+}
+
+export function pendingUpdateSettled(input: PendingUpdateSettleInput): boolean {
+  if (input.historyInvalidated || input.snapshot === null || input.converged) return true;
+  if (input.snapshot.snapshotSequence >= input.sequence) return true;
+  return !input.historyDefined && input.snapshot.snapshotSequence < input.latestSequence;
+}
+
+function sameAcceptedValue(expected: unknown, actual: unknown, field?: string): boolean {
+  if (expected === actual) return true;
+  if (expected == null || actual == null) return expected === actual;
+  if (typeof expected !== "object" || typeof actual !== "object") return false;
+  if (DateTime.isDateTime(expected) && DateTime.isDateTime(actual)) {
+    // Event timestamps come from the server clock; the accepted preview uses the client clock.
+    if (field?.endsWith("At") === true) return true;
+    return DateTime.toEpochMillis(expected) === DateTime.toEpochMillis(actual);
+  }
+  if (Array.isArray(expected) || Array.isArray(actual)) {
+    if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== actual.length)
+      return false;
+    return expected.every((value, index) => sameAcceptedValue(value, actual[index]));
+  }
+  const prototype = Object.getPrototypeOf(expected);
+  if (prototype !== Object.prototype && prototype !== null) return sameData(expected, actual);
+  if (Object.getPrototypeOf(actual) !== prototype) return false;
+  const left = expected as Record<string, unknown>;
+  const right = actual as Record<string, unknown>;
+  for (const key in left) {
+    if (!sameAcceptedValue(left[key], right[key], key)) return false;
+  }
+  for (const key in right) {
+    if (right[key] !== undefined && !Object.hasOwn(left, key)) return false;
+  }
+  return true;
+}
+
+export function threadAcceptedStateConverged(
+  accepted: OrchestrationV2ThreadShell | null,
+  current: OrchestrationV2ThreadShell | null,
+): boolean {
+  if (current === null) return true;
+  if (accepted === null) return false;
+  return sameAcceptedValue(accepted, current);
 }
 
 export function createOptimisticThreadLifecycle(
@@ -97,36 +157,75 @@ export function createOptimisticThreadLifecycle(
             apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
           };
           const remove = () =>
-            registry.update(pending, (current) => current.filter((item) => item !== update));
+            registry.update(pending, (current) =>
+              current.includes(update) ? current.filter((item) => item !== update) : current,
+            );
           // Stays applied after the reply until a snapshot at or past its sequence replaces it,
-          // or the shell rewinds (a restored backup) past the event log the reply refers to.
-          const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) => {
-            update.sequence = sequence;
-            registry.update(pending, (current) => [...current]);
-            const reconcile = () => {
-              const snapshot = registry.get(source);
-              const currentHistory = registry.get(history);
-              if (
-                shellCommandHistoryInvalidated(dispatched, currentHistory) ||
-                snapshot === null ||
-                snapshot.snapshotSequence >= sequence ||
-                (currentHistory === undefined && snapshot.snapshotSequence < latestSequence)
-              ) {
-                remove();
-                unsubscribeSource();
-                unsubscribeHistory();
-              } else {
-                latestSequence = snapshot.snapshotSequence;
-              }
-            };
-            const unsubscribeSource = registry.subscribe(source, reconcile);
-            const unsubscribeHistory = registry.subscribe(history, reconcile);
-            reconcile();
-          };
+          // the row already reflects the accepted change (filtered events may never advance the
+          // cursor), or the shell rewinds past the event log the reply refers to.
+          const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) =>
+            Effect.suspend(() =>
+              Effect.gen(function* () {
+                update.sequence = sequence;
+                registry.update(pending, (current) => [...current]);
+                let active = true;
+                let unsubscribeSource: () => void = () => {};
+                let unsubscribeHistory: () => void = () => {};
+                const cleanup = () => {
+                  if (!active) return;
+                  active = false;
+                  unsubscribeSource();
+                  unsubscribeHistory();
+                  remove();
+                };
+                const reconcile = () => {
+                  if (!active) return;
+                  const snapshot = registry.get(source);
+                  const currentHistory = registry.get(history);
+                  const thread = snapshot?.threads.find(
+                    (candidate) => candidate.id === target.input.threadId,
+                  );
+                  const accepted =
+                    thread === undefined ? null : apply(thread, target.input, now, true);
+                  if (
+                    pendingUpdateSettled({
+                      snapshot,
+                      sequence,
+                      latestSequence,
+                      historyDefined: currentHistory !== undefined,
+                      historyInvalidated: shellCommandHistoryInvalidated(
+                        dispatched,
+                        currentHistory,
+                      ),
+                      converged: threadAcceptedStateConverged(accepted, thread ?? null),
+                    })
+                  ) {
+                    cleanup();
+                  } else if (snapshot !== null) {
+                    latestSequence = snapshot.snapshotSequence;
+                  }
+                };
+                if (active) {
+                  unsubscribeSource = registry.subscribe(source, reconcile);
+                  if (!active) unsubscribeSource();
+                }
+                if (active) {
+                  unsubscribeHistory = registry.subscribe(history, reconcile);
+                  if (!active) unsubscribeHistory();
+                }
+                reconcile();
+                if (active) {
+                  const scope = yield* Effect.serviceOption(Scope.Scope);
+                  if (Option.isSome(scope)) {
+                    yield* Scope.addFinalizer(scope.value, Effect.sync(cleanup));
+                  }
+                }
+              }),
+            );
           registry.update(pending, (current) => [...current, update]);
           return command.run(registry, target).pipe(
             Effect.onExit((exit) =>
-              Effect.sync(() => (Exit.isSuccess(exit) ? confirm(exit.value) : remove())),
+              Exit.isSuccess(exit) ? confirm(exit.value) : Effect.sync(remove),
             ),
             Effect.map(({ value }) => value),
           );

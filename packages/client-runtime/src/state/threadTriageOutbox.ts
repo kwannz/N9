@@ -1,3 +1,8 @@
+/**
+ * 职责：环境离线期间的 settle/snooze 本地 outbox，在线重放、瞬态失败退避重试与跨标签页取消。
+ * 边界：仅经 ThreadTriageOutboxStore 读写共享条目、经注入命令发送；不直接访问网络或平台存储。
+ * 不变量：发送前原子认领条目；取消成功仅发生在未认领条目被移除时，认领条目不得离线静默成功。
+ */
 import {
   CommandId,
   type EnvironmentId,
@@ -21,9 +26,21 @@ import {
   type PendingThreadTriages,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
-import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
+import {
+  EnvironmentRpcUnavailableError,
+  isRpcClientError,
+  subscriptionRetryDelay,
+} from "../rpc/client.ts";
 import type { EnvironmentShellStatus, ShellCommandReceipt } from "./shell.ts";
 import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
+import {
+  claimPendingEntry,
+  decodePendingSeen,
+  isClaimedEntry,
+  removePendingEntries,
+  restorePendingEntries,
+  shouldCancelOnDevice,
+} from "./threadTriageOutboxProtocol.ts";
 
 type Target<I> = { readonly environmentId: EnvironmentId; readonly input: I };
 
@@ -117,6 +134,29 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     registry
       .get(entriesAtom)
       .find((entry) => entry.environmentId === environmentId && entry.threadId === threadId);
+  const retryTickAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
+  const transientRetries = new Map<EnvironmentId, number>();
+  const MAX_TRANSIENT_RETRIES = 5;
+  const TRANSIENT_RETRY_BASE = "250 millis";
+  const claim = (registry: AtomRegistry.AtomRegistry, commandId: CommandId) =>
+    Effect.suspend(() => {
+      let claimed: PendingThreadTriage | undefined;
+      return update(registry, (stored) => {
+        const next = claimPendingEntry(stored, commandId);
+        claimed = next.entry;
+        return next.entries;
+      }).pipe(
+        Effect.map(() => claimed),
+        provideAtomRuntime(registry, input.runtime),
+      );
+    });
+  const restoreEntries = (registry: AtomRegistry.AtomRegistry, entries: PendingThreadTriages) =>
+    entries.length === 0
+      ? Effect.void
+      : update(registry, (stored) => restorePendingEntries(stored, entries)).pipe(
+          provideAtomRuntime(registry, input.runtime),
+          Effect.ignore,
+        );
   /** Never fails: a change that stays stored is judged again on the next synchronized shell. */
   const forget = (registry: AtomRegistry.AtomRegistry, commandId: CommandId | undefined) =>
     commandId === undefined
@@ -128,16 +168,19 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
 
   // What the current live replay read first; a change stored after that needs a new replay.
-  const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
+  const replayed = new Map<EnvironmentId, Set<CommandId>>();
   // The live shell is the server's state: it wins over a change made against an older one.
   const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ) {
     const entries = yield* read(registry);
-    replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
-    for (const entry of entries) {
-      if (entry.environmentId !== environmentId) continue;
+    const seenCommands = new Set(entries.map((entry) => entry.commandId));
+    replayed.set(environmentId, seenCommands);
+    let retry = false;
+    for (const storedEntry of entries) {
+      if (storedEntry.environmentId !== environmentId) continue;
+      const entry = { ...storedEntry, seen: decodePendingSeen(storedEntry.seen) };
       const find = (rows: OrchestrationV2ThreadFamily | null) =>
         rows?.threads.find((candidate) => candidate.id === entry.threadId);
       const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
@@ -146,17 +189,25 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         find(shell()) === undefined && shell()?.olderSettled !== undefined
           ? yield* Effect.exit(input.readFamily.run(registry, target))
           : undefined;
-      if (family?._tag === "Failure") continue;
+      if (family?._tag === "Failure") {
+        seenCommands.delete(entry.commandId);
+        retry = true;
+        continue;
+      }
       // Read again: this or another tab may have cancelled or replaced it while an earlier
       // change was being sent.
       const stored = yield* read(registry);
       if (!stored.some((current) => current.commandId === entry.commandId)) continue;
       // A shell past the host's read may have changed or removed the row: replay with a new read.
-      if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence)
-        return void registry.refresh(syncAtom(environmentId));
+      if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+        registry.refresh(syncAtom(environmentId));
+        return retry;
+      }
       // The shell may have trimmed the row while storage was read; the host may still have it.
-      if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined)
-        return void registry.refresh(syncAtom(environmentId));
+      if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined) {
+        registry.refresh(syncAtom(environmentId));
+        return retry;
+      }
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
@@ -164,23 +215,48 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
-        const sent = yield* Effect.exit(input.send(registry, entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
+        const claimed = yield* claim(registry, entry.commandId);
+        if (claimed === undefined) continue;
+        const sent = yield* Effect.exit(input.send(registry, claimed));
+        if (Exit.isFailure(sent) && isTransient(sent.cause)) {
+          seenCommands.delete(entry.commandId);
+          retry = true;
+          continue;
+        }
       }
       yield* forget(registry, entry.commandId);
     }
+    return retry;
   });
-  // Rebuilt on each shell status, which stops a replay when the shell is no longer synchronized
-  // and so keeps one replay per environment. Any other status only loads what is stored.
+  // Rebuilt on entries/retry ticks while live; stops retries when shell leaves live or atom unmounts.
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
     input.runtime.atom((get) => {
       get.addFinalizer(() => replayed.delete(environmentId));
-      return get(input.shellStatusAtom(environmentId)) === "live"
-        ? replay(get.registry, environmentId)
-        : Effect.asVoid(read(get.registry));
+      const status = get(input.shellStatusAtom(environmentId));
+      get(entriesAtom);
+      get(retryTickAtom(environmentId));
+      if (status !== "live") {
+        transientRetries.delete(environmentId);
+        return Effect.asVoid(read(get.registry));
+      }
+      return Effect.gen(function* () {
+        const retry = yield* replay(get.registry, environmentId);
+        if (!retry) {
+          transientRetries.delete(environmentId);
+          return;
+        }
+        const attempt = transientRetries.get(environmentId) ?? 0;
+        if (attempt >= MAX_TRANSIENT_RETRIES) {
+          transientRetries.delete(environmentId);
+          return;
+        }
+        transientRetries.set(environmentId, attempt + 1);
+        yield* Effect.sleep(subscriptionRetryDelay(TRANSIENT_RETRY_BASE, attempt));
+        get.registry.update(retryTickAtom(environmentId), (tick) => tick + 1);
+      });
     }),
   );
-  // Another tab's change arrives only through storage; the next shell status would be too late.
+  // Another tab's change arrives only through storage; entriesAtom also wakes syncAtom locally.
   const storeChangesAtom = input.runtime.atom((get) =>
     Effect.gen(function* () {
       const store = yield* ThreadTriageOutboxStore;
@@ -189,7 +265,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           Effect.map((entries) => {
             for (const { environmentId, commandId } of entries) {
               const seen = replayed.get(environmentId);
-              if (seen && !seen.has(commandId)) get.registry.refresh(syncAtom(environmentId));
+              if (seen === undefined || !seen.has(commandId)) {
+                transientRetries.delete(environmentId);
+                get.registry.refresh(syncAtom(environmentId));
+              }
             }
           }),
           Effect.ignore,
@@ -237,6 +316,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   ) {
     const random = yield* SecureRandom.SecureRandom;
     const commandId = CommandId.make(yield* random.uuidV4());
+    transientRetries.delete(environmentId);
     const stored = yield* update(registry, (current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
@@ -272,11 +352,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           // Read before sending: the change is judged against what the user saw when acting.
           const snapshot = registry.get(input.sourceSnapshotAtom(environmentId));
           const thread = snapshot?.threads.find((candidate) => candidate.id === threadId);
+          const queuedBefore = pendingFor(registry, environmentId, threadId)?.commandId;
           return command.run(registry, target).pipe(
             // The server now has a newer decision than the queued one.
-            Effect.tap(() =>
-              forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
-            ),
+            Effect.tap(() => forget(registry, queuedBefore)),
             Effect.catchIf(isUnavailable, (unavailable) => {
               const action = toAction(target.input);
               const queuedAt = DateTime.nowUnsafe();
@@ -322,29 +401,43 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         Effect.suspend(() => {
           const { environmentId } = target;
           const { threadId } = target.input;
-          const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
-          let removed = false;
+          let removedEntries: PendingThreadTriages = [];
           const remove = update(registry, (stored) => {
-            const kept = stored.filter(
+            const next = removePendingEntries(
+              stored,
               (entry) =>
-                entry.environmentId !== environmentId ||
-                entry.threadId !== threadId ||
-                entry.action.type !== cancels,
+                entry.environmentId === environmentId &&
+                entry.threadId === threadId &&
+                entry.action.type === cancels,
             );
-            removed = kept.length !== stored.length;
-            return removed ? kept : stored;
+            removedEntries = next.removed;
+            return next.entries;
           }).pipe(provideAtomRuntime(registry, input.runtime));
-          const sent = command.run(registry, target).pipe(
-            Effect.tap(() =>
-              forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
-            ),
-            // The connection dropped before the shell noticed, so nothing was sent.
-            Effect.catchIf(isUnavailable, (unavailable) =>
-              removed ? Effect.succeed(cancelled) : Effect.fail(unavailable),
-            ),
-          );
           return remove.pipe(
-            Effect.flatMap(() => (removed && !live ? Effect.succeed(cancelled) : sent)),
+            Effect.flatMap(() => {
+              const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
+              const removed = removedEntries.length > 0;
+              const mayHaveBeenSent = removedEntries.some(isClaimedEntry);
+              if (shouldCancelOnDevice({ removed, mayHaveBeenSent, live }))
+                return Effect.succeed(cancelled);
+              return command.run(registry, target).pipe(
+                Effect.tap(() =>
+                  removedEntries.length === 0
+                    ? Effect.void
+                    : Effect.forEach(removedEntries, (entry) => forget(registry, entry.commandId), {
+                        discard: true,
+                      }),
+                ),
+                // Only an unclaimed removal proves no sender can still apply the queued action.
+                Effect.catchIf(isUnavailable, (unavailable) =>
+                  removed && !mayHaveBeenSent
+                    ? Effect.succeed(cancelled)
+                    : restoreEntries(registry, removedEntries).pipe(
+                        Effect.andThen(Effect.fail(unavailable)),
+                      ),
+                ),
+              );
+            }),
           );
         }),
     };

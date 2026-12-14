@@ -1,3 +1,8 @@
+/**
+ * 职责：环境 shell 同步状态机回归：缓存/HTTP/WS 合并、缺口重载、延迟 PR 链接填充与状态降级。
+ * 边界：使用真实 in-memory 服务与假会话流；不启动服务器、不写真实缓存。
+ * 不变量：不完整快照不得停留 live；pending 链接失败/中断后不得阻塞写盘。
+ */
 import {
   EnvironmentId,
   type ExecutionEnvironmentDescriptor,
@@ -669,8 +674,10 @@ describe("environment shell cold start", () => {
       readonly emptyCache?: boolean;
       readonly cachedSequence?: number;
       readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
-      // Answers HTTP loads with these rows' links deferred to this effect.
-      readonly loadPullRequests?: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<never>>>;
+      // Answers HTTP loads with these rows' links deferred to this effect (or per load).
+      readonly loadPullRequests?:
+        | Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<never>>>
+        | ((load: number) => Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<never>>>);
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -749,8 +756,12 @@ describe("environment shell cold start", () => {
         Queue.offer(loadOptions, options).pipe(
           Effect.andThen(holdLoad),
           Effect.andThen(Ref.updateAndGet(httpLoads, (count) => count + 1)),
-          Effect.map((count) =>
-            Option.some<ShellSnapshotLoader.ShellHttpAnswer>(
+          Effect.map((count) => {
+            const loadPullRequests =
+              typeof early?.loadPullRequests === "function"
+                ? early.loadPullRequests(count)
+                : early?.loadPullRequests;
+            return Option.some<ShellSnapshotLoader.ShellHttpAnswer>(
               early?.serverResumes === true && options.resumeFrom !== undefined
                 ? { resumable: true }
                 : {
@@ -758,14 +769,12 @@ describe("environment shell cold start", () => {
                     ...(early?.threads === undefined
                       ? {}
                       : { threads: early.threads.map(({ pullRequests: _links, ...row }) => row) }),
-                    ...(early?.loadPullRequests === undefined
-                      ? {}
-                      : { loadPullRequests: early.loadPullRequests }),
+                    ...(loadPullRequests === undefined ? {} : { loadPullRequests }),
                     snapshotSequence: (early?.snapshotSequence ?? HTTP_SEQUENCE) + count - 1,
                     projectIdentities: `identities-${count}`,
                   },
-            ),
-          ),
+            );
+          }),
         ),
     });
     const shellState = yield* makeEnvironmentShellState().pipe(
@@ -2328,7 +2337,12 @@ describe("environment shell cold start", () => {
         expect(yield* Ref.get(h.httpLoads)).toBe(0);
         expect(yield* Queue.size(h.subscriptions)).toBe(0);
 
-        // Live patch for an absent active thread stops cursor advancement and forces a full reload.
+        // Live patch for an absent active thread downgrades status immediately and reloads.
+        const downgraded = yield* SubscriptionRef.changes(h.shellState).pipe(
+          Stream.filter((state) => state.status === "synchronizing"),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* Queue.offerAll(initial.events, [
           {
             kind: "thread.patched",
@@ -2339,6 +2353,7 @@ describe("environment shell cold start", () => {
           },
           { kind: "cursor", sequence: CACHED_SEQUENCE + 3 },
         ]);
+        expect(Option.getOrThrow(yield* Fiber.join(downgraded)).status).toBe("synchronizing");
         const reloaded = yield* Queue.take(h.subscriptions);
         expect(reloaded.input).toEqual({
           afterSequence: HTTP_SEQUENCE,
@@ -2422,5 +2437,66 @@ describe("environment shell cold start", () => {
         yield* Queue.offer(reloaded.events, { kind: "synchronized" });
         yield* h.liveAt(12_000);
       }),
+  );
+
+  it.effect(
+    "clears pending link rows when a deferred link fill defects so cache writes resume",
+    () =>
+      Effect.gen(function* () {
+        const row = { ...v2ThreadShell, pullRequests: [] };
+        const h = yield* makeColdStart(undefined, {
+          serverResumes: false,
+          threads: [row],
+          loadPullRequests: Effect.die(new Error("deferred link decode failed")),
+        });
+        yield* Queue.take(h.loadOptions);
+        yield* SubscriptionRef.changes(h.shellState).pipe(
+          Stream.filter((state) =>
+            Option.exists(
+              state.snapshot,
+              (snapshot) => snapshot.snapshotSequence === HTTP_SEQUENCE,
+            ),
+          ),
+          Stream.runHead,
+        );
+        yield* TestClock.adjust("500 millis");
+        const saved = yield* Queue.take(h.saved);
+        expect(saved.snapshot.snapshotSequence).toBe(HTTP_SEQUENCE);
+      }),
+  );
+
+  it.effect("interrupting an old link fill never clears a newer fill's pending rows", () =>
+    Effect.gen(function* () {
+      const row = { ...v2ThreadShell, pullRequests: [] };
+      const firstLinks = yield* Deferred.make<ReadonlyMap<ThreadId, ReadonlyArray<never>>>();
+      const secondLinks = yield* Deferred.make<ReadonlyMap<ThreadId, ReadonlyArray<never>>>();
+      const h = yield* makeColdStart(undefined, {
+        serverResumes: false,
+        threads: [row],
+        loadPullRequests: (load) =>
+          load === 1 ? Deferred.await(firstLinks) : Deferred.await(secondLinks),
+      });
+      yield* Queue.take(h.loadOptions);
+      yield* h.connect(FAMILY_CONFIG);
+      yield* Queue.take(h.subscriptions);
+      yield* h.prepareAgain;
+      yield* Queue.take(h.loadOptions);
+      yield* SubscriptionRef.changes(h.shellState).pipe(
+        Stream.filter((state) =>
+          Option.exists(
+            state.snapshot,
+            (snapshot) => snapshot.snapshotSequence === HTTP_SEQUENCE + 1,
+          ),
+        ),
+        Stream.runHead,
+      );
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Queue.size(h.saved)).toBe(0);
+      yield* Deferred.succeed(secondLinks, new Map([[row.id, []]]));
+      yield* TestClock.adjust("10 seconds");
+      const saved = yield* Queue.take(h.saved);
+      expect(saved.snapshot.snapshotSequence).toBe(HTTP_SEQUENCE + 1);
+      yield* Deferred.succeed(firstLinks, new Map());
+    }),
   );
 });
