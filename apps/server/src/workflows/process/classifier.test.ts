@@ -48,7 +48,10 @@ const settings = (input: {
 const targetSettings = (input: {
   readonly roleModels?: string;
   readonly providerInstances?: Readonly<
-    Record<string, { readonly driver: string; readonly enabled?: boolean }>
+    Record<
+      string,
+      { readonly driver: string; readonly enabled?: boolean; readonly config?: unknown }
+    >
   >;
   readonly requirementsModelSelection?: {
     readonly instanceId: string;
@@ -329,6 +332,74 @@ describe("resolveProcessClassifierTarget", () => {
         { instanceId: "harness", model: "thread-model" },
       ),
     ).toEqual({ instanceId: "harness", model: "thread-model", source: "thread" });
+  });
+
+  it("treats unconfigured default codex and claudeAgent instances as enabled", () => {
+    for (const [instanceId, selectionModel] of [
+      ["codex", "gpt-5"],
+      ["claudeAgent", "claude-opus"],
+    ] as const) {
+      expect(
+        resolveProcessClassifierTarget(
+          targetSettings({
+            providerInstances: {},
+            requirementsModelSelection: { instanceId, model: selectionModel },
+          }),
+        ),
+      ).toEqual({ instanceId, model: selectionModel, source: "requirements" });
+    }
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          providerInstances: {},
+          roleModels: "judgment and prose: judge-a",
+        }),
+        { instanceId: "claudeAgent", model: "thread-model" },
+      ),
+    ).toEqual({ instanceId: "claudeAgent", model: "judge-a", source: "roleModels" });
+  });
+
+  it("rejects nested config.enabled false and unknown missing instances", () => {
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          requirementsModelSelection: { instanceId: "codex", model: "req-model" },
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {
+            codex: { driver: "codex", enabled: true, config: { enabled: false } },
+            claudeAgent: { driver: "claudeAgent", enabled: true },
+          },
+        }),
+        { instanceId: "codex", model: "thread-model" },
+      ),
+    ).toEqual({ instanceId: "claudeAgent", model: "judge-a", source: "roleModels" });
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          requirementsModelSelection: { instanceId: "missing", model: "req-model" },
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {},
+        }),
+        { instanceId: "codex", model: "thread-model" },
+      ),
+    ).toEqual({ instanceId: "codex", model: "judge-a", source: "roleModels" });
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          providerInstances: {
+            claudeAgent: {
+              driver: "claudeAgent",
+              enabled: true,
+              config: { enabled: false },
+            },
+          },
+        }),
+        { instanceId: "claudeAgent", model: "thread-model" },
+      ),
+    ).toBeUndefined();
   });
 
   it("rejects disabled or empty thread selections and returns undefined when nothing resolves", () => {

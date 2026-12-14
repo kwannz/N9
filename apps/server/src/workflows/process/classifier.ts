@@ -2,7 +2,12 @@
 // 边界：只复用既有角色表解析、provider-t4 端点客户端与调用方注入的文本生成，不新建模型客户端。
 // 不变量：模型必须落在启用实例里；解析不到就不路由；分类错误原样交给路由层回退。
 
-import type { ProviderInstanceId, ServerSettings } from "@t4tools/contracts";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  ProviderInstanceId,
+  providerInstanceConfigEnabledFlag,
+  type ServerSettings,
+} from "@t4tools/contracts";
 import { requestT4HarnessModelText } from "@t4tools/provider-t4/server";
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as Effect from "effect/Effect";
@@ -149,12 +154,24 @@ export const makeFallbackProcessClassifier = (
   },
 });
 
+const instanceConfigOf = (settings: ProcessClassifierTargetSettings, instanceId: string) =>
+  Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId as ProviderInstanceId]
+    : undefined;
+
+const instanceConfigEnabled = (config: {
+  readonly enabled?: boolean;
+  readonly config?: unknown;
+}): boolean =>
+  config.enabled !== false && providerInstanceConfigEnabledFlag(config.config) !== false;
+
 const enabledInstance = (
   settings: ProcessClassifierTargetSettings,
   instanceId: string,
 ): boolean => {
-  const config = settings.providerInstances[instanceId as ProviderInstanceId];
-  return config !== undefined && config.enabled !== false;
+  const config = instanceConfigOf(settings, instanceId);
+  if (config !== undefined) return instanceConfigEnabled(config);
+  return isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(instanceId));
 };
 
 const usableThreadSelection = (
@@ -163,8 +180,9 @@ const usableThreadSelection = (
 ): selection is ProcessStartModelSelection => {
   if (selection === null || selection === undefined) return false;
   if (selection.instanceId.trim() === "" || selection.model.trim() === "") return false;
+  if (!Object.hasOwn(settings.providerInstances, selection.instanceId)) return true;
   const config = settings.providerInstances[selection.instanceId as ProviderInstanceId];
-  return config === undefined || config.enabled !== false;
+  return config !== undefined && instanceConfigEnabled(config);
 };
 
 /**

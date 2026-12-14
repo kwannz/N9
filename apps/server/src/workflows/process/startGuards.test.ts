@@ -189,6 +189,85 @@ describe("process start model admission", () => {
     }),
   );
 
+  effectIt.effect("stamps unconfigured default codex and claudeAgent instances", () =>
+    Effect.gen(function* () {
+      const snapshotFor = (instanceId: string) =>
+        Effect.succeed({
+          driver:
+            instanceId === "claudeAgent"
+              ? "claudeAgent"
+              : instanceId === "claude"
+                ? "anthropic"
+                : "codex",
+          auth: { endpoint: "https://api.example.com" },
+          models: [{ slug: instanceId === "claudeAgent" ? "claude-opus" : "gpt-5" }],
+        });
+      const cases = [
+        {
+          clarifierModel: { instanceId: "codex", model: "gpt-5" },
+          builderModel: { instanceId: "claudeAgent", model: "claude-opus" },
+        },
+        {
+          clarifierModel: { instanceId: "claudeAgent", model: "claude-opus" },
+          builderModel: { instanceId: "codex", model: "gpt-5" },
+        },
+      ];
+      for (const selected of cases) {
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              requirementsModelSelection: selected.clarifierModel,
+              builderModelSelection: selected.builderModel,
+              providerInstances: {},
+            }),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(enriched.payload).toMatchObject({
+          clarifierModel: selected.clarifierModel,
+          builderModel: selected.builderModel,
+        });
+      }
+    }),
+  );
+
+  effectIt.effect("falls back when default instances are disabled in config or missing", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "",
+            workflowsEnabled: true,
+            requirementsModelSelection: { instanceId: "codex", model: "gpt-5" },
+            builderModelSelection: { instanceId: "missing", model: "none" },
+            providerInstances: {
+              codex: { driver: "codex", enabled: true, config: { enabled: false } },
+              claudeAgent: {
+                driver: "claudeAgent",
+                enabled: true,
+                config: { enabled: false },
+              },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed({
+              driver: instanceId === "claude" ? "anthropic" : "codex",
+              auth: { endpoint: "https://api.example.com" },
+              models: [{ slug: "work-a" }],
+            }),
+        }),
+      );
+      expect(enriched.payload).toMatchObject({
+        clarifierModel: shellSelection,
+        builderModel: shellSelection,
+      });
+    }),
+  );
+
   effectIt.effect("falls back to the shell model when the candidate is conformance tier C", () =>
     Effect.gen(function* () {
       let asked = 0;

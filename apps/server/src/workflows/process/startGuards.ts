@@ -3,7 +3,14 @@
 // 核心不变量：process-* 读不到线程壳或设置即 fail-closed；客户端字段一律覆盖或删除；
 // 发起模型与升级模型都只有通过准入才进入流程。
 
-import { type ModelCapabilities, ProjectId, ThreadId } from "@t4tools/contracts";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  type ModelCapabilities,
+  ProjectId,
+  ProviderInstanceId,
+  providerInstanceConfigEnabledFlag,
+  ThreadId,
+} from "@t4tools/contracts";
 import {
   readT4HarnessConformanceReport,
   t4HarnessConformanceCachePath,
@@ -229,14 +236,23 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
   fallbackSnapshot: ProcessStartProvider | null,
 ): Effect.fn.Return<ProcessStartModelSelection | undefined> {
   if (candidate === null || candidate === undefined) return fallback;
-  const config = settings.providerInstances[candidate.instanceId];
-  if (config === undefined || config.enabled === false) return fallback;
+  if (candidate.instanceId.trim() === "" || candidate.model.trim() === "") return fallback;
+  const config = Object.hasOwn(settings.providerInstances, candidate.instanceId)
+    ? settings.providerInstances[candidate.instanceId]
+    : undefined;
+  if (config !== undefined) {
+    if (config.enabled === false || providerInstanceConfigEnabledFlag(config.config) === false) {
+      return fallback;
+    }
+  } else if (!isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(candidate.instanceId))) {
+    return fallback;
+  }
   const snapshot =
     candidate.instanceId === fallbackInstanceId
       ? fallbackSnapshot
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return fallback;
-  if (config.driver === T4_HARNESS_DRIVER_KIND) {
+  if (config?.driver === T4_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
     if (!admitProcessModel(tier).admitted) return fallback;
   }
