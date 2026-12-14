@@ -1,26 +1,28 @@
 // 职责：Workflow Stop 的 3.5 秒 Coyote 撤回：先原位暂停，宽限期内可无损恢复，到点或卸载提交一次停机。
-// 边界：只持有时钟与 @t4tools/shared/coyoteUndo 的 advanceWorkflowStop；pause/resume/stop 由调用方注入。
-// 不变量：stopped 吸收重复事件；撤回后过期的定时器不再停机；一次暂停至多对应一次提交，卸载必然收口。
-import {
-  advanceWorkflowStop,
-  runningWorkflowStop,
-  type WorkflowStopState,
-} from "@t4tools/shared/coyoteUndo";
+// 边界：只持有时钟与 dynamicWorkflowUi.logic 的会话状态机；pause/resume/stop 由调用方注入。
+// 不变量：宽限期内重复点击幂等；每个 token 至多一次 pause 与一次收口；过期的定时器与晚到的失败回调永不生效。
 import { useEffect, useRef, useState } from "react";
 
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import {
+  advanceWorkflowStopCoyote,
+  initialWorkflowStopCoyoteSession,
+  type WorkflowStopCoyoteEvent,
+  type WorkflowStopCoyoteOutcome,
+  type WorkflowStopCoyoteSession,
+} from "./dynamicWorkflowUi.logic";
 
 export const WORKFLOW_STOP_GRACE_MS = 3_500;
 
-interface ArmedStop {
-  readonly state: WorkflowStopState;
-  readonly runId: string | null;
-}
-
-const IDLE_STOP: ArmedStop = { state: runningWorkflowStop, runId: null };
+/** A pause that reports back later; a pending callback is the only non-boolean shape `pause` returns. */
+const isPendingPause = (
+  result: boolean | void | Promise<boolean | void>,
+): result is Promise<boolean | void> =>
+  typeof result === "object" && result !== null && "then" in result;
 
 export function useWorkflowStopCoyote(input: {
-  readonly pause: (runId: string) => void;
+  /** Returns false when the pause was refused, so the grace period rolls back instead of stopping. */
+  readonly pause: (runId: string) => void | boolean | Promise<boolean | void>;
   readonly resumePaused: (runId: string) => void;
   readonly stop: (runId: string) => void;
 }): {
@@ -30,58 +32,74 @@ export function useWorkflowStopCoyote(input: {
   readonly undo: () => void;
 } {
   const view = useOwnerWindow();
-  const [armed, setArmed] = useState<ArmedStop>(IDLE_STOP);
-  const armedRef = useRef(armed);
+  const [session, setSession] = useState<WorkflowStopCoyoteSession>(
+    initialWorkflowStopCoyoteSession,
+  );
+  const sessionRef = useRef(session);
   const inputRef = useRef(input);
   const timerRef = useRef<number | null>(null);
-  const scheduledRef = useRef<string | null>(null);
 
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the timer's pause/stop callbacks on the render that armed them
   useEffect(() => {
     inputRef.current = input;
   }, [input]);
 
-  const clearTimer = () => {
+  const settle = (next: WorkflowStopCoyoteSession): void => {
+    sessionRef.current = next;
+    setSession(next);
+  };
+
+  const advance = (event: WorkflowStopCoyoteEvent): WorkflowStopCoyoteOutcome => {
+    const outcome = advanceWorkflowStopCoyote(sessionRef.current, event);
+    settle(outcome.session);
+    return outcome;
+  };
+
+  const clearTimer = (): void => {
     if (timerRef.current !== null) view.clearTimeout(timerRef.current);
     timerRef.current = null;
   };
 
-  const settle = (next: ArmedStop) => {
-    armedRef.current = next;
-    setArmed(next);
-  };
-
-  const commitTimeout = () => {
-    const current = armedRef.current;
-    if (current.runId === null) return;
-    const outcome = advanceWorkflowStop(current.state, "timeout");
-    settle({ state: outcome.state, runId: null });
-    if (outcome.effect === "stop") inputRef.current.stop(current.runId);
-  };
-
-  const start = (runId: string) => {
-    if (armedRef.current.runId !== null) return;
-    const outcome = advanceWorkflowStop(armedRef.current.state, "pause");
-    settle({ state: outcome.state, runId });
-    if (outcome.effect === "pause") inputRef.current.pause(runId);
+  const rollback = (token: number): void => {
+    // Only the arming this callback belongs to may be rolled back; a newer stop owns the timer now.
+    if (sessionRef.current.token !== token) return;
     clearTimer();
-    scheduledRef.current = runId;
+    advance({ kind: "pauseFailed", token });
+  };
+
+  const start = (runId: string): void => {
+    const outcome = advance({ kind: "start", runId });
+    if (outcome.action === null) return;
+    const token = outcome.session.token;
+    const result = inputRef.current.pause(runId);
+    if (result === false) {
+      // A synchronous refusal paused nothing: drop the grace period before any timer exists.
+      advance({ kind: "pauseFailed", token });
+      return;
+    }
     timerRef.current = view.setTimeout(() => {
       timerRef.current = null;
-      if (scheduledRef.current !== runId) return;
-      scheduledRef.current = null;
-      commitTimeout();
+      const stopped = advance({ kind: "timeout", token });
+      if (stopped.action !== null) inputRef.current.stop(stopped.action.runId);
     }, WORKFLOW_STOP_GRACE_MS);
+    if (isPendingPause(result)) {
+      void result.then(
+        (ok) => {
+          if (ok === false) rollback(token);
+        },
+        () => {
+          rollback(token);
+        },
+      );
+    }
   };
 
-  const undo = () => {
-    const current = armedRef.current;
-    if (current.runId === null) return;
-    const outcome = advanceWorkflowStop(current.state, "resumePaused");
+  const undo = (): void => {
+    const outcome = advance({ kind: "undo" });
+    const action = outcome.action;
+    if (action === null) return;
     clearTimer();
-    scheduledRef.current = null;
-    settle({ state: outcome.state, runId: null });
-    if (outcome.effect === "resume") inputRef.current.resumePaused(current.runId);
+    inputRef.current.resumePaused(action.runId);
   };
 
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a view that goes away commits the stop it was holding
@@ -89,15 +107,12 @@ export function useWorkflowStopCoyote(input: {
     () => () => {
       if (timerRef.current !== null) view.clearTimeout(timerRef.current);
       timerRef.current = null;
-      scheduledRef.current = null;
-      const current = armedRef.current;
-      if (current.runId === null) return;
-      const outcome = advanceWorkflowStop(current.state, "stop");
-      armedRef.current = { state: outcome.state, runId: null };
-      if (outcome.effect === "stop") inputRef.current.stop(current.runId);
+      const outcome = advanceWorkflowStopCoyote(sessionRef.current, { kind: "unmount" });
+      sessionRef.current = outcome.session;
+      if (outcome.action !== null) inputRef.current.stop(outcome.action.runId);
     },
     [view],
   );
 
-  return { armedRunId: armed.runId, start, undo };
+  return { armedRunId: session.armedRunId, start, undo };
 }

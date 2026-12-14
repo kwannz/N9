@@ -13,7 +13,6 @@ import type {
 } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomTimelineAfterSequence,
   roomTimelineSignature,
@@ -50,6 +49,7 @@ import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
+  applyRoomTimelineIncrement,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
   roomTimelineTailKey,
@@ -71,6 +71,13 @@ interface RoomTimelineTail {
   readonly members: RoomTimeline["members"];
   readonly state: RoomTimeline["state"];
   readonly fetchedAt: number;
+}
+
+/** What the next cursor page merges into: the newest window, and when that window landed. */
+interface RoomTimelineWindow {
+  readonly roomId: RoomId;
+  readonly items: ReadonlyArray<RoomTimelineItem>;
+  readonly timelineUpdatedAt: number;
 }
 
 const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; nonce: number }) =>
@@ -121,6 +128,7 @@ export function RoomView(props: {
   const highlightTimer = useRef<number | null>(null);
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const incrementInFlight = useRef(false);
+  const pendingIncrement = useRef(false);
 
   const timeline = timelineQuery.data ?? null;
   // A cursor page read after the window is newer than the window it extends; a full refresh that
@@ -137,34 +145,88 @@ export function RoomView(props: {
   const serverItems = tailIsNewer ? tail.items : windowItems;
   const refreshTimeline = timelineQuery.refresh;
   const refreshSummary = summaryQuery.refresh;
+  const latestItemsRef = useRef<RoomTimelineWindow>({
+    roomId: props.roomId,
+    items: serverItems,
+    timelineUpdatedAt: timelineQuery.dataUpdatedAt,
+  });
+
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the next cursor page merges into the newest window, not the one this render captured
+  useEffect(() => {
+    latestItemsRef.current = {
+      roomId: props.roomId,
+      items: serverItems,
+      timelineUpdatedAt: timelineQuery.dataUpdatedAt,
+    };
+  }, [props.roomId, serverItems, timelineQuery.dataUpdatedAt]);
 
   // The cursor moves with every delivery, so a query per cursor would keep a cache entry per
   // message: the increment is a one-shot command merged into what this view already shows.
   const refreshFromCursor = async (): Promise<boolean> => {
-    if (incrementInFlight.current) return true;
-    const cursor = roomTimelineAfterSequence(serverItems);
-    if (cursor === undefined) return false;
+    if (incrementInFlight.current) {
+      // A read is already running: fold this request into one trailing pass instead of paying for a
+      // second request that would read the same cursor.
+      pendingIncrement.current = true;
+      return true;
+    }
     incrementInFlight.current = true;
-    const result = await fetchIncrement({
-      environmentId: props.environmentId,
-      input: { roomId: props.roomId, afterSequence: cursor },
-    });
-    incrementInFlight.current = false;
-    if (result._tag === "Failure") return false;
-    const delta = result.value;
-    const base = tailIsNewer && tail !== null ? tail.items : windowItems;
-    const items = delta.items.length === 0 ? base : mergeRoomTimelineIncrement(base, delta.items);
-    setTail({
-      roomId: props.roomId,
-      items,
-      room: delta.room,
-      members: delta.members,
-      state: delta.state,
-      fetchedAt: Date.now(),
-    });
-    // `rooms.get` backs the fallback room/member view and the context panel's summary refresh.
-    if (delta.items.length > 0) refreshSummary();
-    return true;
+    // Every pass exits by returning, so the flag is the loop's own condition.
+    while (incrementInFlight.current) {
+      pendingIncrement.current = false;
+      const latest = latestItemsRef.current;
+      const requestRoomId = latest.roomId;
+      const baseTimelineUpdatedAt = latest.timelineUpdatedAt;
+      const cursor = roomTimelineAfterSequence(latest.items);
+      if (cursor === undefined) {
+        incrementInFlight.current = false;
+        return false;
+      }
+      const result = await fetchIncrement({
+        environmentId: props.environmentId,
+        input: { roomId: requestRoomId, afterSequence: cursor },
+      });
+      if (result._tag === "Failure") {
+        pendingIncrement.current = false;
+        incrementInFlight.current = false;
+        return false;
+      }
+      if (latestItemsRef.current.roomId !== requestRoomId) {
+        incrementInFlight.current = false;
+        return false;
+      }
+      if (latestItemsRef.current.timelineUpdatedAt !== baseTimelineUpdatedAt) {
+        // A full window landed while this page was in flight: it already carries the newest state,
+        // so the older page must not overwrite it. A queued request still merges into that window.
+        if (pendingIncrement.current) continue;
+        setTail(null);
+        incrementInFlight.current = false;
+        return true;
+      }
+      const delta = result.value;
+      const nextItems = applyRoomTimelineIncrement(latestItemsRef.current.items, delta.items);
+      // The trailing pass reads this cursor and baseline, so the ref moves before the render does.
+      latestItemsRef.current = {
+        roomId: requestRoomId,
+        items: nextItems,
+        timelineUpdatedAt: baseTimelineUpdatedAt,
+      };
+      setTail({
+        roomId: requestRoomId,
+        items: nextItems,
+        room: delta.room,
+        members: delta.members,
+        state: delta.state,
+        fetchedAt: Date.now(),
+      });
+      // `rooms.get` backs the fallback room/member view and the context panel's summary refresh.
+      if (delta.items.length > 0) refreshSummary();
+      if (!pendingIncrement.current) {
+        incrementInFlight.current = false;
+        return true;
+      }
+    }
+    // Unreachable while the flag is only cleared on the returns above; a cleared read is owed one.
+    return false;
   };
 
   // The server pushes events into member threads, not into rooms: a room re-reads when the shell

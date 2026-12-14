@@ -1,7 +1,8 @@
 /**
- * 职责：守护 Nitro 端房间时间线纯逻辑：聚合排序/成员与 epoch 过滤、移交单折叠、乐观发言与草稿恢复。
+ * 职责：守护 Nitro 端房间时间线纯逻辑：聚合排序/成员与 epoch 过滤、移交单折叠、乐观发言与草稿恢复，以及游标增量的尾随合并。
  * 边界：只测纯函数；夹具是手写的最小契约值，不经过 RPC、存储或渲染层。
- * 核心不变量：同一消息与发言至多一条；提议只在收发双方现存且 epoch 相符时出现；裁剪只丢最旧一端。
+ * 核心不变量：同一消息与发言至多一条；提议只在收发双方现存且 epoch 相符时出现；裁剪只丢最旧一端；
+ *           空增量必清瞬态卡片且不丢持久化消息；连续增量游标单调、消息零丢失零重复。
  */
 import {
   BotId,
@@ -13,6 +14,10 @@ import {
   type RoomPendingDelivery,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
+import {
+  mergeRoomTimelineIncrement,
+  roomTimelineAfterSequence,
+} from "@t4tools/client-runtime/state/rooms";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -485,6 +490,141 @@ describe("mentionCandidates", () => {
           expect(botNames.has(candidate.name.toLowerCase())).toBe(true);
         }
         expect(candidates.filter((row) => row.kind === "everyone").length).toBeLessThanOrEqual(1);
+      }),
+    );
+  });
+});
+
+const notice = (order: number): RoomTimelineItem => ({
+  type: "notice",
+  order,
+  kind: "handoff_limit",
+  handoffCount: 4,
+  text: "已移交 4 次，回复以继续",
+});
+
+const transientKeys = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<string> =>
+  items
+    .filter((item) => item.type !== "message")
+    .map((item) =>
+      item.type === "proposal" ? `proposal:${item.delivery.deliveryId}` : `notice:${item.kind}`,
+    );
+
+const messageIds = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<string> =>
+  items.flatMap((item) => (item.type === "message" ? [item.messageId] : []));
+
+describe("mergeRoomTimelineIncrement tail", () => {
+  it("clears the transient cards on an empty page and keeps every durable message", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.string({ maxLength: 8 }), { maxLength: 8 }),
+        fc.nat(4),
+        fc.array(fc.string({ maxLength: 8 }), { maxLength: 4 }),
+        (texts, notices, laterTexts) => {
+          const durable = texts.map((text, index) =>
+            message({ id: `room:${index}`, order: index + 1, eventSequence: index + 1, text }),
+          );
+          const window: ReadonlyArray<RoomTimelineItem> = [
+            ...durable,
+            ...Array.from({ length: notices }, (_, index) => notice(durable.length + index + 1)),
+            proposal({ deliveryId: "delivery:1", target: red.memberId, order: durable.length + 9 }),
+          ];
+          const before = mergeRoomTimeline({ members: [host, red], items: window, epoch: 0 });
+          expect(before.length).toBe(durable.length + 1 + (notices > 0 ? 1 : 0));
+
+          const cleared = mergeRoomTimelineIncrement(window, [], ROOM_TIMELINE_RENDER_LIMIT);
+          const after = mergeRoomTimeline({ members: [host, red], items: cleared, epoch: 0 });
+          // The empty page is the server saying nothing is waiting any more.
+          expect(transientKeys(after)).toEqual([]);
+          expect(messageIds(after)).toEqual(messageIds(before));
+
+          // A page with only new messages still drops the old transients and keeps the rest.
+          const next = mergeRoomTimelineIncrement(
+            window,
+            laterTexts.map((text, index) =>
+              message({
+                id: `room:later:${index}`,
+                order: durable.length + 20 + index,
+                eventSequence: durable.length + 20 + index,
+                text,
+              }),
+            ),
+            ROOM_TIMELINE_RENDER_LIMIT,
+          );
+          expect([...messageIds(next)].sort()).toEqual(
+            [...messageIds(window), ...laterTexts.map((_, index) => `room:later:${index}`)].sort(),
+          );
+          expect(transientKeys(next)).toEqual([]);
+        },
+      ),
+    );
+  });
+
+  it("refuses stale proposals once members or the epoch moved on", () => {
+    fc.assert(
+      fc.property(fc.nat(4), fc.nat(2), (notices, epoch) => {
+        const window: ReadonlyArray<RoomTimelineItem> = [
+          message({ id: "room:1", order: 1, eventSequence: 1, text: "hello" }),
+          ...Array.from({ length: notices }, (_, index) => notice(2 + index)),
+          proposal({ deliveryId: `delivery:${epoch}`, target: red.memberId, order: 9, epoch }),
+        ];
+        const cleared = mergeRoomTimelineIncrement(window, [], ROOM_TIMELINE_RENDER_LIMIT);
+        expect(mergeRoomTimeline({ members: [host], items: cleared, epoch: epoch + 1 })).toEqual([
+          message({ id: "room:1", order: 1, eventSequence: 1, text: "hello" }),
+        ]);
+      }),
+    );
+  });
+
+  it("folds trailing pages onto one cursor without losing or duplicating a message", () => {
+    const entry = fc.record({
+      text: fc.string({ maxLength: 6 }),
+      kind: fc.constantFrom("message" as const, "notice" as const, "proposal" as const),
+    });
+    fc.assert(
+      fc.property(fc.array(entry, { maxLength: 12 }), (entries) => {
+        const pages = new Map<number, RoomTimelineItem[]>();
+        let index = 0;
+        for (const row of entries) {
+          const page = Math.min(3, Math.floor(index / 3));
+          const order = index + 2;
+          const item: RoomTimelineItem =
+            row.kind === "message"
+              ? message({ id: `room:${index}`, order, eventSequence: order, text: row.text })
+              : row.kind === "notice"
+                ? notice(order)
+                : proposal({ deliveryId: `delivery:${index}`, target: red.memberId, order });
+          const bucket = pages.get(page) ?? [];
+          bucket.push(item);
+          pages.set(page, bucket);
+          index += 1;
+        }
+
+        let items: ReadonlyArray<RoomTimelineItem> = [
+          message({ id: "room:seed", order: 1, eventSequence: 1, text: "seed" }),
+        ];
+        const durable = new Set<string>(messageIds(items));
+        for (const page of [...pages.keys()].sort((left, right) => left - right)) {
+          const delta = pages.get(page) ?? [];
+          const cursor = roomTimelineAfterSequence(items) ?? 0;
+          const merged = mergeRoomTimelineIncrement(items, delta, ROOM_TIMELINE_RENDER_LIMIT);
+          const nextCursor = roomTimelineAfterSequence(merged) ?? 0;
+          // The cursor never rewinds, and a page carrying a message always moves it forward.
+          expect(nextCursor).toBeGreaterThanOrEqual(cursor);
+          if (delta.some((item) => item.type === "message")) {
+            expect(nextCursor).toBeGreaterThan(cursor);
+          }
+          for (const item of delta) {
+            if (item.type === "message") durable.add(item.messageId);
+          }
+          const shown = messageIds(merged);
+          // Zero duplication and zero loss, however many pages trail each other.
+          expect(new Set(shown).size).toBe(shown.length);
+          expect([...shown].sort()).toEqual([...durable].sort());
+          // Only the last page's transients survive the merge (a notice kind is one row).
+          expect(new Set(transientKeys(merged))).toEqual(new Set(transientKeys(delta)));
+          items = merged;
+        }
       }),
     );
   });
