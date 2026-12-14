@@ -37,6 +37,11 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
         json_extract(link.value, '$.scope') AS scope,
         json_extract(link.value, '$.key') AS key
       `,
+      where: (sql) => sql`
+        AND (CASE WHEN json_valid(t.payload_json)
+             THEN json_type(t.payload_json, '$.issues[0]')
+             END) IS NOT NULL
+      `,
       match: (sql) => sql`WHEN json_extract(link.value, '$.key') = ${key.key.trim()}`,
       matches: (row: LinkedIssueThreadRow, target) => threadIssueKeysEqual(row, target),
       decode: decodeLinkedThreads,

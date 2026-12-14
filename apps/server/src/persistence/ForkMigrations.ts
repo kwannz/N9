@@ -12,6 +12,7 @@ import F004_RoomContext from "./ForkMigrations/F004_RoomContext.ts";
 import F006_RoomSummaryPins from "./ForkMigrations/F006_RoomSummaryPins.ts";
 import F007_SummaryOpenAsks from "./ForkMigrations/F007_SummaryOpenAsks.ts";
 import F008_RoomTimelineIndex from "./ForkMigrations/F008_RoomTimelineIndex.ts";
+import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -34,6 +35,7 @@ const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F006_RoomSummaryPins", F006_RoomSummaryPins],
   ["F007_SummaryOpenAsks", F007_SummaryOpenAsks],
   ["F008_RoomTimelineIndex", F008_RoomTimelineIndex],
+  ["F009_OrchHotPathIndexes", F009_OrchHotPathIndexes],
 ];
 
 const forkMigrationId = (name: string): number => {

@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -55,6 +56,7 @@ describe("fork migrations", () => {
         [6, "F006_RoomSummaryPins"],
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
+        [9, "F009_OrchHotPathIndexes"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -116,6 +118,7 @@ describe("fork migrations", () => {
         [6, "F006_RoomSummaryPins"],
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
+        [9, "F009_OrchHotPathIndexes"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -126,8 +129,10 @@ describe("fork migrations", () => {
       yield* runForkMigrations(extraMigrations);
       const before = yield* forkHistory;
 
-      const latestMain = migrationManifest.at(-1)!;
-      assert.deepStrictEqual(yield* runMigrations(), [latestMain]);
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id > 134),
+      );
       assert.deepStrictEqual(yield* forkHistory, before);
       assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -192,6 +197,7 @@ describe("fork migrations", () => {
         [6, "F006_RoomSummaryPins"],
         [7, "F007_SummaryOpenAsks"],
         [8, "F008_RoomTimelineIndex"],
+        [9, "F009_OrchHotPathIndexes"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -207,6 +213,31 @@ describe("fork migrations", () => {
         SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
       `;
       assert.deepStrictEqual(tables, []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("creates the F009 hot-path indexes idempotently", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const expected = [
+        "orchestration_v2_effect_outbox_first_steer_idx",
+        "orchestration_v2_projection_messages_user_activity_idx",
+        "orchestration_v2_projection_provider_threads_native_ref_idx",
+        "orchestration_v2_projection_threads_older_settled_idx",
+      ];
+      const indexNames = Effect.gen(function* () {
+        const rows = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'index' AND name IN ${sql.in(expected)}
+          ORDER BY name
+        `;
+        return rows.map((row) => row.name);
+      });
+      assert.deepStrictEqual(yield* indexNames, expected.toSorted());
+      yield* F009_OrchHotPathIndexes;
+      yield* F009_OrchHotPathIndexes;
+      assert.deepStrictEqual(yield* indexNames, expected.toSorted());
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

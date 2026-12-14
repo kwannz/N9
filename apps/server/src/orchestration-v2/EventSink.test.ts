@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -542,6 +543,109 @@ const trackedThread = (threadId: ThreadId, now: DateTime.Utc): OrchestrationV2Ap
     lastVisitedAt: null,
   };
 };
+
+it.effect("checks nativeThreadRef ownership through the partial expression index", () =>
+  Effect.gen(function* () {
+    const published = yield* Ref.make(0);
+    return yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const driver = ProviderDriverKind.make("codex");
+      const providerInstanceId = ProviderInstanceId.make("provider-instance-hot-path");
+      const appThreadId = ThreadId.make("native-owner-check-target");
+      const ownerThreadId = ThreadId.make("native-owner-check-owner");
+      const writeProviderThread = (input: {
+        readonly id: ProviderThreadId;
+        readonly threadId: ThreadId;
+        readonly payloadJson: string;
+      }) =>
+        sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, owner_node_id, provider, driver, provider_instance_id,
+          provider_session_id, status, first_run_ordinal, last_run_ordinal, updated_at, payload_json
+        ) VALUES (
+          ${input.id}, ${input.threadId}, NULL, 'codex', ${driver}, ${providerInstanceId},
+          NULL, 'active', 1, 1, ${nowIso}, ${input.payloadJson}
+        )
+      `;
+      yield* writeProviderThread({
+        id: ProviderThreadId.make("provider-thread:malformed"),
+        threadId: ownerThreadId,
+        payloadJson: "{broken",
+      });
+      yield* writeProviderThread({
+        id: ProviderThreadId.make("provider-thread:owner"),
+        threadId: ownerThreadId,
+        payloadJson: JSON.stringify({
+          id: "provider-thread:owner",
+          driver,
+          providerInstanceId,
+          appThreadId: ownerThreadId,
+          nativeThreadRef: { driver, nativeId: "native-owned", strength: "strong" },
+        }),
+      });
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      const blocked = yield* sink
+        .write({
+          events: [
+            {
+              id: EventId.make("native-owner-blocked"),
+              type: "thread.created",
+              threadId: appThreadId,
+              occurredAt: now,
+              payload: trackedThread(appThreadId, now),
+            },
+          ],
+          unlessNativeThreadOwned: {
+            driver,
+            providerInstanceId,
+            appThreadId,
+            nativeThreadRef: { driver, nativeId: "native-owned", strength: "strong" },
+          },
+        })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+      assert.isEmpty(blocked);
+      const ownerQuery = statements.find(([query]) => query.includes("nativeThreadRef.nativeId"));
+      assert.isDefined(ownerQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${ownerQuery![0]}`,
+        ownerQuery![1],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        plan,
+        "SEARCH orchestration_v2_projection_provider_threads USING INDEX orchestration_v2_projection_provider_threads_native_ref_idx",
+      );
+      assert.notInclude(plan, "SCAN");
+      const malformedOnly = yield* sink.write({
+        events: [
+          {
+            id: EventId.make("native-owner-malformed"),
+            type: "thread.created",
+            threadId: ThreadId.make("native-owner-check-malformed-target"),
+            occurredAt: now,
+            payload: trackedThread(ThreadId.make("native-owner-check-malformed-target"), now),
+          },
+        ],
+        unlessNativeThreadOwned: {
+          driver,
+          providerInstanceId,
+          appThreadId: ThreadId.make("native-owner-check-malformed-target"),
+          nativeThreadRef: { driver, nativeId: "native-malformed", strength: "strong" },
+        },
+      });
+      assert.isNotEmpty(malformedOnly);
+    }).pipe(Effect.provide(trackedSinkLayer(published)));
+  }),
+);
 
 it.effect("publishes after the outermost SQL transaction commits", () =>
   Effect.gen(function* () {

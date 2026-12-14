@@ -23,6 +23,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -219,6 +220,21 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           );
         }
       }
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
     }),
   );
 
@@ -790,6 +806,109 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }),
         [id("linked-issue"), id("mentions-issue")],
       );
+    }),
+  );
+});
+
+it.layer(layerTest)("ThreadSearch hot-path indexes", (it) => {
+  it.effect("uses F009 indexes and skips malformed JSON payloads", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:hotpath-index");
+      yield* createProject(project);
+      const old = at(10);
+      const before = DateTime.formatIso(at(30));
+      const first = ThreadId.make("thread:hotpath-one");
+      const second = ThreadId.make("thread:hotpath-two");
+      const third = ThreadId.make("thread:hotpath-three");
+      yield* Effect.forEach(
+        [
+          thread(first, project, { title: "Kestrel nest", settledAt: old }),
+          thread(second, project, { title: "Kestrel nest", settledAt: old }),
+          thread(third, project, { title: "Unrelated", settledAt: old }),
+          message(first, "hotpath-valid", "user", "recent valid note", { minute: 5 }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const malformedAt = DateTime.formatIso(at(25));
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (
+          'message:hotpath-malformed', ${second}, NULL, NULL, 'user', 0,
+          ${malformedAt}, ${malformedAt}, '{broken'
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES (
+          'thread:hotpath-malformed', ${project}, 'Kestrel malformed', 'codex',
+          'full-access', 'default', NULL, ${malformedAt}, ${malformedAt}, NULL, NULL, '{broken'
+        )
+      `;
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      const result = yield* search
+        .searchOlderSettled({
+          query: "Kestrel nest",
+          before,
+          messageThreadIds: [third],
+        })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+      assert.sameMembers([...result], [first, second, third]);
+      const explain = (statement: readonly [string, ReadonlyArray<unknown>]) =>
+        sql
+          .unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement[0]}`, statement[1])
+          .pipe(Effect.map((rows) => rows.map((row) => row.detail).join("\n")));
+      const titleStatement = statements.find(
+        ([query]) =>
+          query.includes("$.settledOverride") && query.includes("INNER JOIN projection_projects"),
+      );
+      assert.isDefined(titleStatement);
+      const titlePlan = yield* explain(titleStatement!);
+      assert.include(
+        titlePlan,
+        "SEARCH threads USING INDEX orchestration_v2_projection_threads_older_settled_idx",
+      );
+      assert.include(titlePlan, "SEARCH projects USING INDEX");
+      assert.notInclude(titlePlan, "SCAN threads");
+      assert.notInclude(titlePlan, "SCAN projects");
+      const latestStatement = statements.find(([query]) =>
+        query.includes("FROM orchestration_v2_projection_messages AS messages"),
+      );
+      assert.isDefined(latestStatement);
+      const latestPlan = yield* explain(latestStatement!);
+      assert.include(
+        latestPlan,
+        "SEARCH messages USING COVERING INDEX orchestration_v2_projection_messages_user_activity_idx",
+      );
+      assert.notInclude(latestPlan, "SCAN messages");
+      const latestBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+        `EXPLAIN ${latestStatement![0]}`,
+        latestStatement![1],
+      );
+      assert.isFalse(
+        latestBytecode.some(
+          (op) => typeof op.p4 === "string" && (op.p4.includes("$.") || op.p4.includes("json_")),
+        ),
+      );
+      const idsStatement = statements.find(([query]) =>
+        query.includes("WHERE threads.thread_id IN (SELECT value FROM json_each"),
+      );
+      assert.isDefined(idsStatement);
+      const idsPlan = yield* explain(idsStatement!);
+      assert.include(idsPlan, "SEARCH threads USING");
+      assert.notInclude(idsPlan, "SCAN threads");
+      assert.notInclude(idsPlan, "SCAN projects");
     }),
   );
 });

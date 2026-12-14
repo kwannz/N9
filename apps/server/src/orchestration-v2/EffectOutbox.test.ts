@@ -2,13 +2,22 @@
 // 边界：只使用内存 SQLite 与真实 EffectOutbox.layer，不启动 Worker 或副作用执行器。
 // 核心不变量：恢复的两条 UPDATE 同事务提交；process-bound 取消、replay-safe 重排且计数精确。
 import { assert, it } from "@effect/vitest";
-import { CommandId, RunId, ThreadId } from "@t4tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+} from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -154,6 +163,52 @@ const effectRequest = (
   threadId: ThreadId.make(`thread:${id}`),
   request,
 });
+
+it.effect("firstSteer uses the partial messageId index and ignores malformed JSON", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* nowIso;
+    const threadId = ThreadId.make("thread:first-steer");
+    const messageId = MessageId.make("message:first-steer");
+    const steer = effectRequest("effect:first-steer:valid", {
+      type: "provider-turn.steer",
+      providerSessionId: ProviderSessionId.make("session:first-steer"),
+      providerThreadId: ProviderThreadId.make("provider-thread:first-steer"),
+      providerTurnId: ProviderTurnId.make("provider-turn:first-steer"),
+      messageId,
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        attempt_count, available_at, lease_owner, created_at, updated_at
+      ) VALUES (
+        'effect:first-steer:malformed', 'command:first-steer:malformed', ${threadId},
+        'provider-turn.steer', '{broken', 'pending', 0, ${now}, NULL, ${now}, ${now}
+      )
+    `;
+    yield* outbox.enqueue([{ ...steer, threadId }]);
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const result = yield* outbox.firstSteer(threadId, messageId).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.isTrue(Option.isSome(result));
+    if (Option.isSome(result)) assert.equal(result.value.id, "effect:first-steer:valid");
+    assert.lengthOf(statements, 1);
+    const [query, params] = statements[0]!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "orchestration_v2_effect_outbox_first_steer_idx");
+    assert.notInclude(plan, "SCAN");
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
 
 it.effect("enqueue deduplicates by effect id and claim respects lease ownership", () =>
   Effect.gen(function* () {

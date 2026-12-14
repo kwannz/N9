@@ -53,8 +53,9 @@ const latestUserMessageAt = (sql: SqlClient.SqlClient) => sql`(
   FROM orchestration_v2_projection_messages AS messages
   WHERE messages.thread_id = threads.thread_id
     AND messages.role = 'user'
+    AND json_valid(messages.payload_json)
     AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
-    AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
+    AND (CASE WHEN json_valid(messages.payload_json) THEN json_extract(messages.payload_json, '$.scheduledTaskId') END) IS NULL
   ORDER BY messages.updated_at DESC, messages.message_id DESC
   LIMIT 1
 )`;
@@ -551,6 +552,35 @@ const OlderSettledTitleRow = Schema.Struct({
   projectTitle: Schema.String,
 });
 
+// Match SQLite json_extract for the scalar and JSON-text fields the palette scorer reads.
+const sqliteJsonExtract = (value: unknown): unknown => {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" || typeof value === "number") return value;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  return JSON.stringify(value);
+};
+
+const olderSettledFields = (payloadJson: string) => {
+  const parsed = JSON.parse(payloadJson) as unknown;
+  const record =
+    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  const field = (name: string) => sqliteJsonExtract(record[name]);
+  return {
+    title: field("title"),
+    branch: field("branch"),
+    pullRequests: field("pullRequests"),
+    linkedPullRequest: field("linkedPullRequest"),
+    branchPullRequest: field("branchPullRequest"),
+    issues: field("issues"),
+    opens: field("opens"),
+    createdAt: field("createdAt"),
+    createdBy: field("createdBy"),
+    pinnedAt: field("pinnedAt"),
+  };
+};
+
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
   latestUserMessageAt: string | null,
@@ -625,30 +655,39 @@ export const make = Effect.gen(function* () {
       projectIds: Schema.NullOr(TokenList),
     }),
     Result: OlderSettledTitleRow,
-    execute: ({ before, projectIds }) => sql`
-      SELECT
-        threads.thread_id AS id,
-        json_extract(threads.payload_json, '$.title') AS title,
-        json_extract(threads.payload_json, '$.branch') AS branch,
-        json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-        json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-        json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-        json_extract(threads.payload_json, '$.issues') AS issues,
-        json_extract(threads.payload_json, '$.opens') AS opens,
-        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-        projects.title AS "projectTitle"
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
-    `,
+    execute: ({ before, projectIds }) =>
+      sql<{
+        readonly id: string;
+        readonly payloadJson: string;
+        readonly projectTitle: string;
+      }>`
+        SELECT
+          threads.thread_id AS id,
+          threads.payload_json AS "payloadJson",
+          projects.title AS "projectTitle"
+        FROM orchestration_v2_projection_threads AS threads
+        INNER JOIN projection_projects AS projects
+          ON projects.project_id = threads.project_id
+        WHERE ${searchableThreadCondition(sql, "threads")}
+          AND threads.deleted_at IS NULL
+          AND threads.archived_at IS NULL
+          AND json_valid(threads.payload_json)
+          AND projects.deleted_at IS NULL
+          AND (CASE WHEN json_valid(threads.payload_json)
+               THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+          AND (CASE WHEN json_valid(threads.payload_json)
+               THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
+          AND (${projectIds} IS NULL
+            OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            id: row.id,
+            ...olderSettledFields(row.payloadJson),
+            projectTitle: row.projectTitle,
+          })),
+        ),
+      ),
   });
 
   const olderSettledIds = SqlSchema.findAll({
@@ -663,8 +702,11 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
         AND ${searchableThreadCondition(sql, "threads")}
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
+        AND json_valid(threads.payload_json)
+        AND (CASE WHEN json_valid(threads.payload_json)
+             THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+        AND (CASE WHEN json_valid(threads.payload_json)
+             THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
     `,
