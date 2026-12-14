@@ -385,6 +385,28 @@ it.layer(layerTest)("T4 Harness Labs snapshot refresh", (it) => {
     }),
   );
 
+  it.effect("∀ settings: mapSettings preserves binaryPath and enabled and pins --no-approve", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(
+          fc.stringMatching(/^[A-Za-z0-9 _./-]{0,32}$/u),
+          fc.boolean(),
+          (binaryPath, enabled) => {
+            const mapped = mapSettings({ ...config, binaryPath, enabled });
+            assert.equal(mapped.enabled, enabled);
+            assert.equal(mapped.binaryPath, binaryPath.trim() || "pi");
+            assert.deepEqual(mapped.launchArgs.split(/\s+/u), ["--no-approve"]);
+            assert.deepEqual(mapped.customModels, []);
+            assert.equal(
+              mapSettings({ ...config, binaryPath, enabled }).launchArgs,
+              mapped.launchArgs,
+            );
+          },
+        ),
+      );
+    }),
+  );
+
   it.effect("refreshes the snapshot when t4HarnessEnabled toggles at runtime", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -419,12 +441,14 @@ describe("T4 Harness process environment", () => {
   const build = (input: {
     readonly environment?: ProviderInstanceEnvironment;
     readonly path?: string;
+    readonly appContextDir?: string;
+    readonly tempDir?: string;
   }) =>
     t4HarnessProcessEnvironment({
       environment: input.environment ?? [],
       hostEnvironment: { PATH: input.path ?? "/usr/bin" },
-      appContextDir: "/state/app-context",
-      tempDir: "/state/app-context/temp",
+      appContextDir: input.appContextDir ?? "/state/app-context",
+      tempDir: input.tempDir ?? "/state/app-context/temp",
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
@@ -464,6 +488,39 @@ describe("T4 Harness process environment", () => {
       assert.equal(environment.TMPDIR, "/state/app-context/temp");
       assert.equal(environment.TMP, "/state/app-context/temp");
       assert.equal(environment.TEMP, "/state/app-context/temp");
+    }),
+  );
+
+  it.effect("∀ instance environments: T4 pins appContext and all temp variables under it", () =>
+    Effect.gen(function* () {
+      const suffixes = fc.sample(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), {
+        numRuns: 24,
+        seed: 0x65f0_7c11,
+      });
+      const hijacks = fc.sample(fc.string({ maxLength: 24 }), {
+        numRuns: 24,
+        seed: 0x1b2c_3d4e,
+      });
+      for (let index = 0; index < suffixes.length; index += 1) {
+        const appContextDir = `/state/app-context-${suffixes[index]}`;
+        const tempDir = `${appContextDir}/tmp`;
+        const hijack = hijacks[index] ?? "";
+        const environment = yield* build({
+          appContextDir,
+          tempDir,
+          environment: [
+            { name: "T4_HARNESS_APP_CONTEXT_DIR", value: hijack, sensitive: false },
+            { name: "TMPDIR", value: hijack, sensitive: false },
+            { name: "TMP", value: hijack, sensitive: false },
+            { name: "TEMP", value: hijack, sensitive: false },
+          ],
+        });
+        assert.equal(environment.T4_HARNESS_APP_CONTEXT_DIR, appContextDir);
+        assert.equal(environment.TMPDIR, tempDir);
+        assert.equal(environment.TMP, tempDir);
+        assert.equal(environment.TEMP, tempDir);
+        assert.equal(environment.TMPDIR?.startsWith(appContextDir), true);
+      }
     }),
   );
 });

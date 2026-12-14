@@ -136,4 +136,47 @@ describe("L1 vendor overflow property", () => {
       { numRuns: 100 },
     );
   });
+
+  it("∀ wrapped error bodies: nested status, code and message signals classify deterministically", () => {
+    const wrapperKey = fc.constantFrom(
+      "error",
+      "response",
+      "body",
+      "responseBody",
+      "payload",
+      "details",
+      "meta",
+      "custom",
+    );
+    const wrapped = fc
+      .tuple(
+        fc.constantFrom(
+          "http-413" as const,
+          "context-length-exceeded" as const,
+          "rate-limited" as const,
+        ),
+        fc.array(wrapperKey, { maxLength: 3 }),
+        fc.string({ maxLength: 12 }),
+      )
+      .map(([kind, keys, suffix]) => {
+        const leaf =
+          kind === "http-413"
+            ? { status: 413, message: `payload too large ${suffix}` }
+            : kind === "context-length-exceeded"
+              ? {
+                  status: 400,
+                  code: "context_length_exceeded",
+                  message: `prompt is too long: ${suffix}`,
+                }
+              : { status: 429, message: `too many tokens per minute ${suffix}` };
+        const value = [...keys].reverse().reduce<unknown>((inner, key) => ({ [key]: inner }), leaf);
+        return { kind, value };
+      });
+    fc.assert(
+      fc.property(wrapped, ({ kind, value }) => {
+        expect(classifyOverflowError(value)).toBe(kind === "rate-limited" ? undefined : kind);
+      }),
+      { numRuns: 80 },
+    );
+  });
 });

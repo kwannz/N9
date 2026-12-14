@@ -436,3 +436,130 @@ describe("cross-platform lock identity", () => {
     expect(normalizeLockTarget("C:\\")).toMatch(/^[a-z]:\/$/u);
   });
 });
+
+describe("path lock properties", () => {
+  type LockHandle = NonNullable<Awaited<ReturnType<typeof acquirePathLock>>>;
+  const target = "/ws/src/shared.ts";
+  const otherTarget = "/ws/src/other.ts";
+
+  it("∀ acquire/release/touch sequences: one holder per canonical target and only its own release frees it", async () => {
+    const stepArb = fc.record({
+      kind: fc.constantFrom("acquire" as const, "release" as const, "touch" as const),
+      target: fc.constantFrom(target, otherTarget),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(stepArb, { minLength: 1, maxLength: 24 }), async (steps) => {
+        const { clock, now } = autoClock();
+        const io = new MemoryLockIo(now);
+        const handles = new Map<string, LockHandle>();
+        let touchCounter = 0;
+        const acquire = (targetPath: string) =>
+          acquirePathLock({
+            directory: "/state",
+            lockRoot: LOCK_ROOT,
+            targetPath,
+            io,
+            clock,
+            timeoutMs: 0,
+          });
+        for (const step of steps) {
+          const lockPath = pathLockFile(LOCK_ROOT, step.target);
+          if (step.kind === "acquire") {
+            const held = handles.get(lockPath);
+            const contents = io.files.get(lockPath)?.contents;
+            const handle = await acquire(step.target);
+            if (held !== undefined) {
+              expect(handle).toBeUndefined();
+              expect(io.files.get(lockPath)?.contents).toBe(contents);
+            } else {
+              expect(handle).toBeDefined();
+              handles.set(lockPath, handle!);
+              expect(io.files.has(lockPath)).toBe(true);
+              expect(await handle!.revalidate()).toEqual({ ok: true });
+            }
+          } else if (step.kind === "release") {
+            const handle = handles.get(lockPath);
+            if (handle !== undefined) {
+              await handle.release();
+              handles.delete(lockPath);
+              expect(io.files.has(lockPath)).toBe(false);
+            }
+          } else {
+            touchCounter += 1;
+            io.writeTarget(step.target, `touch-${touchCounter}`, now() + touchCounter);
+            const handle = handles.get(lockPath);
+            if (handle !== undefined) {
+              expect(await handle.revalidate()).toEqual({ ok: false, reason: "target-changed" });
+            }
+          }
+        }
+        for (const handle of handles.values()) await handle.release();
+        expect(io.files.size).toBe(0);
+      }),
+      { numRuns: 25 },
+    );
+  });
+
+  it("∀ target state transitions: revalidate fails closed on any fingerprint change and passes only unchanged", async () => {
+    const initialArb = fc.record({
+      content: fc.string({ maxLength: 16 }),
+      mtime: fc.nat({ max: 10_000 }),
+      size: fc.nat({ max: 64 }),
+      exists: fc.boolean(),
+    });
+    const mutationArb = fc.array(
+      fc.constantFrom(
+        "none" as const,
+        "content" as const,
+        "mtime" as const,
+        "size" as const,
+        "exists" as const,
+      ),
+      { maxLength: 8 },
+    );
+    await fc.assert(
+      fc.asyncProperty(initialArb, mutationArb, async (initial, mutations) => {
+        const io = new MemoryLockIo(() => 0);
+        const writeFingerprint = (state: typeof initial) => {
+          if (state.exists) {
+            io.targets.set(TARGET, {
+              exists: true,
+              mtimeMs: state.mtime,
+              size: state.size,
+              hash: state.content,
+            });
+          } else {
+            io.targets.delete(TARGET);
+          }
+        };
+        writeFingerprint(initial);
+        const handle = await acquirePathLock({
+          directory: "/state",
+          lockRoot: LOCK_ROOT,
+          targetPath: TARGET,
+          io,
+          clock: { now: () => 0, sleep: async () => undefined },
+          timeoutMs: 0,
+        });
+        expect(handle).toBeDefined();
+        let { content, mtime, size, exists } = initial;
+        for (const mutation of mutations) {
+          if (mutation === "content") content = `${content}x`;
+          else if (mutation === "mtime") mtime += 1;
+          else if (mutation === "size") size += 1;
+          else if (mutation === "exists") exists = !exists;
+          writeFingerprint({ content, mtime, size, exists });
+          const changed =
+            initial.exists !== exists ||
+            (initial.exists &&
+              (initial.content !== content || initial.mtime !== mtime || initial.size !== size));
+          expect(await handle!.revalidate()).toEqual(
+            changed ? { ok: false, reason: "target-changed" } : { ok: true },
+          );
+        }
+        await handle!.release();
+      }),
+      { numRuns: 25 },
+    );
+  });
+});

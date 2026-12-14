@@ -2,6 +2,7 @@
 // 边界：纯进程内全局标记，不加载 Pi 扩展；环境变量不得再影响判定。
 // 不变量：标记缺失时 `t4HarnessPermissionsLoaded()` 恒为 false，即使旧环境变量被恶意设置。
 
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { T4_PERMISSIONS_ACTIVE_GLOBAL, t4HarnessPermissionsLoaded } from "./constants.ts";
@@ -24,5 +25,25 @@ describe("T4 harness permissions signal", () => {
     expect(t4HarnessPermissionsLoaded()).toBe(true);
     delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
     expect(t4HarnessPermissionsLoaded()).toBe(false);
+  });
+
+  it("∀ marker value and legacy env: only the literal true marker opens the gate", () => {
+    const marker = fc.oneof(
+      fc.boolean(),
+      fc.constantFrom<unknown>(undefined, null, 0, 1, "", "true", "1", {}, []),
+      fc.string(),
+      fc.integer(),
+    );
+    const legacyEnv = fc.option(fc.string(), { nil: undefined });
+    fc.assert(
+      fc.property(marker, legacyEnv, (value, legacy) => {
+        if (value === undefined) delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
+        else signal[T4_PERMISSIONS_ACTIVE_GLOBAL] = value;
+        if (legacy === undefined) delete process.env.T4_PI_PERMISSIONS_SKIP;
+        else process.env.T4_PI_PERMISSIONS_SKIP = legacy;
+        expect(t4HarnessPermissionsLoaded()).toBe(value === true);
+      }),
+      { numRuns: 100 },
+    );
   });
 });

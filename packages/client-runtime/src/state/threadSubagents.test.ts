@@ -8,8 +8,10 @@ import {
   type OrchestrationV2Subagent,
 } from "@t4tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 
 import {
+  declaresNativeWorkflowStop,
   deriveThreadTurnSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -322,5 +324,98 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+
+  it("∀ capability and legacy records: Stop visibility matches the explicit declaration or Claude fallback", () => {
+    const statuses = [
+      "idle",
+      "pending",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+    ] as const;
+    const nativeTaskRef = fc.constantFrom<OrchestrationV2Subagent["nativeTaskRef"]>(
+      null,
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        strength: "weak" as const,
+        nativeId: "native",
+      },
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        strength: "strong" as const,
+        nativeId: "native",
+      },
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        strength: "strong" as const,
+        nativeId: null,
+      },
+    );
+    const stopCase = fc.record({
+      status: fc.constantFrom(...statuses),
+      origin: fc.constantFrom("app_owned" as const, "provider_native" as const),
+      driver: fc.constantFrom(
+        ProviderDriverKind.make("claudeAgent"),
+        ProviderDriverKind.make("codex"),
+        ProviderDriverKind.make("t4"),
+      ),
+      canStop: fc.option(fc.boolean(), { nil: undefined }),
+      childThreadPresent: fc.boolean(),
+      runIdPresent: fc.boolean(),
+      nativeTaskRef,
+      hasWorkflow: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(stopCase, (input) => {
+        const subject: Parameters<typeof resolveSubagentStopTarget>[0] = {
+          id: NodeId.make("agent"),
+          threadId: ThreadId.make("parent"),
+          childThreadId: input.childThreadPresent ? ThreadId.make("child") : null,
+          status: input.status,
+          origin: input.origin,
+          driver: input.driver,
+          runId: input.runIdPresent ? RunId.make("run") : null,
+          nativeTaskRef: input.nativeTaskRef,
+          ...(input.hasWorkflow ? { workflow: { name: "Review", phases: [], agents: [] } } : {}),
+          ...(input.canStop === undefined ? {} : { canStopProviderNativeWorkflows: input.canStop }),
+        };
+        const declares = declaresNativeWorkflowStop(subject);
+        expect(declares).toBe(input.canStop ?? input.driver === "claudeAgent");
+        const active =
+          input.status === "pending" || input.status === "running" || input.status === "waiting";
+        const target = resolveSubagentStopTarget(subject);
+        if (!active) {
+          expect(target).toBeNull();
+          return;
+        }
+        if (input.hasWorkflow) {
+          const offered =
+            input.status === "running" &&
+            input.origin === "provider_native" &&
+            declares &&
+            Boolean(input.nativeTaskRef?.nativeId);
+          expect(target === null).toBe(!offered);
+          if (target !== null) expect(target.kind).toBe("workflow");
+          return;
+        }
+        if (input.origin === "app_owned") {
+          expect(target === null).toBe(!input.childThreadPresent);
+          if (target !== null) expect(target.kind).toBe("subagent");
+          return;
+        }
+        const offered =
+          declares &&
+          input.runIdPresent &&
+          input.nativeTaskRef?.strength === "strong" &&
+          input.nativeTaskRef.nativeId !== null;
+        expect(target === null).toBe(!offered);
+        if (target !== null) expect(target.kind).toBe("subagent");
+      }),
+      { numRuns: 120 },
+    );
   });
 });

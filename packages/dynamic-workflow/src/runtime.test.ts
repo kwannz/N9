@@ -374,6 +374,98 @@ return { a, blocked }`),
   expect(calls).toEqual(["one"]);
 });
 
+it("∀ host-recorded spend: restarted-agent usage adds once and blocks the next agent exactly at the budget", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 20 }),
+      fc.integer({ min: 0, max: 20 }),
+      fc.integer({ min: 1, max: 30 }),
+      async (firstUsage, hostUsage, budgetTotal) => {
+        let run: ReturnType<typeof startWorkflow> | undefined;
+        const calls: string[] = [];
+        run = startWorkflow({
+          script: script(`const a = await agent("one")
+let blocked = null
+try { await agent("two") } catch (error) { blocked = error.message }
+return { a, blocked, spent: budget.spent(), remaining: budget.remaining() }`),
+          budgetTotal,
+          agentPort: {
+            async agent(request) {
+              calls.push(request.prompt);
+              return {
+                status: "ok",
+                value: request.prompt,
+                usage: { totalTokens: request.prompt === "one" ? firstUsage : 0 },
+              };
+            },
+          },
+          hooks: {
+            onAgentEnd: (event) => {
+              if (event.prompt === "one") run?.recordUsage({ totalTokens: hostUsage });
+            },
+          },
+        });
+        const result = await run.result;
+        expect(result.status).toBe("completed");
+        const spent = firstUsage + hostUsage;
+        const blocked = spent >= budgetTotal;
+        expect(result.value).toMatchObject({
+          a: "one",
+          spent,
+          remaining: Math.max(0, budgetTotal - spent),
+        });
+        expect(calls).toEqual(blocked ? ["one"] : ["one", "two"]);
+        if (blocked) {
+          expect((result.value as { blocked: string }).blocked).toContain(
+            `budget exhausted: spent ${spent} of ${budgetTotal}`,
+          );
+        } else {
+          expect((result.value as { blocked: null }).blocked).toBeNull();
+        }
+      },
+    ),
+    { numRuns: 8 },
+  );
+});
+
+it("∀ nested un-awaited rejections: every message surfaces and fails the parent run", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.uniqueArray(fc.stringMatching(/^[a-z][a-z0-9-]{1,8}$/u), {
+        minLength: 1,
+        maxLength: 3,
+      }),
+      async (prompts) => {
+        const innerScript = script(`const prompts = ${JSON.stringify(prompts)}
+for (const prompt of prompts) { void agent(prompt) }
+return "inner-done"`);
+        const result = await runWorkflow({
+          script: script(`return await workflow("inner", {})`),
+          agentPort: {
+            async agent(request) {
+              throw new Error(`unawaited:${request.prompt}`);
+            },
+          },
+          loadWorkflow: {
+            async load() {
+              return { script: innerScript };
+            },
+          },
+        });
+        expect(result.status).toBe("failed");
+        expect(result.error?.name).toBe("UnhandledRejection");
+        expect(result.unhandledRejections).toHaveLength(prompts.length);
+        for (const prompt of prompts) {
+          expect(
+            result.unhandledRejections.some((message) => message.includes(`unawaited:${prompt}`)),
+          ).toBe(true);
+        }
+      },
+    ),
+    { numRuns: 6 },
+  );
+});
+
 it("accepts 4096 pipeline items and rejects 4097 without truncating", async () => {
   const accepted = await runWorkflow({
     script: script(

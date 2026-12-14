@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
 import { describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";
 
@@ -534,6 +535,68 @@ describe("session approval generation", () => {
         },
       ),
       { numRuns: 25 },
+    );
+  });
+});
+
+describe("policy denial and dangling symlink properties", () => {
+  const deniedTool = fc.stringMatching(/^[a-z][a-z0-9_-]{2,16}$/u);
+
+  it("∀ denied tools: the block reason is the shared policy message and never prompts", async () => {
+    await fc.assert(
+      fc.asyncProperty(deniedTool, async (tool) => {
+        const harness = makeHarness();
+        registerT4HarnessPermissions(harness.pi, {
+          env: baseEnv("full-access"),
+          platform: "linux",
+          realpath: identityRealpath,
+          projectRules: [{ effect: "deny", tool }],
+        });
+        const decision = await harness.invoke("tool_call", { toolName: tool, input: {} });
+        expect(decision).toEqual({ block: true, reason: deniedByPolicyMessage(tool) });
+        expect(harness.confirmCalls).toEqual([]);
+      }),
+      { numRuns: 30 },
+    );
+  });
+
+  it("∀ dangling symlink names and targets: auto-accept-edits asks instead of writing through", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.stringMatching(/^[a-z][a-z0-9_-]{1,12}$/u),
+        fc.boolean(),
+        async (name, intoGit) => {
+          const base = await NodeFSP.mkdtemp(
+            NodePath.join(NodeOS.tmpdir(), "t4-harness-dangling-"),
+          );
+          try {
+            const workspace = NodePath.join(base, "workspace");
+            const outside = NodePath.join(base, "outside");
+            await NodeFSP.mkdir(workspace);
+            await NodeFSP.mkdir(outside);
+            const target = intoGit
+              ? NodePath.join(".git", name)
+              : NodePath.join(outside, `${name}.txt`);
+            await NodeFSP.symlink(target, NodePath.join(workspace, name));
+            const harness = makeHarness(workspace);
+            registerT4HarnessPermissions(harness.pi, {
+              env: baseEnv("auto-accept-edits"),
+              platform: "linux",
+            });
+            harness.decisions.push(false);
+            const decision = await harness.invoke("tool_call", {
+              toolName: "write",
+              input: { path: name },
+            });
+            expect(decision).toEqual({ block: true, reason: "write was declined in T4." });
+            expect(harness.confirmCalls).toHaveLength(1);
+            expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
+          } finally {
+            await NodeFSP.rm(base, { recursive: true, force: true });
+          }
+        },
+      ),
+      { numRuns: 8 },
     );
   });
 });

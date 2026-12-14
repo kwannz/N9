@@ -7,6 +7,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { canonicalPath, nodeFileIo } from "../../../harness-core/src/tools/fingerprint.ts";
@@ -203,5 +204,73 @@ describe("tool contract cross-process path lock", () => {
     });
     expect(reacquired).toBeDefined();
     await reacquired!.release();
+  });
+
+  it("∀ turns: read-before-write survives agent_end and is forgotten only on session_shutdown", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.boolean(), async (turns, shutdown) => {
+        const { root, stateDir, target } = await tempWorkspace();
+        const ctx = contextFor(root, NodePath.join(root, "session-property.jsonl"));
+        const harness = createHarness();
+        await createToolContractExtension({
+          stateDir,
+          pathLock: { clock: autoClock(), timeoutMs: 120, retryMs: 20 },
+        })(harness.api);
+        await readTarget(harness, ctx, target);
+        const canonical = await canonicalPath({ path: target, cwd: root }, nodeFileIo);
+
+        for (let turn = 0; turn < turns; turn += 1) {
+          const id = `edit-${turn}`;
+          await harness.emit(
+            "message_end",
+            assistantMessage([{ id, name: "edit", args: { path: target } }]),
+            ctx,
+          );
+          const input: { path?: string } = { path: target };
+          const decision = await harness.emit(
+            "tool_call",
+            { toolCallId: id, toolName: "edit", input },
+            ctx,
+          );
+          expect(decision).toBeUndefined();
+          expect(input.path).toBe(canonical);
+          await harness.emit("tool_execution_end", { toolCallId: id }, ctx);
+          await harness.emit("agent_end", {}, ctx);
+        }
+
+        if (!shutdown) {
+          const id = `edit-after-${turns}`;
+          await harness.emit(
+            "message_end",
+            assistantMessage([{ id, name: "edit", args: { path: target } }]),
+            ctx,
+          );
+          const input: { path?: string } = { path: target };
+          expect(
+            await harness.emit("tool_call", { toolCallId: id, toolName: "edit", input }, ctx),
+          ).toBeUndefined();
+          expect(input.path).toBe(canonical);
+          await harness.emit("tool_execution_end", { toolCallId: id }, ctx);
+          return;
+        }
+
+        await harness.emit("session_shutdown", {}, ctx);
+        await harness.emit(
+          "message_end",
+          assistantMessage([{ id: "edit-closed", name: "edit", args: { path: target } }]),
+          ctx,
+        );
+        const rejected = await harness.emit(
+          "tool_call",
+          { toolCallId: "edit-closed", toolName: "edit", input: { path: target } },
+          ctx,
+        );
+        expect(rejected).toMatchObject({
+          block: true,
+          reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+        });
+      }),
+      { numRuns: 5 },
+    );
   });
 });

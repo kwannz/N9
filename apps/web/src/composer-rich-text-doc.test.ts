@@ -354,6 +354,41 @@ describe("composer rich text document model", () => {
     expect(hasUltracodeKeyword(map.value)).toBe(false);
   });
 
+  it("∀ inline code backtick runs: fences with one extra tick, pads edges, and hides keywords", () => {
+    const inlineCodeText = fc
+      .array(
+        fc.oneof(
+          fc.stringMatching(/^[A-Za-z0-9 ]{1,8}$/u),
+          fc.constant("`"),
+          fc.constant("``"),
+          fc.constant("```"),
+          fc.constant("ultracode: audit"),
+        ),
+        { minLength: 1, maxLength: 6 },
+      )
+      .map((parts) => parts.join(""));
+    fc.assert(
+      fc.property(inlineCodeText, (text) => {
+        const doc = ProseMirrorNode.fromJSON(schema, {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text, marks: [{ type: "code" }] }],
+            },
+          ],
+        });
+        const value = serializeEditorDoc(doc).value;
+        const longest = Math.max(0, ...[...text.matchAll(/`+/gu)].map((match) => match[0].length));
+        const fence = "`".repeat(longest + 1);
+        const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+        expect(value).toBe(`${fence}${pad}${text}${pad}${fence}`);
+        if (text.includes("ultracode:")) expect(hasUltracodeKeyword(value)).toBe(false);
+      }),
+      { numRuns: 60 },
+    );
+  });
+
   it.each([
     "hello **bold** stays literal",
     "- [ ] stays a paragraph",

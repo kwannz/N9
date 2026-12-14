@@ -1,7 +1,9 @@
 // 职责：3.7「脚本接口对齐表」每一行至少一条用例。
 // 边界：行为表（审批卡、进度视图等）由 P72/P73 覆盖，不在本包断言。
 // 不变量：对齐行断言行为相同；有差异行断言登记的那个差异本身。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
+import type { JsonValue } from "../hooks.ts";
 import { preflight, PreflightError } from "../preflight.ts";
 import { runWorkflow } from "../runtime.ts";
 import { echoPort, parityScript, runParity } from "./harness.ts";
@@ -361,4 +363,56 @@ it("每次运行的代理数 | 最多 1000 次 agent()", async () => {
   expect(result.status).toBe("failed");
   expect(result.error?.message).toMatch(/#1001/);
   expect(result.agentCalls).toBe(1000);
+});
+
+it("opts.effort/agentType 属性 | 任意字符串选项原样转发，非法类型在代理启动前拒绝", async () => {
+  const keys = ["label", "phase", "model", "effort", "agentType"] as const;
+  const validCase = fc
+    .array(fc.tuple(fc.constantFrom(...keys), fc.stringMatching(/^[A-Za-z0-9 _./:-]{0,16}$/u)), {
+      maxLength: 5,
+    })
+    .map((entries) => ({
+      kind: "valid" as const,
+      options: Object.fromEntries(entries) as Record<string, string>,
+    }));
+  const invalidCase = fc
+    .tuple(
+      fc.constantFrom(...keys),
+      fc.oneof(
+        fc.constant(1),
+        fc.constant(true),
+        fc.constant(null),
+        fc.constant([]),
+        fc.constant({}),
+      ),
+    )
+    .map(([key, value]) => ({
+      kind: "invalid" as const,
+      options: { [key]: value } as JsonValue,
+    }));
+  await fc.assert(
+    fc.asyncProperty(fc.oneof(validCase, invalidCase), async (input) => {
+      const calls: Array<Record<string, unknown>> = [];
+      const result = await runParity(`return await agent("p", args.options)`, {
+        args: { options: input.options },
+        agentPort: {
+          async agent(request) {
+            calls.push(request.options as Record<string, unknown>);
+            return { status: "ok", value: "ok" };
+          },
+        },
+      });
+      if (input.kind === "valid") {
+        expect(result.status).toBe("completed");
+        expect(result.value).toBe("ok");
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toEqual(input.options);
+      } else {
+        expect(result.status).toBe("failed");
+        expect(result.error?.message).toMatch(/must be a string/);
+        expect(calls).toEqual([]);
+      }
+    }),
+    { numRuns: 10 },
+  );
 });
