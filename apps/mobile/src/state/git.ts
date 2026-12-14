@@ -1,4 +1,4 @@
-import { createGitEnvironmentAtoms } from "@t4tools/client-runtime/state/git";
-import { connectionAtomRuntime } from "../connection/runtime";
-
-export const gitEnvironment = createGitEnvironmentAtoms(connectionAtomRuntime);
+// 职责：RN 移动端 Git 环境原子的兼容导出入口。
+// 边界：实例统一在 environmentBindings.ts 创建；本文件不重复绑定运行时。
+// 不变量：导出与绑定入口为同一对象引用，外部导入路径保持不变。
+export { gitEnvironment } from "./environmentBindings";

@@ -1,7 +1,7 @@
 // 职责：纯状态机的「延迟提交 + 撤回」：宽限期内撤回零副作用，到点提交一次，重复提交不发第二发。
 // 边界：只做状态转移，不读时钟、不发请求；调用方把 tick 的毫秒数与真实动作送出去。
 // 不变量：一次 arm 至多提交一次；撤回后永不提交；时间耗尽必然收敛到终态。
-//          Workflow Stop 是特例：pause 后可 resumePaused（撤回）或 stop（提交），stopped 吸收。
+//          Workflow Stop 会话另有单调 token，过期时间事件与卸载收口都不发第二发。
 
 export type CoyoteUndoStatus = "idle" | "armed" | "committed" | "undone";
 
@@ -117,5 +117,110 @@ export function advanceWorkflowStop(
       return state.phase === "paused"
         ? stopTransition("stopped", "stop")
         : stopTransition(state.phase, "none");
+  }
+}
+
+/** Workflow Stop 的一次宽限期会话。`token` 只在成功暂停时单调递增，过期事件必须带对 token。 */
+export interface WorkflowStopCoyoteSession {
+  readonly armedRunId: string | null;
+  readonly token: number;
+  readonly nextToken: number;
+  readonly state: WorkflowStopState;
+}
+
+export const initialWorkflowStopCoyoteSession: WorkflowStopCoyoteSession = {
+  armedRunId: null,
+  token: 0,
+  nextToken: 1,
+  state: runningWorkflowStop,
+};
+
+export type WorkflowStopCoyoteEvent =
+  | { readonly kind: "start"; readonly runId: string }
+  | { readonly kind: "undo" }
+  | { readonly kind: "timeout"; readonly token: number }
+  | { readonly kind: "pauseFailed"; readonly token: number }
+  | { readonly kind: "unmount" };
+
+export interface WorkflowStopCoyoteAction {
+  readonly kind: "pause" | "resume" | "stop";
+  readonly runId: string;
+}
+
+export interface WorkflowStopCoyoteOutcome {
+  readonly session: WorkflowStopCoyoteSession;
+  /** 本次转移欠下的唯一一次服务端动作；过期或被吸收的事件恒为 null。 */
+  readonly action: WorkflowStopCoyoteAction | null;
+}
+
+const idleWorkflowStopSession = (
+  session: WorkflowStopCoyoteSession,
+  state: WorkflowStopState,
+): WorkflowStopCoyoteSession => ({
+  armedRunId: null,
+  token: 0,
+  nextToken: session.nextToken,
+  state,
+});
+
+const workflowStopActionForEffect = (
+  effect: WorkflowStopEffect,
+  runId: string,
+): WorkflowStopCoyoteAction | null => (effect === "none" ? null : { kind: effect, runId });
+
+/**
+ * Stop 按钮的会话状态机：宽限期内重复 `start` 幂等；每次新 `start` 都分配严格递增的 token；
+ * `timeout` 与 `pauseFailed` 只对当前 token 生效；`unmount` 对暂停中的运行兜底提交一次 stop 并清理状态。
+ */
+export function advanceWorkflowStopCoyote(
+  session: WorkflowStopCoyoteSession,
+  event: WorkflowStopCoyoteEvent,
+): WorkflowStopCoyoteOutcome {
+  switch (event.kind) {
+    case "start": {
+      if (session.armedRunId !== null) return { session, action: null };
+      const outcome = advanceWorkflowStop(runningWorkflowStop, "pause");
+      const token = session.nextToken;
+      return {
+        session: { armedRunId: event.runId, token, nextToken: token + 1, state: outcome.state },
+        action: workflowStopActionForEffect(outcome.effect, event.runId),
+      };
+    }
+    case "undo": {
+      if (session.armedRunId === null) return { session, action: null };
+      const outcome = advanceWorkflowStop(session.state, "resumePaused");
+      return {
+        session: idleWorkflowStopSession(session, outcome.state),
+        action: workflowStopActionForEffect(outcome.effect, session.armedRunId),
+      };
+    }
+    case "timeout": {
+      if (session.armedRunId === null || session.token !== event.token) {
+        return { session, action: null };
+      }
+      const outcome = advanceWorkflowStop(session.state, "timeout");
+      return {
+        session: idleWorkflowStopSession(session, outcome.state),
+        action: workflowStopActionForEffect(outcome.effect, session.armedRunId),
+      };
+    }
+    case "pauseFailed": {
+      // 暂停根本没有落地，宽限期直接撤销而不是发 resume。
+      if (session.armedRunId === null || session.token !== event.token) {
+        return { session, action: null };
+      }
+      return {
+        session: idleWorkflowStopSession(session, runningWorkflowStop),
+        action: null,
+      };
+    }
+    case "unmount": {
+      if (session.armedRunId === null) return { session, action: null };
+      const outcome = advanceWorkflowStop(session.state, "stop");
+      return {
+        session: idleWorkflowStopSession(session, outcome.state),
+        action: workflowStopActionForEffect(outcome.effect, session.armedRunId),
+      };
+    }
   }
 }

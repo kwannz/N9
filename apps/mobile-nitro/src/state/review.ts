@@ -1,6 +1,4 @@
-import { createReviewEnvironmentAtoms } from "@t4tools/client-runtime/state/review";
-
-import { connectionAtomRuntime } from "../connection/runtime.ts";
-
-/** Git diff previews for a thread's folder, as apps/mobile's review reads them. */
-export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRuntime);
+// 职责：Nitro 端 review 环境原子的兼容导出入口。
+// 边界：实例统一在 environmentBindings.ts 创建；本文件不重复绑定运行时。
+// 不变量：导出与绑定入口为同一对象引用，外部导入路径保持不变。
+export { reviewEnvironment } from "./environmentBindings.ts";

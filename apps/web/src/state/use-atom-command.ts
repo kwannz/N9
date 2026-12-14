@@ -1,21 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
-import {
-  type AtomCommand,
-  type AtomCommandOptions,
-  type AtomCommandResult,
-  runAtomCommand,
-} from "@t4tools/client-runtime/state/runtime";
-import { useContext } from "react";
-
-export function useAtomCommand<A, E, W>(
-  command: AtomCommand<W, A, E>,
-  options?: string | Omit<AtomCommandOptions, "signal">,
-): (value: W, call?: Pick<AtomCommandOptions, "signal">) => Promise<AtomCommandResult<A, E>> {
-  const registry = useContext(RegistryContext);
-  const label = typeof options === "string" ? options : (options?.label ?? command.label);
-  const reportFailure = typeof options === "string" ? true : (options?.reportFailure ?? true);
-  const reportDefect = typeof options === "string" ? true : (options?.reportDefect ?? true);
-
-  return (value, call) =>
-    runAtomCommand(registry, command, value, { label, reportFailure, reportDefect, ...call });
-}
+// 职责：Web 端 atom 命令 hook 的兼容导出入口。
+// 边界：实现与 React 绑定在 reactBindings.ts 与 client-runtime/react/atomCommand.ts。
+// 不变量：导出同一 useAtomCommand 引用，参数与默认值契约保持不变。
+export { useAtomCommand } from "./reactBindings";

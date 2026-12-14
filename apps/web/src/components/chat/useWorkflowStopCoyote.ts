@@ -1,16 +1,16 @@
 // 职责：Workflow Stop 的 3.5 秒 Coyote 撤回：先原位暂停，宽限期内可无损恢复，到点或卸载提交一次停机。
-// 边界：只持有时钟与 dynamicWorkflowUi.logic 的会话状态机；pause/resume/stop 由调用方注入。
+// 边界：只持有时钟与 @t4tools/shared/coyoteUndo 的单源会话状态机；pause/resume/stop 由调用方注入。
 // 不变量：宽限期内重复点击幂等；每个 token 至多一次 pause 与一次收口；过期的定时器与晚到的失败回调永不生效。
-import { useEffect, useRef, useState } from "react";
-
-import { useOwnerWindow } from "../../lib/ownerWindow";
 import {
   advanceWorkflowStopCoyote,
   initialWorkflowStopCoyoteSession,
   type WorkflowStopCoyoteEvent,
   type WorkflowStopCoyoteOutcome,
   type WorkflowStopCoyoteSession,
-} from "./dynamicWorkflowUi.logic";
+} from "@t4tools/shared/coyoteUndo";
+import { useEffect, useRef, useState } from "react";
+
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 export const WORKFLOW_STOP_GRACE_MS = 3_500;
 
@@ -79,6 +79,8 @@ export function useWorkflowStopCoyote(input: {
     }
     timerRef.current = view.setTimeout(() => {
       timerRef.current = null;
+      // 过期计时器属于已被替换或放开的 arming，不得再推进状态。
+      if (sessionRef.current.token !== token) return;
       const stopped = advance({ kind: "timeout", token });
       if (stopped.action !== null) inputRef.current.stop(stopped.action.runId);
     }, WORKFLOW_STOP_GRACE_MS);
@@ -107,6 +109,7 @@ export function useWorkflowStopCoyote(input: {
     () => () => {
       if (timerRef.current !== null) view.clearTimeout(timerRef.current);
       timerRef.current = null;
+      // 卸载收口：清掉计时器与已挂起状态，仍暂停中的运行补发唯一一次 stop。
       const outcome = advanceWorkflowStopCoyote(sessionRef.current, { kind: "unmount" });
       sessionRef.current = outcome.session;
       if (outcome.action !== null) inputRef.current.stop(outcome.action.runId);

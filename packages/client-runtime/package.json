@@ -3,6 +3,22 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./react/atom-command": {
+      "types": "./src/react/atomCommand.ts",
+      "default": "./src/react/atomCommand.ts"
+    },
+    "./react/atom-query-runner": {
+      "types": "./src/react/atomQueryRunner.ts",
+      "default": "./src/react/atomQueryRunner.ts"
+    },
+    "./react/older-settled-shelf": {
+      "types": "./src/react/olderSettledShelf.ts",
+      "default": "./src/react/olderSettledShelf.ts"
+    },
+    "./react/dynamic-workflows": {
+      "types": "./src/react/dynamicWorkflows.ts",
+      "default": "./src/react/dynamicWorkflows.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {

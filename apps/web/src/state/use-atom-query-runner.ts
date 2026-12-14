@@ -1,30 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
-import {
-  executeAtomQuery,
-  type AtomQueryOptions,
-  type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import { AsyncResult, type Atom } from "effect/reactivity";
-import { useContext } from "react";
-
-export function useAtomQueryRunner<T, A, E>(
-  family: (target: T) => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
-  options?: string | Omit<AtomQueryOptions, "signal">,
-): (target: T, call?: Pick<AtomQueryOptions, "signal">) => Promise<AtomCommandResult<A, E>> {
-  const registry = useContext(RegistryContext);
-  const explicitLabel = typeof options === "string" ? options : options?.label;
-  const reportFailure = typeof options === "string" ? true : (options?.reportFailure ?? true);
-  const reportDefect = typeof options === "string" ? true : (options?.reportDefect ?? true);
-  const refresh = typeof options === "string" ? false : (options?.refresh ?? false);
-
-  return (target, call) => {
-    const atom = family(target);
-    return executeAtomQuery(registry, atom, {
-      label: explicitLabel ?? atom.label?.[0] ?? "atom query",
-      reportFailure,
-      reportDefect,
-      refresh,
-      ...call,
-    });
-  };
-}
+// 职责：Web 端 atom 查询执行器 hook 的兼容导出入口。
+// 边界：实现与 React 绑定在 reactBindings.ts 与 client-runtime/react/atomQueryRunner.ts。
+// 不变量：导出同一 useAtomQueryRunner 引用，参数与默认值契约保持不变。
+export { useAtomQueryRunner } from "./reactBindings";

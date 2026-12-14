@@ -1,14 +1,4 @@
-import { createGitEnvironmentAtoms } from "@t4tools/client-runtime/state/git";
-import {
-  createVcsActionManager,
-  createVcsEnvironmentAtoms,
-} from "@t4tools/client-runtime/state/vcs";
-
-import { connectionAtomRuntime } from "../connection/runtime.ts";
-
-/** Checks out a pull request's worktree for a thread started from it. */
-export const gitEnvironment = createGitEnvironmentAtoms(connectionAtomRuntime);
-/** Branches and worktrees of a project folder, as apps/mobile's new-task branch picker reads them. */
-export const vcsEnvironment = createVcsEnvironmentAtoms(connectionAtomRuntime);
-/** Runs and tracks git actions per checkout, like apps/mobile's; the thread shows their progress. */
-export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
+// 职责：Nitro 端 Git/VCS 环境原子与动作管理器的兼容导出入口。
+// 边界：实例统一在 environmentBindings.ts 创建；本文件不重复绑定运行时。
+// 不变量：导出与绑定入口为同一对象引用，外部导入路径保持不变。
+export { gitEnvironment, vcsActionManager, vcsEnvironment } from "./environmentBindings.ts";
