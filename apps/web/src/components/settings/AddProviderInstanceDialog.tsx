@@ -4,7 +4,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -21,12 +21,14 @@ import {
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type ProviderRelayDiscoveryProtocol,
   isManagedDriverAllowed,
 } from "@t4tools/contracts";
 
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
+  useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
 
 import { cn } from "../../lib/utils";
@@ -39,6 +41,7 @@ import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
+import { SecretInput } from "./SecretInput";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -50,12 +53,20 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
+  applyRelayStationPreset,
+  buildCreateProviderInstanceConfig,
+  buildCreateProviderInstanceEnvironment,
+  filterAddProviderDriverOptions,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
+  shouldEnableT4HarnessOnCreate,
+  suggestRelayPresetInstanceLabel,
   updateProviderIdentityDraft,
   type ProviderIdentityDraft,
   type WizardNavigation,
 } from "./AddProviderInstanceDialog.logic";
+import { RELAY_STATION_PRESETS, type RelayStationPreset } from "./providerRelay.logic";
+import { RelayModelDiscoverySection } from "./RelayModelDiscoverySection";
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
@@ -70,10 +81,12 @@ const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
-const DRIVER_OPTIONS = providerClients.definitions.filter(
-  (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
-);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+const EMPTY_SELECTED_MODELS: ReadonlyArray<string> = [];
+const EMPTY_CLI_RELAY_DRAFT: { readonly baseUrl: string; readonly apiKey: string } = {
+  baseUrl: "",
+  apiKey: "",
+};
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -143,6 +156,85 @@ function ProviderOptionGrid({
   );
 }
 
+function CliRelayEndpointSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly protocol: ProviderRelayDiscoveryProtocol;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly selectedModels: ReadonlyArray<string>;
+  readonly onChangeBaseUrl: (value: string) => void;
+  readonly onChangeApiKey: (value: string) => void;
+  readonly onChangeSelectedModels: (models: ReadonlyArray<string>) => void;
+  readonly onChangeNormalizedBaseUrl: (url: string) => void;
+}) {
+  const gt = useGT();
+  const baseUrlId = useId();
+  const apiKeyId = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rounded-lg border border-border/70">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="sm"
+              className="w-full justify-between"
+            />
+          }
+        >
+          <span>
+            <T>Custom relay endpoint (Base URL / API Key)</T>
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", open && "rotate-180")}
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div className="grid gap-3 border-t border-border/70 p-3">
+            <div className="grid gap-1">
+              <label htmlFor={baseUrlId} className="text-xs font-medium text-foreground">
+                <T>Base URL</T>
+              </label>
+              <Input
+                id={baseUrlId}
+                size="sm"
+                value={props.baseUrl}
+                onChange={(event) => props.onChangeBaseUrl(event.target.value)}
+                placeholder={gt`https://api.example.com/v1`}
+                spellCheck={false}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor={apiKeyId} className="text-xs font-medium text-foreground">
+                <T>API key</T>
+              </label>
+              <SecretInput
+                id={apiKeyId}
+                size="sm"
+                value={props.apiKey}
+                onChange={(event) => props.onChangeApiKey(event.target.value)}
+                placeholder={gt`Optional`}
+              />
+            </div>
+            <RelayModelDiscoverySection
+              environmentId={props.environmentId}
+              protocol={props.protocol}
+              baseUrl={props.baseUrl}
+              apiKey={props.apiKey.trim().length > 0 ? props.apiKey : undefined}
+              selectedModels={props.selectedModels}
+              onChangeSelectedModels={props.onChangeSelectedModels}
+              onNormalizedBaseUrl={props.onChangeNormalizedBaseUrl}
+            />
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
+  );
+}
+
 interface AddProviderInstanceDialogProps {
   readonly open: boolean;
   readonly environmentId: EnvironmentId;
@@ -167,6 +259,7 @@ export function AddProviderInstanceDialog({
   const gt = useGT();
   const m = useMessages();
   const settings = useEnvironmentSettings(environmentId);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -175,18 +268,10 @@ export function AddProviderInstanceDialog({
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
-  // T4 Harness stays behind its Labs switch; existing instances still list in Settings.
-  const driverOptions = DRIVER_OPTIONS.filter(
-    (option) => option.driverKind !== T4_HARNESS_DRIVER_KIND || settings.t4HarnessEnabled === true,
-  );
-  const featuredDriverOptions = driverOptions.filter(
-    (option) =>
-      option.featured !== false && isManagedDriverAllowed(managedPolicy, option.driverKind),
-  );
-  const moreDriverOptions = driverOptions.filter(
-    (option) =>
-      option.featured === false && isManagedDriverAllowed(managedPolicy, option.driverKind),
-  );
+  // T4 Harness is available on the first step even before the Labs setting is on.
+  const driverOptions = filterAddProviderDriverOptions(providerClients.definitions, managedPolicy);
+  const featuredDriverOptions = driverOptions.filter((option) => option.featured !== false);
+  const moreDriverOptions = driverOptions.filter((option) => option.featured === false);
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
@@ -203,6 +288,15 @@ export function AddProviderInstanceDialog({
   const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
   const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
+  const [selectedModelsByDriver, setSelectedModelsByDriver] = useState<
+    Record<string, ReadonlyArray<string>>
+  >({});
+  const [cliRelayByDriver, setCliRelayByDriver] = useState<
+    Record<string, { readonly baseUrl: string; readonly apiKey: string }>
+  >({});
+  const [relayPlaceholderByDriver, setRelayPlaceholderByDriver] = useState<Record<string, string>>(
+    {},
+  );
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
@@ -249,6 +343,24 @@ export function AddProviderInstanceDialog({
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
+  const selectedModels = selectedModelsByDriver[driver] ?? EMPTY_SELECTED_MODELS;
+  const cliRelayDraft = cliRelayByDriver[driver] ?? EMPTY_CLI_RELAY_DRAFT;
+  const isT4Harness = driver === T4_HARNESS_DRIVER_KIND;
+  const isCliRelayDriver = driver === "claudeAgent" || driver === "codex";
+  const cliDiscoveryProtocol: ProviderRelayDiscoveryProtocol =
+    driver === "claudeAgent" ? "anthropic" : "openai-responses";
+  const t4DiscoveryProtocol: ProviderRelayDiscoveryProtocol =
+    configDraft.protocol === "anthropic" ||
+    configDraft.protocol === "openai-responses" ||
+    configDraft.protocol === "openai-chat"
+      ? configDraft.protocol
+      : "openai-chat";
+  const t4BaseUrl = typeof configDraft.baseUrl === "string" ? configDraft.baseUrl : "";
+  const t4ApiKeyDraft =
+    typeof configDraft.apiKey === "string" && configDraft.apiKey.trim().length > 0
+      ? configDraft.apiKey
+      : undefined;
+  const t4PresetPlaceholder = relayPlaceholderByDriver[driver] ?? null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -288,6 +400,46 @@ export function AddProviderInstanceDialog({
       ...existing,
       [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
     }));
+  };
+  const updateConfigForDriver = (
+    targetDriver: ProviderDriverKind,
+    update: (current: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    setConfigByDriver((existing) => ({
+      ...existing,
+      [targetDriver]: update(existing[targetDriver] ?? EMPTY_CONFIG_DRAFT),
+    }));
+  };
+  const updateSelectedModels = (models: ReadonlyArray<string>) => {
+    setSelectedModelsByDriver((existing) => ({ ...existing, [driver]: models }));
+  };
+  const updateCliRelayDraft = (
+    patch: Partial<{ readonly baseUrl: string; readonly apiKey: string }>,
+  ) => {
+    setCliRelayByDriver((existing) => ({
+      ...existing,
+      [driver]: { ...(existing[driver] ?? EMPTY_CLI_RELAY_DRAFT), ...patch },
+    }));
+  };
+  const handleApplyRelayPreset = (preset: RelayStationPreset) => {
+    setConfigByDriver((existing) => ({
+      ...existing,
+      [driver]: applyRelayStationPreset(existing[driver], preset),
+    }));
+    setRelayPlaceholderByDriver((existing) => ({
+      ...existing,
+      [driver]: preset.baseUrlPlaceholder,
+    }));
+    const suggestedLabel = suggestRelayPresetInstanceLabel(label, driverOption.label, preset);
+    if (suggestedLabel !== label) {
+      setIdentityDraft({ label: suggestedLabel });
+    }
+  };
+  const handleT4NormalizedBaseUrl = (url: string) => {
+    updateConfigForDriver(T4_HARNESS_DRIVER_KIND, (current) => ({ ...current, baseUrl: url }));
+  };
+  const handleCliNormalizedBaseUrl = (url: string) => {
+    updateCliRelayDraft({ baseUrl: url });
   };
 
   const applyWizardNavigation = (navigation: WizardNavigation) => {
@@ -395,11 +547,17 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
-    const config =
-      driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
-    const hasConfig = Object.keys(config).length > 0;
+    const config = buildCreateProviderInstanceConfig(
+      driver,
+      configByDriver[driver],
+      selectedModels,
+    );
+    const environment = buildCreateProviderInstanceEnvironment(
+      driver,
+      isLocalAcp ? localEnvironment : undefined,
+      cliRelayDraft.baseUrl,
+      cliRelayDraft.apiKey,
+    );
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
     const nextInstance: ProviderInstanceConfig = {
@@ -407,8 +565,8 @@ export function AddProviderInstanceDialog({
       enabled: true,
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
-      ...(hasConfig ? { config } : {}),
-      ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
+      ...(config !== undefined ? { config } : {}),
+      ...(environment.length > 0 ? { environment } : {}),
     };
     const brandedId = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
@@ -429,6 +587,9 @@ export function AddProviderInstanceDialog({
             : gt`The settings update failed.`,
       });
       return;
+    }
+    if (shouldEnableT4HarnessOnCreate(driver, settings.t4HarnessEnabled)) {
+      updateSettings({ t4HarnessEnabled: true });
     }
     onCreated?.(brandedId, driver);
     if (signIn || (isAcpRegistry && !isLocalAcp)) {
@@ -750,6 +911,39 @@ export function AddProviderInstanceDialog({
 
               {!isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
+                  {isT4Harness ? (
+                    <div className="grid gap-2 rounded-lg border border-border/70 p-3">
+                      <div>
+                        <p className="text-xs font-medium text-foreground">
+                          <T>Relay presets</T>
+                        </p>
+                        <p className="mt-0.5 text-2xs text-muted-foreground">
+                          <T>
+                            Choose a relay station to fill its protocol and endpoint, then fetch its
+                            models.
+                          </T>
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {RELAY_STATION_PRESETS.map((preset) => (
+                          <Button
+                            key={preset.id}
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => handleApplyRelayPreset(preset)}
+                          >
+                            {preset.displayName}
+                          </Button>
+                        ))}
+                      </div>
+                      {t4PresetPlaceholder === null ? null : (
+                        <p className="text-2xs text-muted-foreground">
+                          {gt`Endpoint example: ${{ url: t4PresetPlaceholder }}`}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                   <ProviderSettingsForm
                     definition={driverOption}
                     value={configDraft}
@@ -761,6 +955,34 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
+                  {isT4Harness ? (
+                    <div className="rounded-lg border border-border/70 p-3">
+                      <RelayModelDiscoverySection
+                        key={`relay-${driver}`}
+                        environmentId={environmentId}
+                        protocol={t4DiscoveryProtocol}
+                        baseUrl={t4BaseUrl}
+                        apiKey={t4ApiKeyDraft}
+                        selectedModels={selectedModels}
+                        onChangeSelectedModels={updateSelectedModels}
+                        onNormalizedBaseUrl={handleT4NormalizedBaseUrl}
+                      />
+                    </div>
+                  ) : null}
+                  {isCliRelayDriver ? (
+                    <CliRelayEndpointSection
+                      key={`cli-relay-${driver}`}
+                      environmentId={environmentId}
+                      protocol={cliDiscoveryProtocol}
+                      baseUrl={cliRelayDraft.baseUrl}
+                      apiKey={cliRelayDraft.apiKey}
+                      selectedModels={selectedModels}
+                      onChangeBaseUrl={(value) => updateCliRelayDraft({ baseUrl: value })}
+                      onChangeApiKey={(value) => updateCliRelayDraft({ apiKey: value })}
+                      onChangeSelectedModels={updateSelectedModels}
+                      onChangeNormalizedBaseUrl={handleCliNormalizedBaseUrl}
+                    />
+                  ) : null}
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">

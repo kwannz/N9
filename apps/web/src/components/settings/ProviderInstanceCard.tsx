@@ -4,6 +4,7 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ArrowUpCircleIcon,
+  ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
@@ -15,7 +16,7 @@ import {
   LockOpenIcon,
 } from "lucide-react";
 import * as Arr from "effect/Array";
-import { Fragment, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   isProviderDriverKind,
@@ -27,6 +28,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProviderDriverKind,
+  type ProviderRelayDiscoveryProtocol,
   type SecretReference,
   type ServerProvider,
   type ServerProviderModel,
@@ -39,6 +41,10 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { SecretInput } from "./SecretInput";
+import { RelayModelDiscoverySection } from "./RelayModelDiscoverySection";
+import { mergeCustomRelayModels, readCliRelayEnvironment } from "./providerRelay.logic";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -839,6 +845,97 @@ function useCustomModelSaves(
   return [current, update] as const;
 }
 
+function readRelayDiscoveryProtocol(value: string | null): ProviderRelayDiscoveryProtocol {
+  return value === "anthropic" || value === "openai-responses" || value === "openai-chat"
+    ? value
+    : "openai-chat";
+}
+
+function ProviderRelayModelSync(props: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly protocol: ProviderRelayDiscoveryProtocol;
+  readonly baseUrl: string;
+  readonly customModels: ReadonlyArray<CustomModelWithWindow>;
+  readonly onUpdateCustomModels: (next: ReadonlyArray<CustomModelWithWindow>) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const apiKeyId = useId();
+  const [open, setOpen] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const selectedModels = props.customModels.map((entry) => entry.slug);
+  const handleSelectedModelsChange = (nextSlugs: ReadonlyArray<string>) => {
+    const existingBySlug = new Map(props.customModels.map((entry) => [entry.slug, entry] as const));
+    const next = mergeCustomRelayModels([], nextSlugs).map(
+      (slug): CustomModelWithWindow =>
+        existingBySlug.get(slug) ?? { slug, name: slug, capabilities: null },
+    );
+    void props.onUpdateCustomModels(next);
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-border/70">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="sm"
+              className="w-full justify-between"
+            />
+          }
+        >
+          <span>
+            <T>Sync from /v1/models</T>
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", open && "rotate-180")}
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div className="grid gap-3 border-t border-border/70 p-3">
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {props.baseUrl.trim().length > 0 ? (
+                gt`Endpoint: ${{ url: props.baseUrl }}`
+              ) : (
+                <T>No endpoint URL is saved on this instance yet.</T>
+              )}
+            </p>
+            <div className="grid gap-1">
+              <label htmlFor={apiKeyId} className="text-xs font-medium text-foreground">
+                <T>Temporary API key</T>
+              </label>
+              <SecretInput
+                id={apiKeyId}
+                size="sm"
+                value={apiKeyDraft}
+                onChange={(event) => setApiKeyDraft(event.target.value)}
+                placeholder={gt`Optional temporary API key`}
+              />
+              <p className="text-2xs text-muted-foreground">
+                <T>
+                  Used only for this fetch and not saved. Leave empty to use the instance's saved
+                  API key.
+                </T>
+              </p>
+            </div>
+            <RelayModelDiscoverySection
+              environmentId={props.environmentId}
+              protocol={props.protocol}
+              baseUrl={props.baseUrl}
+              apiKey={apiKeyDraft.trim().length > 0 ? apiKeyDraft : undefined}
+              instanceId={props.instanceId}
+              selectedModels={selectedModels}
+              onChangeSelectedModels={handleSelectedModelsChange}
+            />
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
+  );
+}
+
 /** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
  * project, not instance.enabled. */
 export function ProviderInstanceCard({
@@ -989,6 +1086,18 @@ export function ProviderInstanceCard({
     liveModels: liveProvider?.models,
     customModels,
   });
+  const relayDiscoveryProtocol: ProviderRelayDiscoveryProtocol | null =
+    driverKind === "t4"
+      ? readRelayDiscoveryProtocol(readConfigString(instance.config, "protocol"))
+      : driverKind === "claudeAgent"
+        ? "anthropic"
+        : driverKind === "codex"
+          ? "openai-responses"
+          : null;
+  const relayDiscoveryBaseUrl =
+    driverKind === "t4"
+      ? (readConfigString(instance.config, "baseUrl") ?? "")
+      : readCliRelayEnvironment(driverKind, instance.environment).baseUrl;
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
     const { displayName: _omit, ...rest } = instance;
@@ -1596,6 +1705,17 @@ export function ProviderInstanceCard({
                 across connected devices.
               </T>
             </p>
+            {environmentId !== undefined && !readOnly && relayDiscoveryProtocol !== null ? (
+              <ProviderRelayModelSync
+                key={instanceId}
+                environmentId={environmentId}
+                instanceId={instanceId}
+                protocol={relayDiscoveryProtocol}
+                baseUrl={relayDiscoveryBaseUrl}
+                customModels={customModels}
+                onUpdateCustomModels={updateCustomModels}
+              />
+            ) : null}
             <ProviderModelsSection
               canManageCustomModels={!readOnly}
               canWritePreferences={canWriteSettings}

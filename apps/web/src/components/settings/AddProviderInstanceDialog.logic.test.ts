@@ -1,0 +1,427 @@
+// 职责：用示例与 fast-check 属性测试固化创建向导（可见性、预设、配置与环境组装）的纯逻辑不变量。
+// 边界：只测 AddProviderInstanceDialog.logic 与 providerRelay.logic 的纯函数，不挂载 React、不触网。
+// 不变量：t4 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；空中转输入不污染实例结构。
+import {
+  ProviderDriverKind,
+  type ManagedPolicySummary,
+  type ProviderInstanceEnvironmentVariable,
+} from "@t4tools/contracts";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  applyRelayStationPreset,
+  buildCreateProviderInstanceConfig,
+  buildCreateProviderInstanceEnvironment,
+  filterAddProviderDriverOptions,
+  shouldEnableT4HarnessOnCreate,
+  suggestRelayPresetInstanceLabel,
+} from "./AddProviderInstanceDialog.logic";
+import {
+  RELAY_STATION_PRESETS,
+  applyCliRelayEnvironment,
+  mergeCustomRelayModels,
+  readCliRelayEnvironment,
+} from "./providerRelay.logic";
+
+const codex = ProviderDriverKind.make("codex");
+const claudeAgent = ProviderDriverKind.make("claudeAgent");
+const t4 = ProviderDriverKind.make("t4");
+const acpRegistry = ProviderDriverKind.make("acpRegistry");
+const pi = ProviderDriverKind.make("pi");
+
+const policyAllowing = (
+  allowedDrivers: ReadonlyArray<ProviderDriverKind>,
+): ManagedPolicySummary => ({
+  organization: "Example Corp",
+  lockedSettings: [],
+  limits: {
+    providers: {
+      allowedDrivers: [...allowedDrivers] as [ProviderDriverKind, ...ProviderDriverKind[]],
+    },
+  },
+});
+
+const arbitraryBooleanOrUndefined = fc.oneof(
+  fc.boolean(),
+  fc.constant<boolean | undefined>(undefined),
+);
+
+describe("filterAddProviderDriverOptions", () => {
+  it("keeps t4 on the first step without checking the Labs switch and hides only acpRegistry", () => {
+    const options = [codex, claudeAgent, t4, acpRegistry, pi].map((driverKind) => ({
+      driverKind,
+      featured: driverKind !== pi,
+    }));
+
+    expect(
+      filterAddProviderDriverOptions(options, undefined).map((option) => option.driverKind),
+    ).toEqual([codex, claudeAgent, t4, pi]);
+    expect(
+      filterAddProviderDriverOptions(options, policyAllowing([codex, t4])).map(
+        (option) => option.driverKind,
+      ),
+    ).toEqual([codex, t4]);
+    expect(
+      filterAddProviderDriverOptions(options, policyAllowing([t4])).some(
+        (option) => option.driverKind === t4,
+      ),
+    ).toBe(true);
+  });
+
+  it("matches the policy allowlist while filtering acpRegistry for any option order", () => {
+    const pool = [codex, claudeAgent, t4, acpRegistry, pi];
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...pool), { minLength: 1, maxLength: pool.length }),
+        fc.array(fc.constantFrom(...pool), { maxLength: pool.length }),
+        (allowed, orderedPool) => {
+          const options = orderedPool.map((driverKind) => ({
+            driverKind,
+            featured: driverKind !== pi,
+          }));
+          const filtered = filterAddProviderDriverOptions(options, policyAllowing(allowed));
+
+          expect(filtered).toEqual(
+            options.filter(
+              (option) => option.driverKind !== acpRegistry && allowed.includes(option.driverKind),
+            ),
+          );
+          if (allowed.includes(t4)) {
+            expect(filtered.some((option) => option.driverKind === t4)).toBe(
+              orderedPool.includes(t4),
+            );
+          }
+        },
+      ),
+    );
+  });
+});
+
+describe("shouldEnableT4HarnessOnCreate", () => {
+  it("is true only for a new t4 instance while the Labs switch is not already on", () => {
+    expect(shouldEnableT4HarnessOnCreate(t4, false)).toBe(true);
+    expect(shouldEnableT4HarnessOnCreate(t4, undefined)).toBe(true);
+    expect(shouldEnableT4HarnessOnCreate(t4, true)).toBe(false);
+    expect(shouldEnableT4HarnessOnCreate(codex, false)).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(codex, claudeAgent, t4, acpRegistry, pi),
+        arbitraryBooleanOrUndefined,
+        (driver, enabled) => {
+          expect(shouldEnableT4HarnessOnCreate(driver, enabled)).toBe(
+            driver === t4 && enabled !== true,
+          );
+        },
+      ),
+    );
+  });
+});
+
+const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
+  RELAY_STATION_PRESETS.flatMap((preset) =>
+    preset.defaultBaseUrl === null ? [] : [preset.defaultBaseUrl],
+  ),
+);
+
+describe("RELAY_STATION_PRESETS application", () => {
+  it("sets pi, protocol and endpoint while preserving unrelated config fields", () => {
+    for (const preset of RELAY_STATION_PRESETS) {
+      const existing = {
+        apiKey: "sk-existing",
+        customModels: ["existing-model"],
+        binaryPath: "/usr/local/bin/pi",
+        baseUrl: "https://old.example.com/v1",
+      };
+      const next = applyRelayStationPreset(existing, preset);
+
+      expect(next.binaryPath).toBe("pi");
+      expect(next.protocol).toBe(preset.protocol);
+      expect(next.apiKey).toBe("sk-existing");
+      expect(next.customModels).toEqual(["existing-model"]);
+      if (preset.defaultBaseUrl !== null) {
+        expect(next.baseUrl).toBe(preset.defaultBaseUrl);
+      } else {
+        expect(next.baseUrl).toBe("https://old.example.com/v1");
+      }
+      expect(applyRelayStationPreset(next, preset)).toEqual(next);
+    }
+  });
+
+  it("clears a previous preset official endpoint when switching to a custom preset", () => {
+    const presetWithEndpoint = RELAY_STATION_PRESETS.find(
+      (preset) => preset.defaultBaseUrl !== null,
+    );
+    const customPreset = RELAY_STATION_PRESETS.find((preset) => preset.defaultBaseUrl === null);
+    expect(presetWithEndpoint?.defaultBaseUrl).toBeDefined();
+    expect(customPreset).toBeDefined();
+    const officialUrl = presetWithEndpoint?.defaultBaseUrl ?? "";
+
+    const next = applyRelayStationPreset({ baseUrl: ` ${officialUrl} ` }, customPreset!);
+    expect(Object.hasOwn(next, "baseUrl")).toBe(false);
+  });
+
+  it("normalizes any preset/config combination idempotently and drops blank or old preset base URLs", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.dictionary(
+          fc.constantFrom("baseUrl", "apiKey", "customModels", "protocol", "binaryPath"),
+          fc.oneof(
+            fc.string(),
+            fc.constantFrom(...RELAY_STATION_PRESETS.map((preset) => preset.defaultBaseUrl)),
+            fc.boolean(),
+            fc.constant(null),
+          ),
+        ),
+        (preset, existing) => {
+          const next = applyRelayStationPreset(existing, preset);
+
+          expect(next.binaryPath).toBe("pi");
+          expect(next.protocol).toBe(preset.protocol);
+          if (preset.defaultBaseUrl !== null) {
+            expect(next.baseUrl).toBe(preset.defaultBaseUrl);
+          } else if (
+            typeof existing.baseUrl === "string" &&
+            (existing.baseUrl.trim().length === 0 ||
+              PRESET_DEFAULT_BASE_URLS.has(existing.baseUrl.trim()))
+          ) {
+            expect(Object.hasOwn(next, "baseUrl")).toBe(false);
+          } else if (Object.hasOwn(existing, "baseUrl")) {
+            expect(next.baseUrl).toBe(existing.baseUrl);
+          }
+          for (const key of ["apiKey", "customModels"] as const) {
+            if (Object.hasOwn(existing, key)) expect(next[key]).toEqual(existing[key]);
+          }
+          expect(applyRelayStationPreset(next, preset)).toEqual(next);
+        },
+      ),
+    );
+  });
+
+  it("never leaks a previous preset endpoint and keeps user custom URLs across preset switches", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.stringMatching(/^https:\/\/custom-[a-z0-9]{1,12}\.example\.com\/v1$/),
+        (firstPreset, secondPreset, customUrl) => {
+          const switched = applyRelayStationPreset(
+            applyRelayStationPreset({}, firstPreset),
+            secondPreset,
+          );
+
+          expect(switched.binaryPath).toBe("pi");
+          expect(switched.protocol).toBe(secondPreset.protocol);
+          if (secondPreset.defaultBaseUrl !== null) {
+            expect(switched.baseUrl).toBe(secondPreset.defaultBaseUrl);
+          } else {
+            expect(Object.hasOwn(switched, "baseUrl")).toBe(false);
+          }
+
+          const withCustomUrl = applyRelayStationPreset({ baseUrl: customUrl }, secondPreset);
+          if (secondPreset.defaultBaseUrl !== null) {
+            expect(withCustomUrl.baseUrl).toBe(secondPreset.defaultBaseUrl);
+          } else {
+            expect(withCustomUrl.baseUrl).toBe(customUrl);
+          }
+        },
+      ),
+    );
+  });
+
+  it("suggests a preset name only when the label was not customized", () => {
+    for (const preset of RELAY_STATION_PRESETS) {
+      expect(suggestRelayPresetInstanceLabel("", "T4 Harness", preset)).toBe(preset.displayName);
+      expect(suggestRelayPresetInstanceLabel("   ", "T4 Harness", preset)).toBe(preset.displayName);
+      expect(suggestRelayPresetInstanceLabel("T4 Harness", "T4 Harness", preset)).toBe(
+        preset.displayName,
+      );
+      expect(suggestRelayPresetInstanceLabel("My Work Relay", "T4 Harness", preset)).toBe(
+        "My Work Relay",
+      );
+    }
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        (preset, previousPreset) => {
+          expect(
+            suggestRelayPresetInstanceLabel(previousPreset.displayName, "T4 Harness", preset),
+          ).toBe(preset.displayName);
+          expect(suggestRelayPresetInstanceLabel("My Work Relay", "T4 Harness", preset)).toBe(
+            "My Work Relay",
+          );
+        },
+      ),
+    );
+  });
+});
+
+describe("buildCreateProviderInstanceConfig", () => {
+  it("keeps plain codex and claude instances free of extra empty fields", () => {
+    expect(buildCreateProviderInstanceConfig(codex, undefined)).toEqual({
+      setupMode: "existing",
+    });
+    expect(buildCreateProviderInstanceConfig(codex, { binaryPath: "codex" })).toEqual({
+      binaryPath: "codex",
+      setupMode: "existing",
+    });
+    expect(buildCreateProviderInstanceConfig(claudeAgent, undefined)).toBeUndefined();
+    expect(buildCreateProviderInstanceConfig(pi, undefined)).toBeUndefined();
+    expect(buildCreateProviderInstanceConfig(t4, undefined)).toEqual({ binaryPath: "pi" });
+  });
+
+  it("defaults t4 binary path to pi without overwriting an explicit path", () => {
+    expect(
+      buildCreateProviderInstanceConfig(t4, { binaryPath: "  ", protocol: "anthropic" }),
+    ).toEqual({ binaryPath: "pi", protocol: "anthropic" });
+    expect(buildCreateProviderInstanceConfig(t4, { binaryPath: "/opt/pi" })).toEqual({
+      binaryPath: "/opt/pi",
+    });
+  });
+
+  it("normalizes selected models into deduplicated customModels in order", () => {
+    expect(
+      buildCreateProviderInstanceConfig(t4, { protocol: "openai-chat", binaryPath: "pi" }, [
+        " deepseek-chat ",
+        "deepseek-reasoner",
+        "deepseek-chat",
+        "",
+        "  ",
+      ]),
+    ).toEqual({
+      protocol: "openai-chat",
+      binaryPath: "pi",
+      customModels: ["deepseek-chat", "deepseek-reasoner"],
+    });
+
+    const rawModelId = fc.oneof(
+      fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,12}$/),
+      fc.constantFrom("", "  ", " padded-model "),
+    );
+    const arbitrarySelectedModels = fc.array(rawModelId, { maxLength: 8 });
+    fc.assert(
+      fc.property(
+        fc.constantFrom(t4, claudeAgent, codex, pi),
+        arbitrarySelectedModels,
+        fc.dictionary(
+          fc.constantFrom("binaryPath", "launchArgs", "protocol"),
+          fc.oneof(fc.string(), fc.boolean()),
+        ),
+        (driver, selectedModels, existing) => {
+          const normalized = mergeCustomRelayModels([], selectedModels);
+          const takesRelayModels = driver === t4 || driver === claudeAgent || driver === codex;
+          const result = buildCreateProviderInstanceConfig(driver, existing, selectedModels);
+
+          if (takesRelayModels && normalized.length > 0) {
+            expect(result?.customModels).toEqual(normalized);
+          } else {
+            expect(result?.customModels).toBeUndefined();
+          }
+          if (result?.customModels !== undefined) {
+            const customs = result.customModels as ReadonlyArray<string>;
+            expect(new Set(customs).size).toBe(customs.length);
+            expect(customs.every((model) => model.length > 0 && model === model.trim())).toBe(true);
+          }
+          if (Object.hasOwn(existing, "launchArgs")) {
+            expect(result?.launchArgs).toEqual(existing.launchArgs);
+          }
+        },
+      ),
+    );
+  });
+});
+
+describe("buildCreateProviderInstanceEnvironment", () => {
+  const arbitraryVariableName = fc.constantFrom(
+    "HTTP_PROXY",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+  );
+  const arbitraryEnvironment: fc.Arbitrary<ReadonlyArray<ProviderInstanceEnvironmentVariable>> =
+    fc.array(
+      fc
+        .record({
+          name: arbitraryVariableName,
+          value: fc.oneof(fc.string(), fc.constantFrom("", "   ", "https://old.example.com/v1")),
+          sensitive: fc.boolean(),
+        })
+        .map((entry) => ({
+          name: entry.name,
+          value: entry.value,
+          sensitive: entry.sensitive,
+        })),
+      { maxLength: 6 },
+    );
+  const arbitraryBaseUrl = fc.oneof(
+    fc.string(),
+    fc.constantFrom("", "   ", " https://relay.example.com/v1 "),
+  );
+  const arbitraryApiKey = fc.oneof(fc.string(), fc.constantFrom("", "  ", " sk-live-key "));
+
+  it("leaves empty relay drafts and non-CLI drivers untouched", () => {
+    const existing: ReadonlyArray<ProviderInstanceEnvironmentVariable> = [
+      { name: "HTTP_PROXY", value: "http://proxy.local:8080", sensitive: false },
+    ];
+    for (const driver of [t4, claudeAgent, codex, pi]) {
+      expect(buildCreateProviderInstanceEnvironment(driver, existing, "", "   ")).toEqual(existing);
+      expect(buildCreateProviderInstanceEnvironment(driver, undefined, "", "")).toEqual([]);
+    }
+    expect(
+      buildCreateProviderInstanceEnvironment(t4, existing, "https://relay.example.com", "sk-key"),
+    ).toEqual(existing);
+  });
+
+  it("writes anthropic and openai relay variables through applyCliRelayEnvironment", () => {
+    expect(
+      buildCreateProviderInstanceEnvironment(
+        claudeAgent,
+        undefined,
+        " https://relay.example.com ",
+        " sk-ant ",
+      ),
+    ).toEqual([
+      { name: "ANTHROPIC_BASE_URL", value: "https://relay.example.com", sensitive: false },
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-ant", sensitive: true },
+    ]);
+    expect(buildCreateProviderInstanceEnvironment(codex, undefined, "", "sk-openai")).toEqual([
+      { name: "OPENAI_API_KEY", value: "sk-openai", sensitive: true },
+    ]);
+  });
+
+  it("matches applyCliRelayEnvironment for every draft and preserves unrelated variables", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(claudeAgent, codex),
+        arbitraryEnvironment,
+        arbitraryBaseUrl,
+        arbitraryApiKey,
+        (driver, existing, baseUrl, apiKey) => {
+          const result = buildCreateProviderInstanceEnvironment(driver, existing, baseUrl, apiKey);
+          if (baseUrl.trim().length === 0 && apiKey.trim().length === 0) {
+            expect(result).toEqual(existing);
+            return;
+          }
+
+          expect(result).toEqual(
+            applyCliRelayEnvironment(driver, existing, {
+              baseUrl,
+              apiKey,
+              keepExistingSecret: false,
+            }),
+          );
+          expect(readCliRelayEnvironment(driver, result)).toEqual({
+            baseUrl: baseUrl.trim(),
+            hasApiKey: apiKey.trim().length > 0,
+          });
+        },
+      ),
+    );
+  });
+});
