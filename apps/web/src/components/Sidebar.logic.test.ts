@@ -5,6 +5,7 @@ import {
   sortInboxThreadsByReturn,
 } from "@t4tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -1067,6 +1068,99 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "t4code", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
+  });
+
+  it("preserves folder order, thread order, known-thread assignment, and empty-folder retention", () => {
+    const refShapeArbitrary = fc.record({
+      envFlavor: fc.integer({ min: 0, max: 1 }),
+      projectFlavor: fc.integer({ min: 0, max: 2 }),
+    });
+    const groupRefsArbitrary = fc.array(fc.array(refShapeArbitrary, { maxLength: 3 }), {
+      maxLength: 5,
+    });
+    const keepArbitrary = fc.record({
+      seed: fc.integer({ min: 0, max: 4 }),
+      mod: fc.integer({ min: 1, max: 4 }),
+    });
+    const threadPickArbitrary = fc.record({
+      groupPick: fc.integer({ min: 0, max: 6 }),
+      envFlavor: fc.integer({ min: 0, max: 3 }),
+      projectFlavor: fc.integer({ min: 0, max: 3 }),
+    });
+    const threadPicksArbitrary = fc.array(threadPickArbitrary, { maxLength: 10 });
+
+    fc.assert(
+      fc.property(
+        groupRefsArbitrary,
+        keepArbitrary,
+        threadPicksArbitrary,
+        (groupRefShapes, keep, picks) => {
+          const groups = groupRefShapes.map((refShapes, groupIndex) => ({
+            ordinal: groupIndex,
+            memberProjectRefs: refShapes.map((ref) => ({
+              environmentId: EnvironmentId.make(`env-${groupIndex}-${ref.envFlavor}`),
+              projectId: ProjectId.make(`project-${groupIndex}-${ref.projectFlavor}`),
+            })),
+          }));
+          const threads = picks.map((pick, index) => {
+            const group = groups[pick.groupPick];
+            return {
+              id: `thread-${index}`,
+              environmentId:
+                group === undefined
+                  ? EnvironmentId.make(`unknown-env-${pick.envFlavor}`)
+                  : EnvironmentId.make(`env-${group.ordinal}-${pick.envFlavor}`),
+              projectId:
+                group === undefined
+                  ? ProjectId.make(`unknown-project-${pick.projectFlavor}`)
+                  : ProjectId.make(`project-${group.ordinal}-${pick.projectFlavor}`),
+            };
+          });
+          const keepEmpty = (group: (typeof groups)[number]) =>
+            (group.ordinal + keep.seed) % keep.mod === 0;
+          const threadKey = (thread: (typeof threads)[number]) =>
+            `${thread.environmentId}:${thread.projectId}`;
+          const knownKeys = new Set(
+            groups.flatMap((group) =>
+              group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+            ),
+          );
+          const folders = groupSidebarThreadsByProject(groups, threads, keepEmpty);
+
+          const groupOrder = new Map(groups.map((group, index) => [group, index]));
+          let previousGroupIndex = -1;
+          for (const folder of folders) {
+            const groupIndex = groupOrder.get(folder.group);
+            expect(groupIndex).toBeDefined();
+            expect(groupIndex!).toBeGreaterThan(previousGroupIndex);
+            previousGroupIndex = groupIndex!;
+          }
+
+          const threadOrder = new Map(threads.map((thread, index) => [thread, index]));
+          for (const folder of folders) {
+            const folderThreadIndices = folder.threads.map((thread) => threadOrder.get(thread)!);
+            expect(folderThreadIndices).toEqual([...folderThreadIndices].sort((a, b) => a - b));
+          }
+
+          const outputThreads = folders.flatMap((folder) => folder.threads);
+          const expectedKnownThreads = threads.filter((thread) => knownKeys.has(threadKey(thread)));
+          expect(outputThreads).toHaveLength(expectedKnownThreads.length);
+          expect(new Set(outputThreads)).toEqual(new Set(expectedKnownThreads));
+
+          for (const group of groups) {
+            const memberKeys = new Set(
+              group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+            );
+            const expectedThreads = threads.filter((thread) => memberKeys.has(threadKey(thread)));
+            const folder = folders.find((candidate) => candidate.group === group);
+            expect(folder !== undefined).toBe(expectedThreads.length > 0 || keepEmpty(group));
+            if (folder !== undefined) {
+              expect(folder.threads).toEqual(expectedThreads);
+            }
+          }
+        },
+      ),
+    );
   });
 });
 
