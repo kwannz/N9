@@ -268,8 +268,73 @@ describe("clarify spec state machine", () => {
           },
         ],
       });
-      expect(calls.journals.map((entry) => entry.name)).toContain("clarify/approved");
+      expect(calls.journals.map((entry) => entry.name)).toEqual([
+        "clarify/explore",
+        "clarify/answer/1",
+        "clarify/answer/2",
+        "clarify/revise/1",
+        "clarify/approved",
+      ]);
     }),
+  );
+
+  effectIt.effect(
+    "keeps journal keys unique across arbitrary clarification and revision rounds",
+    () =>
+      Effect.gen(function* () {
+        const cases = fc.sample(
+          fc.record({
+            asks: fc.integer({ min: 0, max: 6 }),
+            revises: fc.integer({ min: 0, max: 6 }),
+          }),
+          { numRuns: 30 },
+        );
+        for (const { asks, revises } of cases) {
+          const ask: ClarificationResult = {
+            status: "ask",
+            question: "Which target?",
+            recommendedChoice: "CLI",
+            otherChoices: ["Web"],
+            rationale: "Need a surface.",
+          };
+          const ready: ClarificationResult = {
+            status: "ready",
+            slug: "rounds-spec",
+            title: "Rounds spec",
+            specMarkdown: "# Rounds",
+          };
+          const { executor, calls } = scriptExecutor({
+            evaluations: [
+              ...Array.from({ length: asks }, () => ask),
+              ...Array.from({ length: revises + 1 }, () => ready),
+            ],
+            askAnswers: Array.from({ length: asks }, () =>
+              Option.some({ choice: "(Recommended) CLI" }),
+            ),
+            confirmAnswers: [
+              ...Array.from({ length: revises }, () =>
+                Option.some<AskAnswer<ConfirmChoice>>({
+                  choice: "revise",
+                  reason: "Tighten the acceptance criteria.",
+                }),
+              ),
+              Option.some<AskAnswer<ConfirmChoice>>({ choice: "approve" }),
+            ],
+          });
+
+          yield* runClarifySpec({ task: "Build a CLI", workspaceRoot: "/work/repo" }, executor);
+
+          const names = calls.journals.map((entry) => entry.name);
+          expect(new Set(names).size, JSON.stringify({ asks, revises })).toBe(names.length);
+          expect(names).toContain("clarify/approved");
+          for (let round = 1; round <= asks; round += 1) {
+            expect(names).toContain(`clarify/answer/${round}`);
+          }
+          for (let confirmCount = 1; confirmCount <= revises; confirmCount += 1) {
+            expect(names).toContain(`clarify/revise/${confirmCount}`);
+          }
+        }
+      }),
   );
 
   effectIt.effect("skips workspace exploration for an empty directory and honors writeToDisk", () =>

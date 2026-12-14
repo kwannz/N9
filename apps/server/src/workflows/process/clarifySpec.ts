@@ -185,7 +185,7 @@ export const runClarifySpec = Effect.fn("process.clarifySpec")(function* <R>(
         ...(answer.reason === undefined ? {} : { reason: answer.reason }),
       };
       qaHistory.push(entry);
-      yield* journal("clarify/answer", entry);
+      yield* journal(`clarify/answer/${round}`, entry);
       continue;
     }
 
@@ -211,7 +211,7 @@ export const runClarifySpec = Effect.fn("process.clarifySpec")(function* <R>(
         ...(answer.reason === undefined ? {} : { reason: answer.reason }),
       };
       qaHistory.push(entry);
-      yield* journal("clarify/revise", entry);
+      yield* journal(`clarify/revise/${confirmCount}`, entry);
       continue;
     }
 

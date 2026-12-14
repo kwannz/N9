@@ -44,9 +44,11 @@ import {
   needsVerification,
 } from "../../process/gates.ts";
 import { handoffSummary, type HandoffContext } from "../../process/handoff.ts";
+import { type ApprovedSpec, runClarifySpec } from "../../process/clarifySpec.ts";
 import type { WorkflowStop } from "../../workflow.ts";
 import { SAME_COMMAND_BRIEF } from "./briefs.ts";
 import { arena as arenaWorkflow } from "../arena.ts";
+import { makeWorkflowClarifyExecutor } from "../clarifyExecutor.ts";
 import { interrogationCheck, interrogate as interrogateWorkflow } from "../interrogate.ts";
 
 /** 版本固定为 1；playbook 结构变化必须升版本并保留旧版本到其运行结束。 */
@@ -61,10 +63,28 @@ class ProcessPaused extends Schema.TaggedError<ProcessPaused>()("ProcessPaused",
   }
 }
 
-const ProcessPayload = Schema.Struct({
+export const ProcessModelSelectionSchema = Schema.Struct({
+  instanceId: Schema.String,
+  model: Schema.String,
+  options: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        value: Schema.Union([Schema.String, Schema.Boolean]),
+      }),
+    ),
+  ),
+});
+
+export const ProcessPayloadSchema = Schema.Struct({
   thread: Schema.Struct({ threadId: Schema.String }),
   /** 升级到更强模型时新建线程所在的项目；没有它就只能问人。 */
   project: Schema.optional(Schema.String),
+  /** 服务端解析并准入后的需求澄清/构建模型；客户端值不能伪造。 */
+  clarifierModel: Schema.optionalKey(ProcessModelSelectionSchema),
+  builderModel: Schema.optionalKey(ProcessModelSelectionSchema),
+  /** 项目工作区根目录；greenfield 在其上初始化与 bootstrap。 */
+  workspaceRoot: Schema.optionalKey(Schema.String),
   /** 角色表解析出的更强模型；没有它就只能问人。 */
   strongerModel: Schema.optional(
     Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
@@ -96,7 +116,7 @@ const ProcessPayload = Schema.Struct({
   /** 换更强模型时新线程的检出；服务端按流程线程的 worktree/分支填入。 */
   workspace: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
 });
-export type ProcessPayload = typeof ProcessPayload.Type;
+export type ProcessPayload = typeof ProcessPayloadSchema.Type;
 
 const ProcessReport = Schema.Struct({
   outcome: Schema.Literals(["completed", "stopped"]),
@@ -234,6 +254,8 @@ export interface ArenaInput {
 /** 阶段执行者；真实实现走 agent/ask/step，测试用脚本化假模型。 */
 export interface ProcessExecutor<R = never> {
   readonly attempt: (input: PhaseAttemptInput) => Effect.Effect<PhaseAttempt, never, R>;
+  /** 流程阶段前的需求澄清与规格确认；缺省时保持旧行为。 */
+  readonly clarify?: (task: string) => Effect.Effect<ApprovedSpec, WorkflowStop, R>;
   readonly verify: (input: VerifyInput) => Effect.Effect<VerifyOutcome, never, R>;
   /** Ultracode 的 arena；缺省（假执行器或没有项目）时实现阶段退回单次投递。 */
   readonly arena?: (
@@ -507,6 +529,21 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   // 通过重跑门禁的命令；崩溃重放时试着与裁决都来自 journal，重算结果相同。
   const boundCommands = new Map<string, string>();
 
+  let taskContext: string | undefined;
+  let approvedScripts = payload.approvedScripts;
+  if (executor.clarify !== undefined && payload.task !== undefined && payload.task.trim() !== "") {
+    const approved = yield* executor.clarify(payload.task);
+    taskContext = [`Approved specification: ${approved.specPath}`, approved.specMarkdown.trim()]
+      .filter((part) => part !== "")
+      .join("\n\n");
+    if (
+      (payload.approvedScripts === undefined || payload.approvedScripts.length === 0) &&
+      approved.proposedScripts.length > 0
+    ) {
+      approvedScripts = approved.proposedScripts;
+    }
+  }
+
   // 记下暂停状态，再让一次性失败的暂停步把运行挂起；只有恢复后才会继续。
   const pauseForStop = Effect.fn("process.pauseForStop")(function* (
     phaseId: string,
@@ -556,14 +593,17 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     };
     // 自动路由不会先把人的消息发成普通回合，所以阶段指令必须自带任务原文；
     // 显式命令的消息已在对话里，行为保持不变。
-    const taskSection =
+    const postedTaskSection =
       payload.taskUnposted !== true || payload.task === undefined || payload.task.trim() === ""
         ? undefined
         : `User task:\n${payload.task}`;
+    const taskSection = [postedTaskSection, taskContext]
+      .filter((part): part is string => part !== undefined && part.trim() !== "")
+      .join("\n\n");
     const instructionBrief =
       fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
     const baseBrief =
-      taskSection === undefined ? instructionBrief : `${taskSection}\n\n${instructionBrief}`;
+      taskSection === "" ? instructionBrief : `${taskSection}\n\n${instructionBrief}`;
     // arena 候选需要用户任务与 design 阶段的产出，而不是只有静态阶段指令。
     const designId = activePhases.find((candidate) => candidate.id === "design")?.id;
     const design = designId === undefined ? undefined : submissions.get(designId);
@@ -685,7 +725,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         ? yield* executor.verify({
             name: `verify/${phase.id}/${attemptNo}`,
             thread,
-            brief: verificationBrief(phase, submitted, payload.approvedScripts ?? []),
+            brief: verificationBrief(phase, submitted, approvedScripts ?? []),
             returns: VerificationReport as unknown as Schema.Codec<VerificationReport, unknown>,
           })
         : undefined;
@@ -813,6 +853,31 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
 /** 真实执行者：阶段与核查都走线程的随附 outputSchema 回合，暂停走一次性失败步。 */
 const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecutor<InRun> => ({
+  ...(payload.task === undefined
+    ? {}
+    : {
+        clarify: (task: string) =>
+          runClarifySpec(
+            {
+              task,
+              ...(payload.workspaceRoot === undefined
+                ? {}
+                : { workspaceRoot: payload.workspaceRoot }),
+              ...(payload.clarifierModel === undefined
+                ? {}
+                : { clarifierModel: payload.clarifierModel }),
+            },
+            makeWorkflowClarifyExecutor({
+              runId,
+              thread: { threadId: payload.thread.threadId },
+              ...(payload.project === undefined ? {} : { project: payload.project }),
+              ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+              ...(payload.clarifierModel === undefined
+                ? {}
+                : { clarifierModel: payload.clarifierModel }),
+            }),
+          ),
+      }),
   attempt: (input) =>
     agent
       .try(input.name, {
@@ -979,7 +1044,7 @@ export const defineProcessPlaybook = (spec: ProcessPlaybookSpec) =>
     spec.name,
     {
       version: PROCESS_VERSION,
-      payload: ProcessPayload,
+      payload: ProcessPayloadSchema,
       returns: ProcessReport,
       asks: { process: "Process gate" },
       // A user Stop pauses the process; only a person resumes it, never the clock.

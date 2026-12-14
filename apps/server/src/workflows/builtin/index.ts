@@ -4,6 +4,7 @@
 import type { WorkflowDefinition } from "../workflow.ts";
 import { arena } from "./arena.ts";
 import { continueThread } from "./continueThread.ts";
+import { greenfield } from "./greenfield.ts";
 import { interrogate } from "./interrogate.ts";
 import { processPlaybookDefinitions } from "./playbooks/index.ts";
 import { recursiveDev } from "./recursiveDev.ts";
@@ -15,5 +16,6 @@ export const builtinDefinitions: ReadonlyArray<WorkflowDefinition> = [
   arena,
   swarm,
   recursiveDev,
+  greenfield,
   ...processPlaybookDefinitions,
 ];

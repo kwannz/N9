@@ -8,12 +8,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as fc from "fast-check";
 
+import type { ApprovedSpec } from "../../process/clarifySpec.ts";
 import {
   evaluateGate,
   NO_CROSS_VENDOR_DIVERSITY,
   type InterrogationCheck,
 } from "../../process/gates.ts";
 import { measurementGap, type PhaseDefinition, type PhaseSubmission } from "../../process/phase.ts";
+import { WorkflowStop } from "../../workflow.ts";
 import type { UltracodeArenaSummary } from "../../process/ultracode.ts";
 import {
   PROCESS_DELIVERY,
@@ -70,12 +72,15 @@ interface FakeScript {
   readonly gateAnswers?: ReadonlyArray<string>;
   readonly humanAnswers?: ReadonlyArray<string | undefined>;
   readonly arena?: UltracodeArenaSummary;
+  readonly clarify?: (task: string) => Effect.Effect<ApprovedSpec, WorkflowStop, never>;
 }
 
 interface FakeState {
   readonly log: Array<string>;
   readonly inputs: Array<PhaseAttemptInput>;
   readonly arenaInputs: Array<ArenaInput>;
+  readonly verifyInputs: Array<Parameters<ProcessExecutor["verify"]>[0]>;
+  readonly clarifyTasks: Array<string>;
   attempt: number;
   verify: number;
   interrogate: number;
@@ -88,6 +93,8 @@ const fake = (script: FakeScript) => {
     log: [],
     inputs: [],
     arenaInputs: [],
+    verifyInputs: [],
+    clarifyTasks: [],
     attempt: 0,
     verify: 0,
     interrogate: 0,
@@ -95,6 +102,15 @@ const fake = (script: FakeScript) => {
     human: 0,
   };
   const executor: ProcessExecutor = {
+    ...(script.clarify === undefined
+      ? {}
+      : {
+          clarify: (task: string) => {
+            state.clarifyTasks.push(task);
+            state.log.push(`clarify:${task}`);
+            return script.clarify!(task);
+          },
+        }),
     attempt: (input) => {
       state.inputs.push(input);
       state.log.push(`attempt:${input.name}:${input.delivery}`);
@@ -122,6 +138,7 @@ const fake = (script: FakeScript) => {
       return Effect.succeed(result);
     },
     verify: (input) => {
+      state.verifyInputs.push(input);
       state.log.push(`verify:${input.name}`);
       const result =
         script.verifications?.[Math.min(state.verify, script.verifications.length - 1)];
@@ -174,6 +191,67 @@ it.effect("the first phase brief carries the server-supplied task", () =>
     );
     assert.include(state.inputs[0]?.brief ?? "", "User task:\nFix the checkout loop.");
     assert.include(state.inputs[0]?.brief ?? "", "Brief for work.");
+  }),
+);
+
+it.effect(
+  "clarifies first and injects the approved spec and proposed scripts into later phases",
+  () =>
+    Effect.gen(function* () {
+      const approved: ApprovedSpec = {
+        slug: "spec-a",
+        title: "Spec A",
+        specMarkdown: "# Spec A\nBuild the checkout flow.",
+        specPath: "docs/spec/spec-a.md",
+        proposedScripts: [{ id: "test", command: "pnpm proposed-test" }],
+        rounds: 0,
+        qaHistory: [],
+      };
+      const { executor, state } = fake({
+        clarify: () => Effect.succeed(approved),
+        attempts: [verifiedAttempt()],
+        verifications: [{ scripts: [{ scriptId: "test", exitCode: 0 }] }],
+      });
+      const result = yield* runProcess(
+        spec([phase("implement", [{ kind: "script", scriptId: "test" }])]),
+        {
+          ...payload,
+          task: "Build the checkout flow.",
+          project: "project-1",
+          runtimeMode: "approval-required",
+          approvedScripts: [],
+        },
+        "run-clarify",
+        executor,
+      );
+      assert.strictEqual(result.outcome, "completed");
+      assert.deepStrictEqual(state.clarifyTasks, ["Build the checkout flow."]);
+      const phaseBrief = state.inputs[0]?.brief ?? "";
+      assert.include(phaseBrief, "Approved specification: docs/spec/spec-a.md");
+      assert.include(phaseBrief, "# Spec A\nBuild the checkout flow.");
+      assert.include(state.verifyInputs[0]?.brief ?? "", "pnpm proposed-test");
+    }),
+);
+
+it.effect("stops with WorkflowStop before any phase when the spec is cancelled", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      clarify: () => Effect.fail(new WorkflowStop({ reason: "The person cancelled the spec." })),
+      attempts: [verifiedAttempt()],
+    });
+    const failure = yield* Effect.flip(
+      runProcess(
+        spec([phase("work", [{ kind: "schema" }])]),
+        { ...payload, task: "Build the checkout flow." },
+        "run-clarify-cancel",
+        executor,
+      ),
+    );
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure.reason, "cancelled the spec");
+    assert.strictEqual(state.attempt, 0);
+    assert.strictEqual(state.inputs.length, 0);
+    assert.isFalse(state.log.some((line) => line.startsWith("attempt:")));
   }),
 );
 
