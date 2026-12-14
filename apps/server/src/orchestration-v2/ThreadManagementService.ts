@@ -1251,12 +1251,13 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
         });
       }
+      const instruction = input.instruction?.trim() || undefined;
       const commandText =
         input.action === "compact"
-          ? input.instruction === undefined
+          ? instruction === undefined
             ? "/compact"
-            : `/compact ${input.instruction}`
-          : (input.instruction ?? "/clear");
+            : `/compact ${instruction}`
+          : (instruction ?? "/clear");
       const messageId = MessageId.make(`${input.commandId}:message`);
       const result = yield* sendToThread({
         projectId: thread.projectId,

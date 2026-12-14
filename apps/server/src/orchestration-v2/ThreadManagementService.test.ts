@@ -1903,6 +1903,24 @@ it.effect(
           expectedText: "start over",
           freshContext: true,
         },
+        {
+          action: "compact" as const,
+          instruction: "   ",
+          expectedText: "/compact",
+          freshContext: false,
+        },
+        {
+          action: "clear" as const,
+          instruction: "   ",
+          expectedText: "/clear",
+          freshContext: true,
+        },
+        {
+          action: "compact" as const,
+          instruction: "  focus on parser  ",
+          expectedText: "/compact focus on parser",
+          freshContext: false,
+        },
       ]) {
         const threadId = ThreadId.make(
           `thread:thread-management:control:${scenario.action}:${scenario.expectedText}`,
