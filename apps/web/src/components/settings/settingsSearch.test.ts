@@ -80,6 +80,10 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+    expect(searchSettings("group by project")[0]).toMatchObject({
+      id: "group-by-project",
+      to: "/settings/general",
+    });
   });
 
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {

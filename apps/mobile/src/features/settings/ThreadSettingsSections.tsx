@@ -42,7 +42,7 @@ export function SettingsLabsRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled !== false;
 
   return (
     <SettingsScreen title={gt`Labs`}>
