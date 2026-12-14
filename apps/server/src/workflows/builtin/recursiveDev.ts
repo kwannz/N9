@@ -1,7 +1,7 @@
-// 职责：内置 recursive-dev workflow：架构评估（叶子/分解）→ 人工确认 → 子任务（issue/worktree/验证/递归）→ 集成与人工合入。
+// 职责：内置 recursive-dev workflow：架构评估（叶子/分解）→ 人工确认 → 子任务（issue/worktree/验证/递归）→ 集成与终局合入。
 // 边界：只依赖 workflow/agent/ask/invoke/within/step 原语与内置 interrogate；服务端从不直接执行提交的命令。
 // 核心不变量：深度 ≤ 3（默认 3，受引擎 invoke 深度限制）、任务预算（默认 30）、每任务自动尝试 ≤ 3；副作用都经 journaled step，
-// 重放不重复派发或重复建 issue；集成只合并已验证的提交号，合入目标分支前恒等人工确认。
+// 重放不重复派发或重复建 issue；集成只合并已验证的提交号，目标分支恒异于集成分支；full-access 自动终局合入，其余模式合入前必须人工确认。
 
 import { RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
@@ -1097,25 +1097,27 @@ const integrateAndLand = Effect.fnUntraced(function* <R>(
   }
 
   // Land only into an explicit destination. Never default to the integration branch: when
-  // that is the caller's own branch, defaulting would merge before the single land approval.
+  // that is the caller's own branch, defaulting would collapse the two checkouts.
   if (payload.destination === undefined) {
     return integrated;
   }
   if (payload.destination.branch === payload.integration.branch) {
     return yield* stop(
-      "The integration branch must differ from the destination branch; recursive-dev never lands before its approval.",
+      "The integration branch must differ from the destination branch; recursive-dev never lands into its own integration branch.",
     );
   }
   const destination = payload.destination;
-  const approval = yield* executor.confirm({
-    name: "confirm/land",
-    dialog: "land",
-    title: `Merge the verified recursive-dev result into ${destination.branch ?? "the checked-out branch"}?`,
-    detail: `Integration head: ${head}`,
-    choices: ["approve", "reject"],
-  });
-  if (approval !== "approve") {
-    return { ...integrated, landing: { outcome: "rejected" } } satisfies RecursiveResult;
+  if (payload.runtimeMode !== "full-access") {
+    const approval = yield* executor.confirm({
+      name: "confirm/land",
+      dialog: "land",
+      title: `Merge the verified recursive-dev result into ${destination.branch ?? "the checked-out branch"}?`,
+      detail: `Integration head: ${head}`,
+      choices: ["approve", "reject"],
+    });
+    if (approval !== "approve") {
+      return { ...integrated, landing: { outcome: "rejected" } } satisfies RecursiveResult;
+    }
   }
   const landed = yield* executor.merge({
     name: "land",

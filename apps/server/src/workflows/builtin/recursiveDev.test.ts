@@ -1,6 +1,6 @@
-// 职责：守住 recursive-dev 的护栏与流程：预算截断、环路拒绝、尝试上限、冲突再验证与人工合入。
+// 职责：守住 recursive-dev 的护栏与流程：预算截断、环路拒绝、尝试上限、冲突再验证与终局合入。
 // 边界：单元部分用假执行者，不启动引擎；集成部分用真引擎 + 假代理，在步骤边界注入崩溃后重放。
-// 核心不变量：重放不重复派发/建 issue；深度与任务预算不越界；合入目标分支前必须有人确认。
+// 核心不变量：重放不重复派发/建 issue；深度与任务预算不越界；目标分支恒异于集成分支；full-access 自动终局合入，其余模式合入前必须人工确认。
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -66,6 +66,13 @@ import {
 const sha = (character: string) => character.repeat(40);
 
 const decodeRecursivePayload = Schema.decodeExit(recursiveDev.payload);
+
+const ALL_RUNTIME_MODES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const satisfies ReadonlyArray<RecursivePayload["runtimeMode"]>;
 
 const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload => ({
   task: "Add a rate-limit filter with a CLI flag and tests.",
@@ -740,6 +747,159 @@ it.effect("does not land when the person rejects the final confirmation", () =>
       calls.merges.map((merge) => merge.name),
       ["merge/root"],
     );
+  }),
+);
+
+it.effect("auto-lands a verified leaf under full-access without asking for land approval", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+    });
+
+    const result = yield* runRecursiveDev(payload({ runtimeMode: "full-access" }), executor);
+
+    assert.strictEqual(result.verdict, "VERIFIED");
+    assert.deepStrictEqual(
+      calls.confirms.map((confirm) => confirm.dialog),
+      [],
+    );
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.name),
+      ["merge/root", "land"],
+    );
+    assert.deepStrictEqual(calls.merges[1], {
+      name: "land",
+      cwd: "/work/destination",
+      source: "t4/integration",
+      commit: "head-1",
+      target: "main",
+      message: `Land recursive-dev: ${payload().task}`,
+    });
+    assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-2" });
+  }),
+);
+
+it.effect("rejects a full-access landing into the integration branch", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      evaluations: [{ decision: "leaf" }],
+    });
+
+    const failure = yield* Effect.flip(
+      runRecursiveDev(
+        payload({
+          runtimeMode: "full-access",
+          destination: { cwd: "/work/destination", branch: "t4/integration" },
+        }),
+        executor,
+      ),
+    );
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure._tag === "WorkflowStop" ? failure.reason : "", "differ");
+    assert.deepStrictEqual(
+      calls.merges.map((merge) => merge.name),
+      ["merge/root"],
+    );
+    assert.deepStrictEqual(
+      calls.confirms.map((confirm) => confirm.dialog),
+      [],
+    );
+  }),
+);
+
+it.effect("keeps the manual land confirmation for every non-full-access mode", () =>
+  Effect.gen(function* () {
+    for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+      const approved = fakeExecutor({ evaluations: [{ decision: "leaf" }] });
+      const merged = yield* runRecursiveDev(payload({ runtimeMode }), approved.executor);
+      assert.deepStrictEqual(
+        approved.calls.confirms.map((confirm) => confirm.dialog),
+        ["land"],
+      );
+      assert.deepStrictEqual(
+        approved.calls.merges.map((merge) => merge.name),
+        ["merge/root", "land"],
+      );
+      assert.deepStrictEqual(merged.landing, { outcome: "merged", commit: "head-2" });
+
+      const rejected = fakeExecutor({
+        evaluations: [{ decision: "leaf" }],
+        confirm: (input) => (input.dialog === "land" ? "reject" : "approve"),
+      });
+      const kept = yield* runRecursiveDev(payload({ runtimeMode }), rejected.executor);
+      assert.deepStrictEqual(
+        rejected.calls.confirms.map((confirm) => confirm.dialog),
+        ["land"],
+      );
+      assert.deepStrictEqual(
+        rejected.calls.merges.map((merge) => merge.name),
+        ["merge/root"],
+      );
+      assert.deepStrictEqual(kept.landing, { outcome: "rejected" });
+      assert.strictEqual(kept.integration?.head, "head-1");
+    }
+  }),
+);
+
+it.effect("property: runtime mode decides whether terminal landing needs approval", () =>
+  Effect.gen(function* () {
+    const cases = fc.sample(
+      fc.record({
+        runtimeMode: fc.constantFrom(...ALL_RUNTIME_MODES),
+        approve: fc.boolean(),
+        sameBranch: fc.boolean(),
+      }),
+      { numRuns: 128, seed: 0x5a17_2b09 },
+    );
+    for (const { runtimeMode, approve, sameBranch } of cases) {
+      const { executor, calls } = fakeExecutor({
+        evaluations: [{ decision: "leaf" }],
+        confirm: (input) =>
+          input.dialog === "land" ? (approve ? "approve" : "reject") : "approve",
+      });
+      const input = payload({
+        runtimeMode,
+        destination: {
+          cwd: "/work/destination",
+          branch: sameBranch ? "t4/integration" : "main",
+        },
+      });
+      if (sameBranch) {
+        const failure = yield* Effect.flip(runRecursiveDev(input, executor));
+        assert.strictEqual(failure._tag, "WorkflowStop");
+        assert.isFalse(calls.confirms.some((confirm) => confirm.dialog === "land"));
+        assert.deepStrictEqual(
+          calls.merges.map((merge) => merge.name),
+          ["merge/root"],
+        );
+        continue;
+      }
+      const result = yield* runRecursiveDev(input, executor);
+      const confirmedLand = calls.confirms.some((confirm) => confirm.dialog === "land");
+      if (runtimeMode === "full-access") {
+        assert.isFalse(confirmedLand);
+        assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-2" });
+        assert.deepStrictEqual(
+          calls.merges.map((merge) => merge.name),
+          ["merge/root", "land"],
+        );
+        continue;
+      }
+      assert.isTrue(confirmedLand);
+      if (approve) {
+        assert.deepStrictEqual(result.landing, { outcome: "merged", commit: "head-2" });
+        assert.deepStrictEqual(
+          calls.merges.map((merge) => merge.name),
+          ["merge/root", "land"],
+        );
+      } else {
+        assert.deepStrictEqual(result.landing, { outcome: "rejected" });
+        assert.deepStrictEqual(
+          calls.merges.map((merge) => merge.name),
+          ["merge/root"],
+        );
+      }
+    }
   }),
 );
 
