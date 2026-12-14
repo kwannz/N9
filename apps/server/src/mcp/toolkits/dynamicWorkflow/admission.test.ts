@@ -26,7 +26,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { BUILT_IN_DRIVERS } from "../../../provider/builtInDrivers.ts";
 import {
   dynamicWorkflowAdmissionCachePath,
-  dynamicWorkflowEndpointIdentity,
   dynamicWorkflowEndpointIdentityFromConfig,
   dynamicWorkflowGate,
   dynamicWorkflowInstanceConfig,
@@ -327,32 +326,28 @@ describe("dynamicWorkflowThreadAdmission", () => {
   );
 });
 
-describe("T4 Harness endpoint identity parity", () => {
-  /** 两个缓存键构造器必须对同一端点给出同一个键，否则写入方与门禁各看各的。 */
-  it("normalizes Anthropic /v1 suffixes identically in both builders", () => {
+describe("T4 Harness endpoint identity", () => {
+  /** 驱动快照、准入写方与 MCP 门禁读同一个构造器：尾部的 `/v1` 与 `/` 不能各算一个键。 */
+  it("collapses Anthropic /v1 and trailing slashes into one key", () => {
     const cases = fc.sample(
       fc.tuple(
         fc.stringMatching(/^[a-z][a-z0-9-]{0,15}$/u),
         fc.array(fc.stringMatching(/^[a-z]{2,8}$/u), { maxLength: 2 }),
-        fc.constantFrom("", "/v1", "/v1/"),
+        fc.constantFrom("", "/v1", "/v1/", "/v1///"),
       ),
       { numRuns: 40, seed: 0x2b93_71ec },
     );
     for (const [host, segments, suffix] of cases) {
       const path = segments.map((segment) => `/${segment}`).join("");
       const bare = `https://${host}.example.com${path}`;
-      const baseUrl = `${bare}${suffix}`;
-      const identity = dynamicWorkflowEndpointIdentity({
-        baseUrl,
+      const identity = t4HarnessEndpointIdentity({
+        baseUrl: `${bare}${suffix}`,
         protocol: "anthropic",
         model: "deepseek-flash",
       });
+      // 同一端点的多种写法共用一个缓存键。
       expect(identity).toBe(
-        t4HarnessEndpointIdentity({ baseUrl, protocol: "anthropic", model: "deepseek-flash" }),
-      );
-      // 同一端点的三种写法共用一个缓存键。
-      expect(identity).toBe(
-        dynamicWorkflowEndpointIdentity({
+        t4HarnessEndpointIdentity({
           baseUrl: bare,
           protocol: "anthropic",
           model: "deepseek-flash",
@@ -363,32 +358,39 @@ describe("T4 Harness endpoint identity parity", () => {
     }
   });
 
-  it("keeps /v1 for non-Anthropic protocols", () => {
-    const withV1 = dynamicWorkflowEndpointIdentity({
+  it("keeps /v1 for non-Anthropic protocols but still drops trailing slashes", () => {
+    const withV1 = t4HarnessEndpointIdentity({
       baseUrl: "https://api.deepseek.com/v1",
       protocol: "openai-chat",
       model: "deepseek-flash",
     });
-    const without = dynamicWorkflowEndpointIdentity({
+    const without = t4HarnessEndpointIdentity({
       baseUrl: "https://api.deepseek.com",
       protocol: "openai-chat",
       model: "deepseek-flash",
     });
     expect(withV1).toContain("https://api.deepseek.com/v1");
     expect(withV1).not.toBe(without);
-    // 非 Anthropic 协议不剥 /v1，但两个构造器对同一输入必须给出同一个键。
-    expect(without).toBe(
+    // 非 Anthropic 协议不剥 /v1，但尾部 `/` 不影响缓存键。
+    expect(
       t4HarnessEndpointIdentity({
-        baseUrl: "https://api.deepseek.com",
+        baseUrl: "https://api.deepseek.com/v1/",
         protocol: "openai-chat",
         model: "deepseek-flash",
       }),
-    );
+    ).toBe(withV1);
+    expect(
+      t4HarnessEndpointIdentity({
+        baseUrl: "https://api.deepseek.com/v1///",
+        protocol: "openai-chat",
+        model: "deepseek-flash",
+      }),
+    ).toBe(withV1);
   });
 });
 
 const instanceId = ProviderInstanceId.make("t4-instance");
-const endpoint = dynamicWorkflowEndpointIdentity({
+const endpoint = t4HarnessEndpointIdentity({
   baseUrl: "https://api.deepseek.com/v1?key=secret#fragment",
   protocol: "openai-chat",
   model: "deepseek-flash",

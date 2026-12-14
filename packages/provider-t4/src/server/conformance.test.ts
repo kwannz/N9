@@ -20,11 +20,15 @@ import {
   ConformanceTransportError,
   type ConformanceProbeRequest,
   type ConformanceTransport,
+  readT4HarnessAdmissionEntry,
+  readT4HarnessAdmittedModels,
   readT4HarnessConformanceProfile,
   readT4HarnessConformanceReport,
   runT4HarnessConformance,
+  t4HarnessAdmissionCachePath,
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
+  writeT4HarnessAdmissionEntry,
   writeT4HarnessConformanceReport,
 } from "./conformance.ts";
 
@@ -213,7 +217,118 @@ describe("conformance runner", () => {
   );
 });
 
+describe("endpoint identity", () => {
+  it("∀ trailing slashes: one endpoint keeps one cache key", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("openai-chat", "anthropic", "openai-responses"),
+        fc.integer({ min: 1, max: 4 }),
+        (protocol, slashes) => {
+          const bare = t4HarnessEndpointIdentity({
+            baseUrl: "https://api.openai.com/v1",
+            protocol,
+            model: "gpt-6",
+          });
+          assert.equal(
+            t4HarnessEndpointIdentity({
+              baseUrl: `https://api.openai.com/v1${"/".repeat(slashes)}`,
+              protocol,
+              model: "gpt-6",
+            }),
+            bare,
+          );
+        },
+      ),
+      { numRuns: 40 },
+    );
+    // Anthropic 客户端自己补 /v1：端点里的 /v1 与尾随 `/` 必须视为同一个端点。
+    assert.equal(
+      t4HarnessEndpointIdentity({
+        baseUrl: "https://api.anthropic.com/v1/",
+        protocol: "anthropic",
+        model: "claude-sonnet",
+      }),
+      t4HarnessEndpointIdentity({
+        baseUrl: "https://api.anthropic.com",
+        protocol: "anthropic",
+        model: "claude-sonnet",
+      }),
+    );
+  });
+});
+
 describe("conformance cache", () => {
+  it.effect("round-trips C11 verdicts and tolerates entries without reason or checkedAt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-harness-admission-" });
+      const filePath = yield* t4HarnessAdmissionCachePath({
+        providerStatusCacheDir: directory,
+        instanceId: "instance-a",
+      });
+      // 写入方用带尾随 `/` 的地址，读方用裸地址：两者必须算出同一个端点身份。
+      const endpoint = t4HarnessEndpointIdentity({
+        baseUrl: "https://api.openai.com/v1/",
+        protocol: "openai-chat",
+        model: "gpt-6",
+      });
+      yield* writeT4HarnessAdmissionEntry({
+        filePath,
+        instanceId: "instance-a",
+        model: "gpt-6",
+        entry: { endpoint, verdict: "pass" },
+      });
+      assert.deepEqual(
+        yield* readT4HarnessAdmissionEntry({
+          filePath,
+          instanceId: "instance-a",
+          endpoint,
+          model: "gpt-6",
+        }),
+        { endpoint, verdict: "pass" },
+      );
+
+      const admitted = yield* readT4HarnessAdmittedModels({
+        providerStatusCacheDir: directory,
+        instanceId: "instance-a",
+        baseUrl: "https://api.openai.com/v1",
+        protocol: "openai-chat",
+      });
+      assert.deepEqual([...admitted], ["gpt-6"]);
+      // 端点不同就不准入。
+      assert.deepEqual(
+        [
+          ...(yield* readT4HarnessAdmittedModels({
+            providerStatusCacheDir: directory,
+            instanceId: "instance-a",
+            baseUrl: "https://api.openai.com",
+            protocol: "openai-chat",
+          })),
+        ],
+        [],
+      );
+
+      // 历史条目带 reason/checkedAt：仍要可读，与只有端点与结论的条目共存。
+      const raw = JSON.parse(yield* fs.readFileString(filePath)) as {
+        models: Record<string, Record<string, unknown>>;
+      };
+      raw.models["gpt-6"] = {
+        ...raw.models["gpt-6"],
+        reason: "scripted",
+        checkedAt: "2026-12-13T00:00:00.000Z",
+      };
+      yield* fs.writeFileString(filePath, JSON.stringify(raw));
+      const withMeta = yield* readT4HarnessAdmissionEntry({
+        filePath,
+        instanceId: "instance-a",
+        endpoint,
+        model: "gpt-6",
+      });
+      assert.equal(withMeta?.reason, "scripted");
+      assert.equal(withMeta?.checkedAt, "2026-12-13T00:00:00.000Z");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("stores reports per (instance, model) and invalidates on endpoint change", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

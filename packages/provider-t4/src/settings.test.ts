@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { t4HarnessEndpointIdentity } from "./server/conformance.ts";
 import { normalizeT4HarnessBaseUrl, T4HarnessSettings } from "./settings.ts";
 
 const decode = Schema.decodeUnknownOption(T4HarnessSettings);
@@ -83,8 +84,18 @@ describe("T4 Harness base URL normalization", () => {
     expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1", "openai-chat")).toBe(
       "https://api.deepseek.com/v1",
     );
+    // 尾部的 `/` 不是端点身份的一部分：保留它会让同一端点算出两个缓存键。
     expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1/", "openai-responses")).toBe(
-      "https://api.deepseek.com/v1/",
+      "https://api.deepseek.com/v1",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1///", "openai-chat")).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/", "openai-chat")).toBe(
+      "https://api.deepseek.com",
+    );
+    expect(normalizeT4HarnessBaseUrl("https://api.deepseek.com/v1/?route=eu", "google")).toBe(
+      "https://api.deepseek.com/v1?route=eu",
     );
     expect(normalizeT4HarnessBaseUrl("", "anthropic")).toBe("");
     expect(normalizeT4HarnessBaseUrl("   ", "anthropic")).toBe("");
@@ -96,6 +107,36 @@ describe("T4 Harness base URL normalization", () => {
     );
     expect(normalizeT4HarnessBaseUrl("api.anthropic.com/v1/", "anthropic")).toBe(
       "api.anthropic.com",
+    );
+  });
+
+  it("∀ protocols: trailing slashes normalize once and never change the endpoint identity", () => {
+    const protocols = ["openai-chat", "anthropic", "openai-responses", "google"];
+    const endpoint = fc.tuple(
+      fc.constantFrom("http:", "https:"),
+      fc.stringMatching(/^[a-z][a-z0-9-]{1,20}$/u),
+      fc.array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/u), { maxLength: 3 }),
+    );
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...protocols),
+        endpoint,
+        fc.integer({ min: 1, max: 4 }),
+        (protocol, [scheme, host, segments], slashes) => {
+          const base = `${scheme}//${host}.example.com${segments.map((segment) => `/${segment}`).join("")}`;
+          const normalized = normalizeT4HarnessBaseUrl(base, protocol);
+          const withSlashes = `${base}${"/".repeat(slashes)}`;
+          // 任意数量的尾部 `/` 都是同一个端点，且归一化是幂等的。
+          expect(normalizeT4HarnessBaseUrl(withSlashes, protocol)).toBe(normalized);
+          expect(normalizeT4HarnessBaseUrl(normalized, protocol)).toBe(normalized);
+          expect(
+            t4HarnessEndpointIdentity({ baseUrl: withSlashes, protocol, model: "probe-model" }),
+          ).toBe(
+            t4HarnessEndpointIdentity({ baseUrl: normalized, protocol, model: "probe-model" }),
+          );
+        },
+      ),
+      { numRuns: 80 },
     );
   });
 });

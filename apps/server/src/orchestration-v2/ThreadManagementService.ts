@@ -64,7 +64,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { activeRunBySubagent } from "../dynamicWorkflows/runStore.ts";
+import { activeRunBySubagent, stopPersistedRunBySubagent } from "../dynamicWorkflows/runStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -1866,6 +1866,15 @@ const make = Effect.gen(function* () {
         // the script and every child thread it started.
         const active = activeRunBySubagent(input.threadId, input.subagentId);
         if (active === undefined) {
+          // 内存里没有运行不等于已结束：归档行仍可能是 awaiting_approval/running，直接报 not-running 会让卡片永远停在 running。
+          const stopped = yield* stopPersistedRunBySubagent({
+            parentThreadId: input.threadId,
+            subagentId: input.subagentId,
+            ...(task.workflow.runHandles?.runId === undefined
+              ? {}
+              : { runId: task.workflow.runHandles.runId }),
+          });
+          if (stopped) return;
           return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" });
         }
         active.stop("stopped from its thread");

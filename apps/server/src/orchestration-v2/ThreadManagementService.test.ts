@@ -30,9 +30,14 @@ import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import { AgentScope } from "@t4tools/shared/AgentScope";
-import { registerActiveRun, unregisterActiveRun } from "../dynamicWorkflows/runStore.ts";
+import {
+  registerActiveRun,
+  registerPersistedSubagentStopper,
+  unregisterActiveRun,
+} from "../dynamicWorkflows/runStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -1449,6 +1454,135 @@ it.effect("stopWorkflow stops an app-owned run projected as waiting while paused
     );
   }),
 );
+
+/** 重启后的 app_owned 卡片：内存里没有活跃运行，只靠归档行收口。 */
+const persistedWorkflowLayer = (input: {
+  readonly threadId: ThreadId;
+  readonly subagentId: NodeId;
+  readonly status: "waiting" | "running";
+  readonly runId?: string | undefined;
+}) =>
+  ThreadManagementService.layer.pipe(
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: input.threadId, deletedAt: null },
+            subagents: [
+              {
+                id: input.subagentId,
+                threadId: input.threadId,
+                origin: "app_owned",
+                status: input.status,
+                workflow: {
+                  name: "audit",
+                  phases: [],
+                  agents: [],
+                  ...(input.runId === undefined
+                    ? {}
+                    : { runHandles: { runId: input.runId, scriptPath: "/tmp/audit.js" } }),
+                },
+              },
+            ],
+            runs: [],
+            providerThreads: [],
+          } as unknown as OrchestrationV2ThreadProjection),
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provideMerge(layerReceiptsTest),
+  );
+
+it.effect("stopWorkflow hands an app-owned card with no live run to the persisted stopper", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:thread-management:stop-persisted-workflow");
+    const subagentId = NodeId.make("dynamic-workflow:run:persisted");
+    const seen: Array<{
+      readonly parentThreadId: string;
+      readonly subagentId: string;
+      readonly runId?: string;
+    }> = [];
+    const unregister = registerPersistedSubagentStopper((input) =>
+      Effect.sync(() => {
+        seen.push(input);
+        return true;
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      yield* service.stopWorkflow({ threadId, subagentId });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.parentThreadId).toBe(threadId);
+      expect(seen[0]?.subagentId).toBe(subagentId);
+      // 运行 id 从卡片的 runHandles 带下去，服务层才能定位归档行。
+      expect(seen[0]?.runId).toBe("run:persisted");
+    }).pipe(
+      Effect.provide(
+        persistedWorkflowLayer({ threadId, subagentId, status: "waiting", runId: "run:persisted" }),
+      ),
+      Effect.ensuring(Effect.sync(unregister)),
+    );
+  }),
+);
+
+const STOP_PERSISTED_STATUSES = ["waiting", "running"] as const;
+const STOP_PERSISTED_HANDLERS = ["settles", "refuses", "unregistered"] as const;
+const STOP_PERSISTED_COMBOS = STOP_PERSISTED_STATUSES.flatMap((status) =>
+  STOP_PERSISTED_HANDLERS.map((handler) => ({ status, handler })),
+);
+
+it("∀ app-owned cards: the persisted fallback settles them or reports not-running", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.constantFrom(...STOP_PERSISTED_COMBOS),
+      fc.option(fc.stringMatching(/^[a-z0-9:-]{1,24}$/u), { nil: undefined }),
+      async ({ status, handler }, runId) => {
+        const threadId = ThreadId.make(`thread:stop-persisted:${status}`);
+        const subagentId = NodeId.make(`dynamic-workflow:run:${status}`);
+        const seen: Array<{
+          readonly parentThreadId: string;
+          readonly subagentId: string;
+          readonly runId?: string;
+        }> = [];
+        const unregister =
+          handler === "unregistered"
+            ? () => undefined
+            : registerPersistedSubagentStopper((input) =>
+                Effect.sync(() => {
+                  seen.push(input);
+                  return handler === "settles";
+                }),
+              );
+        try {
+          // fast-check 拥有用例循环；每个样本都带着自己的 handler 与录制器。
+          // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 全局注册表必须在每个样本进出，it.effect 无法围住用例生成。
+          const outcome = await Effect.runPromise(
+            Effect.gen(function* () {
+              const service = yield* ThreadManagementService.ThreadManagementService;
+              const result = yield* Effect.result(service.stopWorkflow({ threadId, subagentId }));
+              return result._tag === "Success" ? "stopped" : result.failure.reason;
+            }).pipe(
+              Effect.provide(persistedWorkflowLayer({ threadId, subagentId, status, runId })),
+            ),
+          );
+          expect(outcome).toBe(handler === "settles" ? "stopped" : "not-running");
+          if (handler === "unregistered") {
+            expect(seen).toHaveLength(0);
+            return;
+          }
+          expect(seen).toHaveLength(1);
+          expect(seen[0]?.parentThreadId).toBe(threadId);
+          expect(seen[0]?.subagentId).toBe(subagentId);
+          expect(seen[0]?.runId).toBe(runId);
+        } finally {
+          unregister();
+        }
+      },
+    ),
+    { numRuns: STOP_PERSISTED_COMBOS.length * 4 },
+  );
+});
 
 it.effect("Force stop refuses once a newer run has started, before killing anything", () =>
   Effect.gen(function* () {

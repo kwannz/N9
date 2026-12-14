@@ -12,7 +12,6 @@ import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -48,7 +47,7 @@ import {
 } from "../settings.ts";
 import { appContextDirectory, withAppContextAdapter } from "./appContextFiles.ts";
 import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
-import { t4HarnessEndpointIdentity } from "./conformance.ts";
+import { readT4HarnessAdmittedModels } from "./conformance.ts";
 import { t4HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeT4HarnessModelsConfig } from "./modelsConfig.ts";
 import { writeHarnessExtensions } from "./extensionFiles.ts";
@@ -228,58 +227,6 @@ function endpointOrigin(baseUrl: string): string | undefined {
   if (!URL.canParse(trimmed)) return undefined;
   return new URL(trimmed).origin;
 }
-
-const T4_HARNESS_ADMISSION_CACHE_DIRECTORY = "t4-harness-conformance";
-const T4_HARNESS_ADMISSION_CACHE_SCHEMA = Schema.Struct({
-  version: Schema.Literal(1),
-  instanceId: Schema.String,
-  models: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      endpoint: Schema.String,
-      verdict: Schema.Literals(["pass", "fail"]),
-    }),
-  ),
-});
-const decodeAdmissionCache = Schema.decodeUnknownOption(
-  Schema.fromJsonString(T4_HARNESS_ADMISSION_CACHE_SCHEMA),
-);
-
-/**
- * Reads the C11 admission cache written by the server (`dynamic-workflow-<instance>.json`,
- * same directory and endpoint identity as the P12 report). Only a matching instance, model
- * and endpoint counts as admitted; a missing or unreadable file admits nothing.
- */
-const readT4HarnessAdmittedModels = Effect.fn("T4HarnessDriver.readAdmittedModels")(
-  function* (input: {
-    readonly providerStatusCacheDir: string;
-    readonly instanceId: string;
-    readonly settings: T4HarnessSettings;
-  }): Effect.fn.Return<ReadonlySet<string>, never, FileSystem.FileSystem | Path.Path> {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const filePath = path.join(
-      input.providerStatusCacheDir,
-      T4_HARNESS_ADMISSION_CACHE_DIRECTORY,
-      `dynamic-workflow-${input.instanceId}.json`,
-    );
-    const raw = yield* fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
-    const cache = raw.length === 0 ? undefined : Option.getOrUndefined(decodeAdmissionCache(raw));
-    const admitted = new Set<string>();
-    if (cache === undefined || cache.instanceId !== input.instanceId) return admitted;
-    const baseUrl = input.settings.baseUrl.trim();
-    for (const [model, entry] of Object.entries(cache.models)) {
-      if (entry.verdict !== "pass") continue;
-      const identity = t4HarnessEndpointIdentity({
-        baseUrl,
-        protocol: input.settings.protocol,
-        model,
-      });
-      if (entry.endpoint === identity) admitted.add(model);
-    }
-    return admitted;
-  },
-);
 
 /**
  * Wraps a session so every prompt re-reads the Labs switch. A turn asked for while T4 Harness
@@ -535,7 +482,8 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
       readT4HarnessAdmittedModels({
         providerStatusCacheDir: host.paths.providerStatusCacheDir,
         instanceId: String(instanceId),
-        settings,
+        baseUrl: settings.baseUrl,
+        protocol: settings.protocol,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, pathService),
