@@ -24,7 +24,7 @@ import {
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@t4tools/shared/remote";
 
-import { PrimaryEnvironmentHttpClient } from "./httpClient";
+import * as PrimaryEnvironmentHttpClient from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -181,11 +181,56 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
+export class PrimaryEnvironmentRequestTimeoutError extends Schema.TaggedError<PrimaryEnvironmentRequestTimeoutError>()(
+  "PrimaryEnvironmentRequestTimeoutError",
+  { timeoutMs: Schema.Number },
+) {
+  override get message(): string {
+    return `Primary environment request timed out after ${this.timeoutMs}ms.`;
+  }
+}
+
+const PRIMARY_REQUEST_TIMEOUT_MS = 10_000;
+
+async function runPrimaryRequestWithTimeout<A, E>(
+  effect: Effect.Effect<A, E, PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient>,
+): Promise<A> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      runPrimaryHttp(
+        effect.pipe(
+          Effect.timeoutOrElse({
+            duration: PRIMARY_REQUEST_TIMEOUT_MS,
+            orElse: () =>
+              Effect.fail(
+                new PrimaryEnvironmentRequestTimeoutError({
+                  timeoutMs: PRIMARY_REQUEST_TIMEOUT_MS,
+                }),
+              ),
+          }),
+        ),
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new PrimaryEnvironmentRequestTimeoutError({ timeoutMs: PRIMARY_REQUEST_TIMEOUT_MS }),
+            ),
+          PRIMARY_REQUEST_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
+      return await runPrimaryRequestWithTimeout(
+        PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.session({ headers: {} })),
         ),
       );
@@ -227,8 +272,8 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
 async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
+      return await runPrimaryRequestWithTimeout(
+        PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.browserSession({ payload: { credential } })),
         ),
       );
@@ -272,7 +317,7 @@ async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionS
   }
 }
 
-const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
+const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = 15_000;
 const BOOTSTRAP_RETRY_STEP_MS = 500;
 
@@ -402,7 +447,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
           resolvedAuthenticatedGateState = null;
           return bootstrapServerAuth(urlCredential);
         })
-    : bootstrapServerAuth(urlCredential);
+    : Promise.resolve().then(() => bootstrapServerAuth(urlCredential));
   bootstrapPromise = nextPromise;
   // Strip the one-time token after the attempt is visible, so a gate reload caused by the history
   // update joins this attempt instead of starting a competing bootstrap.

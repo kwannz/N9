@@ -82,6 +82,8 @@ export function threadAcceptedStateConverged(
   return sameAcceptedValue(accepted, current);
 }
 
+export const DEFAULT_CONFIRM_TTL_MS = 30_000;
+
 export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
@@ -89,7 +91,9 @@ export function createOptimisticThreadLifecycle(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  options: { readonly confirmTtlMs?: number } = {},
 ) {
+  const confirmTtlMs = options.confirmTtlMs ?? DEFAULT_CONFIRM_TTL_MS;
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
   );
@@ -169,11 +173,16 @@ export function createOptimisticThreadLifecycle(
                 update.sequence = sequence;
                 registry.update(pending, (current) => [...current]);
                 let active = true;
+                let timer: ReturnType<typeof setTimeout> | undefined;
                 let unsubscribeSource: () => void = () => {};
                 let unsubscribeHistory: () => void = () => {};
                 const cleanup = () => {
                   if (!active) return;
                   active = false;
+                  if (timer !== undefined) {
+                    clearTimeout(timer);
+                    timer = undefined;
+                  }
                   unsubscribeSource();
                   unsubscribeHistory();
                   remove();
@@ -216,8 +225,15 @@ export function createOptimisticThreadLifecycle(
                 reconcile();
                 if (active) {
                   const scope = yield* Effect.serviceOption(Scope.Scope);
-                  if (Option.isSome(scope)) {
-                    yield* Scope.addFinalizer(scope.value, Effect.sync(cleanup));
+                  if (active) {
+                    if (Option.isSome(scope)) {
+                      yield* Scope.addFinalizer(scope.value, Effect.sync(cleanup));
+                    } else {
+                      // Without a caller-provided Scope the confirm effect outlives `runAtomCommand`
+                      // completion, so bound the pending overlay and subscriptions with a timer.
+                      // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- A host timer fallback for callers without Scope, after confirm returns.
+                      timer = setTimeout(cleanup, Math.max(0, confirmTtlMs));
+                    }
                   }
                 }
               }),

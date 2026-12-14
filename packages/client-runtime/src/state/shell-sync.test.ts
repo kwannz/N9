@@ -36,7 +36,11 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import {
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+  shellCommandHistoryInvalidated,
+} from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -2499,4 +2503,33 @@ describe("environment shell cold start", () => {
       yield* Deferred.succeed(firstLinks, new Map());
     }),
   );
+});
+
+describe("shell command history invalidation", () => {
+  it("invalidates on same-session bootstrap rewinds and cleared history", () => {
+    const session = {} as RpcSession.RpcSession;
+    const history = { rewind: { generation: 1, session, bootstrap: false } };
+    const dispatched = { session, history };
+    expect(shellCommandHistoryInvalidated(dispatched, undefined)).toBe(true);
+    expect(shellCommandHistoryInvalidated({ session, history: undefined }, undefined)).toBe(false);
+    expect(shellCommandHistoryInvalidated(undefined, undefined)).toBe(false);
+    expect(
+      shellCommandHistoryInvalidated(dispatched, {
+        rewind: { generation: 2, session, bootstrap: true },
+      }),
+    ).toBe(true);
+    expect(
+      shellCommandHistoryInvalidated(
+        { session, history, generation: 1 },
+        {
+          rewind: { generation: 2, session, bootstrap: false },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      shellCommandHistoryInvalidated(dispatched, {
+        synchronizedSession: {} as RpcSession.RpcSession,
+      }),
+    ).toBe(true);
+  });
 });

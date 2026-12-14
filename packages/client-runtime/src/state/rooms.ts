@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type RoomId,
   type RoomMember,
+  type RoomRouteStateSummary,
   type RoomTimelineItem,
 } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
@@ -166,7 +167,14 @@ const LIVE_ROOM_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
-type RoomSnapshot = Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads">;
+export type RoomTimelineSignatureState = Pick<
+  RoomRouteStateSummary,
+  "epoch" | "paused" | "stopReason" | "handoffCount"
+>;
+
+type RoomSnapshot = Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads"> & {
+  readonly state?: RoomTimelineSignatureState | null;
+};
 type RoomMemberRef = Pick<RoomMember, "memberId" | "threadId">;
 
 const memberThreadState = (
@@ -198,37 +206,48 @@ export function roomMemberThreadState(
 }
 
 /**
- * The room's refresh signature: every member thread's activity and message counts, sorted by
- * member id so member order cannot change it. Equal work state, equal signature — a poll that
- * reads the same snapshot can then skip the timeline and summary fetches.
+ * The room's refresh signature: the room route state plus every member thread's activity and
+ * message counts, sorted by member id so member order cannot change it. Equal work state, equal
+ * signature — a poll that reads the same snapshot can then skip the timeline and summary fetches.
  */
 export function roomTimelineSignature(
   snapshot: RoomSnapshot | null | undefined,
   members: ReadonlyArray<RoomMemberRef>,
+  state: RoomTimelineSignatureState | null | undefined = snapshot?.state,
 ): string {
   // One map for every member: a room may have many members and the snapshot many threads, and
   // this runs on each poll.
   const threads = new Map<string, OrchestrationV2ShellSnapshot["threads"][number]>();
   for (const thread of snapshot?.archivedThreads ?? []) threads.set(thread.id, thread);
   for (const thread of snapshot?.threads ?? []) threads.set(thread.id, thread);
-  return members
+  const stateSignature =
+    state == null
+      ? ""
+      : [
+          state.epoch,
+          state.paused ? "paused" : "active",
+          state.stopReason ?? "",
+          state.handoffCount,
+        ].join(":");
+  const memberSignature = members
     .map((member) => {
       const thread = threads.get(member.threadId);
-      const state = thread === undefined ? null : memberThreadState(thread, member);
-      if (state === null) return `${member.memberId}:${member.threadId}:missing`;
+      const threadState = thread === undefined ? null : memberThreadState(thread, member);
+      if (threadState === null) return `${member.memberId}:${member.threadId}:missing`;
       return [
-        state.memberId,
-        state.threadId,
-        state.active ? "live" : "idle",
-        state.status,
-        state.activeRunId ?? "",
-        state.itemCount,
-        state.visibleItemCount,
-        state.needsAttention ? "attention" : "",
+        threadState.memberId,
+        threadState.threadId,
+        threadState.active ? "live" : "idle",
+        threadState.status,
+        threadState.activeRunId ?? "",
+        threadState.itemCount,
+        threadState.visibleItemCount,
+        threadState.needsAttention ? "attention" : "",
       ].join(":");
     })
     .sort()
     .join("|");
+  return `${stateSignature}|${memberSignature}`;
 }
 
 /** Refresh on the first read and whenever the signature moved; an unchanged poll is a no-op. */

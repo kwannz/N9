@@ -82,9 +82,11 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
-interface ShellCommandDispatch {
+export interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];
+  /** Authoritative shell generation at dispatch, when the caller tracked one. */
+  readonly generation?: number;
 }
 
 export interface ShellCommandReceipt {
@@ -96,16 +98,24 @@ export function shellCommandHistoryInvalidated(
   dispatched: ShellCommandDispatch | undefined,
   current: EnvironmentShellState["commandHistory"],
 ): boolean {
-  if (dispatched === undefined || current === undefined) return false;
+  if (dispatched === undefined) return false;
+  if (current === undefined) return dispatched.history !== undefined;
   const { session, history } = dispatched;
   const rewind = current.rewind;
+  if (rewind !== undefined && rewind !== history?.rewind) {
+    const dispatchedGeneration = dispatched.generation ?? history?.rewind?.generation;
+    const generationAdvanced =
+      dispatchedGeneration !== undefined && dispatchedGeneration < rewind.generation;
+    // A same-session bootstrap or snapshot rewind replaces the authoritative shell too.
+    if (rewind.bootstrap || generationAdvanced) return true;
+    if (!rewind.bootstrap || (rewind.session !== undefined && rewind.session !== session)) {
+      return true;
+    }
+  }
   return (
-    (rewind !== undefined &&
-      rewind !== history?.rewind &&
-      (!rewind.bootstrap || (rewind.session !== undefined && rewind.session !== session))) ||
-    (current.synchronizedSession !== undefined &&
-      current.synchronizedSession !== history?.synchronizedSession &&
-      current.synchronizedSession !== session)
+    current.synchronizedSession !== undefined &&
+    current.synchronizedSession !== history?.synchronizedSession &&
+    current.synchronizedSession !== session
   );
 }
 
