@@ -30,6 +30,7 @@ import {
   type RoomUpdateBotInput,
   ModelSelection,
   type RuntimeMode,
+  isRuntimeModeAbove,
 } from "@t4tools/contracts";
 import {
   OrchestrationV2ConversationMessage,
@@ -59,8 +60,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as KeyedLock from "@t4tools/shared/KeyedLock";
 import type { OrchestrationMessageContext } from "@t4tools/contracts";
-// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree.
+import * as ServerConfig from "../config.ts";
+// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree and resolve the fallback bots path.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   acceptProposal,
@@ -82,10 +85,11 @@ import {
 } from "./roomRouter.ts";
 import { projectRoomTimeline, tailRoomTimeline, type RoomTimelineRow } from "./roomProjection.ts";
 import { deriveWorkLedger } from "./workLedger.ts";
-import { appendBotNote, deleteBotNote, normalizeBotNoteText, readBotNotes } from "./botNotes.ts";
+import { appendBotNote, deleteBotNote, readBotNotes } from "./botNotes.ts";
 import {
   createT4BotFilesOnDisk,
   createT4BotFileSyncState,
+  normalizeT4BotNoteText,
   resolveDefaultT4BotsRootDir,
   syncT4BotsFromDisk,
   updateT4BotFilesOnDisk,
@@ -464,15 +468,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (metadata === undefined) return;
     const notes = yield* sql<{ readonly text: string }>`
       SELECT text FROM bot_notes WHERE bot_id = ${botId}
-      ORDER BY created_at, rowid
+      ORDER BY created_at, note_id
     `.pipe(Effect.mapError(toRoomError("read bot notes for disk sync")));
-    yield* Effect.sync(() => {
-      writeT4BotMemoryFile({
-        botsRootDir,
-        state: t4Files,
-        sourceDir: metadata.sourceDir,
-        notesNewestFirst: notes.toReversed().map((note) => note.text),
-      });
+    yield* writeT4BotMemoryFile({
+      botsRootDir,
+      state: t4Files,
+      sourceDir: metadata.sourceDir,
+      notesNewestFirst: notes.toReversed().map((note) => note.text),
     });
   });
 
@@ -1621,15 +1623,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           )
         `.pipe(Effect.mapError(toRoomError("create a bot")));
         if (botsRootDir !== null) {
-          yield* Effect.sync(() => {
-            createT4BotFilesOnDisk({
-              botsRootDir,
-              state: t4Files,
-              botId,
-              name,
-              persona: input.persona,
-              defaultModel: input.defaultModel,
-            });
+          yield* createT4BotFilesOnDisk({
+            botsRootDir,
+            state: t4Files,
+            botId,
+            name,
+            persona: input.persona,
+            defaultModel: input.defaultModel,
           });
         }
         return withT4BotMetadata(
@@ -1689,19 +1689,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (botsRootDir !== null) {
           const metadata = t4Files.metadata.get(input.botId);
           if (metadata !== undefined) {
-            yield* Effect.sync(() => {
-              updateT4BotFilesOnDisk({
-                botsRootDir,
-                state: t4Files,
-                sourceDir: metadata.sourceDir,
-                botId: input.botId,
-                name,
-                persona,
-                nameChanged: name !== current.name,
-                personaChanged: input.persona !== undefined && persona !== current.persona,
-                ...(metadata.agentHint === undefined ? {} : { agentHint: metadata.agentHint }),
-                ...(metadata.avatar === undefined ? {} : { avatar: metadata.avatar }),
-              });
+            yield* updateT4BotFilesOnDisk({
+              botsRootDir,
+              state: t4Files,
+              sourceDir: metadata.sourceDir,
+              botId: input.botId,
+              name,
+              persona,
+              nameChanged: name !== current.name,
+              personaChanged: input.persona !== undefined && persona !== current.persona,
+              ...(metadata.agentHint === undefined ? {} : { agentHint: metadata.agentHint }),
+              ...(metadata.avatar === undefined ? {} : { avatar: metadata.avatar }),
             });
           }
         }
@@ -1799,7 +1797,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           if (hostShell === null) {
             return yield* fail("not_found", "The room's host thread was not found.");
           }
-          const runtimeMode = isModeAbove(bot.runtimeModeLimit, hostShell.runtimeMode)
+          const runtimeMode = isRuntimeModeAbove(bot.runtimeModeLimit, hostShell.runtimeMode)
             ? hostShell.runtimeMode
             : bot.runtimeModeLimit;
           const modelSelection = input.modelSelection ?? bot.defaultModel;
@@ -1836,7 +1834,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           }
           const host = loaded.members.find((member) => member.kind === "human");
           const hostShell = host === undefined ? null : yield* threadShell(host.threadId);
-          if (hostShell !== null && isModeAbove(shell.runtimeMode, hostShell.runtimeMode)) {
+          if (hostShell !== null && isRuntimeModeAbove(shell.runtimeMode, hostShell.runtimeMode)) {
             return yield* fail(
               "mode_ceiling",
               "The member thread runs in a broader mode than the room's host thread. Lower its mode first.",
@@ -2216,26 +2214,41 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const listBotNotes = (botId: BotId) =>
     provideSql(readBotNotes({ botId })).pipe(Effect.mapError(toRoomError("read bot notes")));
 
+  const syncBotsBeforeNoteMutation = Effect.fnUntraced(function* () {
+    if (botsRootDir === null) return;
+    // 首次写回前懒加载元数据；水位未变时只做 lstat 短路，磁盘变更先对齐再写入，避免外部删行被复活。
+    yield* syncBotsFromDisk();
+  });
+
   const addBotNote = Effect.fn("RoomService.addBotNote")(function* (input: {
     readonly botId: BotId;
     readonly text: string;
     readonly source: "person" | "bot";
   }) {
-    const createdAt = yield* nowIso;
-    const appended = yield* provideSql(
-      appendBotNote({
-        noteId: `note:${yield* random.uuidV4()}`,
-        botId: input.botId,
-        text: input.text,
-        source: input.source,
-        createdAt,
+    return yield* lockBots(
+      Effect.gen(function* () {
+        yield* syncBotsBeforeNoteMutation();
+        const text = normalizeT4BotNoteText(input.text);
+        if (text === null) {
+          return yield* fail("invalid_request", "A bot note needs some text.");
+        }
+        const createdAt = yield* nowIso;
+        const appended = yield* provideSql(
+          appendBotNote({
+            noteId: `note:${yield* random.uuidV4()}`,
+            botId: input.botId,
+            text,
+            source: input.source,
+            createdAt,
+          }),
+        ).pipe(Effect.mapError(toRoomError("write a bot note")));
+        if (appended.note.text === "") {
+          return yield* fail("invalid_request", "A bot note needs some text.");
+        }
+        yield* syncBotNotesToDisk(input.botId);
+        return appended.note;
       }),
-    ).pipe(Effect.mapError(toRoomError("write a bot note")));
-    if (appended.note.text === "") {
-      return yield* fail("invalid_request", "A bot note needs some text.");
-    }
-    yield* syncBotNotesToDisk(input.botId);
-    return appended.note;
+    );
   });
 
   /**
@@ -2247,64 +2260,74 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     readonly noteId: string;
     readonly text: string;
   }) {
-    const text = normalizeBotNoteText(input.text);
-    if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
-    const updated = yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const rows = yield* sql<BotNoteRow>`
-            SELECT note_id, bot_id, text, source, created_at
-            FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
-            LIMIT 1
-          `;
-          const existing = rows[0];
-          if (existing === undefined) {
-            return yield* fail("not_found", "That note is not on this bot.");
-          }
-          if (existing.text === text) return botNoteOfRow(existing);
-          const duplicate = yield* sql<BotNoteRow>`
-            SELECT note_id, bot_id, text, source, created_at
-            FROM bot_notes
-            WHERE bot_id = ${input.botId} AND text = ${text} AND note_id <> ${input.noteId}
-            LIMIT 1
-          `;
-          const found = duplicate[0];
-          if (found !== undefined) {
-            yield* sql`
-              DELETE FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
-            `;
-            return botNoteOfRow(found);
-          }
-          yield* sql`
-            UPDATE bot_notes SET text = ${text}
-            WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
-          `;
-          return botNoteOfRow({ ...existing, text });
-        }),
-      )
-      .pipe(
-        Effect.mapError((cause) =>
-          isRoomError(cause)
-            ? cause
-            : new RoomError({
-                code: "internal",
-                message: "The room store could not edit a bot note.",
-              }),
-        ),
-      );
-    yield* syncBotNotesToDisk(input.botId);
-    return updated;
+    return yield* lockBots(
+      Effect.gen(function* () {
+        yield* syncBotsBeforeNoteMutation();
+        const text = normalizeT4BotNoteText(input.text);
+        if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
+        const updated = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql<BotNoteRow>`
+                SELECT note_id, bot_id, text, source, created_at
+                FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+                LIMIT 1
+              `;
+              const existing = rows[0];
+              if (existing === undefined) {
+                return yield* fail("not_found", "That note is not on this bot.");
+              }
+              if (existing.text === text) return botNoteOfRow(existing);
+              const duplicate = yield* sql<BotNoteRow>`
+                SELECT note_id, bot_id, text, source, created_at
+                FROM bot_notes
+                WHERE bot_id = ${input.botId} AND text = ${text} AND note_id <> ${input.noteId}
+                LIMIT 1
+              `;
+              const found = duplicate[0];
+              if (found !== undefined) {
+                yield* sql`
+                  DELETE FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+                `;
+                return botNoteOfRow(found);
+              }
+              yield* sql`
+                UPDATE bot_notes SET text = ${text}
+                WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+              `;
+              return botNoteOfRow({ ...existing, text });
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isRoomError(cause)
+                ? cause
+                : new RoomError({
+                    code: "internal",
+                    message: "The room store could not edit a bot note.",
+                  }),
+            ),
+          );
+        yield* syncBotNotesToDisk(input.botId);
+        return updated;
+      }),
+    );
   });
 
   const removeBotNote = Effect.fn("RoomService.removeBotNote")(function* (input: {
     readonly botId: BotId;
     readonly noteId: string;
   }) {
-    const removed = yield* provideSql(deleteBotNote(input)).pipe(
-      Effect.mapError(toRoomError("delete a bot note")),
+    return yield* lockBots(
+      Effect.gen(function* () {
+        yield* syncBotsBeforeNoteMutation();
+        const removed = yield* provideSql(deleteBotNote(input)).pipe(
+          Effect.mapError(toRoomError("delete a bot note")),
+        );
+        if (removed) yield* syncBotNotesToDisk(input.botId);
+        return removed;
+      }),
     );
-    if (removed) yield* syncBotNotesToDisk(input.botId);
-    return removed;
   });
 
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
@@ -2613,16 +2636,6 @@ const decodeProjectionMessage = (raw: string): OrchestrationV2ConversationMessag
   );
 };
 
-const isModeAbove = (mode: RuntimeMode, ceiling: RuntimeMode): boolean => {
-  const rank: Record<RuntimeMode, number> = {
-    "approval-required": 0,
-    "auto-accept-edits": 1,
-    auto: 2,
-    "full-access": 3,
-  };
-  return rank[mode] > rank[ceiling];
-};
-
 interface ResolvedRoomServiceOptions {
   readonly botsRootDir: string | null;
 }
@@ -2631,16 +2644,28 @@ export interface RoomServiceOptions {
   readonly botsRootDir?: string | null;
 }
 
-const resolveBotsRootDir = (value: string | null | undefined): string | null => {
+const resolveBotsRootDir = (
+  value: string | null | undefined,
+  fallbackRootDir?: string,
+): string | null => {
   if (value === null) return null;
-  if (value === undefined) return resolveDefaultT4BotsRootDir();
+  if (value === undefined) {
+    return resolveDefaultT4BotsRootDir(fallbackRootDir === undefined ? {} : { fallbackRootDir });
+  }
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
 };
 
 /** @public */
-export const makeWithOptions = (options: RoomServiceOptions = {}) =>
-  make({ botsRootDir: resolveBotsRootDir(options.botsRootDir) });
+export const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function* (
+  options: RoomServiceOptions = {},
+) {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fallbackRootDir = Option.isSome(config)
+    ? NodePath.join(config.value.stateDir, "t4-bots")
+    : undefined;
+  return yield* make({ botsRootDir: resolveBotsRootDir(options.botsRootDir, fallbackRootDir) });
+});
 
 export const layerWithOptions = (options: RoomServiceOptions = {}) =>
   Layer.effect(RoomService, makeWithOptions(options));

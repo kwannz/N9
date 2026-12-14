@@ -76,6 +76,8 @@ const writeSampleBotDir = (
 };
 
 const sampleMemory = (fact: string) => `${T4_BOT_MEMORY_HEADER}- ${fact}\n`;
+const futureIso = (iso: string, offsetMs: number): string =>
+  DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(iso), { milliseconds: offsetMs }));
 
 describe("t4 bot file path safety", () => {
   it.effect("property: arbitrary strings resolve only when they are safe direct child slugs", () =>
@@ -198,7 +200,7 @@ describe("t4 bot disk to SQLite sync", () => {
             model: "gemini-2.5-pro",
           }),
         );
-        assert.strictEqual(rows[0]!.runtime_mode_limit, "full-access");
+        assert.strictEqual(rows[0]!.runtime_mode_limit, "approval-required");
         const metadata = state.metadata.get(BotId.make("bot:t4:disk-uuid-1"));
         assert.deepStrictEqual(metadata, {
           sourceDir: "bug-investigation",
@@ -248,8 +250,10 @@ describe("t4 bot disk to SQLite sync", () => {
           NodeFS.readFileSync(NodePath.join(sample, "memory", "journal", "note.md"), "utf8"),
           "keep memory untouched\n",
         );
-      }).pipe(Effect.provide(database));
-      NodeFS.rmSync(work, { recursive: true, force: true });
+      }).pipe(
+        Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
     }),
   );
 
@@ -323,8 +327,10 @@ describe("t4 bot disk to SQLite sync", () => {
           notes.map((note) => note.text),
           ["adopted fact"],
         );
-      }).pipe(Effect.provide(database));
-      NodeFS.rmSync(work, { recursive: true, force: true });
+      }).pipe(
+        Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
     }),
   );
 });
@@ -486,8 +492,293 @@ describe("t4 bot UI and disk writeback", () => {
           assert.strictEqual(createdJson.id, created.id);
           assert.strictEqual(createdJson.name, "red");
           assert.strictEqual(createdJson.agent, "claude");
-        }).pipe(Effect.provide(Layer.merge(database, roomLayer)));
-        NodeFS.rmSync(work, { recursive: true, force: true });
+        }).pipe(
+          Effect.provide(Layer.merge(database, roomLayer)),
+          Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+        );
       }),
+  );
+});
+
+describe("t4 bot sync security, watermarks, and bidirectional notes", () => {
+  const buildRoomLayer = (work: string, botsRoot: string) => {
+    const database = NodeSqliteClient.layer({ filename: NodePath.join(work, "statev2.sqlite") });
+    const secureRandom = Layer.succeed(
+      SecureRandom.SecureRandom,
+      SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
+    );
+    const threads = Layer.succeed(
+      ThreadManagementService.ThreadManagementService,
+      {} as ThreadManagementService.ThreadManagementService["Service"],
+    );
+    const roomLayer = RoomService.layerWithOptions({ botsRootDir: botsRoot }).pipe(
+      Layer.provide(database),
+      Layer.provide(secureRandom),
+      Layer.provide(threads),
+    );
+    return { database, roomLayer };
+  };
+
+  it.effect("refuses to read a symlinked SOUL.md and keeps the existing persona", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-symlink-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "symlinked", {
+        id: "symlink-id",
+        name: "Symlink Bot",
+        agent: "pi",
+        avatar: "",
+        soul: "real persona\n",
+        memory: sampleMemory("safe fact"),
+      });
+      const secret = NodePath.join(work, "outside-secret.md");
+      writeText(secret, "TOP SECRET SOUL\n");
+      const database = NodeSqliteClient.layer({
+        filename: NodePath.join(work, "statev2.sqlite"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const state = createT4BotFileSyncState();
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-01T00:00:00.000Z",
+        });
+        NodeFS.rmSync(NodePath.join(sample, "SOUL.md"));
+        NodeFS.symlinkSync(secret, NodePath.join(sample, "SOUL.md"));
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-02T00:00:00.000Z",
+        });
+        const [row] = yield* sql<{ readonly persona: string }>`
+          SELECT persona FROM bots WHERE bot_id = 'bot:t4:symlink-id'
+        `;
+        assert.strictEqual(row?.persona, "real persona\n");
+        assert.notInclude(row?.persona ?? "", "TOP SECRET");
+      }).pipe(
+        Effect.provide(database),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect(
+    "short-circuits unchanged mtimes with zero reads and SQL and advances memory watermarks",
+    () =>
+      Effect.gen(function* () {
+        const work = tempDir("t4-bot-watermark-");
+        const botsRoot = NodePath.join(work, "t4-bots");
+        const sample = writeSampleBotDir(botsRoot, "watermark", {
+          id: "watermark-id",
+          name: "Watermark Bot",
+          agent: "pi",
+          avatar: "",
+          soul: "original soul\n",
+          memory: `${T4_BOT_MEMORY_HEADER}- first fact\nplain second fact\n`,
+        });
+        const database = NodeSqliteClient.layer({
+          filename: NodePath.join(work, "statev2.sqlite"),
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const state = createT4BotFileSyncState();
+          yield* syncT4BotsFromDisk({
+            botsRootDir: botsRoot,
+            state,
+            now: "2026-01-01T00:00:00.000Z",
+          });
+          const noteTexts = () =>
+            readBotNotes({ botId: BotId.make("bot:t4:watermark-id") }).pipe(
+              Effect.map((notes) => notes.map((note) => note.text)),
+            );
+          assert.deepStrictEqual(yield* noteTexts(), ["plain second fact", "first fact"]);
+
+          const soulPath = NodePath.join(sample, "SOUL.md");
+          const memoryPath = NodePath.join(sample, "MEMORY.md");
+          const soulStat = NodeFS.statSync(soulPath);
+          const memoryStat = NodeFS.statSync(memoryPath);
+          writeText(soulPath, "changed without mtime change\n");
+          writeText(memoryPath, `${T4_BOT_MEMORY_HEADER}- should not be read\n`);
+          NodeFS.utimesSync(soulPath, soulStat.atimeMs / 1000, soulStat.mtimeMs / 1000);
+          NodeFS.utimesSync(memoryPath, memoryStat.atimeMs / 1000, memoryStat.mtimeMs / 1000);
+          // Same mtime watermark: no readFile and no SQL, so the tampered content is ignored.
+          yield* syncT4BotsFromDisk({
+            botsRootDir: botsRoot,
+            state,
+            now: "2026-01-02T00:00:00.000Z",
+          });
+          const [unchanged] = yield* sql<{ readonly persona: string }>`
+          SELECT persona FROM bots WHERE bot_id = 'bot:t4:watermark-id'
+        `;
+          assert.strictEqual(unchanged?.persona, "original soul\n");
+          assert.deepStrictEqual(yield* noteTexts(), ["plain second fact", "first fact"]);
+
+          // A real memory mtime change whose lines all already exist advances the watermark even though no note row is added.
+          writeText(memoryPath, `${T4_BOT_MEMORY_HEADER}- first fact\nplain second fact\n`);
+          setMtime(memoryPath, "2026-02-01T00:00:00.000Z");
+          yield* syncT4BotsFromDisk({
+            botsRootDir: botsRoot,
+            state,
+            now: "2026-02-02T00:00:00.000Z",
+          });
+          assert.deepStrictEqual(yield* noteTexts(), ["plain second fact", "first fact"]);
+          yield* sql`DROP TABLE bots`;
+          yield* syncT4BotsFromDisk({
+            botsRootDir: botsRoot,
+            state,
+            now: "2026-02-03T00:00:00.000Z",
+          });
+        }).pipe(
+          Effect.provide(database),
+          Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+        );
+      }),
+  );
+
+  it.effect("property: UI note edits and external restores never collide on primary keys", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-pk-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "pk-bot", {
+        id: "pk-id",
+        name: "PK Bot",
+        agent: "pi",
+        avatar: "",
+        soul: "soul\n",
+        memory: sampleMemory("initial fact"),
+      });
+      const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+      const samples = fc.sample(
+        fc.tuple(fc.stringMatching(/^[a-z]{1,10}$/u), fc.stringMatching(/^[a-z]{1,10}$/u)),
+        { numRuns: 250, seed: 0x51a7_2501 },
+      );
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const rooms = yield* RoomService.RoomService;
+        const listed = yield* rooms.listBots();
+        const bot = listed.bots[0]!;
+        const memoryPath = NodePath.join(sample, "MEMORY.md");
+        for (const [index, [originalPart, editedPart]] of samples.entries()) {
+          const original = `original-${index}-${originalPart}`;
+          const edited = `edited-${index}-${editedPart}`;
+          writeText(memoryPath, `${T4_BOT_MEMORY_HEADER}- ${original}\n`);
+          setMtime(memoryPath, futureIso("2099-01-01T00:00:00.000Z", index * 3_000));
+          yield* rooms.listBots();
+          const before = yield* rooms.listBotNotes(bot.id);
+          const existing = before.find((note) => note.text === original);
+          assert.isDefined(existing, `original ${original}`);
+          yield* rooms.updateBotNote({
+            botId: bot.id,
+            noteId: existing!.noteId,
+            text: edited,
+          });
+          writeText(memoryPath, `${T4_BOT_MEMORY_HEADER}- ${original}\n`);
+          setMtime(memoryPath, futureIso("2099-01-02T00:00:00.000Z", index * 3_000));
+          yield* rooms.listBots();
+          const after = yield* rooms.listBotNotes(bot.id);
+          assert.deepStrictEqual(
+            after.map((note) => note.text),
+            [original],
+            `cycle ${index}`,
+          );
+        }
+      }).pipe(
+        Effect.provide(Layer.merge(database, roomLayer)),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect("property: external line deletions stay deleted through resync and UI writeback", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-delete-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "delete-bot", {
+        id: "delete-id",
+        name: "Delete Bot",
+        agent: "pi",
+        avatar: "",
+        soul: "soul\n",
+        memory: sampleMemory("initial fact"),
+      });
+      const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+      const cases = fc.sample(
+        fc.tuple(
+          fc.array(fc.stringMatching(/^[a-z]{2,8}$/u), { minLength: 2, maxLength: 4 }),
+          fc.integer({ min: 0, max: 3 }),
+        ),
+        { numRuns: 250, seed: 0x51a7_2502 },
+      );
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const rooms = yield* RoomService.RoomService;
+        const listed = yield* rooms.listBots();
+        const bot = listed.bots[0]!;
+        const memoryPath = NodePath.join(sample, "MEMORY.md");
+        for (const [index, [parts, dropSeed]] of cases.entries()) {
+          const notes = parts.map((part, offset) => `note-${index}-${offset}-${part}`);
+          const dropIndex = dropSeed % notes.length;
+          const kept = notes.filter((_, offset) => offset !== dropIndex);
+          const dropped = notes[dropIndex]!;
+          writeText(
+            memoryPath,
+            `${T4_BOT_MEMORY_HEADER}## Notes\n${notes.map((note) => `- ${note}`).join("\n")}\n`,
+          );
+          setMtime(memoryPath, futureIso("2099-02-01T00:00:00.000Z", index * 4_000));
+          yield* rooms.listBots();
+          const synced = yield* rooms.listBotNotes(bot.id);
+          assert.sameMembers(
+            synced.map((note) => note.text),
+            notes,
+            `initial ${index}`,
+          );
+
+          writeText(
+            memoryPath,
+            `${T4_BOT_MEMORY_HEADER}## Notes\n${kept.map((note) => `- ${note}`).join("\n")}\n`,
+          );
+          setMtime(memoryPath, futureIso("2099-02-02T00:00:00.000Z", index * 4_000));
+          yield* rooms.listBots();
+          const afterDelete = yield* rooms.listBotNotes(bot.id);
+          assert.sameMembers(
+            afterDelete.map((note) => note.text),
+            kept,
+            `deleted ${index}`,
+          );
+          assert.notInclude(
+            afterDelete.map((note) => note.text),
+            dropped,
+          );
+
+          const added = `added-${index}\nfolded`;
+          const addedNote = yield* rooms.addBotNote({
+            botId: bot.id,
+            text: added,
+            source: "person",
+          });
+          assert.strictEqual(addedNote.text, `added-${index} folded`);
+          const disk = NodeFS.readFileSync(memoryPath, "utf8");
+          assert.include(disk, "## Notes");
+          assert.include(disk, `- added-${index} folded\n`);
+          for (const note of kept) assert.include(disk, `- ${note}\n`);
+          assert.notInclude(disk, `- ${dropped}\n`);
+          const finalNotes = yield* rooms.listBotNotes(bot.id);
+          assert.notInclude(
+            finalNotes.map((note) => note.text),
+            dropped,
+          );
+          assert.include(
+            finalNotes.map((note) => note.text),
+            addedNote.text,
+          );
+        }
+      }).pipe(
+        Effect.provide(Layer.merge(database, roomLayer)),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
   );
 });

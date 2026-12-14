@@ -106,7 +106,38 @@ export const roomDeliveryId = (
 
 // 邮箱主文里的 @ 不是点名：只有行首、空白、标点或 Unicode 名称字符之后的 @ 才算。
 const MENTION = /(?<![A-Za-z0-9._+-])@([^\s@]+)/gu;
-const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》]+$/u;
+const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]+$/u;
+
+const stripFencedCodeBlocks = (text: string): string => {
+  const lines = text.split("\n");
+  const output: Array<string> = [];
+  let fence: { readonly char: "`" | "~"; readonly length: number } | null = null;
+  for (const line of lines) {
+    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (fence === null) {
+      if (marker !== undefined) {
+        fence = { char: marker[0] as "`" | "~", length: marker.length };
+        output.push("");
+        continue;
+      }
+      output.push(line);
+      continue;
+    }
+    if (
+      marker !== undefined &&
+      marker[0] === fence.char &&
+      marker.length >= fence.length &&
+      line.slice(line.indexOf(marker) + marker.length).trim().length === 0
+    ) {
+      fence = null;
+    }
+    output.push("");
+  }
+  return output.join("\n");
+};
+
+const INLINE_CODE = /(`+)[^`\n]*?\1/gu;
+const MENTION_PREFIX_BOUNDARY = /^[A-Za-z0-9._+-]$/u;
 
 export interface RoomMentions {
   readonly everyone: boolean;
@@ -119,17 +150,35 @@ export function parseRoomMentions(
   text: string,
   members: ReadonlyArray<Pick<RoomRouteMember, "name">>,
 ): RoomMentions {
-  const known = new Set(members.map((member) => member.name.toLowerCase()));
+  const known = new Set(
+    members
+      .map((member) => member.name.normalize("NFC").toLowerCase())
+      .filter((name) => name.length > 0),
+  );
+  const knownByLength = [...known].sort((left, right) => right.length - left.length);
   const names = new Set<string>();
   let everyone = false;
-  for (const match of text.matchAll(MENTION)) {
-    const token = match[1]?.replace(MENTION_TRAILING, "").toLowerCase();
+  const searchable = stripFencedCodeBlocks(text.normalize("NFC"))
+    .replace(INLINE_CODE, " ")
+    .normalize("NFC");
+  for (const match of searchable.matchAll(MENTION)) {
+    const token = match[1]?.replace(MENTION_TRAILING, "").normalize("NFC").toLowerCase();
     if (token === undefined || token.length === 0) continue;
     if (token === "everyone") {
       everyone = true;
       continue;
     }
-    if (known.has(token)) names.add(token);
+    if (known.has(token)) {
+      names.add(token);
+      continue;
+    }
+    for (const candidate of knownByLength) {
+      if (!token.startsWith(candidate)) continue;
+      const nextChar = token[candidate.length];
+      if (nextChar !== undefined && MENTION_PREFIX_BOUNDARY.test(nextChar)) continue;
+      names.add(candidate);
+      break;
+    }
   }
   return { everyone, names: [...names] };
 }
@@ -143,7 +192,7 @@ export function humanRecipients(
   if (policy === "all" || mentions.everyone) return bots.map((member) => member.memberId);
   const named = new Set(mentions.names);
   return bots
-    .filter((member) => named.has(member.name.toLowerCase()))
+    .filter((member) => named.has(member.name.normalize("NFC").toLowerCase()))
     .map((member) => member.memberId);
 }
 
@@ -151,9 +200,11 @@ export function resolveMemberByName(
   members: ReadonlyArray<RoomRouteMember>,
   name: string,
 ): RoomRouteMember | null {
-  const wanted = name.replace(/^@/u, "").trim().toLowerCase();
+  const wanted = name.replace(/^@/u, "").normalize("NFC").trim().toLowerCase();
   return (
-    members.find((member) => member.kind === "bot" && member.name.toLowerCase() === wanted) ?? null
+    members.find(
+      (member) => member.kind === "bot" && member.name.normalize("NFC").toLowerCase() === wanted,
+    ) ?? null
   );
 }
 

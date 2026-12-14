@@ -1,8 +1,11 @@
 // 职责：在 botsRootDir 与 SQLite 的 bots/bot_notes 之间双向同步 T4 Bot 文件，并管理内存态磁盘元数据。
 // 边界：只读写安全子目录下的 bot.json、SOUL.md、MEMORY.md；不触碰 AGENTS.md、memory/**、specs/** 等其它历史文件，也不改 DB schema。
-// 核心不变量：子目录 slug 必须安全且解析后严格是 root 直接子级；磁盘写回用同目录临时文件 + rename 原子替换；记录自写回 mtime 防止同步抖动。
-// oxlint-disable effecttsgo/node-builtin-import -- Bot 文件同步需要目录扫描与同目录临时文件 + renameSync 的原子写回，Effect FileSystem 无法提供同等保证。
+// 核心不变量：子目录 slug 必须安全且解析后严格是 root 直接子级；磁盘读前先 lstat 拒绝软链；写回用同目录临时文件 + 异步 rename 原子替换；
+// 三文件 mtime 水位未变时扫描不读文件也不查 SQL；记事正文统一折行后入库并按 created_at, note_id 稳定排序。
+// oxlint-disable effecttsgo/node-builtin-import -- Bot 文件同步需要目录扫描、lstat 防护与同目录临时文件 + rename 的原子写回。
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   BotId,
@@ -16,12 +19,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
-import { appendBotNote } from "./botNotes.ts";
+import { appendBotNote, deleteBotNote, normalizeBotNoteText, readBotNotes } from "./botNotes.ts";
 
 const BOT_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 const BOT_DIR_SLUG = /^[A-Za-z0-9._-]+$/u;
 const MEMORY_DESCRIPTION_PREFIX = "One line per fact, newest first.";
-const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
+const IMPORTED_RUNTIME_MODE: RuntimeMode = "approval-required";
 const DEFAULT_MODEL: ModelSelection = {
   instanceId: ProviderInstanceId.make("t4"),
   model: "deepseek-chat",
@@ -37,14 +40,22 @@ export interface T4BotMetadata {
   readonly avatar?: string;
 }
 
+export interface T4BotDiskWatermark {
+  readonly botMtimeMs: number | null;
+  readonly soulMtimeMs: number | null;
+  readonly memoryMtimeMs: number | null;
+}
+
 export interface T4BotFileSyncState {
   readonly metadata: Map<BotId, T4BotMetadata>;
   readonly writtenAt: Map<string, number>;
+  readonly syncedMtimes: Map<string, T4BotDiskWatermark>;
 }
 
 export const createT4BotFileSyncState = (): T4BotFileSyncState => ({
   metadata: new Map(),
   writtenAt: new Map(),
+  syncedMtimes: new Map(),
 });
 
 export interface T4BotDiskEntry {
@@ -55,11 +66,13 @@ export interface T4BotDiskEntry {
   readonly avatar: string | null;
   readonly soul: string | null;
   readonly memories: ReadonlyArray<string>;
+  readonly memoryPresent: boolean;
+  readonly botMtimeMs: number | null;
   readonly soulMtimeMs: number | null;
   readonly memoryMtimeMs: number | null;
 }
 
-const isDirectory = (path: string): boolean => {
+const isDirectorySync = (path: string): boolean => {
   try {
     return NodeFS.statSync(path).isDirectory();
   } catch (_error) {
@@ -67,19 +80,22 @@ const isDirectory = (path: string): boolean => {
   }
 };
 
-/** 向上查找仓库根目录的 t4-bots；T4_BOTS_DIR 可显式覆盖，找不到时返回 null。 */
-export const resolveDefaultT4BotsRootDir = (): string | null => {
+/** 向上查找仓库根目录的 t4-bots；T4_BOTS_DIR 可显式覆盖，找不到时使用 fallbackRootDir 或返回 null。 */
+export const resolveDefaultT4BotsRootDir = (
+  options: { readonly fallbackRootDir?: string | null } = {},
+): string | null => {
   const configured = process.env[T4_BOTS_DIR_ENV]?.trim();
   if (configured !== undefined && configured.length > 0) return NodePath.resolve(configured);
   let dir = NodePath.resolve(import.meta.dirname);
   for (let depth = 0; depth < 8; depth += 1) {
     const candidate = NodePath.join(dir, "t4-bots");
-    if (isDirectory(candidate)) return candidate;
+    if (isDirectorySync(candidate)) return candidate;
     const parent = NodePath.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  return null;
+  const fallback = options.fallbackRootDir?.trim();
+  return fallback !== undefined && fallback.length > 0 ? NodePath.resolve(fallback) : null;
 };
 
 export const isSafeBotSlug = (slug: string): boolean =>
@@ -104,6 +120,11 @@ const resolveBotFilePath = (
 };
 
 export const normalizeT4BotName = (raw: string): string => raw.trim().replace(/\s+/gu, "_");
+
+/** 记事入库与磁盘写回共用同一折行规范：换行折为空格并裁剪空白。 */
+export function normalizeT4BotNoteText(text: string): string | null {
+  return normalizeBotNoteText(text.replace(/\r\n?|\n/gu, " "));
+}
 
 const t4BotNameForDisk = (rawName: string, fallbackSlug: string): string => {
   const normalized = normalizeT4BotName(rawName.length > 0 ? rawName : fallbackSlug);
@@ -171,8 +192,8 @@ export const parseT4BotMemory = (content: string): ReadonlyArray<string> => {
 
 export const formatT4BotMemory = (notesNewestFirst: ReadonlyArray<string>): string =>
   `${T4_BOT_MEMORY_HEADER}${notesNewestFirst
-    .map((note) => note.trim().replace(/\r?\n/gu, " "))
-    .filter((note) => note.length > 0)
+    .map(normalizeT4BotNoteText)
+    .filter((note): note is string => note !== null)
     .map((note) => `- ${note}\n`)
     .join("")}`;
 
@@ -199,55 +220,144 @@ const parseBotJson = (raw: string): RawBotJson => {
   }
 };
 
-const readTextFile = (path: string): string | null => {
+const isEnoent = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  (error as { readonly code?: unknown }).code === "ENOENT";
+
+const lstatOrUndefined = async (path: string): Promise<NodeFS.Stats | undefined> => {
   try {
-    return NodeFS.readFileSync(path, "utf8");
+    return await NodeFSP.lstat(path);
+  } catch (error) {
+    if (isEnoent(error)) return undefined;
+    return undefined;
+  }
+};
+
+interface RegularFileStat {
+  readonly mtimeMs: number | null;
+  readonly skipped: "symlink" | "non_file" | null;
+}
+
+const lstatRegularFile = async (path: string): Promise<RegularFileStat> => {
+  const stats = await lstatOrUndefined(path);
+  if (stats === undefined) return { mtimeMs: null, skipped: null };
+  if (stats.isSymbolicLink()) return { mtimeMs: null, skipped: "symlink" };
+  if (!stats.isFile()) return { mtimeMs: null, skipped: "non_file" };
+  return { mtimeMs: stats.mtimeMs, skipped: null };
+};
+
+const readRegularTextFile = async (path: string): Promise<string | null> => {
+  try {
+    return await NodeFSP.readFile(path, "utf8");
   } catch (_error) {
     return null;
   }
 };
 
-const readMtimeMs = (path: string): number | null => {
-  try {
-    return NodeFS.statSync(path).mtimeMs;
-  } catch (_error) {
-    return null;
-  }
+/** 更新 bot.json 前先 lstat，软链或非普通文件一律按缺失处理，避免跟随链接读取。 */
+const readSafeTextFile = async (path: string): Promise<string | null> => {
+  const stat = await lstatRegularFile(path);
+  if (stat.mtimeMs === null) return null;
+  return readRegularTextFile(path);
 };
 
-const scanT4BotsDirectory = (botsRootDir: string): ReadonlyArray<T4BotDiskEntry> => {
+const watermarkKey = (botsRootDir: string, slug: string): string =>
+  `${NodePath.resolve(botsRootDir)}\u0000${slug}`;
+
+const sameWatermark = (left: T4BotDiskWatermark | undefined, right: T4BotDiskWatermark): boolean =>
+  left !== undefined &&
+  left.botMtimeMs === right.botMtimeMs &&
+  left.soulMtimeMs === right.soulMtimeMs &&
+  left.memoryMtimeMs === right.memoryMtimeMs;
+
+interface ScanT4BotsResult {
+  readonly entries: ReadonlyArray<{
+    readonly entry: T4BotDiskEntry;
+    readonly watermark: T4BotDiskWatermark;
+  }>;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+const scanT4BotsDirectory = async (
+  botsRootDir: string,
+  state: T4BotFileSyncState,
+): Promise<ScanT4BotsResult> => {
   const root = NodePath.resolve(botsRootDir);
-  let entries: ReadonlyArray<{ readonly name: string; isDirectory: () => boolean }>;
+  let entries: ReadonlyArray<{ readonly name: string }>;
   try {
-    entries = NodeFS.readdirSync(root, { withFileTypes: true });
+    entries = await NodeFSP.readdir(root, { withFileTypes: true });
   } catch (_error) {
-    return [];
+    return { entries: [], warnings: [] };
   }
-  const result: Array<T4BotDiskEntry> = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !isSafeBotSlug(entry.name)) continue;
-    const directory = resolveBotDirectory(root, entry.name);
-    if (directory === null) continue;
-    const botJsonPath = NodePath.join(directory, "bot.json");
-    const soulPath = NodePath.join(directory, "SOUL.md");
-    const memoryPath = NodePath.join(directory, "MEMORY.md");
-    const botJsonRaw = readTextFile(botJsonPath);
-    const botJson = botJsonRaw === null ? {} : parseBotJson(botJsonRaw);
-    const soul = readTextFile(soulPath);
-    const memory = readTextFile(memoryPath);
-    result.push({
-      slug: entry.name,
-      botJsonId: botJson.id ?? null,
-      name: t4BotNameForDisk(botJson.name ?? entry.name, entry.name),
-      agentHint: botJson.agent ?? null,
-      avatar: botJson.avatar ?? null,
-      soul,
-      memories: memory === null ? [] : parseT4BotMemory(memory),
-      soulMtimeMs: soul === null ? null : readMtimeMs(soulPath),
-      memoryMtimeMs: memory === null ? null : readMtimeMs(memoryPath),
-    });
+  const result: Array<{
+    readonly entry: T4BotDiskEntry;
+    readonly watermark: T4BotDiskWatermark;
+  }> = [];
+  const warnings: Array<string> = [];
+  for (const dirent of entries) {
+    if (!isSafeBotSlug(dirent.name)) continue;
+    try {
+      const directory = resolveBotDirectory(root, dirent.name);
+      if (directory === null) continue;
+      const directoryStats = await lstatOrUndefined(directory);
+      if (directoryStats === undefined) continue;
+      if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
+        if (directoryStats.isSymbolicLink()) {
+          warnings.push(`Skipped symbolic link bot folder: ${dirent.name}`);
+        }
+        continue;
+      }
+      const botJsonPath = NodePath.join(directory, "bot.json");
+      const soulPath = NodePath.join(directory, "SOUL.md");
+      const memoryPath = NodePath.join(directory, "MEMORY.md");
+      const botStat = await lstatRegularFile(botJsonPath);
+      const soulStat = await lstatRegularFile(soulPath);
+      const memoryStat = await lstatRegularFile(memoryPath);
+      if (botStat.skipped !== null) {
+        warnings.push(`Skipped ${botStat.skipped} bot.json in ${dirent.name}`);
+      }
+      if (soulStat.skipped !== null) {
+        warnings.push(`Skipped ${soulStat.skipped} SOUL.md in ${dirent.name}`);
+      }
+      if (memoryStat.skipped !== null) {
+        warnings.push(`Skipped ${memoryStat.skipped} MEMORY.md in ${dirent.name}`);
+      }
+      const watermark: T4BotDiskWatermark = {
+        botMtimeMs: botStat.mtimeMs,
+        soulMtimeMs: soulStat.mtimeMs,
+        memoryMtimeMs: memoryStat.mtimeMs,
+      };
+      if (sameWatermark(state.syncedMtimes.get(watermarkKey(root, dirent.name)), watermark)) {
+        continue;
+      }
+      const botJsonRaw = botStat.mtimeMs === null ? null : await readRegularTextFile(botJsonPath);
+      const botJson = botJsonRaw === null ? {} : parseBotJson(botJsonRaw);
+      const soul = soulStat.mtimeMs === null ? null : await readRegularTextFile(soulPath);
+      const memory = memoryStat.mtimeMs === null ? null : await readRegularTextFile(memoryPath);
+      result.push({
+        entry: {
+          slug: dirent.name,
+          botJsonId: botJson.id ?? null,
+          name: t4BotNameForDisk(botJson.name ?? dirent.name, dirent.name),
+          agentHint: botJson.agent ?? null,
+          avatar: botJson.avatar ?? null,
+          soul,
+          memories: memory === null ? [] : parseT4BotMemory(memory),
+          memoryPresent: memory !== null,
+          botMtimeMs: watermark.botMtimeMs,
+          soulMtimeMs: watermark.soulMtimeMs,
+          memoryMtimeMs: watermark.memoryMtimeMs,
+        },
+        watermark,
+      });
+    } catch (_error) {
+      warnings.push(`Skipped unreadable T4 bot folder: ${dirent.name}`);
+    }
   }
-  return result.sort((left, right) => left.slug.localeCompare(right.slug));
+  result.sort((left, right) => left.entry.slug.localeCompare(right.entry.slug));
+  return { entries: result, warnings };
 };
 
 const fileKey = (botsRootDir: string, slug: string, fileName: string): string =>
@@ -255,37 +365,65 @@ const fileKey = (botsRootDir: string, slug: string, fileName: string): string =>
 
 let tempFileCounter = 0;
 
-const atomicWriteBotFile = (
+const atomicWriteBotFile = Effect.fn("t4BotFiles.atomicWriteBotFile")(function* (
   botsRootDir: string,
   state: T4BotFileSyncState,
   slug: string,
   fileName: "bot.json" | "SOUL.md" | "MEMORY.md",
   content: string,
-): boolean => {
+) {
   const directory = resolveBotDirectory(botsRootDir, slug);
   if (directory === null) return false;
-  try {
-    const existing = NodeFS.lstatSync(directory, { throwIfNoEntry: false });
-    if (existing?.isSymbolicLink()) return false;
-    if (existing === undefined) NodeFS.mkdirSync(directory, { recursive: true });
-    const target = resolveBotFilePath(botsRootDir, slug, fileName);
-    if (target === null) return false;
-    tempFileCounter += 1;
-    const temp = NodePath.join(directory, `.${fileName}.${process.pid}.${tempFileCounter}.tmp`);
+  const target = resolveBotFilePath(botsRootDir, slug, fileName);
+  if (target === null) return false;
+  return yield* Effect.promise(async () => {
     try {
-      NodeFS.writeFileSync(temp, content, "utf8");
-      NodeFS.renameSync(temp, target);
-    } catch (error) {
-      NodeFS.rmSync(temp, { force: true });
-      throw error;
+      const existingDirectory = await lstatOrUndefined(directory);
+      if (existingDirectory?.isSymbolicLink()) return false;
+      if (existingDirectory === undefined) {
+        await NodeFSP.mkdir(directory, { recursive: true });
+      } else if (!existingDirectory.isDirectory()) {
+        return false;
+      }
+      const existingTarget = await lstatOrUndefined(target);
+      if (
+        existingTarget !== undefined &&
+        (existingTarget.isSymbolicLink() || !existingTarget.isFile())
+      ) {
+        return false;
+      }
+      tempFileCounter += 1;
+      const temp = NodePath.join(directory, `.${fileName}.${process.pid}.${tempFileCounter}.tmp`);
+      try {
+        await NodeFSP.writeFile(temp, content, "utf8");
+        await NodeFSP.rename(temp, target);
+      } catch (error) {
+        await NodeFSP.rm(temp, { force: true }).catch(() => {});
+        throw error;
+      }
+      const writtenStats = await NodeFSP.stat(target);
+      const written = writtenStats.mtimeMs;
+      state.writtenAt.set(fileKey(botsRootDir, slug, fileName), written);
+      const key = watermarkKey(botsRootDir, slug);
+      const previous = state.syncedMtimes.get(key) ?? {
+        botMtimeMs: null,
+        soulMtimeMs: null,
+        memoryMtimeMs: null,
+      };
+      state.syncedMtimes.set(
+        key,
+        fileName === "bot.json"
+          ? { ...previous, botMtimeMs: written }
+          : fileName === "SOUL.md"
+            ? { ...previous, soulMtimeMs: written }
+            : { ...previous, memoryMtimeMs: written },
+      );
+      return true;
+    } catch (_error) {
+      return false;
     }
-    const written = NodeFS.statSync(target).mtimeMs;
-    state.writtenAt.set(fileKey(botsRootDir, slug, fileName), written);
-    return true;
-  } catch (_error) {
-    return false;
-  }
-};
+  });
+});
 
 const wasSelfWritten = (
   botsRootDir: string,
@@ -341,13 +479,19 @@ export interface CreateT4BotFilesInput {
   readonly avatar?: string;
 }
 
-export const createT4BotFilesOnDisk = (input: CreateT4BotFilesInput): T4BotMetadata | null => {
+export const createT4BotFilesOnDisk = Effect.fn("t4BotFiles.createT4BotFilesOnDisk")(function* (
+  input: CreateT4BotFilesInput,
+) {
   const root = NodePath.resolve(input.botsRootDir);
-  try {
-    NodeFS.mkdirSync(root, { recursive: true });
-  } catch (_error) {
-    return null;
-  }
+  const rootReady = yield* Effect.promise(async () => {
+    try {
+      await NodeFSP.mkdir(root, { recursive: true });
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  });
+  if (!rootReady) return null;
   const usedDirs = new Set<string>();
   for (const metadata of input.state.metadata.values()) usedDirs.add(metadata.sourceDir);
   const base = slugBaseForBot(input.name, input.botId);
@@ -358,7 +502,7 @@ export const createT4BotFilesOnDisk = (input: CreateT4BotFilesInput): T4BotMetad
     if (!isSafeBotSlug(candidate) || usedDirs.has(candidate)) continue;
     const directory = resolveBotDirectory(root, candidate);
     if (directory === null) continue;
-    const existing = NodeFS.lstatSync(directory, { throwIfNoEntry: false });
+    const existing = yield* Effect.promise(() => lstatOrUndefined(directory));
     if (existing !== undefined) continue;
     slug = candidate;
     break;
@@ -377,14 +521,20 @@ export const createT4BotFilesOnDisk = (input: CreateT4BotFilesInput): T4BotMetad
     ...(input.avatar === undefined ? {} : { avatar: input.avatar }),
     members: [],
   };
-  const written =
-    atomicWriteBotFile(root, input.state, slug, "bot.json", serializeBotJson(botJson)) &&
-    atomicWriteBotFile(root, input.state, slug, "SOUL.md", input.persona) &&
-    atomicWriteBotFile(root, input.state, slug, "MEMORY.md", formatT4BotMemory([]));
-  if (!written) return null;
+  if (
+    !(yield* atomicWriteBotFile(root, input.state, slug, "bot.json", serializeBotJson(botJson)))
+  ) {
+    return null;
+  }
+  if (!(yield* atomicWriteBotFile(root, input.state, slug, "SOUL.md", input.persona))) {
+    return null;
+  }
+  if (!(yield* atomicWriteBotFile(root, input.state, slug, "MEMORY.md", formatT4BotMemory([])))) {
+    return null;
+  }
   input.state.metadata.set(input.botId, metadata);
   return metadata;
-};
+});
 
 export interface UpdateT4BotFilesInput {
   readonly botsRootDir: string;
@@ -399,8 +549,8 @@ export interface UpdateT4BotFilesInput {
   readonly avatar?: string;
 }
 
-const readBotJsonObject = (directory: string): Record<string, unknown> => {
-  const raw = readTextFile(NodePath.join(directory, "bot.json"));
+const readBotJsonObject = async (directory: string): Promise<Record<string, unknown>> => {
+  const raw = await readSafeTextFile(NodePath.join(directory, "bot.json"));
   if (raw === null) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -412,14 +562,22 @@ const readBotJsonObject = (directory: string): Record<string, unknown> => {
   }
 };
 
-export const updateT4BotFilesOnDisk = (input: UpdateT4BotFilesInput): void => {
+export const updateT4BotFilesOnDisk = Effect.fn("t4BotFiles.updateT4BotFilesOnDisk")(function* (
+  input: UpdateT4BotFilesInput,
+) {
   const directory = resolveBotDirectory(input.botsRootDir, input.sourceDir);
   if (directory === null) return;
   if (input.personaChanged) {
-    atomicWriteBotFile(input.botsRootDir, input.state, input.sourceDir, "SOUL.md", input.persona);
+    yield* atomicWriteBotFile(
+      input.botsRootDir,
+      input.state,
+      input.sourceDir,
+      "SOUL.md",
+      input.persona,
+    );
   }
   if (input.nameChanged) {
-    const existing = readBotJsonObject(directory);
+    const existing = yield* Effect.promise(() => readBotJsonObject(directory));
     const next: Record<string, unknown> = { ...existing, name: input.name };
     if (typeof existing.id !== "string" || existing.id.trim().length === 0) next.id = input.botId;
     if (
@@ -434,7 +592,7 @@ export const updateT4BotFilesOnDisk = (input: UpdateT4BotFilesInput): void => {
     ) {
       next.avatar = input.avatar;
     }
-    atomicWriteBotFile(
+    yield* atomicWriteBotFile(
       input.botsRootDir,
       input.state,
       input.sourceDir,
@@ -442,7 +600,7 @@ export const updateT4BotFilesOnDisk = (input: UpdateT4BotFilesInput): void => {
       serializeBotJson(next),
     );
   }
-};
+});
 
 export interface WriteT4BotMemoryInput {
   readonly botsRootDir: string;
@@ -451,14 +609,36 @@ export interface WriteT4BotMemoryInput {
   readonly notesNewestFirst: ReadonlyArray<string>;
 }
 
-export const writeT4BotMemoryFile = (input: WriteT4BotMemoryInput): boolean =>
-  atomicWriteBotFile(
+export const writeT4BotMemoryFile = Effect.fn("t4BotFiles.writeT4BotMemoryFile")(function* (
+  input: WriteT4BotMemoryInput,
+) {
+  const target = resolveBotFilePath(input.botsRootDir, input.sourceDir, "MEMORY.md");
+  const preservedHeadings = yield* Effect.promise(async () => {
+    if (target === null) return [];
+    const existing = await readSafeTextFile(target);
+    if (existing === null) return [];
+    const headings = new Set<string>();
+    for (const line of existing.split(/\r?\n/u)) {
+      const heading = line.trim();
+      if (!/^#{1,6}(?:\s|$)/u.test(heading)) continue;
+      if (/^#\s+memory\s*$/iu.test(heading)) continue;
+      headings.add(heading);
+    }
+    return [...headings];
+  });
+  const notesBlock = formatT4BotMemory(input.notesNewestFirst).slice(T4_BOT_MEMORY_HEADER.length);
+  const content =
+    preservedHeadings.length === 0
+      ? `${T4_BOT_MEMORY_HEADER}${notesBlock}`
+      : `${T4_BOT_MEMORY_HEADER}${preservedHeadings.map((heading) => `${heading}\n`).join("")}\n${notesBlock}`;
+  return yield* atomicWriteBotFile(
     input.botsRootDir,
     input.state,
     input.sourceDir,
     "MEMORY.md",
-    formatT4BotMemory(input.notesNewestFirst),
+    content,
   );
+});
 
 export const withT4BotMetadata = (bot: RoomBot, state: T4BotFileSyncState): RoomBot => {
   const metadata = state.metadata.get(bot.id);
@@ -471,45 +651,54 @@ export const withT4BotMetadata = (bot: RoomBot, state: T4BotFileSyncState): Room
   };
 };
 
-const fnv1aHex = (value: string): string => {
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= BigInt(value.charCodeAt(index));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return hash.toString(16).padStart(16, "0");
-};
-
 const uniqueBotName = (base: string, usedNames: ReadonlySet<string>): string => {
   for (let suffix = 2; suffix < 10_000; suffix += 1) {
     const tail = `_${suffix}`;
     const candidate = `${base.slice(0, 40 - tail.length)}${tail}`;
     if (!usedNames.has(candidate.toLowerCase()) && BOT_NAME.test(candidate)) return candidate;
   }
-  return `${base.slice(0, 36)}_${fnv1aHex(base).slice(0, 3)}`.slice(0, 40);
+  return `${base.slice(0, 36)}_${NodeCrypto.randomUUID().slice(0, 3)}`.slice(0, 40);
 };
 
-const appendMemoryNotes = Effect.fn("t4BotFiles.appendMemoryNotes")(function* (input: {
+/** 对齐磁盘 MEMORY.md 与 bot_notes：删除磁盘已移除的行，追加缺失行，顺序稳定且不覆盖历史格式。 */
+const reconcileBotMemoryNotes = Effect.fn("t4BotFiles.reconcileBotMemoryNotes")(function* (input: {
   readonly botId: BotId;
-  readonly slug: string;
   readonly memories: ReadonlyArray<string>;
   readonly now: string;
 }): Effect.fn.Return<boolean, SqlError.SqlError, SqlClient.SqlClient> {
-  let createdAny = false;
+  const desiredTexts: Array<string> = [];
+  const desiredSet = new Set<string>();
+  for (const rawText of input.memories) {
+    const text = normalizeT4BotNoteText(rawText);
+    if (text === null || desiredSet.has(text)) continue;
+    desiredSet.add(text);
+    desiredTexts.push(text);
+  }
+  const existing = yield* readBotNotes({ botId: input.botId });
+  const survivingTexts = new Set<string>();
+  let changed = false;
+  for (const note of existing) {
+    const normalized = normalizeT4BotNoteText(note.text) ?? note.text.trim();
+    if (desiredSet.has(normalized)) {
+      survivingTexts.add(normalized);
+      continue;
+    }
+    const removed = yield* deleteBotNote({ botId: input.botId, noteId: note.noteId });
+    if (removed) changed = true;
+  }
   const baseMs = isoToMillis(input.now);
-  for (const [index, rawText] of input.memories.entries()) {
-    const text = rawText.trim();
-    if (text.length === 0) continue;
+  for (const [index, text] of desiredTexts.entries()) {
+    if (survivingTexts.has(text)) continue;
     const appended = yield* appendBotNote({
-      noteId: `note:t4:${input.slug}:${fnv1aHex(text)}`,
+      noteId: `note:${NodeCrypto.randomUUID()}`,
       botId: input.botId,
       text,
       source: "person",
-      createdAt: isoFromMillis(baseMs - index * 1_000),
+      createdAt: isoFromMillis(baseMs - (index + 1) * 1_000),
     });
-    if (appended.created) createdAny = true;
+    if (appended.created) changed = true;
   }
-  return createdAny;
+  return changed;
 });
 
 interface SyncBotRow {
@@ -529,10 +718,15 @@ export interface SyncT4BotsFromDiskInput {
 export const syncT4BotsFromDisk = Effect.fn("t4BotFiles.syncT4BotsFromDisk")(function* (
   input: SyncT4BotsFromDiskInput,
 ): Effect.fn.Return<void, SqlError.SqlError, SqlClient.SqlClient> {
-  if (input.botsRootDir === null) return;
+  const botsRootDir = input.botsRootDir;
+  if (botsRootDir === null) return;
+  const root = NodePath.resolve(botsRootDir);
+  const scan = yield* Effect.promise(() => scanT4BotsDirectory(root, input.state));
+  for (const warning of scan.warnings) {
+    yield* Effect.logWarning(warning);
+  }
+  if (scan.entries.length === 0) return;
   const sql = yield* SqlClient.SqlClient;
-  const entries = scanT4BotsDirectory(input.botsRootDir);
-  if (entries.length === 0) return;
   const rows = yield* sql<SyncBotRow>`
     SELECT bot_id, name, name_key, persona, updated_at FROM bots
   `;
@@ -543,113 +737,120 @@ export const syncT4BotsFromDisk = Effect.fn("t4BotFiles.syncT4BotsFromDisk")(fun
     if (byId.has(botId)) bySourceDir.set(metadata.sourceDir, botId);
   }
   const usedNames = new Set(rows.map((row) => row.name_key));
-  for (const entry of entries) {
-    const rawId = entry.botJsonId ?? entry.slug;
-    const stableId = `bot:t4:${rawId}`;
-    const candidateIds = [stableId, ...(rawId.startsWith("bot:") ? [rawId] : [])];
-    let row = candidateIds
-      .map((candidate) => byId.get(candidate))
-      .find((candidate) => candidate !== undefined);
-    if (row === undefined) {
-      const associatedId = bySourceDir.get(entry.slug);
-      row = associatedId === undefined ? undefined : byId.get(associatedId);
-    }
-    if (row === undefined) {
-      const sameName = byName.get(entry.name.toLowerCase());
-      if (sameName !== undefined) {
-        const existingMetadata = input.state.metadata.get(BotId.make(sameName.bot_id));
-        if (existingMetadata === undefined || existingMetadata.sourceDir === entry.slug) {
-          row = sameName;
+  for (const scanned of scan.entries) {
+    const entry = scanned.entry;
+    const syncOne = Effect.gen(function* () {
+      const rawId = entry.botJsonId ?? entry.slug;
+      const stableId = `bot:t4:${rawId}`;
+      const candidateIds = [stableId, ...(rawId.startsWith("bot:") ? [rawId] : [])];
+      let row = candidateIds
+        .map((candidate) => byId.get(candidate))
+        .find((candidate) => candidate !== undefined);
+      if (row === undefined) {
+        const associatedId = bySourceDir.get(entry.slug);
+        row = associatedId === undefined ? undefined : byId.get(associatedId);
+      }
+      if (row === undefined) {
+        const sameName = byName.get(entry.name.toLowerCase());
+        if (sameName !== undefined) {
+          const existingMetadata = input.state.metadata.get(BotId.make(sameName.bot_id));
+          if (existingMetadata === undefined || existingMetadata.sourceDir === entry.slug) {
+            row = sameName;
+          }
         }
       }
-    }
-    const metadata: T4BotMetadata = {
-      sourceDir: entry.slug,
-      ...(entry.agentHint === null ? {} : { agentHint: entry.agentHint }),
-      ...(entry.avatar === null ? {} : { avatar: entry.avatar }),
-    };
-    if (row === undefined) {
-      const name = usedNames.has(entry.name.toLowerCase())
-        ? uniqueBotName(entry.name, usedNames)
-        : entry.name;
-      const botId = stableId;
-      const persona = entry.soul ?? "";
-      yield* sql`
-        INSERT INTO bots (
-          bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, created_at, updated_at
-        ) VALUES (
-          ${botId}, ${name}, ${name.toLowerCase()}, ${persona},
-          ${serializeJsonValue(defaultModelForT4Agent(entry.agentHint))}, ${DEFAULT_RUNTIME_MODE},
-          ${input.now}, ${input.now}
-        )
-      `;
-      const inserted: SyncBotRow = {
-        bot_id: botId,
-        name,
-        name_key: name.toLowerCase(),
-        persona,
-        updated_at: input.now,
+      const metadata: T4BotMetadata = {
+        sourceDir: entry.slug,
+        ...(entry.agentHint === null ? {} : { agentHint: entry.agentHint }),
+        ...(entry.avatar === null ? {} : { avatar: entry.avatar }),
       };
-      byId.set(botId, inserted);
-      byName.set(inserted.name_key, inserted);
-      usedNames.add(inserted.name_key);
-      input.state.metadata.set(BotId.make(botId), metadata);
-      bySourceDir.set(entry.slug, botId);
-      if (entry.memories.length > 0) {
-        yield* appendMemoryNotes({
-          botId: BotId.make(botId),
-          slug: entry.slug,
+      if (row === undefined) {
+        const name = usedNames.has(entry.name.toLowerCase())
+          ? uniqueBotName(entry.name, usedNames)
+          : entry.name;
+        const botId = stableId;
+        const persona = entry.soul ?? "";
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, created_at, updated_at
+          ) VALUES (
+            ${botId}, ${name}, ${name.toLowerCase()}, ${persona},
+            ${serializeJsonValue(defaultModelForT4Agent(entry.agentHint))}, ${IMPORTED_RUNTIME_MODE},
+            ${input.now}, ${input.now}
+          )
+        `;
+        const inserted: SyncBotRow = {
+          bot_id: botId,
+          name,
+          name_key: name.toLowerCase(),
+          persona,
+          updated_at: input.now,
+        };
+        byId.set(botId, inserted);
+        byName.set(inserted.name_key, inserted);
+        usedNames.add(inserted.name_key);
+        input.state.metadata.set(BotId.make(botId), metadata);
+        bySourceDir.set(entry.slug, botId);
+        if (entry.memoryPresent) {
+          yield* reconcileBotMemoryNotes({
+            botId: BotId.make(botId),
+            memories: entry.memories,
+            now: input.now,
+          });
+        }
+        return;
+      }
+      const botId = BotId.make(row.bot_id);
+      input.state.metadata.set(botId, metadata);
+      bySourceDir.set(entry.slug, row.bot_id);
+      let persona = row.persona;
+      let updatedAt = row.updated_at;
+      let changed = false;
+      if (
+        entry.soul !== null &&
+        entry.soulMtimeMs !== null &&
+        entry.soul !== row.persona &&
+        !wasSelfWritten(botsRootDir, input.state, entry.slug, "SOUL.md", entry.soulMtimeMs) &&
+        shouldSyncByMtime(entry.soulMtimeMs, row.updated_at)
+      ) {
+        persona = entry.soul;
+        changed = true;
+      }
+      if (
+        entry.memoryPresent &&
+        entry.memoryMtimeMs !== null &&
+        !wasSelfWritten(botsRootDir, input.state, entry.slug, "MEMORY.md", entry.memoryMtimeMs)
+      ) {
+        const memoryChanged = yield* reconcileBotMemoryNotes({
+          botId,
           memories: entry.memories,
           now: input.now,
         });
+        if (memoryChanged) changed = true;
       }
-      continue;
-    }
-    const botId = BotId.make(row.bot_id);
-    input.state.metadata.set(botId, metadata);
-    bySourceDir.set(entry.slug, row.bot_id);
-    let persona = row.persona;
-    let updatedAt = row.updated_at;
-    let changed = false;
-    if (
-      entry.soul !== null &&
-      entry.soulMtimeMs !== null &&
-      entry.soul !== row.persona &&
-      !wasSelfWritten(input.botsRootDir, input.state, entry.slug, "SOUL.md", entry.soulMtimeMs) &&
-      shouldSyncByMtime(entry.soulMtimeMs, row.updated_at)
-    ) {
-      persona = entry.soul;
-      changed = true;
-    }
-    if (
-      entry.memories.length > 0 &&
-      entry.memoryMtimeMs !== null &&
-      !wasSelfWritten(
-        input.botsRootDir,
-        input.state,
-        entry.slug,
-        "MEMORY.md",
-        entry.memoryMtimeMs,
-      ) &&
-      shouldSyncByMtime(entry.memoryMtimeMs, row.updated_at)
-    ) {
-      const added = yield* appendMemoryNotes({
-        botId,
-        slug: entry.slug,
-        memories: entry.memories,
-        now: input.now,
-      });
-      if (added) changed = true;
-    }
-    if (changed) {
-      updatedAt = input.now;
-      yield* sql`
-        UPDATE bots SET persona = ${persona}, updated_at = ${updatedAt}
-        WHERE bot_id = ${row.bot_id}
-      `;
-      const next: SyncBotRow = { ...row, persona, updated_at: updatedAt };
-      byId.set(row.bot_id, next);
-      byName.set(row.name_key, next);
-    }
+      if (changed) {
+        updatedAt = input.now;
+        yield* sql`
+          UPDATE bots SET persona = ${persona}, updated_at = ${updatedAt}
+          WHERE bot_id = ${row.bot_id}
+        `;
+        const next: SyncBotRow = { ...row, persona, updated_at: updatedAt };
+        byId.set(row.bot_id, next);
+        byName.set(row.name_key, next);
+      }
+    });
+    yield* syncOne.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to sync a T4 bot folder", {
+          slug: entry.slug,
+          cause: String(cause),
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          input.state.syncedMtimes.set(watermarkKey(root, entry.slug), scanned.watermark);
+        }),
+      ),
+    );
   }
 });
