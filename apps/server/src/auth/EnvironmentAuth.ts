@@ -878,35 +878,89 @@ function hostnameFromHostHeader(value: string): string | undefined {
   return /^\d+$/u.test(port) ? host.slice(0, firstColon) : undefined;
 }
 
+function readRequestPeerIp(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  const source: unknown = request.source;
+  if (typeof source !== "object" || source === null) return undefined;
+  const { socket, remoteAddress } = source as {
+    readonly socket?: unknown;
+    readonly remoteAddress?: unknown;
+  };
+  const socketRemoteAddress =
+    typeof socket === "object" && socket !== null
+      ? (socket as { readonly remoteAddress?: unknown }).remoteAddress
+      : undefined;
+  const candidate = typeof socketRemoteAddress === "string" ? socketRemoteAddress : remoteAddress;
+  if (typeof candidate !== "string") return undefined;
+  const trimmed = candidate.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.replace(/^::ffff:/iu, "");
+}
+
 function isLocalOpenAccessEligible(
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
   policy: ServerAuthPolicy,
 ): boolean {
+  // The Host header is client-controlled; a non-loopback TCP peer is never local open access.
+  const peerIp = readRequestPeerIp(request);
+  if (peerIp !== undefined && !isLocalLoopbackHost(peerIp)) return false;
   if (policy === "unsafe-no-auth") return true;
   if (!isBrowserOriginAllowed(request, trustedOrigins)) return false;
   if (
     request.headers["cf-ray"] !== undefined ||
     request.headers["x-forwarded-for"] !== undefined ||
     request.headers["x-forwarded-host"] !== undefined ||
+    request.headers["x-real-ip"] !== undefined ||
+    request.headers["cf-connecting-ip"] !== undefined ||
     request.headers.forwarded !== undefined
   ) {
     return false;
   }
   const host = request.headers.host;
-  if (host === undefined) return true;
+  if (host === undefined) return policy !== "remote-reachable";
   const hostname = hostnameFromHostHeader(host);
   if (hostname !== undefined && isLocalLoopbackHost(hostname)) return true;
-  return isLoopbackApprovalWebRequest(request);
+  return isLoopbackApprovalWebRequest(request, policy);
 }
 
-function isLoopbackApprovalWebRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+function isLoopbackApprovalWebRequest(
+  request: HttpServerRequest.HttpServerRequest,
+  policy: ServerAuthPolicy,
+): boolean {
+  if (
+    policy === "remote-reachable" ||
+    typeof Request === "undefined" ||
+    !(request.source instanceof Request)
+  ) {
+    return false;
+  }
   // The web handler can keep a loopback request URL while the Host header names its HTTPS proxy.
   const originalUrl = request.originalUrl;
   if (typeof originalUrl !== "string" || !/^https?:\/\//i.test(originalUrl)) return false;
   try {
     const url = new URL(originalUrl);
     return url.pathname === "/oauth/mcp/approval" && isLocalLoopbackHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isLegacyLinkProofWebRequest(
+  request: HttpServerRequest.HttpServerRequest,
+  policy: ServerAuthPolicy,
+): boolean {
+  if (
+    policy !== "remote-reachable" ||
+    typeof Request === "undefined" ||
+    !(request.source instanceof Request) ||
+    request.headers.host !== undefined
+  ) {
+    return false;
+  }
+  const originalUrl = request.originalUrl;
+  if (typeof originalUrl !== "string" || !/^https?:\/\//i.test(originalUrl)) return false;
+  try {
+    return new URL(originalUrl).pathname === "/api/connect/link-proof";
   } catch {
     return false;
   }
@@ -1017,7 +1071,8 @@ export const make = Effect.gen(function* () {
       if (hasExplicitAuthHeader) {
         return Effect.fail(new ServerAuthMissingCredentialError({}));
       }
-      return isLocalOpenAccessEligible(request, trustedBrowserOrigins, descriptor.policy)
+      return isLocalOpenAccessEligible(request, trustedBrowserOrigins, descriptor.policy) ||
+        isLegacyLinkProofWebRequest(request, descriptor.policy)
         ? Effect.succeed(openAccessSession)
         : Effect.fail(new ServerAuthMissingCredentialError({}));
     }
