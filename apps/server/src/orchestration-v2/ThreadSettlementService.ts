@@ -352,9 +352,10 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const SETTLEMENT_STATE_RETENTION_MS = DAY_MS;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
-  const shellClosedThreads = new Set<ThreadId>();
+  const shellClosedThreads = new Map<ThreadId, number>();
   // Each summary read can be a host CLI process (one `az` per read on Azure DevOps), so a quiet
   // open pull request is read on the sync reactor's quiet cadence rather than every sweep.
   const quietOpenReadAt = new Map<string, number>();
@@ -379,8 +380,52 @@ export const make = Effect.gen(function* () {
   const commandOutput = yield* Effect.serviceOption(CommandOutputHub.CommandOutputHub);
   const digest = yield* Effect.serviceOption(Digest.Digest);
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
-  const settleActionRunAt = new Map<ThreadId, number>();
+  const settleActionRunAt = new Map<
+    ThreadId,
+    { readonly settledAtMs: number; readonly recordedAtMs: number }
+  >();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const pruneSettlementState = (nowMs: number) => {
+    for (const [key, readAtMs] of quietOpenReadAt) {
+      if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
+    }
+    for (const [threadId, closedAtMs] of shellClosedThreads) {
+      if (nowMs - closedAtMs >= SETTLEMENT_STATE_RETENTION_MS) shellClosedThreads.delete(threadId);
+    }
+    for (const [threadId, entry] of settleActionRunAt) {
+      if (nowMs - entry.recordedAtMs >= SETTLEMENT_STATE_RETENTION_MS) {
+        settleActionRunAt.delete(threadId);
+      }
+    }
+  };
+  const cleanUpThreadSettlementState = (
+    threadId: ThreadId,
+    thread: {
+      readonly projectId: string;
+      readonly linkedPullRequest?:
+        | { readonly repository: string; readonly number: number }
+        | null
+        | undefined;
+      readonly branchPullRequest?:
+        | { readonly repository: string; readonly number: number }
+        | null
+        | undefined;
+    },
+  ) => {
+    settleActionRunAt.delete(threadId);
+    shellClosedThreads.delete(threadId);
+    for (const reference of [thread.linkedPullRequest, thread.branchPullRequest]) {
+      if (reference != null) {
+        quietOpenReadAt.delete(
+          quietReadKey({
+            projectId: thread.projectId,
+            repository: reference.repository,
+            number: reference.number,
+          }),
+        );
+      }
+    }
+  };
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -390,14 +435,12 @@ export const make = Effect.gen(function* () {
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    pruneSettlementState(nowMs);
     const threads = yield* projections.getSettlementCandidates(threadId);
     if (threads.length === 0) return;
     const projectShells = yield* projectStore.listShells();
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const projects = new Map(projectShells.map((project) => [project.id, project]));
-    for (const [key, readAtMs] of quietOpenReadAt) {
-      if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
-    }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
@@ -865,7 +908,7 @@ export const make = Effect.gen(function* () {
       const settledAtMs = toMillis(settledAt);
       if (settledAt === null || settledAtMs === null) return yield* dequeue;
       // The run that started this settlement's script dequeues it once its command is written.
-      if (settleActionRunAt.get(threadId) === settledAtMs) return;
+      if (settleActionRunAt.get(threadId)?.settledAtMs === settledAtMs) return;
       // The parent's worktree belongs to the parent; shared-worktree children
       // (subagents, forks, side chats) skip duplicate cleanup there.
       if (thread.lineage.parentThreadId !== null) {
@@ -883,7 +926,8 @@ export const make = Effect.gen(function* () {
         trigger: "settle",
         observeCompletion: {},
       });
-      settleActionRunAt.set(threadId, settledAtMs);
+      const recordedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+      settleActionRunAt.set(threadId, { settledAtMs, recordedAtMs });
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
@@ -893,9 +937,19 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((written) =>
           written
             ? // The script that ran is for the thread's current settlement, which may be newer.
-              pendingSettleScripts.settle(threadId, settledAt)
+              pendingSettleScripts
+                .settle(threadId, settledAt)
+                .pipe(
+                  Effect.andThen(
+                    Effect.suspend(() =>
+                      DateTime.now.pipe(
+                        Effect.map((now) => pruneSettlementState(DateTime.toEpochMillis(now))),
+                      ),
+                    ),
+                  ),
+                )
             : Effect.sync(() => {
-                if (settleActionRunAt.get(threadId) === settledAtMs) {
+                if (settleActionRunAt.get(threadId)?.settledAtMs === settledAtMs) {
                   settleActionRunAt.delete(threadId);
                 }
               }),
@@ -941,7 +995,7 @@ export const make = Effect.gen(function* () {
       const settledAt =
         settled.worktreePath !== null &&
         settled.settledAt !== null &&
-        settleActionRunAt.get(threadId) !== toMillis(settled.settledAt)
+        settleActionRunAt.get(threadId)?.settledAtMs !== toMillis(settled.settledAt)
           ? settled.settledAt
           : null;
       // The settlement's write persisted the queue entry; marking it here keeps storage cleanup
@@ -970,6 +1024,8 @@ export const make = Effect.gen(function* () {
         return cleanUpSettledThread(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
       case "thread.archived":
       case "thread.deleted":
+        cleanUpThreadSettlementState(event.threadId, event.payload);
+        pruneSettlementState(DateTime.toEpochMillis(event.occurredAt));
         return enqueueFullSweep();
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
@@ -995,7 +1051,7 @@ export const make = Effect.gen(function* () {
             (definition) => definition.changeRequestCloseCommand?.test(item.input) === true,
           )
         ) {
-          shellClosedThreads.add(event.threadId);
+          shellClosedThreads.set(event.threadId, DateTime.toEpochMillis(event.occurredAt));
         }
         return turnItemUpdateCanEndBackgroundWork(item)
           ? enqueueThread(event.threadId)

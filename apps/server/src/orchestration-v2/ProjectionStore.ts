@@ -1122,7 +1122,9 @@ export const writeThreadTouches = Effect.fnUntraced(function* (
       UPDATE orchestration_v2_projection_threads
       SET
         updated_at = ${updatedAt},
-        payload_json = json_set(payload_json, '$.updatedAt', ${updatedAt})
+        payload_json = CASE WHEN json_valid(payload_json)
+          THEN json_set(payload_json, '$.updatedAt', ${updatedAt})
+          ELSE payload_json END
       WHERE thread_id = ${threadId}
     `;
   }
@@ -2733,25 +2735,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const keepRecordedRunField = (payload: Statement.Fragment, path: string) => sql`
       CASE
-        WHEN json_type(excluded.payload_json, ${path}) IS NULL
-          AND json_type(orchestration_v2_projection_runs.payload_json, ${path}) IS NOT NULL
-        THEN json_set(
-          ${payload},
-          ${path},
-          orchestration_v2_projection_runs.payload_json -> ${path}
-        )
+        WHEN (CASE WHEN json_valid(excluded.payload_json) THEN json_type(excluded.payload_json, ${path}) END) IS NULL
+          AND (CASE WHEN json_valid(orchestration_v2_projection_runs.payload_json) THEN json_type(orchestration_v2_projection_runs.payload_json, ${path}) END) IS NOT NULL
+        THEN CASE WHEN json_valid(${payload})
+          THEN json_set(
+            ${payload},
+            ${path},
+            (CASE WHEN json_valid(orchestration_v2_projection_runs.payload_json)
+              THEN orchestration_v2_projection_runs.payload_json -> ${path} END)
+          )
+          ELSE ${payload} END
         ELSE ${payload}
       END
     `;
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     const keepRecordedRunOutput = (payload: Statement.Fragment) => sql`
       CASE
-        WHEN json_type(orchestration_v2_projection_runs.payload_json, '$.output') IS NOT NULL
-        THEN json_set(
-          ${payload},
-          '$.output',
-          json_extract(orchestration_v2_projection_runs.payload_json, '$.output')
-        )
+        WHEN (CASE WHEN json_valid(orchestration_v2_projection_runs.payload_json) THEN json_type(orchestration_v2_projection_runs.payload_json, '$.output') END) IS NOT NULL
+        THEN CASE WHEN json_valid(${payload})
+          THEN json_set(
+            ${payload},
+            '$.output',
+            (CASE WHEN json_valid(orchestration_v2_projection_runs.payload_json) THEN json_extract(orchestration_v2_projection_runs.payload_json, '$.output') END)
+          )
+          ELSE ${payload} END
         ELSE ${payload}
       END
     `;
@@ -2759,14 +2766,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // Shared SQL predicates for turn-fold metadata so bounded snapshots and paged history agree.
     const assistantHasAttachmentsSql = (itemAlias: Statement.Fragment) => sql`
       CASE WHEN ${itemAlias}.type = 'assistant_message' AND (
-        (json_type(${itemAlias}.payload_json, '$.attachments') = 'array'
-          AND json_array_length(${itemAlias}.payload_json, '$.attachments') > 0)
+        ((CASE WHEN json_valid(${itemAlias}.payload_json) THEN json_type(${itemAlias}.payload_json, '$.attachments') END) = 'array'
+          AND (CASE WHEN json_valid(${itemAlias}.payload_json) THEN json_array_length(${itemAlias}.payload_json, '$.attachments') END) > 0)
         OR EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages AS msg
-          WHERE msg.message_id = json_extract(${itemAlias}.payload_json, '$.messageId')
+          WHERE msg.message_id = (CASE WHEN json_valid(${itemAlias}.payload_json) THEN json_extract(${itemAlias}.payload_json, '$.messageId') END)
             AND msg.thread_id = ${itemAlias}.thread_id
-            AND json_type(msg.payload_json, '$.attachments') = 'array'
-            AND json_array_length(msg.payload_json, '$.attachments') > 0
+            AND (CASE WHEN json_valid(msg.payload_json) THEN json_type(msg.payload_json, '$.attachments') END) = 'array'
+            AND (CASE WHEN json_valid(msg.payload_json) THEN json_array_length(msg.payload_json, '$.attachments') END) > 0
         )
       ) THEN 1 ELSE 0 END
     `;
@@ -2774,9 +2781,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const isWorkflowSubagentSql = (itemAlias: Statement.Fragment) => sql`
       CASE WHEN ${itemAlias}.type = 'subagent' AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_subagents AS sub
-        WHERE sub.subagent_id = json_extract(${itemAlias}.payload_json, '$.subagentId')
+        WHERE sub.subagent_id = (CASE WHEN json_valid(${itemAlias}.payload_json) THEN json_extract(${itemAlias}.payload_json, '$.subagentId') END)
           AND sub.thread_id = ${itemAlias}.thread_id
-          AND json_extract(sub.payload_json, '$.workflow') IS NOT NULL
+          AND (CASE WHEN json_valid(sub.payload_json) THEN json_extract(sub.payload_json, '$.workflow') END) IS NOT NULL
       ) THEN 1 ELSE 0 END
     `;
 
@@ -2785,7 +2792,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT run_id FROM orchestration_v2_projection_runs
         WHERE thread_id = ${threadId}
           AND status <> 'rolled_back'
-          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+          AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NOT NULL
         ORDER BY ordinal DESC LIMIT 1
       `.pipe(Effect.map((rows) => rows[0]?.run_id ?? null));
 
@@ -2946,7 +2953,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_threads
                     WHERE thread_id = ${event.threadId}
-                      AND json_extract(payload_json, '$.settledAt') = ${settledAt}
+                      AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.settledAt') END) = ${settledAt}
                   )
                   ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
                 `;
@@ -3075,11 +3082,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               );
               yield* sql`
               UPDATE orchestration_v2_projection_runs
-              SET payload_json = json_set(
-                payload_json,
-                '$.restartCancelledBackgroundWork',
-                json(${workJson})
-              )
+              SET payload_json = CASE WHEN json_valid(payload_json)
+                THEN json_set(
+                  payload_json,
+                  '$.restartCancelledBackgroundWork',
+                  json(${workJson})
+                )
+                ELSE payload_json END
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `;
               break;
@@ -3089,7 +3098,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const outputJson = yield* encodeRunOutput(event.payload.output);
               yield* sql`
               UPDATE orchestration_v2_projection_runs
-              SET payload_json = json_set(payload_json, '$.output', json(${outputJson}))
+              SET payload_json = CASE WHEN json_valid(payload_json)
+                THEN json_set(payload_json, '$.output', json(${outputJson}))
+                ELSE payload_json END
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `;
               break;
@@ -3248,16 +3259,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   orchestration_v2_projection_subagents.completion_delivery_state
                 ),
                 payload_json = CASE
-                  WHEN json_type(excluded.payload_json, '$.completionDelivery') IS NULL
-                    AND json_type(orchestration_v2_projection_subagents.payload_json, '$.completionDelivery') IS NOT NULL
-                  THEN json_set(
-                    excluded.payload_json,
-                    '$.completionDelivery',
-                    json_extract(
-                      orchestration_v2_projection_subagents.payload_json,
-                      '$.completionDelivery'
+                  WHEN (CASE WHEN json_valid(excluded.payload_json) THEN json_type(excluded.payload_json, '$.completionDelivery') END) IS NULL
+                    AND (CASE WHEN json_valid(orchestration_v2_projection_subagents.payload_json) THEN json_type(orchestration_v2_projection_subagents.payload_json, '$.completionDelivery') END) IS NOT NULL
+                  THEN CASE WHEN json_valid(excluded.payload_json)
+                    THEN json_set(
+                      excluded.payload_json,
+                      '$.completionDelivery',
+                      (CASE WHEN json_valid(orchestration_v2_projection_subagents.payload_json) THEN json_extract(
+                        orchestration_v2_projection_subagents.payload_json,
+                        '$.completionDelivery'
+                      ) END)
                     )
-                  )
+                    ELSE excluded.payload_json END
                   ELSE excluded.payload_json
                 END
             `;
@@ -3904,8 +3917,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           )
                         )
                       )
-                      AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
-                      AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
+                      AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) = 'queued_turn'
+                      AND (run.status = 'queued' OR (CASE WHEN json_valid(run.payload_json) THEN json_extract(run.payload_json, '$.startedAt') END) IS NULL)
                     )
                     AND (
                       ${window.requiredRunId ?? null} IS NULL
@@ -3915,7 +3928,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           SELECT 1
                           FROM orchestration_v2_projection_threads AS source_thread
                           WHERE source_thread.thread_id = item.thread_id
-                            AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                            AND (CASE WHEN json_valid(source_thread.payload_json) THEN json_extract(source_thread.payload_json, '$.historyOrigin') END) = 'v1_import'
                         )
                       )
                       OR (
@@ -3996,7 +4009,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT ordinal, payload_json
                     FROM eligible
                     WHERE type = 'user_message'
-                      AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+                      AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.inputIntent') END) IN ('turn_start', 'queued_turn')
                       AND ${window.userTurnLimit ?? null} IS NOT NULL
                     ORDER BY ordinal DESC
                     LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
@@ -4008,7 +4021,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ), user_anchors AS (
                   SELECT ordinal
                   FROM turn_anchors
-                  WHERE json_extract(payload_json, '$.createdBy') = 'user'
+                  WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.createdBy') END) = 'user'
                   ORDER BY ordinal DESC
                   LIMIT ${(window.userTurnLimit ?? 0) + 2}
                 ), boundary AS (
@@ -4233,19 +4246,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
                   attempt.attempt_id, attempt.status AS attempt_status,
-                  CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
-                  CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-                  CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.text') END AS assistant_raw_text,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.phase') END AS assistant_phase,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
-                  CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
+                  CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) END AS input_intent,
+                  CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.createdBy') END) END AS created_by,
+                  CASE WHEN item.type IN ('user_message', 'assistant_message') THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.messageId') END) END AS message_id,
+                  CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.text') END) END AS assistant_raw_text,
+                  CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.phase') END) END AS assistant_phase,
+                  CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.delivery') END) END AS assistant_delivery,
+                  CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.streaming') END) END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   -- Migration 139's fold index holds these two expressions as spelled here. Work
                   -- rows are then read from the index alone, and their tool output stays on disk.
                   CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
-                  CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
+                  CASE WHEN item.type = 'user_input_request' AND (CASE WHEN json_valid(item.payload_json) THEN json_type(item.payload_json, '$.questionAnswer') END) IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
                   CASE WHEN item.type = 'command_execution' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.input') = 'Preparing workspace' END AS is_workspace_preparation
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -4478,7 +4491,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const turnItemPredicates = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) =>
       sql`
-        ${filter?.turnItemRequestIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.requestId') IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRequestIds)}))`}
+        ${filter?.turnItemRequestIds === undefined ? sql`` : sql`AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.requestId') END) IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRequestIds)}))`}
         ${filter?.turnItemTypes === undefined ? sql`` : sql`AND type IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
         ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
         ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
@@ -4531,7 +4544,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_runs AS continuation
               INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
             WHERE continuation.thread_id = ${threadId} AND json_valid(continuation.payload_json)
-              AND json_extract(continuation.payload_json, '$.restartContinuationOfRunId') = +run_chain.run_id
+              AND (CASE WHEN json_valid(continuation.payload_json) THEN json_extract(continuation.payload_json, '$.restartContinuationOfRunId') END) = +run_chain.run_id
             ORDER BY continuation.ordinal ASC LIMIT 1
           ) FROM run_chain WHERE run_chain.run_id IS NOT NULL
         )
@@ -4561,6 +4574,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id = ${threadId}
           AND (completed_at IS NULL) = 1
           AND status <> 'queued'
+          AND json_valid(payload_json)
           AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
         UNION
         SELECT run_id FROM (
@@ -4576,6 +4590,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId}
             AND status <> 'queued'
+            AND json_valid(payload_json)
             AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
           ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC
           LIMIT 1
@@ -4633,8 +4648,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }>`
           WITH latest AS (
             SELECT run_id, ordinal, completed_at, provider_instance_id,
-              json_extract(payload_json, '$.userMessageId') AS user_message_id,
-              json_extract(payload_json, '$.startedAt') AS started_at
+              (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.userMessageId') END) AS user_message_id,
+              (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) AS started_at
             FROM orchestration_v2_projection_runs
               INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
             WHERE thread_id = ${threadId} AND status = 'completed'
@@ -4650,7 +4665,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM latest
           WHERE completed_at IS NOT NULL AND started_at IS NOT NULL
             AND provider_instance_id = (
-              SELECT json_extract(payload_json, '$.modelSelection.instanceId')
+              SELECT (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.modelSelection.instanceId') END)
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${threadId}
             )
@@ -4673,12 +4688,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs AS queued
               LEFT JOIN orchestration_v2_projection_messages AS message
-                ON message.message_id = json_extract(queued.payload_json, '$.userMessageId')
+                ON message.message_id = (CASE WHEN json_valid(queued.payload_json) THEN json_extract(queued.payload_json, '$.userMessageId') END)
               WHERE queued.thread_id = ${threadId} AND queued.status = 'queued'
                 AND (
-                  json_extract(queued.payload_json, '$.modelSelection.instanceId') IS NOT latest.provider_instance_id OR
-                  json_extract(message.payload_json, '$.delegatedCompletion') IS NOT NULL OR
-                  json_extract(message.payload_json, '$.notification') IS NOT NULL
+                  (CASE WHEN json_valid(queued.payload_json) THEN json_extract(queued.payload_json, '$.modelSelection.instanceId') END) IS NOT latest.provider_instance_id OR
+                  (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.delegatedCompletion') END) IS NOT NULL OR
+                  (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.notification') END) IS NOT NULL
                 )
             )
         `;
@@ -4930,7 +4945,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
                 OR run_id = ${window.requiredRunId ?? null})
               UNION
-              SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs
+              SELECT (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.rootNodeId') END) FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND (
                 status IN ('queued','preparing','starting','running','waiting')
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
@@ -4999,7 +5014,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT plan.plan_id
                   FROM orchestration_v2_projection_turn_items AS item
                   CROSS JOIN orchestration_v2_projection_plans AS plan
-                    ON plan.plan_id = json_extract(item.payload_json, '$.planId')
+                    ON plan.plan_id = (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.planId') END)
                   WHERE item.run_id = owner.run_id AND item.thread_id = ${threadId}
                     AND item.type = 'todo_list'
                     AND plan.run_id = owner.run_id AND plan.thread_id = ${threadId}
@@ -5057,8 +5072,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : sql`AND (
                     status <> 'completed' OR ordinal >= ${completedRunFloor.keep_from_ordinal}
                     OR completed_at IS NULL OR completed_at > ${completedRunFloor.completed_at}
-                    OR json_extract(payload_json, '$.startedAt') > ${completedRunFloor.started_at}
-                    OR json_extract(payload_json, '$.freshContext') IS 1 OR ordinal = 1
+                    OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) > ${completedRunFloor.started_at}
+                    OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.freshContext') END) IS 1 OR ordinal = 1
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
@@ -5076,8 +5091,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.scheduledRunMessageId === undefined
                   ? sql``
                   : sql`AND json_valid(payload_json)
-                    AND json_extract(payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
-                    AND json_extract(payload_json, '$.userMessageId') = ${filter.scheduledRunMessageId}`
+                    AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.userMessageId') END) GLOB 'scheduled-task-message:*'
+                    AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.userMessageId') END) = ${filter.scheduledRunMessageId}`
               }
               ${
                 filter?.latestRunLimit !== undefined
@@ -5117,7 +5132,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND status <> 'queued'
                           AND NOT (
                             status = 'cancelled'
-                            AND json_extract(payload_json, '$.startedAt') IS NULL
+                            AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NULL
                           )
                         -- latestExecutedRun: the run that ended last (runRanAfter).
                         ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC,
@@ -5130,7 +5145,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     OR run_id = (
                       SELECT run_id FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId}
-                        AND (status <> 'cancelled' OR json_extract(payload_json, '$.startedAt') IS NOT NULL)
+                        AND (status <> 'cancelled' OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NOT NULL)
                       ORDER BY ordinal DESC
                       LIMIT 1
                     ))
@@ -5156,7 +5171,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT run_id FROM orchestration_v2_projection_runs
                   WHERE thread_id = ${threadId}
                     AND provider_thread_id IS NOT NULL
-                    AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+                    AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NOT NULL
                     AND ${latestTodoList?.plan_id ?? null} IS NOT NULL
                   ORDER BY ordinal DESC
                   LIMIT 1
@@ -5459,8 +5474,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.providerTurnThreadIds === undefined ? sql`` : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`}
               ${
                 filter?.latestProviderTurnUsageOnly === true
-                  ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
-            ORDER BY julianday(json_extract(payload_json, '$.tokenUsage.updatedAt')) DESC,
+                  ? sql`AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.tokenUsage') END) IS NOT NULL
+            ORDER BY julianday((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.tokenUsage.updatedAt') END)) DESC,
               provider_thread_id ASC, ordinal ASC
             LIMIT 1`
                   : filter?.latestProviderTurnOnly === true
@@ -5508,7 +5523,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
-                  ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
+                  ${filter?.monitorNotificationsOnly === true ? sql`AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.notification.source.kind') END) = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ${
@@ -5619,10 +5634,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `
               : sql<PayloadRow>`
                 -- Megabytes on a long thread, and projectContextHandoffForWire drops them.
-                SELECT json_replace(
-                  json_remove(payload_json, '$.history', '$.delivery.omittedItemIds', '$.delivery.runId'),
-                  '$.delivery.itemIds', json('[]')
-                ) AS payload_json
+                SELECT CASE WHEN json_valid(payload_json)
+                  THEN json_replace(
+                    json_remove(payload_json, '$.history', '$.delivery.omittedItemIds', '$.delivery.runId'),
+                    '$.delivery.itemIds', json('[]')
+                  )
+                  ELSE payload_json END AS payload_json
                 FROM orchestration_v2_projection_context_handoffs AS handoff
                 WHERE handoff.thread_id = ${threadId}
                   AND (
@@ -5662,7 +5679,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE (source_thread_id = ${threadId} OR target_thread_id = ${threadId})
               AND (status IN ('pending','running','waiting')
                 OR target_run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR json_extract(payload_json, '$.contextHandoffId') IN
+                OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.contextHandoffId') END) IN
                   (SELECT value FROM json_each(${cohortHandoffIds})))
             ORDER BY rowid ASC
           `,
@@ -5770,7 +5787,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CROSS JOIN orchestration_v2_projection_runs AS run
                     ON run.run_id = extra_run.value
                   CROSS JOIN orchestration_v2_projection_messages AS message
-                    ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+                    ON message.message_id = (CASE WHEN json_valid(run.payload_json) THEN json_extract(run.payload_json, '$.userMessageId') END)
                   WHERE run.thread_id = ${threadId}
                     AND message.thread_id = ${threadId}
                 `);
@@ -5999,7 +6016,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         FROM orchestration_v2_projection_turn_items
                         WHERE thread_id = ${forkedFrom.threadId}
                           AND run_id IS NULL
-                          AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
+                          AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.historyOrigin') END) = 'v1_import'
                         ORDER BY ordinal DESC, turn_item_id DESC
                         LIMIT 1
                       ),
@@ -6066,7 +6083,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const counted = yield* sql<{ readonly inherited_rows: number | null }>`
             ${inheritedWindowPlan.query}
             SELECT CASE
-              WHEN json_extract(source.payload_json, '$.forkedFrom.type') = 'run' THEN NULL
+              WHEN (CASE WHEN json_valid(source.payload_json) THEN json_extract(source.payload_json, '$.forkedFrom.type') END) = 'run' THEN NULL
               WHEN NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs
                 WHERE thread_id = source.thread_id AND run_id = ${forkedFrom.runId}
@@ -6139,7 +6156,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
             (
-              SELECT json_extract(session.payload_json, '$.lastError')
+              SELECT (CASE WHEN json_valid(session.payload_json) THEN json_extract(session.payload_json, '$.lastError') END)
               -- Keep bindings outermost: one provider instance can hold every session.
               FROM orchestration_v2_projection_provider_session_bindings binding
               CROSS JOIN orchestration_v2_projection_provider_sessions session
@@ -6156,7 +6173,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND latest.status <> 'queued'
               AND NOT (
                 latest.status = 'cancelled'
-                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                AND (CASE WHEN json_valid(latest.payload_json) THEN json_extract(latest.payload_json, '$.startedAt') END) IS NULL
               )
             -- latestExecutedRun: the run that ended last (runRanAfter).
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
@@ -6167,7 +6184,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
             WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
               AND error.type = 'error' AND error.status = 'failed'
-              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+              AND error.node_id IS (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.rootNodeId') END)
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
@@ -6187,44 +6204,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ELSE 0 END
             )
             AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) IS NOT 'settled'
             AND json_valid(item.payload_json)
-            AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-            AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+            AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.class') END) = 'usage_limit'
+            AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END) IS NOT NULL
+            AND julianday((CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END)) > julianday(COALESCE(r.completed_at, (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.updatedAt') END)))
             AND (
               (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.runId') END) IS r.run_id
+                AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END) IS (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END)
+                AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.autoResume') END) = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
-                    julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                    julianday((CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END)) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                      (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END) IS NULL
+                      OR julianday((CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END)) <= julianday(${DateTime.formatIso(options.now)})
                     )
                   )
                 )
               )
               OR (
                 (
-                  json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                  (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.runId') END) IS NOT r.run_id
+                  OR (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END) IS NOT (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END)
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  OR (${booleanInt(options.snooze)} AND julianday((CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END)) > julianday(${DateTime.formatIso(options.now)}))
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  WHERE (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) = 'subagent'
+                    AND parent.thread_id = (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END)
                     AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                      (CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END) = 'settled'
+                      OR (CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END) IS NOT NULL
                       OR parent.deleted_at IS NOT NULL
                     )
                 )
@@ -6337,29 +6354,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
                 WHERE CASE WHEN json_valid(child.payload_json) THEN
                   json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
-                  AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
+                  AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END) IS NOT NULL
+                  AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.forkedFrom.type') END) = 'node'
                   ELSE 0 END
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
                     JOIN orchestration_v2_projection_subagents AS task
-                      ON task.subagent_id = json_extract(requested.payload_json, '$.delegatedTaskId')
+                      ON task.subagent_id = (CASE WHEN json_valid(requested.payload_json) THEN json_extract(requested.payload_json, '$.delegatedTaskId') END)
                     WHERE requested.thread_id = child.thread_id
                       AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                       AND task.child_thread_id = child.thread_id
-                      AND json_extract(task.payload_json, '$.origin') = 'app_owned'
-                      AND json_extract(task.payload_json, '$.result') IS NULL
+                      AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.origin') END) = 'app_owned'
+                      AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.result') END) IS NULL
                   ) OR (
                     -- The original task still waits for the latest unheld work.
                     (SELECT status FROM orchestration_v2_projection_runs
                      WHERE thread_id = child.thread_id
-                       AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)
+                       AND NOT (status = 'queued' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1)
                      ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                     AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_context_transfers
                     WHERE source_thread_id = child.thread_id
-                      AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
+                      AND target_thread_id = (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END)
                       AND type = 'subagent_result'
                   )))
               `;
@@ -6683,7 +6700,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT payload_json FROM orchestration_v2_projection_nodes
               -- Look up the root node by key, not every node in the thread.
               INDEXED BY sqlite_autoindex_orchestration_v2_projection_nodes_1
-              WHERE thread_id = ${threadId} AND node_id IN (SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
+              WHERE thread_id = ${threadId} AND node_id IN (SELECT (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.rootNodeId') END) FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
             // Only the completed provider-native ones are routed, and routing only needs their IDs.
             const routableSubagents = yield* sql`
@@ -6713,7 +6730,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT payload_json FROM orchestration_v2_projection_context_transfers
               WHERE (target_thread_id = ${threadId} AND type = 'fork')
                 OR context_transfer_id IN (
-                  SELECT json_extract(payload_json, '$.transferId')
+                  SELECT (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.transferId') END)
                   FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ${threadId}
                 )
               ORDER BY rowid ASC
@@ -6754,8 +6771,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
                 WHERE thread_id = ${threadId} AND role = 'user'
-                    AND (lower(trim(json_extract(payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
-                      OR json_array_length(payload_json, '$.attachments') > 0)
+                    AND (lower(trim((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.text') END), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
+                      OR (CASE WHEN json_valid(payload_json) THEN json_array_length(payload_json, '$.attachments') END) > 0)
               ) AS present
             `;
             return {
@@ -6970,8 +6987,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )
                         -- A run that never started (see neverStarted) owns no work.
                         AND NOT (
-                          json_type(ended.payload_json, '$.startedAt') = 'null'
-                          AND json_type(ended.payload_json, '$.restartContinuationOfRunId') IS NULL
+                          (CASE WHEN json_valid(ended.payload_json) THEN json_type(ended.payload_json, '$.startedAt') END) = 'null'
+                          AND (CASE WHEN json_valid(ended.payload_json) THEN json_type(ended.payload_json, '$.restartContinuationOfRunId') END) IS NULL
                         )
                       ORDER BY ended.completed_at IS NULL DESC, ended.completed_at DESC,
                         ended.ordinal DESC
@@ -7027,7 +7044,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND item.status IN ('pending', 'running', 'waiting')
                   )
                   OR node.node_id IN (
-                    SELECT json_extract(item.payload_json, '$.subagentId')
+                    SELECT (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.subagentId') END)
                     FROM orchestration_v2_projection_turn_items AS item
                     WHERE item.thread_id = ${threadId} AND item.type = 'subagent'
                       AND item.status IN ('pending', 'running', 'waiting')
@@ -7052,7 +7069,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                   )
                   OR subagent.subagent_id IN (
-                    SELECT json_extract(item.payload_json, '$.subagentId')
+                    SELECT (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.subagentId') END)
                     FROM orchestration_v2_projection_turn_items AS item
                     WHERE item.thread_id = ${threadId} AND item.type = 'subagent'
                       AND item.status IN ('pending', 'running', 'waiting')
@@ -7201,7 +7218,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR item.type IN ('command_execution', 'dynamic_tool', 'subagent')
                   OR (
                     item.type = 'user_input_request'
-                    AND json_extract(item.payload_json, '$.requestId') IN (
+                    AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.requestId') END) IN (
                       SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests
                       WHERE thread_id = ${threadId} AND status = 'pending' AND kind = 'user_input'
                     )
@@ -7495,7 +7512,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (target.messageId !== undefined && providerTurn !== undefined) {
               const rows =
                 yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_runs
-            WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.activeAttemptId') IS ${providerTurn.runAttemptId}
+            WHERE thread_id = ${threadId} AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.activeAttemptId') END) IS ${providerTurn.runAttemptId}
             ORDER BY ordinal ASC LIMIT 1`;
               if (rows[0] !== undefined) run = yield* decodeRunPayload(rows[0].payload_json);
             }
@@ -7597,7 +7614,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const itemRows =
               yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId} AND node_id = ${request.nodeId} AND type IN ('approval_request', 'user_input_request')
-            AND json_extract(payload_json, '$.requestId') = ${requestId}
+            AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.requestId') END) = ${requestId}
           ORDER BY ordinal ASC LIMIT 1`;
             const sessionRows =
               request.responseCapability.type !== "live"
@@ -7647,9 +7664,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `,
               sql`
               SELECT scope_id AS id, run_id AS "runId", kind,
-                json_extract(payload_json, '$.cwd') AS cwd,
-                json_extract(payload_json, '$.label') AS label,
-                json_extract(payload_json, '$.repositoryPath') AS "repositoryPath"
+                (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.cwd') END) AS cwd,
+                (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.label') END) AS label,
+                (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.repositoryPath') END) AS "repositoryPath"
               FROM orchestration_v2_projection_checkpoint_scopes
               WHERE thread_id = ${threadId}
               ORDER BY ordinal_within_parent ASC, scope_id ASC
@@ -7658,7 +7675,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT scope_id AS "scopeId", run_id AS "runId",
                 ordinal_within_scope AS "ordinalWithinScope",
                 app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
+                (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.ref') END) AS ref
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
@@ -7699,11 +7716,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const runOrdinal = thread.run_ordinal;
             const rows = yield* sql`
               SELECT s.scope_id AS id,
-                json_extract(s.payload_json, '$.cwd') AS cwd,
+                (CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.cwd') END) AS cwd,
                 ${
                   runOrdinal === null
                     ? sql`NULL`
-                    : sql`CASE WHEN json_type(s.payload_json, '$.repositoryPath') = 'text'
+                    : sql`CASE WHEN (CASE WHEN json_valid(s.payload_json) THEN json_type(s.payload_json, '$.repositoryPath') END) = 'text'
                 THEN (
                   SELECT 1 FROM orchestration_v2_projection_checkpoints c
                   WHERE c.scope_id = s.scope_id
@@ -7751,9 +7768,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly project_id: ProjectId;
               readonly worktree_path: string | null;
             }>`
-          SELECT json_extract(payload_json, '$.lineage.sideChat') AS side_chat,
-            json_extract(payload_json, '$.projectId') AS project_id,
-            json_extract(payload_json, '$.worktreePath') AS worktree_path
+          SELECT (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.sideChat') END) AS side_chat,
+            (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.projectId') END) AS project_id,
+            (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END) AS worktree_path
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1`;
             if (threadRows[0] === undefined) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -7898,10 +7915,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 JOIN orchestration_v2_projection_runs AS destination
                   ON destination.thread_id = source.thread_id AND destination.ordinal = source.ordinal + 1
                 JOIN orchestration_v2_projection_context_handoffs AS handoff
-                  ON handoff.context_handoff_id = json_extract(destination.payload_json, '$.contextHandoffId')
+                  ON handoff.context_handoff_id = (CASE WHEN json_valid(destination.payload_json) THEN json_extract(destination.payload_json, '$.contextHandoffId') END)
                 WHERE source.thread_id = ${threadId} AND source.ordinal = ${targetOrdinal}
                   AND source.status = 'failed' AND handoff.thread_id = source.thread_id
-                  AND json_extract(destination.payload_json, '$.rootNodeId') = ${checkpoint.nodeId}
+                  AND (CASE WHEN json_valid(destination.payload_json) THEN json_extract(destination.payload_json, '$.rootNodeId') END) = ${checkpoint.nodeId}
               `;
               if (rows[0] !== undefined) {
                 rewindHandoff = findProviderHandoffAtRewindBoundary(
@@ -7922,7 +7939,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql`SELECT attempt.attempt_id AS id, attempt.provider_turn_id AS "providerTurnId"
             FROM orchestration_v2_projection_run_attempts AS attempt
             JOIN orchestration_v2_projection_runs AS run
-              ON attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
+              ON attempt.attempt_id = (CASE WHEN json_valid(run.payload_json) THEN json_extract(run.payload_json, '$.activeAttemptId') END)
             WHERE run.thread_id = ${threadId} AND run.ordinal = ${targetOrdinal}
               AND run.status != 'rolled_back' AND attempt.thread_id = ${threadId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_runs
@@ -7976,11 +7993,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
-              AND json_extract(payload_json, '$.delivery.status') = 'inline'
+              AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.delivery.status') END) = 'inline'
               AND (
-                json_extract(payload_json, '$.delivery.runId') IN ${sql.in(rolledBackRunIds)}
+                (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.delivery.runId') END) IN ${sql.in(rolledBackRunIds)}
                 OR (
-                  json_extract(payload_json, '$.delivery.runId') IS NULL
+                  (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.delivery.runId') END) IS NULL
                   AND target_run_id IN ${sql.in(rolledBackRunIds)}
                 )
               )
@@ -8024,7 +8041,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rows = yield* sql<PayloadRow>`
           SELECT message.payload_json FROM orchestration_v2_projection_messages AS message
           JOIN orchestration_v2_projection_runs AS run
-            ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+            ON message.message_id = (CASE WHEN json_valid(run.payload_json) THEN json_extract(run.payload_json, '$.userMessageId') END)
           WHERE run.thread_id = ${threadId} AND run.run_id = ${runId}
             AND message.thread_id = ${threadId}`;
             return rows[0] === undefined
@@ -8051,6 +8068,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT payload_json, completed_at FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status <> 'queued'
+                AND json_valid(payload_json)
                 AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
               ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
               LIMIT ${windowSize}
@@ -8136,7 +8154,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
-                AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
+                AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS NOT 1)
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;
@@ -8149,7 +8167,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_runs
         WHERE thread_id = ${threadId} AND status = 'queued'
-          AND json_extract(payload_json, '$.queueHeld') IS 1
+          AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1
         ORDER BY ordinal ASC
       `.pipe(
         Effect.flatMap(decodeRows(decodeRunPayload, threadId)),
@@ -8226,18 +8244,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
       sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
           t.thread_id,
-          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END) AS parent_thread_id
         FROM orchestration_v2_projection_threads t
         WHERE CASE WHEN json_valid(t.payload_json)
             THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-            SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+            SELECT (CASE WHEN json_valid(member.payload_json) THEN json_extract(member.payload_json, '$.lineage.rootThreadId') END)
             FROM orchestration_v2_projection_threads member
             WHERE member.thread_id = ${threadId}
           )
           AND t.deleted_at IS NULL
-          AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
-          AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-            OR json_extract(t.payload_json, '$.lineage.sideChat') = 1)
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END) IS NOT NULL
+          AND ((CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) = 'subagent'
+            OR (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.sideChat') END) = 1)
         ORDER BY t.thread_id`.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
@@ -8252,10 +8270,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
         LEFT JOIN orchestration_v2_projection_runs AS owner ON owner.run_id = task.run_id
         WHERE task.child_thread_id = ${childThreadId} AND task.origin = 'app_owned'
-          AND (json_extract(task.payload_json, '$.result') IS NULL
+          AND ((CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.result') END) IS NULL
             OR (task.completion_delivery_state = 'claimed'
-              AND json_extract(owner.payload_json, '$.delegatedCompletion.disposition') = 'open'
-              AND json_type(owner.payload_json, '$.delegatedCompletion.delivery') = 'object'))
+              AND (CASE WHEN json_valid(owner.payload_json) THEN json_extract(owner.payload_json, '$.delegatedCompletion.disposition') END) = 'open'
+              AND (CASE WHEN json_valid(owner.payload_json) THEN json_type(owner.payload_json, '$.delegatedCompletion.delivery') END) = 'object'))
         LIMIT 1`.pipe(
           Effect.map((rows) => rows.length > 0),
           Effect.mapError(controlReadError(childThreadId)),
@@ -8285,12 +8303,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (prefix === undefined) return Effect.succeed(item);
           // The legacy notice has no command ID. A unique prefix within the same run is enough.
           return sql<{ command: string }>`
-            SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
+            SELECT DISTINCT trim((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.input') END), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId} AND run_id = ${item.runId}
               AND ordinal < ${item.ordinal} AND type = 'command_execution'
               AND provider_thread_id IS ${item.providerThreadId}
-              AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
+              AND substr(ltrim((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.input') END), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
             LIMIT 2
           `.pipe(
             Effect.map((commands) =>
@@ -8312,13 +8330,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           JOIN orchestration_v2_projection_threads AS fork
             ON fork.thread_id = transfer.target_thread_id
           JOIN orchestration_v2_projection_runs AS fork_run
-            ON fork_run.run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+            ON fork_run.run_id = (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.forkedFrom.runId') END)
           WHERE transfer.source_thread_id = ${threadId}
             AND transfer.type = 'fork'
             AND fork_run.thread_id = ${threadId}
-            AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-            AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ${threadId}
-            AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
+            AND (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END) = ${threadId}
+            AND (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.lineage.sideChat') END) IS NOT 1
           UNION
           SELECT child.thread_id, child.deleted_at, showing.through
           FROM showing
@@ -8326,9 +8344,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ON transfer.source_thread_id = showing.thread_id AND transfer.type = 'fork'
           JOIN orchestration_v2_projection_threads AS child
             ON child.thread_id = transfer.target_thread_id
-          WHERE json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
-            AND json_extract(child.payload_json, '$.forkedFrom.threadId') = showing.thread_id
-            AND json_extract(child.payload_json, '$.lineage.sideChat') IS NOT 1
+          WHERE (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.forkedFrom.type') END) = 'run'
+            AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.forkedFrom.threadId') END) = showing.thread_id
+            AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.sideChat') END) IS NOT 1
         )
         SELECT
           MAX(through) AS with_fork,
@@ -8354,7 +8372,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
-        json_each(message.payload_json, '$.attachments') AS attachment
+        json_each(CASE WHEN json_valid(message.payload_json) THEN message.payload_json ELSE '[]' END, '$.attachments') AS attachment
       WHERE message.thread_id = ${threadId}
         AND ${runOrdinalBetween("message.run_id", from, through)}
     `,
@@ -8371,7 +8389,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_turn_items AS item,
-        json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS question,
+        json_each(CASE WHEN json_valid(item.payload_json) THEN item.payload_json ELSE '{}' END, '$.questionAnswer.attachmentsByQuestionId') AS question,
         json_each(question.value) AS attachment
       WHERE item.thread_id = ${threadId}
         AND item.type = 'user_input_request'
@@ -8412,18 +8430,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId, options) {
         const deletedSources = yield* sql<{ thread_id: ThreadId }>`
           WITH RECURSIVE source(thread_id) AS (
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
+            SELECT (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.forkedFrom.threadId') END)
             FROM orchestration_v2_projection_threads AS thread
             WHERE thread.thread_id = ${threadId}
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+              AND (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.forkedFrom.type') END) = 'run'
+              AND (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.lineage.sideChat') END) IS NOT 1
             UNION
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
+            SELECT (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.forkedFrom.threadId') END)
             FROM orchestration_v2_projection_threads AS thread
             JOIN source USING (thread_id)
             WHERE thread.deleted_at IS NOT NULL
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+              AND (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.forkedFrom.type') END) = 'run'
+              AND (CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, '$.lineage.sideChat') END) IS NOT 1
           )
           SELECT thread.thread_id
           FROM source
@@ -8447,7 +8465,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const guestFiles = yield* sql<{ id: string }>`
           SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
           FROM orchestration_v2_projection_threads AS thread,
-            json_each(thread.payload_json, '$.guestShare.messages') AS message,
+            json_each(CASE WHEN json_valid(thread.payload_json) THEN thread.payload_json ELSE '[]' END, '$.guestShare.messages') AS message,
             json_each(message.value, '$.attachments') AS attachment
           WHERE thread.thread_id = ${threadId}
             AND json_extract(message.value, '$.status') = 'pending'
@@ -8491,10 +8509,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT COALESCE(fork.fork_run_ids_json, (
             SELECT json_group_array(run.run_id)
             FROM orchestration_v2_projection_runs AS run
-            WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+            WHERE run.thread_id = (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END)
               AND run.ordinal <= (
                 SELECT ordinal FROM orchestration_v2_projection_runs
-                WHERE run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+                WHERE run_id = (CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json, '$.forkedFrom.runId') END)
               )
               AND NOT COALESCE(
                 run.status = 'rolled_back' AND julianday(run.completed_at) < julianday(fork.created_at), 0
@@ -8629,9 +8647,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${includeAttempts ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
           ${includeAttempts ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includeAttempts ? sql`attempt.status` : sql`NULL`} AS attempt_status,
-          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
-          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
+          CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) END AS input_intent,
+          CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.createdBy') END) END AS created_by,
+          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.messageId') END) END AS message_id
         FROM orchestration_v2_projection_turn_items AS item
         ${
           includeAttempts
@@ -8822,22 +8840,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             item.thread_id,
             item.run_id,
             item.turn_item_id,
-            CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.text') END AS assistant_raw_text,
-            CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.phase') END AS assistant_phase,
-            CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
-            CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
+            CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.text') END) END AS assistant_raw_text,
+            CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.phase') END) END AS assistant_phase,
+            CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.delivery') END) END AS assistant_delivery,
+            CASE WHEN item.type = 'assistant_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.streaming') END) END AS assistant_streaming,
             ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
             ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-            CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
-            CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
-            CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
+            CASE WHEN item.type = 'dynamic_tool' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END) END AS tool_name,
+            CASE WHEN item.type = 'user_input_request' AND (CASE WHEN json_valid(item.payload_json) THEN json_type(item.payload_json, '$.questionAnswer') END) IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
+            CASE WHEN item.type = 'command_execution' AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.input') END) = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
           FROM json_each(${encodedRuns}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
             ON item.thread_id = json_extract(wanted.value, '$.threadId')
               AND item.run_id = json_extract(wanted.value, '$.id')
           WHERE item.type IN ('assistant_message', 'subagent', 'dynamic_tool', 'user_input_request')
-            OR (item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace')
+            OR (item.type = 'command_execution' AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.input') END) = 'Preparing workspace')
         ) AS base
       `;
         const metaByRunKey = new Map<string, Map<string, TurnFoldItemMeta>>();
@@ -8897,9 +8915,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${includePersistentOutput ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includePersistentOutput ? sql`attempt.status` : sql`NULL`} AS attempt_status,
           ${includePersistentOutput ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
-          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
-          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
+          CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) END AS input_intent,
+          CASE WHEN item.type = 'user_message' THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.createdBy') END) END AS created_by,
+          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.messageId') END) END AS message_id
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         ${
@@ -8961,8 +8979,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const ownRowsOnly = yield* sql`
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${threadId}
-          AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
-            AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
+          AND NOT ((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.forkedFrom.type') END) IS 'run'
+            AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.sideChat') END) IS NOT 1)`;
       if (ownRowsOnly.length === 0) return null;
       const records = yield* getThreadRecords(threadId, []);
       if (inheritedRunFork(records.thread) !== null) return null;
@@ -8972,7 +8990,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT run_id AS id, status FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId}
             AND (status IN ('rolled_back', 'queued')
-              OR (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL))`,
+              OR (status = 'cancelled' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NULL))`,
         sql<{ runId: RunId; rootNodeId: NodeId; status: "superseded" }>`
           SELECT run_id AS runId, root_node_id AS rootNodeId, status
           FROM orchestration_v2_projection_run_attempts
@@ -9014,7 +9032,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
       const candidateColumns = sql`item.turn_item_id, item.run_id, item.node_id, item.type,
         item.ordinal, CASE WHEN item.type = 'user_message'
-          THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent`;
+          THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) END AS input_intent`;
       const [rolledBackRows, conversationRows] = yield* Effect.all([
         rolledBack.length === 0
           ? Effect.succeed([])
@@ -9087,13 +9105,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         input_intent: NonNullable<TimelineIndexItem["inputIntent"]>;
       }>`
         SELECT item.run_id, item.node_id,
-          json_extract(item.payload_json, '$.inputIntent') AS input_intent
+          (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) AS input_intent
         FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         WHERE item.thread_id = ${local.records.thread.id} AND item.type = 'user_message'
           AND item.ordinal < ${ordinal}
-          ${turnStartsOnly ? sql`AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')` : sql``}
-          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+          ${turnStartsOnly ? sql`AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.inputIntent') END) IN ('turn_start', 'queued_turn')` : sql``}
+          AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.createdBy') END) = 'user'
         ORDER BY item.ordinal DESC, item.turn_item_id DESC
         LIMIT ${local.hidden.length + 1}`.pipe(
         Effect.map((rows) =>
@@ -9798,7 +9816,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     octet_length(item.payload_json) AS bytes,
                     CASE
                       WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
-                        THEN json_extract(item.payload_json, '$.subagentId')
+                        THEN (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.subagentId') END)
                     END AS subagent_id,
                     CASE
                       WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
@@ -9806,7 +9824,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           SELECT octet_length(sub.payload_json)
                           FROM orchestration_v2_projection_subagents AS sub
                           WHERE sub.thread_id = ${threadId}
-                            AND sub.subagent_id = json_extract(item.payload_json, '$.subagentId')
+                            AND sub.subagent_id = (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.subagentId') END)
                         ), 0)
                       ELSE 0
                     END AS subagent_bytes
@@ -10034,7 +10052,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // A fork shows rows of other threads, which a client cannot place beside a gap.
         const forked = yield* sql`
           SELECT 1 FROM orchestration_v2_projection_threads
-          WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.forkedFrom.type') IS 'run'`;
+          WHERE thread_id = ${threadId} AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.forkedFrom.type') END) IS 'run'`;
         if (forked.length > 0) return null;
         const ordinalOf = (rows: ReadonlyArray<{ ordinal: number }>) => rows[0]?.ordinal;
         const from =
@@ -10085,8 +10103,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
                 WHERE thread_id = ${threadId} AND type = 'user_message'
                   AND ordinal > ${target} AND ordinal <= ${lead.ordinal}
-                  AND json_extract(payload_json, '$.createdBy') = 'user'
-                  AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+                  AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.createdBy') END) = 'user'
+                  AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.inputIntent') END) IN ('turn_start', 'queued_turn')
                 ORDER BY ordinal LIMIT ${THREAD_HISTORY_DETACHED_LEAD_TURNS}`;
         const turn = turns.at(-1);
         const [reach] =
@@ -10304,7 +10322,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       (yield* sql<{ thread_id: string; turn_item_id: string }>`
           SELECT item.thread_id, item.turn_item_id
           FROM orchestration_v2_projection_turn_items AS item,
-            json_each(item.payload_json, '$.attachments') AS attachment
+            json_each(CASE WHEN json_valid(item.payload_json) THEN item.payload_json ELSE '[]' END, '$.attachments') AS attachment
           WHERE item.thread_id IN ${sql.in([...new Set(index.visible.map((row) => row.sourceThreadId))])}
             AND item.type = 'user_message'
             AND json_extract(attachment.value, '$.id') = ${options.attachmentId}`).map(
@@ -10453,7 +10471,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
                   ON item.node_id = request.node_id
                   AND item.type IN ('approval_request', 'user_input_request')
-                  AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+                  AND (CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.requestId') END) = request.runtime_request_id
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
               `,
@@ -10493,7 +10511,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // Mirror idleCompactionOf, including JavaScript trim whitespace.
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
-      return sql`(
+      return sql`CASE WHEN json_valid(${payload}) THEN (
         ${sql.literal(`${alias}.role`)} = 'user'
         AND lower(trim(json_extract(${payload}, '$.text'),
           char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
@@ -10507,7 +10525,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(${payload}, '$.creationSource') = 'server'
           )
         )
-      )`;
+      ) ELSE 0 END`;
     };
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
@@ -10516,7 +10534,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ${run}.status <> 'failed'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
-          WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+          WHERE prompt.message_id = (CASE WHEN json_valid(${run}.payload_json) THEN json_extract(${run}.payload_json, '$.userMessageId') END)
             AND ${isIdleCompactionMessage("prompt")}
         ) AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items compaction
@@ -10533,11 +10551,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND (CASE WHEN json_valid(candidate.payload_json) THEN json_extract(candidate.payload_json, '$.queueHeld') END) IS 1
         )
         AND NOT (
           candidate.status = 'cancelled'
-          AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
+          AND (CASE WHEN json_valid(candidate.payload_json) THEN json_extract(candidate.payload_json, '$.startedAt') END) IS NULL
           AND candidate.completed_at IS NOT NULL
           AND EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs earlier
@@ -10562,16 +10580,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const run = sql.literal(alias);
       return sql`EXISTS (
         SELECT 1 FROM orchestration_v2_projection_messages wake
-        WHERE wake.message_id = json_extract(${run}.payload_json, '$.userMessageId')
-          AND json_extract(wake.payload_json, '$.notification.source.kind')
+        WHERE wake.message_id = (CASE WHEN json_valid(${run}.payload_json) THEN json_extract(${run}.payload_json, '$.userMessageId') END)
+          AND (CASE WHEN json_valid(wake.payload_json) THEN json_extract(wake.payload_json, '$.notification.source.kind') END)
             IN ('background_task', 'background_command', 'command', 'monitor')
-          AND json_extract(wake.payload_json, '$.notification.source.work') IS NULL
-          AND json_extract(wake.payload_json, '$.notification.outcome') = 'updated'
-          AND json_extract(wake.payload_json, '$.delegatedCompletion') IS NULL
+          AND (CASE WHEN json_valid(wake.payload_json) THEN json_extract(wake.payload_json, '$.notification.source.work') END) IS NULL
+          AND (CASE WHEN json_valid(wake.payload_json) THEN json_extract(wake.payload_json, '$.notification.outcome') END) = 'updated'
+          AND (CASE WHEN json_valid(wake.payload_json) THEN json_extract(wake.payload_json, '$.delegatedCompletion') END) IS NULL
       ) AND NOT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_messages steer
         WHERE steer.run_id = ${run}.run_id
-          AND json_extract(steer.payload_json, '$.createdBy') = 'user'
+          AND (CASE WHEN json_valid(steer.payload_json) THEN json_extract(steer.payload_json, '$.createdBy') END) = 'user'
       )`;
     };
 
@@ -10586,7 +10604,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const runlessWorkShellColumn = (column: "status" | "started_at") => {
       const value = sql.literal(`n.${column}`);
       return sql`CASE
-        WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
+        WHEN (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.creationSource') END) = 'provider'
           AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
         THEN (
           SELECT ${value}
@@ -10625,16 +10643,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               t.payload_json,
               t.fork_run_ids_json,
               CASE
-                WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+                WHEN (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.forkedFrom.type') END) = 'run'
                   AND ${indexedField("$.lineage.sideChat")} IS NOT 1
-                  THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
+                  THEN (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.forkedFrom.threadId') END)
                 ELSE NULL
               END AS forked_from_run_source_thread_id,
-              json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.worktreePath') END) AS worktree_path,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
-              json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
+              (CASE WHEN json_valid(presented.payload_json) THEN json_extract(presented.payload_json, '$.startedAt') END) AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -10660,8 +10678,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 -- Mirrors orchestrationV2RunWorkStartedAt.
                 SELECT COALESCE(
-                  json_extract(r.payload_json, '$.workStartedAt'),
-                  json_extract(r.payload_json, '$.startedAt'),
+                  (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.workStartedAt') END),
+                  (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.startedAt') END),
                   r.requested_at
                 )
                 FROM orchestration_v2_projection_runs r
@@ -10675,7 +10693,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${runlessWorkShellColumn("status")} AS runless_work_status,
               ${runlessWorkShellColumn("started_at")} AS runless_work_started_at,
               (
-                SELECT json_extract(session.payload_json, '$.lastError')
+                SELECT (CASE WHEN json_valid(session.payload_json) THEN json_extract(session.payload_json, '$.lastError') END)
                 -- Keep bindings outermost: one provider instance can hold every session.
                 FROM orchestration_v2_projection_provider_session_bindings binding
                 CROSS JOIN orchestration_v2_projection_provider_sessions session
@@ -10692,13 +10710,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND item.thread_id = t.thread_id
                   AND item.run_id = presented.run_id
                   AND item.type = 'error' AND item.status = 'failed'
-                  AND item.node_id IS json_extract(presented.payload_json, '$.rootNodeId')
+                  AND item.node_id IS (CASE WHEN json_valid(presented.payload_json) THEN json_extract(presented.payload_json, '$.rootNodeId') END)
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
               ) AS terminal_failure_payload_json,
               blocked.run_id AS blocking_run_id,
               blocked.requested_at AS blocking_run_requested_at,
-              json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
+              (CASE WHEN json_valid(blocked.payload_json) THEN json_extract(blocked.payload_json, '$.startedAt') END) AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -10713,7 +10731,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE item.thread_id = t.thread_id
                   AND item.run_id = blocked.run_id
                   AND item.type = 'error' AND item.status = 'failed'
-                  AND item.node_id IS json_extract(blocked.payload_json, '$.rootNodeId')
+                  AND item.node_id IS (CASE WHEN json_valid(blocked.payload_json) THEN json_extract(blocked.payload_json, '$.rootNodeId') END)
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
               ) AS blocking_failure_payload_json,
@@ -10753,7 +10771,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM orchestration_v2_projection_runs later
                     WHERE later.thread_id = t.thread_id AND later.status = 'completed'
                       AND later.requested_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        (CASE WHEN json_valid(link.payload_json) THEN json_extract(link.payload_json, '$.startedAt') END), link.updated_at
                       )
                       AND NOT ${isSilentShellRun("later")}
                   )
@@ -10774,8 +10792,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
-                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.createdBy') END) = 'user'
+                  AND (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.scheduledTaskId') END) IS NULL
                   AND NOT ${isIdleCompactionMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
@@ -10805,6 +10823,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               FROM orchestration_v2_projection_runs candidate
               WHERE candidate.thread_id = t.thread_id
                 AND candidate.status <> 'queued'
+                AND json_valid(candidate.payload_json)
                 AND NOT (
                   candidate.status = 'cancelled'
                   AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
@@ -10836,7 +10855,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql``
                 : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-                    SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+                    SELECT (CASE WHEN json_valid(member.payload_json) THEN json_extract(member.payload_json, '$.lineage.rootThreadId') END)
                     FROM orchestration_v2_projection_threads member
                     WHERE member.thread_id = ${familyOf}
                   )`
@@ -10852,7 +10871,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined
                 ? sql``
-                : sql` AND json_extract(t.payload_json, '$.group.id') = ${groupId}`
+                : sql` AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.group.id') END) = ${groupId}`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
@@ -10907,7 +10926,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT 1 FROM orchestration_v2_projection_runs AS started
                   WHERE started.run_id = held.run_id
                     AND started.status <> 'queued'
-                    AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
+                    AND (CASE WHEN json_valid(started.payload_json) THEN json_extract(started.payload_json, '$.startedAt') END) IS NOT NULL
                 )
             )
             ELSE 0
@@ -10934,7 +10953,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT 1 FROM orchestration_v2_projection_runs AS started
                   WHERE started.run_id = held.run_id
                     AND started.status <> 'queued'
-                    AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
+                    AND (CASE WHEN json_valid(started.payload_json) THEN json_extract(started.payload_json, '$.startedAt') END) IS NOT NULL
                 )
             ) END)
             FROM orchestration_v2_projection_runs r
@@ -10987,7 +11006,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       -- cohort has a delivery reserved. Without an owning instance it holds completion, not
       -- caller access.
       UNION ALL
-      SELECT i.thread_id, json_set(i.payload_json, '$.status', 'waiting') AS payload_json,
+      SELECT i.thread_id,
+        CASE WHEN json_valid(i.payload_json)
+          THEN json_set(i.payload_json, '$.status', 'waiting')
+          ELSE i.payload_json END AS payload_json,
         NULL AS owning_provider_instance_id,
         1 AS owed_delivery
       -- Pinned: without stats the planner walks every turn item of the thread instead.
@@ -11003,8 +11025,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND task.origin = 'app_owned'
         ${threadIds === undefined ? sql`` : sql`AND task.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
         AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-        AND json_extract(r.payload_json, '$.delegatedCompletion.disposition') = 'open'
-        AND json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+        AND (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.delegatedCompletion.disposition') END) = 'open'
+        AND (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') END) IS NOT NULL
       ${
         activeRunIds.length === 0
           ? sql``
@@ -11116,7 +11138,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.run_id AS latest_run_id,
               r.status AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
-              json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
+              (CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.startedAt') END) AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               (
                 SELECT message.updated_at
@@ -11132,10 +11154,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
                   AND (
-                    json_extract(message.payload_json, '$.createdBy') = 'user'
+                    (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.createdBy') END) = 'user'
                     OR (
-                      json_extract(message.payload_json, '$.createdBy') = 'agent'
-                      AND json_extract(message.payload_json, '$.creationSource') = 'mcp'
+                      (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.createdBy') END) = 'agent'
+                      AND (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.creationSource') END) = 'mcp'
                     )
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
@@ -11150,18 +11172,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               LIMIT 1
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
-              AND json_extract(t.payload_json, '$.archivedAt') IS NULL
-              AND json_extract(t.payload_json, '$.settledOverride') IS NULL
-              AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
-              AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
+              AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.archivedAt') END) IS NULL
+              AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) IS NULL
+              AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.pinnedAt') END) IS NULL
+              AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.autoSettleDisabledAt') END) IS NULL
               AND (
-                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
                 OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  WHERE parent.thread_id = (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END)
                     AND parent.deleted_at IS NULL
-                    AND json_extract(parent.payload_json, '$.archivedAt') IS NULL
-                    AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                    AND (CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END) IS NULL
+                    AND (CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END) IS NOT 'settled'
                 )
                 -- A pinned or long-lived parent may never settle, so a child also settles once
                 -- its own run has ended and its parent holds every result it produced. A
@@ -11207,18 +11229,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM orchestration_v2_projection_runs later
                     WHERE later.thread_id = t.thread_id AND later.status = 'completed'
                       AND later.requested_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        (CASE WHEN json_valid(link.payload_json) THEN json_extract(link.payload_json, '$.startedAt') END), link.updated_at
                       )
                       AND NOT ${isSilentShellRun("later")}
                   )
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_messages message
                     WHERE message.thread_id = t.thread_id AND message.role = 'user'
-                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                      AND (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.createdBy') END) = 'user'
+                      AND (CASE WHEN json_valid(message.payload_json) THEN json_extract(message.payload_json, '$.scheduledTaskId') END) IS NULL
                       AND NOT ${isIdleCompactionMessage("message")}
                       AND message.updated_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        (CASE WHEN json_valid(link.payload_json) THEN json_extract(link.payload_json, '$.startedAt') END), link.updated_at
                       )
                   )
               )
@@ -11295,14 +11317,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       SELECT thread_id, subagent_id FROM orchestration_v2_projection_subagents
       WHERE origin = 'app_owned'
         AND child_thread_id IS NULL
-        AND json_type(payload_json, '$.remoteChild') = 'object'
+        AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.remoteChild') END) = 'object'
         AND (
-          json_type(payload_json, '$.result') = 'null'
+          (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.result') END) = 'null'
           OR (
-            json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted')
-            AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
+            (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END) IN ('cancelled', 'interrupted')
+            AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.remoteChild.stoppedThere') END) IS NOT 'true'
           )
-          OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
+          OR (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.remoteChild.stoppedThere') END) = 'false'
         )
     `.pipe(
       Effect.map((rows) =>
@@ -11767,8 +11789,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql` AND t.thread_id = ${threadId}`
           }${
             unsettledOnly
-              ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL
-                AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+              ? sql` AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) IS NULL
+                AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) IS NOT 'settled'`
               : sql``
           }
           ORDER BY t.updated_at ASC, t.thread_id ASC
@@ -11843,7 +11865,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       -- 3.50 evaluates both AND operands here.
       OR CASE WHEN ${indexedField("$.pullRequests[0]", "json_type")} IS NOT NULL
         THEN EXISTS (
-          SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(t.payload_json) THEN t.payload_json ELSE '[]' END,
+            '$.pullRequests'
+          ) link
           WHERE json_type(link.value, '$.watch') IS NOT NULL
         )
         ELSE 0 END
@@ -11882,6 +11907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       SELECT 1 FROM orchestration_v2_projection_runs r
                       WHERE r.thread_id = t.thread_id
                         AND r.status <> 'queued'
+                        AND json_valid(r.payload_json)
                         AND NOT (
                           r.status = 'cancelled'
                           AND json_extract(r.payload_json, '$.startedAt') IS NULL
@@ -12125,7 +12151,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT subagent.thread_id FROM orchestration_v2_projection_subagents subagent
             WHERE subagent.origin = 'app_owned'
               AND subagent.child_thread_id IS NULL
-              AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
+              AND (CASE WHEN json_valid(subagent.payload_json) THEN json_type(subagent.payload_json, '$.remoteChild') END) = 'object'
           ) AS has_remote_tasks
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
@@ -12183,17 +12209,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           t.project_id,
           t.title,
           t.updated_at,
-          json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
-          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
-          json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
-          json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
-          json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
-          json_extract(t.payload_json, '$.delegatedFrom.environmentId') AS delegated_from_environment_id,
-          json_extract(t.payload_json, '$.delegatedFrom.threadId') AS delegated_from_thread_id,
-          json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
-          json_extract(t.payload_json, '$.settledOverride') AS settled_override,
-          json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) AS relationship_to_parent,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END) AS parent_thread_id,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END) AS root_thread_id,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.sideChat') END) AS side_chat,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.workflowStep') END) AS workflow_step,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.delegatedFrom.environmentId') END) AS delegated_from_environment_id,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.delegatedFrom.threadId') END) AS delegated_from_thread_id,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.delegatedFrom.title') END) AS delegated_from_title,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) AS settled_override,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) AS settled_at,
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END) AS snoozed_until
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
@@ -12261,7 +12287,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM orchestration_v2_projection_threads
-        WHERE json_extract(payload_json, '$.guestShare.id') = ${shareId}
+        WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END) = ${shareId}
         LIMIT 1
       `;
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
@@ -12273,15 +12299,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
-          json_extract(t.payload_json, '$.settledAt') AS settled_at
+          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) AS settled_at
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-          AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
-          AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
-          AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.sideChat') END) IS NOT 1
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.delegatedFrom') END) IS NOT 'object'
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) = 'settled'
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
           }
       `;

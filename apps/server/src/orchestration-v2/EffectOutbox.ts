@@ -400,7 +400,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             -- finds its run rolled back and discards itself.
             AND NOT (
               candidate.effect_type = 'provider-thread.rollback'
-              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+              AND COALESCE(
+                (CASE WHEN json_valid(candidate.payload_json)
+                  THEN json_extract(candidate.payload_json, '$.restoreFiles') END),
+                1
+              ) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
             -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
@@ -555,7 +559,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE thread_id = ${threadId}
             AND effect_type = 'provider-turn.steer'
             AND json_valid(payload_json)
-            AND json_extract(payload_json, '$.messageId') = ${messageId}
+            AND (CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.messageId') END) = ${messageId}
           ORDER BY rowid ASC
           LIMIT 1
         `.pipe(
@@ -869,8 +874,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   SELECT 1 FROM orchestration_v2_projection_runs AS recovery_run
                   WHERE recovery_run.thread_id = orchestration_v2_effect_outbox.thread_id
                     AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                    AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
-                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                    AND (CASE WHEN json_valid(recovery_run.payload_json)
+                      THEN json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') END) =
+                      (CASE WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
+                        THEN json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId') END)
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}

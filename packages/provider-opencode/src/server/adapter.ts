@@ -291,6 +291,42 @@ function openCodeContextUsage(
   };
 }
 
+const openCodeTokenValue = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+
+const openCodeAssistantTokens = (info: OpenCodeMessage | undefined) => {
+  if (info?.role !== "assistant") return undefined;
+  const tokens = (
+    info as {
+      readonly tokens?: {
+        readonly input?: unknown;
+        readonly output?: unknown;
+        readonly cache?: { readonly read?: unknown; readonly write?: unknown };
+      };
+    }
+  ).tokens;
+  return typeof tokens === "object" && tokens !== null ? tokens : undefined;
+};
+
+// The assistant step's prompt plus output is the context the next request starts from.
+const openCodeAssistantContextTokens = (info: OpenCodeMessage | undefined): number | undefined => {
+  const tokens = openCodeAssistantTokens(info);
+  if (tokens === undefined) return undefined;
+  const total =
+    openCodeTokenValue(tokens.input) +
+    openCodeTokenValue(tokens.output) +
+    openCodeTokenValue(tokens.cache?.read) +
+    openCodeTokenValue(tokens.cache?.write);
+  return total > 0 ? Math.round(total) : undefined;
+};
+
+const openCodeAssistantOutputTokens = (info: OpenCodeMessage | undefined): number | undefined => {
+  const tokens = openCodeAssistantTokens(info);
+  if (tokens === undefined) return undefined;
+  const output = openCodeTokenValue(tokens.output);
+  return output > 0 ? Math.round(output) : undefined;
+};
+
 // OpenCode 1.x's own constants: session/overflow.ts COMPACTION_BUFFER and
 // provider/transform.ts OUTPUT_TOKEN_MAX (OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX overrides it).
 const OPENCODE_COMPACTION_BUFFER = 20_000;
@@ -4214,7 +4250,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
-            yield* Effect.gen(function* () {
+            const tokenCounts = yield* Effect.gen(function* () {
               // Without a following message the fork copies all; a step that began since overshoots.
               const fork = yield* readMessages(prepared.nativeThreadId);
               if (
@@ -4230,14 +4266,32 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 client.session.summarize(summarize, { signal }),
               );
               const compacted = yield* readMessages(prepared.nativeThreadId);
+              const summary = openCodeCopySummary(compacted, cutIndex);
               if (
-                openCodeCopySummary(compacted, cutIndex) === undefined ||
+                summary === undefined ||
                 encodeMessages(compacted.slice(0, fork.length)) !== encodeMessages(fork)
               ) {
                 return yield* backgroundCompactionError("OpenCode did not compact the copy");
               }
               copies.set(prepared, { snapshot: yield* openCodeSnapshot(compacted) });
+              return {
+                tokensAtCut: openCodeAssistantContextTokens(
+                  messages
+                    .slice(0, cutIndex + 1)
+                    .findLast((message) => message.info.role === "assistant")?.info,
+                ),
+                afterTokenCount: openCodeAssistantOutputTokens(summary),
+              };
             }).pipe(Effect.timeout(OPENCODE_BACKGROUND_COMPACTION_TIMEOUT));
+            // Keep the resource identity: discardPreparedCompaction owns its WeakMap entry.
+            const result = prepared as {
+              tokensAtCut?: number;
+              afterTokenCount?: number;
+            };
+            if (tokenCounts.tokensAtCut !== undefined) result.tokensAtCut = tokenCounts.tokensAtCut;
+            if (tokenCounts.afterTokenCount !== undefined) {
+              result.afterTokenCount = tokenCounts.afterTokenCount;
+            }
             return prepared;
           },
           (effect) =>

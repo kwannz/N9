@@ -1907,6 +1907,124 @@ describe("ThreadSettlementServiceV2 terminals", () => {
   );
 });
 
+describe("ThreadSettlementServiceV2 settlement state cleanup", () => {
+  const archivedEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEvent => ({
+    type: "thread.archived",
+    id: EventId.make(`event:archived:${thread.id}`),
+    threadId: thread.id,
+    occurredAt: DateTime.makeUnsafe(NOW),
+    payload: { ...thread, archivedAt: DateTime.makeUnsafe(NOW) },
+  });
+
+  it.effect(
+    "clears a thread's settle action after it is archived, so a later settlement can run",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const thread = appThread("archived-cleanup", "settled", "/worktrees/archived-cleanup");
+        const marker = appThread("archived-cleanup-marker", "settled");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads: [thread, marker],
+          existingWorktreePaths: ["/worktrees/archived-cleanup"],
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* fixture.publishEvent(settledEvent(thread));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
+          // A re-emitted settlement with the same settledAt does not rerun while tracking is live.
+          yield* fixture.publishEvent(settledEvent(thread));
+          yield* fixture.publishEvent(settledEvent(marker));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: marker.id });
+          assert.strictEqual(yield* Queue.size(fixture.scriptRuns), 0);
+
+          yield* fixture.publishEvent(archivedEvent(thread));
+          yield* Queue.take(fixture.snapshotReads);
+          yield* service.drain;
+
+          yield* fixture.publishEvent(settledEvent(thread));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect("prunes settlement action tracking after the bounded retention window", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const thread = appThread("retention-cleanup", "settled", "/worktrees/retention-cleanup");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [thread],
+        existingWorktreePaths: ["/worktrees/retention-cleanup"],
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(thread));
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
+
+        yield* TestClock.adjust("25 hours");
+        yield* fixture.publishEvent(settledEvent(thread));
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+
+        yield* fixture.publishEvent(settledEvent(thread));
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("drops a thread's quiet open pull request cache when the thread is archived", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const reference = {
+        projectId: PROJECT_ID,
+        repository: "owner/repository",
+        number: 42,
+        url: "https://example.test/owner/repository/pull/42",
+      };
+      const thread = makeThread("quiet-archived", {
+        branch: "feature",
+        latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+        branchPullRequest: reference,
+      });
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([thread]),
+        pullRequestSummary: (input) =>
+          Effect.succeed(
+            makePullRequestSummary({
+              ...input,
+              state: "open",
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(NOW) - 2 * DAY_MS)),
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+        yield* fixture.publishEvent(
+          archivedEvent({
+            ...appThread("quiet-archived", null),
+            branch: "feature",
+            branchPullRequest: reference,
+          }),
+        );
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+});
+
 describe("isSnoozed", () => {
   const snoozed = { snoozedAt: at(-2 * DAY_MS), snoozedUntil: at(DAY_MS) };
   it("defers existing input while new questions and approvals wake the thread", () => {

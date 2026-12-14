@@ -321,6 +321,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }),
   );
 
+  it.effect("refuses a renewal when a revoke lands after the expiry update", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const renewable = { ttl: Duration.hours(1), renewalWindow: Duration.days(2) };
+      const issued = yield* sessions.issue({ ...relaySessionInput, ...renewable });
+      yield* sql`
+        CREATE TRIGGER revoke_after_extend
+        AFTER UPDATE OF expires_at ON auth_sessions
+        BEGIN
+          UPDATE auth_sessions SET revoked_at = '2026-01-01T00:00:00.000Z'
+          WHERE session_id = NEW.session_id;
+        END
+      `;
+      const result = yield* sessions
+        .renew(issued.token, {
+          proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
+          consumeProof: Effect.void,
+          ...renewable,
+        })
+        .pipe(Effect.result);
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure._tag).toBe("SessionTokenRevokedError");
+      }
+      expect(yield* sessions.listActive()).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory, TestClock.layer()),
+      ),
+    ),
+  );
+
   it.effect("carries a runtime-mode ceiling only on sessions issued with one", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

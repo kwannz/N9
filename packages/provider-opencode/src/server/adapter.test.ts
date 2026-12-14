@@ -396,7 +396,9 @@ const BACKGROUND_COMPACTION_SOURCE = [
     { type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" },
   ]),
   nativeUser("msg-3", "run the tests"),
-  nativeAssistant("msg-4", [{ type: "text", text: "running them" }]),
+  nativeAssistant("msg-4", [{ type: "text", text: "running them" }], {
+    tokens: { input: 300, output: 40, reasoning: 0, cache: { read: 50, write: 10 } },
+  }),
 ];
 
 const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarness")(function* (
@@ -3735,6 +3737,8 @@ describe("OpenCodeAdapterV2", () => {
         duringTurn: true,
       });
       assert.equal(harness.prepared.nativeThreadId, harness.copyId);
+      assert.equal(harness.prepared.tokensAtCut, 400);
+      assert.equal(harness.prepared.afterTokenCount, 20);
       assert.deepEqual(harness.calls.fork, [{ sessionID: harness.sourceId, messageID: "msg-5" }]);
       assert.deepEqual(harness.calls.summarize, [
         { sessionID: harness.copyId, ...NATIVE_MODEL, auto: false },

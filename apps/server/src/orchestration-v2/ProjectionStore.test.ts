@@ -3893,6 +3893,84 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("ignores malformed JSON rows in aggregate settlement and task reads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:corrupt-aggregate");
+    yield* store.apply(recordsThreadCreated(threadId));
+    const nowIso = DateTime.formatIso(recordsAt(1));
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+      ) VALUES (
+        'message:corrupt-aggregate', ${threadId}, NULL, NULL, 'user', 0, ${nowIso}, ${nowIso},
+        '{broken'
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+        payload_json
+      ) VALUES (
+        'subagent:corrupt-aggregate', ${threadId}, NULL, 'node', 'codex', 'app_owned', 'running',
+        ${nowIso}, '{broken'
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests (
+        runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+      ) VALUES (
+        'request:corrupt-aggregate', ${threadId}, 'node:corrupt-aggregate', 'approval', 'resolved',
+        ${nowIso}, '{broken'
+      )
+    `;
+    const candidates = yield* store.getSettlementCandidates(threadId);
+    assert.lengthOf(candidates, 1);
+    assert.deepEqual(yield* store.getOpenRemoteDelegatedTasks, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("round-trips compaction provenance and token counts through the projection", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:compaction-projection");
+    yield* store.apply(recordsThreadCreated(threadId));
+    const item: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item:compaction-projection"),
+      type: "compaction",
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Context compacted",
+      driver,
+      summary: "Kept decisions.",
+      source: "model",
+      summarySource: "deterministic",
+      beforeTokenCount: 50_000,
+      afterTokenCount: 8_000,
+      startedAt: recordsAt(1),
+      completedAt: recordsAt(1),
+      updatedAt: recordsAt(1),
+    };
+    yield* store.apply({
+      id: EventId.make("event:compaction-projection"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: recordsAt(1),
+      payload: item,
+    });
+    const records = yield* store.getThreadRecords(threadId, ["turnItems"]);
+    assert.deepEqual(records.turnItems, [item]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>

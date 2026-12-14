@@ -343,6 +343,7 @@ describe("IdleCompactionService", () => {
                 dispatches++;
                 return { sequence: 1, storedEvents: [] };
               }),
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(data.thread),
@@ -450,6 +451,7 @@ describe("IdleCompactionService", () => {
               dispatched.push(command.commandId);
               return { sequence: 1, storedEvents: [] };
             }),
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
@@ -599,6 +601,74 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(done);
       }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+
+  it.effect("re-arms a beforeCacheExpires run blocked by an unsettled checkpoint capture", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ cacheExpiresInMs: MINUTE_MS });
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const captureSettled = yield* Ref.make(false);
+      const blocked = yield* Deferred.make<void>();
+      const dispatched = yield* Deferred.make<void>();
+      let dispatches = 0;
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("idle-cache-checkpoint-completed"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: data.runs[0]!,
+          }),
+          dispatch: () =>
+            Effect.sync(() => {
+              dispatches++;
+              return { sequence: 1, storedEvents: [] };
+            }).pipe(Effect.tap(() => Deferred.succeed(dispatched, undefined))),
+          hasUnsettledCheckpointCapture: () =>
+            Ref.get(captureSettled).pipe(
+              Effect.tap(() => Deferred.succeed(blocked, undefined)),
+              Effect.map((settled) => !settled),
+            ),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () => Effect.succeed(new Map()),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+          }),
+        }),
+        noScheduledTasks,
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(blocked);
+        expect(dispatches).toBe(0);
+        yield* Ref.set(captureSettled, true);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(dispatched);
+      }).pipe(Effect.provide(dependencies));
+      expect(dispatches).toBe(1);
     }),
   );
 

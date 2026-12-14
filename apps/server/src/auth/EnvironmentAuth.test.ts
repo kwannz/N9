@@ -896,6 +896,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
+    it.effect("serializes createPairingLink with revoking other client sessions", () =>
+      Effect.gen(function* () {
+        const { serverAuth, revokeInside, finishRevoke } = yield* makeGatedEnvironmentAuth();
+        const owner = yield* serverAuth.issueSession();
+        const revokeFiber = yield* Effect.forkChild(
+          serverAuth.revokeOtherClientSessions(owner.sessionId).pipe(Effect.orDie),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(revokeInside);
+        const created = yield* Deferred.make<string>();
+        const createFiber = yield* Effect.forkChild(
+          serverAuth
+            .createPairingLink({ label: "serialized" })
+            .pipe(Effect.tap((link) => Deferred.succeed(created, link.id))),
+          { startImmediately: true },
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(yield* Deferred.isDone(created)).toBe(false);
+        yield* Deferred.succeed(finishRevoke, undefined);
+        yield* Fiber.join(revokeFiber);
+        const link = yield* Fiber.join(createFiber);
+        expect(link.label).toBe("serialized");
+        expect((yield* serverAuth.listPairingLinks()).map((entry) => entry.id)).toContain(link.id);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("does not trust a Connect device when the exchange grants no scopes", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const key = makeDpopKey();
+        const connect = yield* serverAuth.issueConnectCredential({
+          proofKeyThumbprint: key.thumbprint,
+          requireApproval: false,
+        });
+        const failure = yield* serverAuth
+          .exchangeBootstrapCredentialForAccessToken(connect.credential, [], requestMetadata, {
+            proofKeyThumbprint: key.thumbprint,
+          })
+          .pipe(Effect.flip);
+        expect(failure._tag).toBe("ServerAuthScopeNotGrantedError");
+        expect(
+          (yield* serverAuth.listConnectDevices()).map((device) => device.proofKeyThumbprint),
+        ).not.toContain(key.thumbprint);
+
+        const granted = yield* serverAuth.issueConnectCredential({
+          proofKeyThumbprint: key.thumbprint,
+          requireApproval: false,
+        });
+        yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          granted.credential,
+          ["orchestration:read"],
+          requestMetadata,
+          { proofKeyThumbprint: key.thumbprint },
+        );
+        expect(
+          (yield* serverAuth.listConnectDevices()).map((device) => device.proofKeyThumbprint),
+        ).toContain(key.thumbprint);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect(
       "completes concurrent DPoP exchanges racing with revocation without self-deadlock",
       () =>
@@ -1563,6 +1624,84 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
         }
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("requires a loopback peer for open access under remote-reachable policy", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const requestFor = (source: unknown) =>
+          ({
+            method: "GET",
+            url: "/api/auth/session",
+            cookies: {},
+            headers: { host: "127.0.0.1:5733", origin: "http://127.0.0.1:5733" },
+            ...(source === undefined ? {} : { source }),
+          }) as never;
+        expect((yield* serverAuth.getSessionState(requestFor(undefined))).authenticated).toBe(
+          false,
+        );
+        expect(
+          (yield* serverAuth.authenticateHttpRequest(requestFor(undefined)).pipe(Effect.flip))._tag,
+        ).toBe("ServerAuthMissingCredentialError");
+        expect(
+          (yield* serverAuth.authenticateHttpRequest(requestFor({})).pipe(Effect.flip))._tag,
+        ).toBe("ServerAuthMissingCredentialError");
+        expect(
+          (yield* serverAuth.authenticateHttpRequest(requestFor({ socket: {} })).pipe(Effect.flip))
+            ._tag,
+        ).toBe("ServerAuthMissingCredentialError");
+
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              fc.constantFrom(
+                "missing" as const,
+                "empty" as const,
+                "socket-missing" as const,
+                "ipv4" as const,
+                "mapped-ipv4" as const,
+                "ipv6" as const,
+              ),
+              async (kind) => {
+                const source =
+                  kind === "missing"
+                    ? undefined
+                    : kind === "empty"
+                      ? {}
+                      : kind === "socket-missing"
+                        ? { socket: {} }
+                        : kind === "ipv4"
+                          ? { remoteAddress: "127.0.0.1" }
+                          : kind === "mapped-ipv4"
+                            ? { socket: { remoteAddress: "::ffff:127.0.0.1" } }
+                            : { remoteAddress: "::1" };
+                const request = requestFor(source);
+                if (
+                  source === undefined ||
+                  ((source as { remoteAddress?: unknown }).remoteAddress === undefined &&
+                    (source as { socket?: { remoteAddress?: unknown } }).socket?.remoteAddress ===
+                      undefined)
+                ) {
+                  expect((await runEffect(serverAuth.getSessionState(request))).authenticated).toBe(
+                    false,
+                  );
+                  const failure = await runEffect(
+                    serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                  );
+                  expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+                } else {
+                  const session = await runEffect(serverAuth.authenticateHttpRequest(request));
+                  expect(session.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                }
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x7265_6d70 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
     it.effect("rejects missing Host under remote-reachable policy", () =>

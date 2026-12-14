@@ -406,6 +406,58 @@ const searchMatches = (text: string) =>
     `,
   ).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
 
+it.effect("maintenance tolerates malformed JSON payloads", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const thread = makeThread(ThreadId.make("thread:corrupt-maint"), now);
+    yield* writeThread(thread, now);
+    yield* deleteThread(thread, now);
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = '{broken' WHERE thread_id = ${thread.id}`;
+    yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+        command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+        metadata_json, application_event_version
+      ) VALUES (
+        'event:maint:corrupt', 'thread', ${thread.id}, 99, 'run.updated', ${nowIso},
+        NULL, NULL, NULL, 'server', '{broken', '{}', 2
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+        command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+        metadata_json, application_event_version
+      ) VALUES (
+        'event:maint:corrupt-prompt', 'thread', 'thread:corrupt-prompt', 99, 'subagent.updated',
+        ${nowIso}, NULL, NULL, NULL, 'server', '{broken', '{}', 2
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        attempt_count, available_at, lease_owner, last_error, created_at, updated_at
+      ) VALUES (
+        'effect:maint:corrupt', 'command:maint:corrupt', ${thread.id}, 'terminal.cleanup',
+        '{broken', 'failed', 0, ${nowIso}, NULL, 'failed', ${nowIso}, ${nowIso}
+      )
+    `;
+    yield* maintenance.purgeDeletedThread(thread.id);
+    const [outbox] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_effect_outbox
+      WHERE effect_id = 'effect:maint:corrupt'
+    `;
+    assert.equal(outbox?.payload_json, "{broken");
+    yield* TestClock.adjust("1 day");
+    const result = yield* maintenance.pruneEventStore();
+    assert.isAtLeast(result.deletedEventCount, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a deleted thread keeps only its tombstone", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;

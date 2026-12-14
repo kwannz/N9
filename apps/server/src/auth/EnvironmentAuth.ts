@@ -907,6 +907,7 @@ function isLocalOpenAccessEligible(
   // The Host header is client-controlled; a non-loopback TCP peer is never local open access.
   const peerIp = readRequestPeerIp(request);
   if (peerIp !== undefined && !isLocalLoopbackHost(peerIp)) return false;
+  if (policy === "remote-reachable" && peerIp === undefined) return false;
   if (policy === "unsafe-no-auth") return true;
   if (!isBrowserOriginAllowed(request, trustedOrigins)) return false;
   if (
@@ -1318,15 +1319,6 @@ export const make = Effect.gen(function* () {
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
-          // Every T4 Connect key that gets in is remembered, so turning approval on later
-          // keeps the devices already in use and lists them for review.
-          Effect.tap((grant) =>
-            grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint
-              ? bootstrapCredentials
-                  .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
-                  .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))
-              : Effect.void,
-          ),
           Effect.flatMap((grant) =>
             Effect.gen(function* () {
               const grantedScopes =
@@ -1369,16 +1361,29 @@ export const make = Effect.gen(function* () {
                   ),
                 );
               // A proof-key exchange holds the lock from before it spends its credential.
-              if (input?.proofKeyThumbprint) {
-                // Stateless grants have no unspent pairing link to revoke under the lock.
-                if (grant.method === "desktop-bootstrap" || grant.method === "reusable-dev-token") {
-                  if ((yield* Ref.get(otherSessionRevocations)) > revocationsAtStart) {
-                    return yield* othersRevokedError();
-                  }
-                }
-                return yield* issue;
+              const issued = yield* input?.proofKeyThumbprint
+                ? Effect.gen(function* () {
+                    // Stateless grants have no unspent pairing link to revoke under the lock.
+                    if (
+                      grant.method === "desktop-bootstrap" ||
+                      grant.method === "reusable-dev-token"
+                    ) {
+                      if ((yield* Ref.get(otherSessionRevocations)) > revocationsAtStart) {
+                        return yield* othersRevokedError();
+                      }
+                    }
+                    return yield* issue;
+                  })
+                : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
+              // Every T4 Connect key that gets in is remembered only after a session is issued,
+              // so a refused scope request leaves no device trust behind. Turning approval on
+              // later keeps the devices already in use and lists them for review.
+              if (grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint) {
+                yield* bootstrapCredentials
+                  .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
+                  .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
               }
-              return yield* issueUnlessOthersRevokedSince(revocationsAtStart, issue);
+              return issued;
             }),
           ),
           Effect.flatMap(toAccessTokenResult),
@@ -1424,9 +1429,9 @@ export const make = Effect.gen(function* () {
     Effect.mapError((cause) => new ServerAuthPairingLinkCreationError({ cause })),
   );
 
-  const createPairingLink: EnvironmentAuth["Service"]["createPairingLink"] = Effect.fn(
-    "EnvironmentAuth.createPairingLink",
-  )(function* (input) {
+  const createPairingLinkLocked = Effect.fn("EnvironmentAuth.createPairingLinkLocked")(function* (
+    input: Parameters<EnvironmentAuth["Service"]["createPairingLink"]>[0],
+  ) {
     // The startup link is for a browser on this machine; every other link lets a device pair.
     if (input?.purpose !== "startup" && !ManagedLimits.allowsRemoteClients(managedPolicy)) {
       return yield* ManagedLimits.refuseRemoteClients(
@@ -1435,6 +1440,12 @@ export const make = Effect.gen(function* () {
       );
     }
     return yield* issuePairingLink(input);
+  });
+
+  const createPairingLink: EnvironmentAuth["Service"]["createPairingLink"] = Effect.fn(
+    "EnvironmentAuth.createPairingLink",
+  )(function* (input) {
+    return yield* createPairingLinkLocked(input).pipe(connectTrustLock.withPermits(1));
   });
 
   const listPairingLinks: EnvironmentAuth["Service"]["listPairingLinks"] = (input) =>
@@ -1497,7 +1508,7 @@ export const make = Effect.gen(function* () {
         return { credential: pending.value.credential, expiresAt: pending.value.expiresAt };
       }
     }
-    const issued = yield* createPairingLink({
+    const issued = yield* createPairingLinkLocked({
       scopes: AuthStandardClientScopes,
       subject: CLOUD_CONNECT_SUBJECT,
       // Long enough for someone to notice the request and approve it.

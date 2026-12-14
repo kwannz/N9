@@ -488,7 +488,8 @@ const layerBase: Layer.Layer<
         event.payload.answers === undefined
       ) {
         const rows = yield* sql<{ readonly answers: string | null }>`
-          SELECT json_extract(payload_json, '$.answers') AS answers
+          SELECT (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.answers') END) AS answers
           FROM orchestration_v2_projection_runtime_requests
           WHERE thread_id = ${event.threadId} AND runtime_request_id = ${event.payload.id}
         `;
@@ -539,8 +540,10 @@ const layerBase: Layer.Layer<
         readonly updated_at: string | null;
       }>`
         SELECT
-          json_extract(payload_json, '$.contextUsage') AS context_usage,
-          json_extract(payload_json, '$.updatedAt') AS updated_at
+          (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.contextUsage') END) AS context_usage,
+          (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.updatedAt') END) AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
         LIMIT 1
@@ -745,7 +748,8 @@ const layerBase: Layer.Layer<
             }>`
             SELECT
               status,
-              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
+              (CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.activeAttemptId') END) AS active_attempt_id
             FROM orchestration_v2_projection_runs
             WHERE run_id = ${input.runId}
               AND thread_id = ${input.threadId}
@@ -828,7 +832,8 @@ const layerBase: Layer.Layer<
             readonly last_run_ordinal: number | null;
           }>`
             SELECT
-              json_extract(r.payload_json, '$.activeAttemptId') AS active_attempt_id,
+              (CASE WHEN json_valid(r.payload_json)
+                THEN json_extract(r.payload_json, '$.activeAttemptId') END) AS active_attempt_id,
               p.last_run_ordinal
             FROM orchestration_v2_projection_provider_threads p
             JOIN orchestration_v2_projection_runs r

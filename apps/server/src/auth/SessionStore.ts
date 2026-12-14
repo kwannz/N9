@@ -1024,17 +1024,39 @@ const make = Effect.gen(function* () {
       if (!extended) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
-      const renewedToken = yield* signClaims({
-        ...claims,
-        iat: now.epochMilliseconds,
-        exp: expiresAt.epochMilliseconds,
-      });
       const session = yield* loadActiveSession(claims.sid).pipe(
         Effect.mapError(
           (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
         ),
       );
-      if (Option.isSome(session)) yield* emitUpsert(session.value);
+      if (Option.isNone(session)) {
+        const current = yield* authSessions
+          .getById({ sessionId: claims.sid })
+          .pipe(
+            Effect.mapError(
+              (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
+            ),
+          );
+        if (Option.isSome(current) && current.value.revokedAt !== null) {
+          yield* Ref.update(connectedSessionsRef, (connected) => {
+            const next = new Map(connected);
+            next.delete(claims.sid);
+            return next;
+          });
+          yield* emitRemoved(claims.sid);
+          return yield* new SessionTokenRevokedError({
+            sessionId: claims.sid,
+            revokedAt: current.value.revokedAt,
+          });
+        }
+        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
+      const renewedToken = yield* signClaims({
+        ...claims,
+        iat: now.epochMilliseconds,
+        exp: expiresAt.epochMilliseconds,
+      });
+      yield* emitUpsert(session.value);
       return {
         sessionId: claims.sid,
         token: renewedToken,

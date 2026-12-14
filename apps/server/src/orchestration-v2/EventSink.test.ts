@@ -492,6 +492,104 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "ignores malformed projection JSON while normalizing provider thread and request events",
+  () =>
+    Effect.gen(function* () {
+      const published = yield* Ref.make(0);
+      return yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const threadId = ThreadId.make("malformed-normalize-thread");
+        const driver = ProviderDriverKind.make("codex");
+        const providerInstanceId = ProviderInstanceId.make("malformed-normalize-provider");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("malformed-normalize:thread"),
+              type: "thread.created",
+              threadId,
+              occurredAt: now,
+              payload: trackedThread(threadId, now),
+            },
+          ],
+        });
+        const requestId = RuntimeRequestId.make("malformed-normalize:request");
+        yield* sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests (
+        runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+      ) VALUES (
+        ${requestId}, ${threadId}, ${NodeId.make("malformed-normalize:node")}, 'user_input',
+        'resolved', ${nowIso}, '{broken'
+      )
+    `;
+        const providerThreadId = ProviderThreadId.make("malformed-normalize:provider-thread");
+        yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, owner_node_id, provider, driver, provider_instance_id,
+        provider_session_id, status, first_run_ordinal, last_run_ordinal, updated_at, payload_json
+      ) VALUES (
+        ${providerThreadId}, ${threadId}, NULL, 'codex', ${driver}, ${providerInstanceId},
+        NULL, 'active', 1, 1, ${nowIso}, '{broken'
+      )
+    `;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("malformed-normalize:request-event"),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: NodeId.make("malformed-normalize:node"),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "resolved",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: now,
+              },
+            },
+          ],
+        });
+        const providerThreadUpdate: OrchestrationV2DomainEvent = {
+          id: EventId.make("malformed-normalize:provider-thread-event"),
+          type: "provider-thread.updated",
+          threadId,
+          runId: RunId.make("malformed-normalize:run"),
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "active",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            contextUsage: null,
+            nativeMetadata: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        };
+        const stored = yield* sink.write({ events: [providerThreadUpdate] });
+        assert.lengthOf(stored, 1);
+      }).pipe(Effect.provide(trackedSinkLayer(published)));
+    }),
+);
+
 const trackedSinkLayer = (published: Ref.Ref<number>) =>
   EventSink.layer.pipe(
     Layer.provideMerge(

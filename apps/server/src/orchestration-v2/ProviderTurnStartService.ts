@@ -784,7 +784,14 @@ export const layer: Layer.Layer<
           | Pick<Extract<OrchestrationV2TurnItem, { type: "error" }>, "type" | "title" | "failure">
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
-              "type" | "title" | "driver" | "summary"
+              | "type"
+              | "title"
+              | "driver"
+              | "summary"
+              | "beforeTokenCount"
+              | "afterTokenCount"
+              | "source"
+              | "summarySource"
             >
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
@@ -985,6 +992,12 @@ export const layer: Layer.Layer<
                   : { summarySource: compaction.summarySource }),
               }
             : preparedCompactionSummary(compaction.prepared);
+        const beforeTokenCount = compaction.prepared.tokensAtCut ?? compaction.usedTokensAtCut;
+        const afterTokenCount = compaction.prepared.afterTokenCount;
+        const nonNegativeTokenCount = (value: number | undefined) =>
+          value !== undefined && Number.isFinite(value) && value >= 0
+            ? Math.round(value)
+            : undefined;
         const item = {
           type: "compaction" as const,
           title: "Context compacted",
@@ -996,6 +1009,12 @@ export const layer: Layer.Layer<
                 source: summary.summarySource,
                 summarySource: summary.summarySource,
               }),
+          ...(nonNegativeTokenCount(beforeTokenCount) === undefined
+            ? {}
+            : { beforeTokenCount: nonNegativeTokenCount(beforeTokenCount) }),
+          ...(nonNegativeTokenCount(afterTokenCount) === undefined
+            ? {}
+            : { afterTokenCount: nonNegativeTokenCount(afterTokenCount) }),
         };
         const signal = "background-compaction";
         // The copy holds everything the source session did, so history delivered to the source
@@ -1690,13 +1709,13 @@ export const layer: Layer.Layer<
       // The block was rendered once at dispatch and stored on the delivery message, so both
       // channels hand the model the exact same bytes. Drivers that consume appContext get it as a
       // keyed note; the rest get it as the delivery prefix.
-      const roomBlock = roomContextBlockOf(message.context);
+      const roomBlock = roomContextBlockOf(providerMessage.context);
       const roomChannel = roomBlock === null ? null : roomContextChannel(session.driver);
       const hasRoomInlineContext = roomBlock !== null && roomChannel === "inline";
       const roomAppContext =
         roomBlock !== null && roomChannel === "appContext"
           ? (() => {
-              const updatedAt = DateTime.formatIso(message.createdAt);
+              const updatedAt = DateTime.formatIso(providerMessage.createdAt);
               const roomKey = (roomId: string) => roomId.replace(/[^\w.-]/gu, "_");
               return [
                 {
@@ -3555,14 +3574,14 @@ export const layer: Layer.Layer<
           messageId: message.id,
           text: userText,
           attachments: providerMessage.attachments,
-          createdBy: message.createdBy,
-          creationSource: message.creationSource,
-          ...(message.scheduledTaskId === undefined
+          createdBy: providerMessage.createdBy,
+          creationSource: providerMessage.creationSource,
+          ...(providerMessage.scheduledTaskId === undefined
             ? {}
-            : { scheduledTaskId: message.scheduledTaskId }),
-          ...(message.senderThreadId === undefined
+            : { scheduledTaskId: providerMessage.scheduledTaskId }),
+          ...(providerMessage.senderThreadId === undefined
             ? {}
-            : { senderThreadId: message.senderThreadId }),
+            : { senderThreadId: providerMessage.senderThreadId }),
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

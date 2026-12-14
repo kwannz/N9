@@ -72,8 +72,8 @@ const assertForkLedgerCompatible = Effect.fnUntraced(function* (
   `;
   const recorded = new Map(rows.map((row) => [Number(row.migration_id), row.name]));
   const maxRecorded = Math.max(0, ...recorded.keys());
-  // 只有账本最高编号属于本清单时，按编号连续性判洞；自定义清单（测试/插件）另成一条序列。
-  const maxIsManifestId = entries.some(([name]) => forkMigrationId(name) === maxRecorded);
+  // 与本清单有交集的账本属于同一序列；完全不重叠的自定义清单（测试/插件）另成一条序列。
+  const sharesRecordedIds = entries.some(([name]) => recorded.has(forkMigrationId(name)));
   for (const [name] of entries) {
     const id = forkMigrationId(name);
     const ledgerName = recorded.get(id);
@@ -85,7 +85,7 @@ const assertForkLedgerCompatible = Effect.fnUntraced(function* (
         ),
       );
     }
-    if (ledgerName === undefined && id < maxRecorded && maxIsManifestId) {
+    if (ledgerName === undefined && id < maxRecorded && sharesRecordedIds) {
       return yield* Effect.die(
         new Error(
           `分支迁移账本缺少 ${name}，但已记录更大的编号；该迁移会被静默跳过。请重建分支账本。`,
@@ -116,8 +116,9 @@ export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(fu
   if (tables.length === 0) return true;
   if (entries.length === 0) return false;
   yield* assertForkLedgerCompatible(entries);
-  const [latest] = yield* sql<{ readonly id: number | null }>`
-    SELECT MAX(migration_id) AS id FROM ${sql(FORK_MIGRATIONS_TABLE)}
+  const rows = yield* sql<{ readonly migration_id: number }>`
+    SELECT migration_id FROM ${sql(FORK_MIGRATIONS_TABLE)}
   `;
-  return (latest?.id ?? 0) < Math.max(...entries.map(([name]) => forkMigrationId(name)));
+  const recorded = new Set(rows.map((row) => Number(row.migration_id)));
+  return entries.some(([name]) => !recorded.has(forkMigrationId(name)));
 });

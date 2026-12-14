@@ -24,6 +24,22 @@ export const handoffTokenCapConfig = Config.Int("T4CODE_CONTEXT_HANDOFF_TOKEN_CA
   Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
 );
 
+const positiveFinite = (value: number | null | undefined): number | undefined =>
+  value != null && Number.isFinite(value) && value > 0 ? value : undefined;
+
+const nonNegativeFinite = (value: number | undefined, fallback = 0): number => {
+  if (value === undefined) return fallback;
+  if (Number.isNaN(value) || value <= 0) return 0;
+  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+};
+
+// ISO timestamps can carry offsets, so compare instants and fall back to text if a value is invalid.
+const timestampAtOrAfter = (left: string, right: string): boolean => {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  return Number.isFinite(leftMs) && Number.isFinite(rightMs) ? leftMs >= rightMs : left >= right;
+};
+
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
 export function latestNativeContextUsage(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
@@ -58,15 +74,14 @@ export function latestNativeContextUsage(
     if (
       !run ||
       run.status === "rolled_back" ||
-      (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)
+      (latest && timestampAtOrAfter(latest.reportedAt, turn.tokenUsage.updatedAt))
     )
       continue;
+    const maxTokens = positiveFinite(turn.tokenUsage.maxTokens);
     latest = {
       usage: {
-        usedTokens: turn.tokenUsage.usedTokens,
-        ...(turn.tokenUsage.maxTokens != null && turn.tokenUsage.maxTokens > 0
-          ? { maxTokens: turn.tokenUsage.maxTokens }
-          : {}),
+        usedTokens: nonNegativeFinite(turn.tokenUsage.usedTokens),
+        ...(maxTokens === undefined ? {} : { maxTokens }),
       },
       modelSelection: run.modelSelection,
       reportedAt: turn.tokenUsage.updatedAt,
@@ -84,14 +99,24 @@ export function contextUsageForHandoff(input: {
   readonly knownModelWindow?: number | undefined;
 }): ThreadTokenUsageSnapshot | null {
   if (!input.sameNativeThread || input.previousUsage == null) return null;
-  if (input.sameSelection) return input.previousUsage;
-  const reportedMax =
-    input.previousUsage.maxTokens != null && input.previousUsage.maxTokens > 0
-      ? input.previousUsage.maxTokens
-      : undefined;
-  const maxTokens = input.reuseTelemetry ? reportedMax : (input.knownModelWindow ?? reportedMax);
+  const usedTokens = nonNegativeFinite(input.previousUsage.usedTokens);
+  const reportedMax = positiveFinite(input.previousUsage.maxTokens);
+  if (input.sameSelection) {
+    if (
+      usedTokens === input.previousUsage.usedTokens &&
+      reportedMax === input.previousUsage.maxTokens
+    ) {
+      return input.previousUsage;
+    }
+    return {
+      usedTokens,
+      ...(reportedMax === undefined ? {} : { maxTokens: reportedMax }),
+    };
+  }
+  const knownModelWindow = positiveFinite(input.knownModelWindow);
+  const maxTokens = input.reuseTelemetry ? reportedMax : (knownModelWindow ?? reportedMax);
   return {
-    usedTokens: input.previousUsage.usedTokens,
+    usedTokens,
     ...(maxTokens === undefined ? {} : { maxTokens }),
   };
 }
@@ -112,7 +137,9 @@ export function estimateTextTokens(text: string): number {
 }
 
 export function handoffByteCap(tokenCap: number): number {
-  return Math.min(HANDOFF_BYTE_CAP, Math.max(0, Math.floor(tokenCap)) * 4);
+  if (Number.isNaN(tokenCap) || tokenCap <= 0) return 0;
+  if (!Number.isFinite(tokenCap)) return HANDOFF_BYTE_CAP;
+  return Math.min(HANDOFF_BYTE_CAP, Math.floor(tokenCap) * 4);
 }
 
 export function handoffBudget(input: {
@@ -124,12 +151,18 @@ export function handoffBudget(input: {
   readonly modelContextWindow?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
+  const usageMax = positiveFinite(usage?.maxTokens);
+  const autoCompactThreshold = positiveFinite(usage?.autoCompactThreshold);
+  const modelContextWindow = positiveFinite(input.modelContextWindow);
   const window = Math.min(
-    input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
-    usage?.maxTokens ?? Infinity,
-    usage?.autoCompactThreshold ?? Infinity,
+    modelContextWindow ?? usageMax ?? 128_000,
+    usageMax ?? Infinity,
+    autoCompactThreshold ?? Infinity,
   );
-  const native = usage?.usedTokens ?? input.nativeContextEstimate;
+  const native =
+    usage?.usedTokens === undefined
+      ? nonNegativeFinite(input.nativeContextEstimate)
+      : nonNegativeFinite(usage.usedTokens);
   const current =
     estimateTokens(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
   // A measured native session keeps compacting on its own, so it needs room for one turn, not a
@@ -141,7 +174,8 @@ export function handoffBudget(input: {
   // All subtraction is in estimated tokens. One UTF-8 byte per remaining token keeps the
   // native context window reservation pessimistic without mixing units.
   const remainingTokens = window - native - current - workReserve;
-  return Math.max(0, Math.min(handoffByteCap(input.tokenCap), Math.floor(remainingTokens)));
+  const remaining = Number.isFinite(remainingTokens) ? Math.floor(remainingTokens) : 0;
+  return Math.max(0, Math.min(handoffByteCap(input.tokenCap), remaining));
 }
 
 const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;

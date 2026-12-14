@@ -114,6 +114,32 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("fails closed on a hole even when a higher custom fork id is recorded", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 5`;
+      yield* sql`
+        INSERT INTO fork_sql_migrations (migration_id, name)
+        VALUES (101, 'F101_CustomFuture')
+      `;
+      const pending = yield* hasPendingForkMigrations().pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(pending));
+      const run = yield* runForkMigrations().pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(run));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("checks every manifest entry rather than only the highest recorded id", () =>
+    Effect.gen(function* () {
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* runForkMigrations(extraMigrations);
+      // Default entries 1..10 are absent from a custom ledger; they are pending, not a hole.
+      assert.isTrue(yield* hasPendingForkMigrations());
+      assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("creates the branch's local issue tables through the fork ledger", () =>
     Effect.gen(function* () {
       yield* runMigrations();
@@ -405,6 +431,61 @@ describe("fork migrations", () => {
       assert.isTrue(
         plan.some((row) => row.detail.includes("room_timeline_messages_room_source_idx")),
       );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F010 ignores malformed projection and event payloads", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* F010_RoomTimelineSourceMessageId;
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          'room:corrupt', 'daily', 'project:1', 'thread:host', 'all', 10,
+          0, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
+        VALUES ('room:corrupt', 'bot:red', 'bot', 'bot:red', 'thread:corrupt', 'red', '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (
+          'room:corrupt-message', 'thread:corrupt', 'run:corrupt', NULL, 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{broken'
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_timeline_messages (
+          room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
+        ) VALUES (
+          'room:corrupt', 'room:corrupt-message', 'thread:corrupt', 'run:corrupt', 'user',
+          NULL, 1, '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* F010_RoomTimelineSourceMessageId;
+      const [row] = yield* sql<{ readonly source_message_id: string | null }>`
+        SELECT source_message_id FROM room_timeline_messages
+        WHERE room_id = 'room:corrupt' AND message_id = 'room:corrupt-message'
+      `;
+      assert.isNull(row?.source_message_id ?? null);
+      // The trigger's json_valid guard skips malformed event payloads instead of failing the insert.
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+          metadata_json, application_event_version
+        ) VALUES (
+          'event:corrupt', 'thread', 'thread:corrupt', 1, 'message.updated',
+          '2026-01-01T00:00:00.000Z', NULL, NULL, NULL, 'server',
+          '{broken', '{}', 2
+        )
+      `;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
