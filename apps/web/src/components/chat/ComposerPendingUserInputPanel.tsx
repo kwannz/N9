@@ -1,3 +1,6 @@
+// 职责：待回答问题的输入面板：选项/自定义回答、数字快捷键与单选后的延迟自动前进。
+// 边界：只读 pendingUserInputs 与本地草稿状态；提交与响应状态由上层持有，不直接发 RPC。
+// 不变量：自动前进计时器必须挂在当前 ownerWindow 上，并在题目切换、禁用、换窗或卸载时清理。
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t4tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
@@ -96,6 +99,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
+  const ownerWindow = useOwnerWindow();
   // Message-mode requests remain answerable after their provider turn ends.
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
@@ -128,17 +132,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     setOptimisticSingleSelect(null);
   }
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the auto-advance timer when the question changes, input is disabled, or the panel unmounts
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the auto-advance timer when the question changes, input is disabled, the owner window changes, or the panel unmounts
   useEffect(() => {
     const clearAutoAdvance = () => {
       if (autoAdvanceTimerRef.current !== null) {
-        window.clearTimeout(autoAdvanceTimerRef.current);
+        ownerWindow.clearTimeout(autoAdvanceTimerRef.current);
         autoAdvanceTimerRef.current = null;
       }
     };
     if (disabled || activeQuestion?.id === undefined) clearAutoAdvance();
     return clearAutoAdvance;
-  }, [activeQuestion?.id, disabled]);
+  }, [activeQuestion?.id, disabled, ownerWindow]);
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
@@ -149,9 +153,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     if (!onToggleOption(questionId, optionValue)) return;
     setOptimisticSingleSelect({ questionId, optionValue });
     if (autoAdvanceTimerRef.current !== null) {
-      window.clearTimeout(autoAdvanceTimerRef.current);
+      ownerWindow.clearTimeout(autoAdvanceTimerRef.current);
     }
-    autoAdvanceTimerRef.current = window.setTimeout(() => {
+    autoAdvanceTimerRef.current = ownerWindow.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       advance();
     }, 200);
@@ -164,7 +168,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
   // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
+  const ownerDocument = ownerWindow.document;
   const answerBoxFocused = useSyncExternalStore(
     (onChange) => subscribeToDocumentFocus(ownerDocument, onChange),
     () => isComposerEditorElement(ownerDocument.activeElement),

@@ -1,3 +1,6 @@
+// 职责：Composer 主操作区：Stop、Send、Resume 与待回答问题的主按钮，并负责 Stop → 动作槽位切换的防穿透。
+// 边界：纯呈现与交互门控，不直接发 RPC；提交、停止、恢复均由 props 回调交给上层。
+// 不变量：Stop 落地后的 slot 切换冷却由 hitstopGate 单源判定；重复 Stop 与落地后穿透点击都被拦截。
 import {
   memo,
   useEffect,
@@ -30,6 +33,7 @@ import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
 } from "@t4tools/client-runtime/state/composer-dispatch";
+import { createHitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
 
 interface PendingActionState {
   questionIndex: number;
@@ -117,6 +121,7 @@ function useStopPhase(input: {
 }) {
   const { runId, canInterrupt, canOperateThread } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
+  const [hitstop] = useState(() => createHitstopGate({ cooldownMs: STOP_LANDED_CLICK_GUARD_MS }));
   const [stopRunId, setStopRunId] = useState(runId);
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
@@ -127,18 +132,21 @@ function useStopPhase(input: {
       setStopPhase("landed");
     else if (stopPhase === "landed" && canInterrupt) setStopPhase(null);
   }
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- timers that re-enable an unsettled Stop and end the landed click guard
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- timers that re-enable an unsettled Stop, arm the slot-switch hitstop, and end the landed click guard
   useEffect(() => {
     if (stopPhase === "pending") {
       const timeout = setTimeout(() => setStopPhase("timedOut"), STOP_PENDING_MAX_MS);
       return () => clearTimeout(timeout);
     }
     if (stopPhase === "landed") {
+      hitstop.noteSlotChange(performance.now());
       const timeout = setTimeout(() => setStopPhase(null), STOP_LANDED_CLICK_GUARD_MS);
       return () => clearTimeout(timeout);
     }
-  }, [stopPhase]);
-  return [stopPhase, setStopPhase] as const;
+  }, [hitstop, stopPhase]);
+  const isSlotSwitchBlocked = () =>
+    stopPhase === "landed" && hitstop.evaluate(performance.now()).code !== "allow";
+  return [stopPhase, setStopPhase, isSlotSwitchBlocked] as const;
 }
 
 function StopGenerationButton({
@@ -214,9 +222,13 @@ export function CollapsedComposerStopAction({
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
 }) {
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase, isSlotSwitchBlocked] = useStopPhase({
+    runId,
+    canInterrupt,
+    canOperateThread,
+  });
   const guardLandedClick: MouseEventHandler = (event) => {
-    if (stopPhase === "landed") event.stopPropagation();
+    if (isSlotSwitchBlocked()) event.stopPropagation();
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -282,7 +294,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase, isSlotSwitchBlocked] = useStopPhase({
+    runId,
+    canInterrupt,
+    canOperateThread,
+  });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
@@ -358,7 +374,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
           {...pointerFocusProps}
           onClick={(event) => {
-            if (stopPhase === "landed") event.preventDefault();
+            if (isSlotSwitchBlocked()) event.preventDefault();
           }}
           disabled={
             !canOperateThread ||
@@ -462,7 +478,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       )}
       {...pointerFocusProps}
       onClick={(event) => {
-        if (stopPhase === "landed") {
+        if (isSlotSwitchBlocked()) {
           event.preventDefault();
           return;
         }

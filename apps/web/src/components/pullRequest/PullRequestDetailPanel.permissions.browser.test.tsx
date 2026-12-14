@@ -265,6 +265,44 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   );
 });
 
+it("plays a fresh one-shot impact frame after each successful merge", async () => {
+  setup();
+  command.mockResolvedValue({ _tag: "Success", value: undefined });
+  shown.detail = {
+    ...detail,
+    mergeability: "mergeable",
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: {
+      ...detail.capabilities,
+      actions: ["merge"],
+      mergeMethods: ["squash"],
+    },
+    viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"] },
+  };
+  await using screen = await render(panel());
+  const merge = async () => {
+    await screen.getByRole("button", { name: "Squash and merge" }).click();
+    await screen.getByRole("button", { name: "Confirm merge?" }).click();
+  };
+  await merge();
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector('[data-slot="impact-ring"]')).not.toBeNull();
+  });
+  const first = screen.container.querySelector('[data-slot="impact-ring"]')!;
+  const style = getComputedStyle(first);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(style.animationName).toBe("none");
+  } else {
+    expect(style.animationIterationCount).toBe("1");
+  }
+  await merge();
+  await vi.waitFor(() => {
+    const next = screen.container.querySelector('[data-slot="impact-ring"]');
+    expect(next).not.toBeNull();
+    expect(next).not.toBe(first);
+  });
+});
+
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
   setup();
   const checkoutDraftId = DraftId.make("detail-dismiss-draft");

@@ -1,3 +1,6 @@
+// 职责：把当前线程的菜单动作（含 4s 延迟撤回的 Delete）映射为命令面板可执行行。
+// 边界：只转译 useThreadActionMenu 的菜单项与图标；权限、确认与延迟删除由 useThreadActions 统一处理。
+// 不变量：面板关闭不取消已武装的删除宽限期，删除撤回与侧边栏入口共享同一通知与零 RPC 语义。
 import type { ContextMenuItem, ScopedThreadRef } from "@t4tools/contracts";
 import {
   ArchiveIcon,

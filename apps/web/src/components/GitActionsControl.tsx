@@ -1,3 +1,6 @@
+// 职责：Git 动作控制条：Commit、Push、PR 快捷动作、提交确认弹窗与落锤反馈。
+// 边界：只读 git status / 动作命令状态并调用注入的 vcs 命令；不直接操作仓库，工作树清理在别处。
+// 不变量：Commit 确认有微顿防重入；只有 commit.status === "created" 才递增 ImpactFrame nonce。
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t4tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
@@ -28,6 +31,7 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createHitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -72,6 +76,7 @@ import {
 } from "./GitActionsControl.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
+import { ImpactFrame } from "./ImpactFrame";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -1032,6 +1037,8 @@ function CheckoutGitActionsControl({
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  const [commitHitstop] = useState(() => createHitstopGate());
+  const [commitImpact, setCommitImpact] = useState(0);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
@@ -1277,6 +1284,12 @@ function CheckoutGitActionsControl({
       });
       return false;
     }
+    if (includesCommit) {
+      // oxlint-disable-next-line react/purity -- oxc#27309 flags clock reads in event handlers; the commit confirmation needs a monotonic timestamp.
+      const now = performance.now();
+      if (commitHitstop.evaluate(now).code !== "allow") return false;
+      commitHitstop.noteConfirm(now);
+    }
     onConfirmed?.();
     setInlineSuccess(null);
 
@@ -1333,6 +1346,7 @@ function CheckoutGitActionsControl({
     const actionResult = result.value;
     if (actionResult.commit.status === "created") {
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
+      setCommitImpact((nonce) => nonce + 1);
     }
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
     if (branchUpdate) branchFollower?.follow(branchUpdate.branch);
@@ -1635,11 +1649,12 @@ function CheckoutGitActionsControl({
           onPointerEnter={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
           onFocus={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
           className={cn(
-            "shrink-0",
+            "relative shrink-0",
             THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
             gitActionProgress && "bg-black/[0.035] dark:bg-white/[0.055]",
           )}
         >
+          <ImpactFrame nonce={commitImpact} />
           {gitActionProgress ? (
             <ThreadDetailsControl
               aria-labelledby={progressLabelId}

@@ -1,5 +1,14 @@
+// 职责：子线程待审批列表：逐张展示审批卡并把确认动作送入线程命令。
+// 边界：只消费 childThreadApprovalsAtom 与 respondToApproval 命令；不回写父线程状态。
+// 不变量：成功提交后共享冷却拦截紧接的骤塌误点；失败重置本地门控以允许立即重试。
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t4tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ProviderApprovalDecision,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+} from "@t4tools/contracts";
+import { createHitstopGate, type HitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
 import type { ChildThreadApproval } from "@t4tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
@@ -10,7 +19,8 @@ import {
   squashAtomCommandFailure,
 } from "@t4tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
+import { ImpactFrame } from "../ImpactFrame";
 import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -18,19 +28,61 @@ import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+function ChildApproval({
+  entry,
+  slotHitstop,
+}: {
+  entry: ChildThreadApproval;
+  slotHitstop: HitstopGate;
+}) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
   const messages = useMessages();
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hitstop] = useState(() => createHitstopGate());
+  const [impact, setImpact] = useState(0);
+  const noteRowCollapsed = useEffectEvent(() => {
+    if (responding) slotHitstop.noteSlotChange(performance.now());
+  });
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval list and guards the next row briefly
+  useEffect(() => () => noteRowCollapsed(), []);
   const { approval } = entry;
+  const respondToApproval = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => {
+    if (!canRespond || responding) return;
+    const now = performance.now();
+    if (slotHitstop.evaluate(now).code !== "allow") return;
+    if (hitstop.evaluate(now).code !== "allow") return;
+    hitstop.noteSlotChange(now);
+    setResponding(true);
+    setError(null);
+    setImpact((nonce) => nonce + 1);
+    const result = await respond({
+      environmentId: entry.thread.environmentId,
+      input: { threadId: entry.thread.threadId, requestId, decision },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      hitstop.reset();
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
+      );
+    } else if (result._tag === "Success") {
+      slotHitstop.noteSlotChange(performance.now());
+    }
+    setResponding(false);
+    return result;
+  };
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
+      className="relative rounded-lg border border-border bg-background p-3 text-xs"
     >
+      <ImpactFrame nonce={impact} />
       <p className="mb-2 font-medium">
         <T>
           Approval needed from <Var>{entry.title}</Var>
@@ -63,25 +115,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
           options={approval.options}
-          onRespondToApproval={async (requestId, decision) => {
-            if (!canRespond || responding) return;
-            setResponding(true);
-            setError(null);
-            const result = await respond({
-              environmentId: entry.thread.environmentId,
-              input: { threadId: entry.thread.threadId, requestId, decision },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const failure = squashAtomCommandFailure(result);
-              setError(
-                failure instanceof Error
-                  ? failure.message
-                  : gt`Failed to submit approval decision.`,
-              );
-            }
-            setResponding(false);
-            return result;
-          }}
+          onRespondToApproval={respondToApproval}
         />
       </div>
       {error !== null ? (
@@ -95,6 +129,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
 
 export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
+  const [slotHitstop] = useState(() => createHitstopGate());
   if (approvals.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
@@ -106,6 +141,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.approval.requestId,
           ])}
           entry={entry}
+          slotHitstop={slotHitstop}
         />
       ))}
     </div>

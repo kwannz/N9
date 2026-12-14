@@ -1,3 +1,6 @@
+// 职责：线程操作的全局撤回条与 4s 宽限期收口，包括延迟删除线程的零副作用撤回。
+// 边界：只管理通知、claim 与单一超时计时器；真正的撤销/提交动作由调用方注入，不发 RPC。
+// 不变量：回执计时由 @t4tools/shared/coyoteUndo 驱动，每个通知组到点提交一次，撤回后永不提交。
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -14,9 +17,15 @@ import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import {
+  advanceCoyoteUndo,
+  idleCoyoteUndo,
+  type CoyoteUndoState,
+} from "@t4tools/shared/coyoteUndo";
+import { COYOTE_UNDO_GRACE_MS } from "./useCoyoteUndo";
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded" | "Deleted";
   undo: () => Promise<AtomCommandResult<unknown, unknown>>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -72,6 +81,14 @@ const SUMMARY = {
         other: part`${{ count }} drafts`,
       },
     )}`,
+  Deleted: ({ count }: { count: number }) =>
+    msg`Deleted ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 const UNDONE = {
@@ -115,6 +132,14 @@ const UNDONE = {
         other: part`${{ count }} drafts`,
       },
     )}`,
+  Deleted: ({ count }: { count: number }) =>
+    msg`Undid delete of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
@@ -149,7 +174,55 @@ function setNotice(notice: UndoNotice | null) {
 }
 
 let liveUndos: UndoOptions[] = [];
-let expiry: ReturnType<typeof setTimeout> | undefined;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+let expirySequence = 0;
+let expiryState: CoyoteUndoState<number> = idleCoyoteUndo<number>();
+
+function resetExpiry() {
+  if (expiryTimer !== undefined) {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+  }
+  expiryState = advanceCoyoteUndo(expiryState, { kind: "reset" }).state;
+}
+
+function expireLiveUndos() {
+  const expired = liveUndos;
+  liveUndos = [];
+  for (const { claim, commit } of expired) {
+    claim.finish();
+    commit?.();
+  }
+  refreshNotice();
+}
+
+function armExpiry() {
+  if (expiryTimer !== undefined) {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+  }
+  expirySequence += 1;
+  const token = expirySequence;
+  const armed = advanceCoyoteUndo(expiryState, {
+    kind: "arm",
+    action: token,
+    graceMs: COYOTE_UNDO_GRACE_MS,
+  });
+  expiryState = armed.state;
+  if (armed.commit !== null) {
+    expireLiveUndos();
+    return;
+  }
+  expiryTimer = setTimeout(() => {
+    expiryTimer = undefined;
+    const elapsed = advanceCoyoteUndo(expiryState, {
+      kind: "elapse",
+      elapsedMs: COYOTE_UNDO_GRACE_MS,
+    });
+    expiryState = elapsed.state;
+    if (elapsed.commit === token) expireLiveUndos();
+  }, COYOTE_UNDO_GRACE_MS);
+}
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
@@ -160,7 +233,7 @@ function refreshNotice() {
   for (const entry of stale) entry.commit?.();
   const latest = liveUndos.at(-1);
   if (!latest) {
-    clearTimeout(expiry);
+    resetExpiry();
     setNotice(null);
     return;
   }
@@ -235,14 +308,5 @@ export function showThreadUndoNotice(options: UndoOptions) {
   liveUndos.push(options);
   shortcutClaimed = true;
   refreshNotice();
-  clearTimeout(expiry);
-  expiry = setTimeout(() => {
-    const expired = liveUndos;
-    liveUndos = [];
-    for (const { claim, commit } of expired) {
-      claim.finish();
-      commit?.();
-    }
-    refreshNotice();
-  }, 5_000);
+  if (liveUndos.length > 0) armExpiry();
 }

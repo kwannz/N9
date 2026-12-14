@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { act, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -196,4 +197,90 @@ it("lets active option digits answer the question before type-to-focus types int
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a", "1"]);
+});
+
+it("keeps auto-advance timers on the popout owner window and clears them on switch and unmount", async () => {
+  let nextTimerId = 1;
+  const makeOwner = () => {
+    const timers = new Map<number, () => void>();
+    const setTimeoutSpy = vi.fn((callback: () => void, delay?: number) => {
+      expect(delay).toBe(200);
+      const id = nextTimerId++;
+      timers.set(id, () => {
+        timers.delete(id);
+        callback();
+      });
+      return id;
+    });
+    const clearTimeoutSpy = vi.fn((id: number) => {
+      timers.delete(id);
+    });
+    return {
+      window: {
+        document,
+        setTimeout: setTimeoutSpy,
+        clearTimeout: clearTimeoutSpy,
+      } as unknown as Window,
+      timers,
+      setTimeoutSpy,
+      clearTimeoutSpy,
+    };
+  };
+  const first = makeOwner();
+  const second = makeOwner();
+  const onAdvance = vi.fn();
+  const onToggleOption = vi.fn(() => true);
+  const singleSelectPrompt: PendingUserInput = {
+    ...prompt,
+    requestId: RuntimeRequestId.make("question-owner-window"),
+    questions: [{ ...prompt.questions[0]!, multiSelect: false }],
+  };
+  const view = (ownerWindow: Window) => (
+    <OwnerWindowContext value={ownerWindow}>
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[singleSelectPrompt]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={onToggleOption}
+        onAdvance={onAdvance}
+        onDismiss={vi.fn()}
+      />
+    </OwnerWindowContext>
+  );
+  const hostSetTimeout = vi.spyOn(window, "setTimeout");
+  try {
+    await using screen = await render(view(first.window));
+    await screen.getByRole("button", { name: /Incremental/ }).click();
+    expect(first.setTimeoutSpy).toHaveBeenCalledOnce();
+    expect(hostSetTimeout.mock.calls.filter(([, delay]) => delay === 200)).toEqual([]);
+    const [firstId, firstCallback] = [...first.timers][0]!;
+    expect(firstId).toBeDefined();
+    await act(() => {
+      firstCallback!();
+    });
+    expect(onAdvance).toHaveBeenCalledOnce();
+    expect(first.timers.size).toBe(0);
+
+    await screen.getByRole("button", { name: /Incremental/ }).click();
+    const [secondId, secondCallback] = [...first.timers][0]!;
+    expect(secondCallback).not.toBe(firstCallback);
+    await screen.rerender(view(second.window));
+    expect(first.clearTimeoutSpy).toHaveBeenCalledWith(secondId);
+    expect(first.timers.size).toBe(0);
+    expect(second.setTimeoutSpy).not.toHaveBeenCalled();
+    expect(onAdvance).toHaveBeenCalledOnce();
+
+    await screen.getByRole("button", { name: /Incremental/ }).click();
+    expect(second.setTimeoutSpy).toHaveBeenCalledOnce();
+    const [liveId] = [...second.timers][0]!;
+    await screen.unmount();
+    expect(second.clearTimeoutSpy).toHaveBeenCalledWith(liveId);
+    expect(second.timers.size).toBe(0);
+    expect(onAdvance).toHaveBeenCalledOnce();
+  } finally {
+    hostSetTimeout.mockRestore();
+  }
 });

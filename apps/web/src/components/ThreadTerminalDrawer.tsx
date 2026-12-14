@@ -1,3 +1,6 @@
+// 职责：渲染线程终端抽屉/面板，并把用户请求的关闭进入 4s coyote 窗口后再提交。
+// 边界：终端 PTY 读写/关闭都由上层回调与命令发生；这里只管理展示、输入与关闭宽限期。
+// 不变量：宽限期内撤回零关闭回调；定时器挂在 ownerWindow 上并在卸载/换线程/隐藏抽屉时按单源状态机收口。
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -88,6 +91,8 @@ import {
 import { readLocalApi } from "~/localApi";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
+import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../hooks/useCoyoteUndo";
+import { CoyoteUndoBanner } from "./CoyoteUndoBanner";
 import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
@@ -1447,6 +1452,16 @@ interface ThreadTerminalDrawerProps {
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
 }
 
+interface PendingTerminalClose {
+  readonly terminalId: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly label: string;
+}
+
+interface PendingTerminalCloses {
+  readonly closes: ReadonlyArray<PendingTerminalClose>;
+}
+
 interface TerminalActionButtonProps {
   label: string;
   className: string;
@@ -1721,6 +1736,20 @@ export default function ThreadTerminalDrawer({
   );
   const drawerRef = useRef<HTMLElement | null>(null);
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
+  const closeCoyote = useCoyoteUndo<PendingTerminalCloses>((action) => {
+    for (const close of action.closes) onCloseTerminal(close.terminalId, close.threadRef);
+  });
+  const pendingClose = closeCoyote.state.status === "armed" ? closeCoyote.state.action : null;
+  const flushPendingClose = useEffectEvent(() => {
+    const pending = closeCoyote.undo();
+    if (pending === null) return;
+    for (const close of pending.closes) onCloseTerminal(close.terminalId, close.threadRef);
+  });
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- hiding the drawer commits any terminal close still waiting in its coyote window
+  useEffect(() => {
+    if (visible) return;
+    flushPendingClose();
+  }, [visible]);
   const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
   const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
   // A drag only writes the drawer's style; the store hears the height once, at
@@ -1898,11 +1927,51 @@ export default function ThreadTerminalDrawer({
     if (!canOperateTerminal) return;
     const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
     void confirmTerminalClose([label], view).then((confirmed) => {
-      if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
-        onCloseTerminal(terminalId, threadRef);
+      if (!confirmed || !readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
+        return;
       }
+      const existing = closeCoyote.state.status === "armed" ? closeCoyote.state.action : null;
+      const closes = existing?.closes ?? [];
+      if (
+        closes.some(
+          (close) =>
+            close.terminalId === terminalId &&
+            close.threadRef.environmentId === threadRef.environmentId &&
+            close.threadRef.threadId === threadRef.threadId,
+        )
+      ) {
+        return;
+      }
+      closeCoyote.arm({ closes: [...closes, { terminalId, threadRef, label }] });
     });
   };
+
+  const handleTerminalSessionExited = (terminalId: string, exitedThreadRef?: ScopedThreadRef) => {
+    const targetThreadRef = exitedThreadRef ?? threadRef;
+    const armed = closeCoyote.state.status === "armed" ? closeCoyote.state.action : null;
+    const matches = (close: PendingTerminalClose) =>
+      close.terminalId === terminalId &&
+      close.threadRef.environmentId === targetThreadRef.environmentId &&
+      close.threadRef.threadId === targetThreadRef.threadId;
+    if (armed?.closes.some(matches)) {
+      const undone = closeCoyote.undo();
+      const remaining = undone?.closes.filter((close) => !matches(close)) ?? [];
+      if (remaining.length > 0) closeCoyote.arm({ closes: remaining });
+    }
+    onCloseTerminal(terminalId, targetThreadRef);
+  };
+  const pendingCloseBanner =
+    pendingClose !== null && pendingClose.closes.length > 0 ? (
+      <div className="pointer-events-auto absolute inset-x-2 bottom-2 z-30">
+        <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => closeCoyote.undo()}>
+          {pendingClose.closes.length === 1
+            ? m(msg`Closing ${{ label: pendingClose.closes[0]!.label }}. Undo keeps it running.`)
+            : m(
+                msg`Closing ${{ count: pendingClose.closes.length }} terminals. Undo keeps them running.`,
+              )}
+        </CoyoteUndoBanner>
+      </div>
+    ) : null;
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -2021,6 +2090,7 @@ export default function ThreadTerminalDrawer({
         style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
       >
         {resizeHandle}
+        {pendingCloseBanner}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>
             <T>No terminal sessions for this thread yet.</T>
@@ -2051,6 +2121,7 @@ export default function ThreadTerminalDrawer({
       style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
     >
       {resizeHandle}
+      {pendingCloseBanner}
 
       {!hasTerminalSidebar && (
         <div className="pointer-events-none absolute right-2 top-2 z-20">
@@ -2117,7 +2188,7 @@ export default function ThreadTerminalDrawer({
               terminalLabelById={terminalLabelById}
               resolveLaunchLocation={resolveTerminalLaunchLocation}
               onActiveTerminalChange={onActiveTerminalChange}
-              onCloseTerminal={onCloseTerminal}
+              onCloseTerminal={handleTerminalSessionExited}
               advancedTypography={advancedTypography}
               threadRef={threadRef}
               threadId={threadId}

@@ -4,7 +4,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
 
@@ -49,4 +49,72 @@ it("shows a failed decision and clears the error when the user retries", async (
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("blocks rapid repeat approvals, plays one impact frame per decision, and guards the next row after collapse", async () => {
+  const firstThread = setup();
+  state.respond.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const secondThread = {
+    environmentId: EnvironmentId.make("child-env-2"),
+    threadId: ThreadId.make("child-2"),
+  };
+  const approval = (id: string, detail: string) => ({
+    requestId: RuntimeRequestId.make(id),
+    requestKind: "command" as const,
+    detail,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    responseCapability: "live" as const,
+  });
+  state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([
+    {
+      thread: firstThread,
+      title: "Compile task",
+      approval: approval("approval-1", "Run compiler"),
+    },
+    { thread: secondThread, title: "Lint task", approval: approval("approval-2", "Run linter") },
+  ]);
+  await using screen = await render(<ChildThreadApprovals threadRef={firstThread} />);
+  using _timers = fakeTimers();
+  const sections = [...screen.container.querySelectorAll("section")];
+  const approveButton = (section: HTMLElement | undefined) => {
+    const button = [...(section?.querySelectorAll("button") ?? [])].find(
+      (candidate) => candidate.textContent?.trim() === "Approve",
+    );
+    if (!button) throw new Error("Approve button is missing");
+    return button;
+  };
+  const firstApprove = approveButton(sections[0]);
+  const secondApprove = approveButton(sections[1]);
+
+  await act(async () => {
+    firstApprove.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(state.respond).toHaveBeenCalledOnce();
+  const firstRing = sections[0]!.querySelector('[data-slot="impact-ring"]');
+  expect(firstRing).not.toBeNull();
+  const ringStyle = getComputedStyle(firstRing!);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(ringStyle.animationName).toBe("none");
+  } else {
+    expect(ringStyle.animationIterationCount).toBe("1");
+  }
+
+  await act(async () => {
+    secondApprove.click();
+    await Promise.resolve();
+  });
+  expect(state.respond).toHaveBeenCalledOnce();
+
+  await act(() => vi.advanceTimersByTime(421));
+  await act(async () => {
+    firstApprove.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(state.respond).toHaveBeenCalledTimes(2);
+  await expect
+    .poll(() => sections[0]!.querySelector('[data-slot="impact-ring"]'))
+    .not.toBe(firstRing);
 });

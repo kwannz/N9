@@ -327,11 +327,12 @@ vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPrevie
 vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t4tools/contracts/settings");
+  const settings = { ...DEFAULT_CLIENT_SETTINGS, confirmTerminalClose: false };
   return {
     useClientSettings: <T,>(select: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T) =>
-      select(DEFAULT_CLIENT_SETTINGS),
+      select(settings),
     ensureClientSettingsHydrated: async () => {},
-    getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
+    getClientSettings: () => settings,
   };
 });
 
@@ -403,6 +404,85 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
   return { original, other };
 }
+
+async function clickTerminalClose(screen: Awaited<ReturnType<typeof render>>) {
+  await act(async () => {
+    (screen.getByRole("button", { name: "Close Terminal" }).element() as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+it("cancels a pending terminal close with zero close callback when undone in the coyote window", async () => {
+  const { other } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using screen = await render(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
+  using _timers = fakeTimers();
+  await clickTerminalClose(screen);
+  expect(document.querySelector('[data-slot="coyote-undo-countdown"]')).not.toBeNull();
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+  await act(() => {
+    (screen.getByRole("button", { name: "Undo" }).element() as HTMLButtonElement).click();
+  });
+  expect(document.querySelector('[data-slot="coyote-undo-countdown"]')).toBeNull();
+  await act(() => vi.advanceTimersByTime(5_000));
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+});
+
+it("commits a terminal close after the 4s coyote window and flushes it when the drawer hides", async () => {
+  const { other } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using screen = await render(
+    <Drawer threadRef={other} visible onCloseTerminal={onCloseTerminal} />,
+  );
+  using _timers = fakeTimers();
+  await clickTerminalClose(screen);
+  await act(() => vi.advanceTimersByTime(3_999));
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1));
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", other]]);
+
+  await screen.rerender(<Drawer threadRef={other} visible onCloseTerminal={onCloseTerminal} />);
+  await clickTerminalClose(screen);
+  onCloseTerminal.mockClear();
+  await screen.rerender(
+    <Drawer threadRef={other} visible={false} onCloseTerminal={onCloseTerminal} />,
+  );
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", other]]);
+  await act(() => vi.advanceTimersByTime(5_000));
+  expect(onCloseTerminal).toHaveBeenCalledOnce();
+});
+
+it("commits a pending terminal close on unmount and keeps it across active terminal switches", async () => {
+  const { other } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using screen = await render(
+    <Drawer
+      threadRef={other}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-1"
+      onCloseTerminal={onCloseTerminal}
+    />,
+  );
+  using _timers = fakeTimers();
+  await clickTerminalClose(screen);
+  await screen.rerender(
+    <Drawer
+      threadRef={other}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onCloseTerminal={onCloseTerminal}
+    />,
+  );
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(4_000));
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", other]]);
+
+  onCloseTerminal.mockClear();
+  await clickTerminalClose(screen);
+  await screen.unmount();
+  expect(onCloseTerminal.mock.calls).toEqual([["term-2", other]]);
+});
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();

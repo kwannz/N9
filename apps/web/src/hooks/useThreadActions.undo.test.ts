@@ -248,10 +248,32 @@ describe("delete navigation", () => {
         return { _tag: "Success", value: undefined };
       });
       expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+      expect(commands.delete).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(commands.delete).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(commands.delete).toHaveBeenCalledOnce();
       expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
       expect(router.history.listeners.size).toBe(0);
     },
   );
+
+  it("undoing a deferred delete keeps zero delete RPC and no navigation", async () => {
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Deleted", count: 1 });
+    expect(commands.delete).not.toHaveBeenCalled();
+    await currentUndo()();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
+    expect(commands.delete).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(commands.delete).not.toHaveBeenCalled();
+  });
 });
 
 describe("settle and snooze Undo", () => {

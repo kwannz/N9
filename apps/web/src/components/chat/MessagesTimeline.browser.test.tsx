@@ -1181,6 +1181,40 @@ describe("MessagesTimeline citations", () => {
     });
   });
 
+  it("plays a one-shot impact frame when a citation lands and restarts for a new activation", async () => {
+    const entries = [
+      message("A question", {}, "question-impact"),
+      message("the cited answer", { role: "assistant" }, "cited"),
+    ];
+    const props = baseProps();
+    const ui = (key: string) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries as Entry[]}
+        citationRequest={{ ...CITATION_REQUEST, key }}
+        citationHistory={{ _tag: "found" }}
+      />
+    );
+    await using screen = await renderElement(ui("activation-impact-1"));
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-citation-highlighted]")).not.toBeNull();
+      expect(screen.container.querySelector('[data-slot="impact-ring"]')).not.toBeNull();
+    });
+    const first = screen.container.querySelector('[data-slot="impact-ring"]')!;
+    const style = getComputedStyle(first);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      expect(style.animationName).toBe("none");
+    } else {
+      expect(style.animationIterationCount).toBe("1");
+    }
+    await screen.rerender(ui("activation-impact-2"));
+    await vi.waitFor(() => {
+      const next = screen.container.querySelector('[data-slot="impact-ring"]');
+      expect(next).not.toBeNull();
+      expect(next).not.toBe(first);
+    });
+  });
+
   function CitationFollowTimeline({
     entries,
     routeThreadKey,
@@ -2288,6 +2322,60 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
+});
+
+it("blocks rapid repeat approval decisions and renders a fresh impact frame nonce", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const requestId = RuntimeRequestId.make("approval-hitstop");
+  const onRespondToApproval = vi.fn(async () => ({ _tag: "Success" as const, value: undefined }));
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      timelineEntries={[]}
+      pendingApprovals={[
+        {
+          requestId,
+          requestKind: "command",
+          createdAt: fixture.time(6),
+          detail: "echo hitstop",
+          responseCapability: "live",
+        },
+      ]}
+      canOperateThread
+      onRespondToApproval={onRespondToApproval}
+    />,
+  );
+  using _timers = fakeTimers();
+  const approve = screen.button("Approve");
+  await act(async () => {
+    approve.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(onRespondToApproval).toHaveBeenCalledOnce();
+  const firstRing = screen.container.querySelector('[data-slot="impact-ring"]');
+  expect(firstRing).not.toBeNull();
+  const style = getComputedStyle(firstRing!);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(style.animationName).toBe("none");
+  } else {
+    expect(style.animationIterationCount).toBe("1");
+  }
+  await act(async () => {
+    approve.click();
+  });
+  expect(onRespondToApproval).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTime(421));
+  await act(async () => {
+    approve.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(onRespondToApproval).toHaveBeenCalledTimes(2);
+  const nextRing = screen.container.querySelector('[data-slot="impact-ring"]');
+  expect(nextRing).not.toBeNull();
+  expect(nextRing).not.toBe(firstRing);
 });
 
 it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {

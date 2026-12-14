@@ -1,3 +1,6 @@
+// 职责：PR 详情面板：头部动作、摘要/时间线/代码/指南标签与各宿主动作调用。
+// 边界：只通过注入的 source-control 命令与查询读取/修改 PR；不直接访问宿主 API。
+// 不变量：merge 成功后递增 ImpactFrame nonce，根容器保持 relative 供冲击波定位。
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -90,6 +93,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { ImpactFrame } from "../ImpactFrame";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -653,6 +657,7 @@ export function PullRequestDetailPanel({
     reference.projectId,
   );
   const projectDefaultMergeMethod = resolveProjectDefaultMergeMethod();
+  const [mergeImpact, setMergeImpact] = useState(0);
   const [mergeMethodSelection, setMergeMethodSelection] = useState<{
     readonly pullRequestKey: string;
     readonly method: PullRequestMergeMethod;
@@ -1009,6 +1014,7 @@ export function PullRequestDetailPanel({
       onActed?.(action, "failed");
       return false;
     }
+    if (action === "merge") setMergeImpact((nonce) => nonce + 1);
     if (action === "revert") {
       toastManager.add({
         type: "success",
@@ -1768,6 +1774,7 @@ export function PullRequestDetailPanel({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
+      <ImpactFrame nonce={mergeImpact} />
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
           key={`${environmentId}:${detail.url}`}

@@ -57,4 +57,24 @@ describe("thread undo notice", () => {
     showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/next") });
     expect(threadUndoClaimsShortcut()).toBe(true);
   });
+
+  it("commits the pending action only after the 4s coyote window and never after undo", async () => {
+    const { options } = setup();
+    const commit = vi.fn();
+    showThreadUndoNotice({ ...options, commit });
+    vi.advanceTimersByTime(3_999);
+    expect(commit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(commit).toHaveBeenCalledOnce();
+
+    const nextCommit = vi.fn();
+    showThreadUndoNotice({
+      ...options,
+      claim: ThreadUndo.begin("pin", "env/undo"),
+      commit: nextCommit,
+    });
+    await notice().undo();
+    vi.advanceTimersByTime(5_000);
+    expect(nextCommit).not.toHaveBeenCalled();
+  });
 });

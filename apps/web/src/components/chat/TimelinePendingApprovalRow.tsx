@@ -1,19 +1,41 @@
+// 职责：待审批工具请求卡片：展示请求详情、审批按钮，以及审批确认的命中反馈与防连击门控。
+// 边界：只包装展示层的响应回调；真实审批 RPC 与响应状态由 TimelineRowCtx 上层持有。
+// 不变量：同一次确认只播一次 ImpactFrame；同一决策与卡片槽位切换冷却期内不重复提交。
 import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t4tools/client-runtime/state/thread-requests";
+import type { ProviderApprovalDecision, RuntimeRequestId } from "@t4tools/contracts";
+import { createHitstopGate, type HitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
-import { memo, use } from "react";
+import {
+  createContext,
+  memo,
+  use,
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ReactNode,
+} from "react";
 import { type PendingApproval } from "../../session-logic";
+import { ImpactFrame } from "../ImpactFrame";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
+
+const ApprovalHitstopContext = createContext<HitstopGate | null>(null);
+
+/** Shares one collapse cooldown across the approval rows of a timeline. */
+export function ApprovalHitstopProvider({ children }: { readonly children: ReactNode }) {
+  const [gate] = useState(() => createHitstopGate());
+  return <ApprovalHitstopContext value={gate}>{children}</ApprovalHitstopContext>;
+}
 
 const APPROVAL_PRESENTATION = {
   command: {
@@ -34,18 +56,57 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
   const m = useMessages();
+  const sharedHitstop = use(ApprovalHitstopContext);
+  const [localSlotHitstop] = useState(() => createHitstopGate());
+  const slotHitstop = sharedHitstop ?? localSlotHitstop;
+  const [decisionHitstops] = useState(() => new Map<ProviderApprovalDecision, HitstopGate>());
+  const [impact, setImpact] = useState(0);
+  const noteRowCollapsed = useEffectEvent(() => {
+    if (respondingRequestIds.includes(approval.requestId)) {
+      slotHitstop.noteSlotChange(performance.now());
+    }
+  });
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval slot and guards the next row briefly
+  useEffect(() => () => noteRowCollapsed(), []);
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T4's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
+  const respondToApproval = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => {
+    if (!onRespondToApproval) return;
+    const now = performance.now();
+    if (slotHitstop.evaluate(now).code !== "allow") return;
+    let actionHitstop = decisionHitstops.get(decision);
+    if (actionHitstop === undefined) {
+      actionHitstop = createHitstopGate();
+      decisionHitstops.set(decision, actionHitstop);
+    }
+    if (actionHitstop.evaluate(now).code !== "allow") return;
+    actionHitstop.noteSlotChange(now);
+    setImpact((nonce) => nonce + 1);
+    const result = await onRespondToApproval(requestId, decision);
+    if (
+      result !== null &&
+      typeof result === "object" &&
+      "_tag" in result &&
+      result._tag === "Success"
+    ) {
+      slotHitstop.noteSlotChange(performance.now());
+    }
+    return result;
+  };
   return (
     <div
       role="group"
       aria-label={m(label)}
       data-v2-item-type="approval_request"
-      className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-xs"
+      className="relative my-1.5 flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-xs"
     >
+      <ImpactFrame nonce={impact} />
       <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -106,7 +167,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               isResponding={respondingRequestIds.includes(approval.requestId)}
               canRespond={canRespond}
               options={approval.options}
-              onRespondToApproval={onRespondToApproval}
+              onRespondToApproval={respondToApproval}
             />
           </div>
         ) : null
