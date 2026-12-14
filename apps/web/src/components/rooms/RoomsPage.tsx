@@ -204,6 +204,7 @@ export function RoomsPage() {
             </div>
           ) : (
             <RoomView
+              key={selectedRoom.room.id}
               environmentId={environmentId}
               roomId={selectedRoom.room.id}
               onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
@@ -224,6 +225,7 @@ export function RoomsPage() {
       )}
       {addingMemberRoom === null || environmentId === null ? null : (
         <AddMemberDialog
+          key={addingMemberRoom.room.id}
           environmentId={environmentId}
           room={addingMemberRoom}
           open={addingMemberTo !== null}

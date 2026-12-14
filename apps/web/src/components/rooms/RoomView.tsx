@@ -54,16 +54,14 @@ import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  roomCoyoteTarget,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
+  type RoomCoyoteAction,
 } from "./roomTimeline.logic";
 import { RoomComposer } from "./RoomComposer";
 
 const HIGHLIGHT_MS = 1_400;
-
-type RoomCoyoteAction =
-  | { readonly kind: "removeMember"; readonly memberId: RoomMemberId; readonly name: string }
-  | { readonly kind: "stop" };
 
 /** The cursor pages fetched since the window loaded, with the room state the server sent. */
 interface RoomTimelineTail {
@@ -265,22 +263,24 @@ export function RoomView(props: {
     return failure === null;
   };
 
-  const removeMemberNow = async (memberId: RoomMemberId) => {
+  const removeMemberNow = async (roomId: RoomId, memberId: RoomMemberId) => {
     await run(() =>
       removeMember({
         environmentId: props.environmentId,
-        input: { roomId: props.roomId, memberId },
+        input: { roomId, memberId },
       }),
     );
   };
-  const stopNow = async () => {
-    await run(() => stop({ environmentId: props.environmentId, input: { roomId: props.roomId } }));
+  const stopNow = async (roomId: RoomId) => {
+    await run(() => stop({ environmentId: props.environmentId, input: { roomId } }));
   };
   const coyote = useCoyoteUndo<RoomCoyoteAction>((action) => {
-    if (action.kind === "stop") void stopNow();
-    else void removeMemberNow(action.memberId);
+    const target = roomCoyoteTarget(action);
+    if (target.kind === "stop") void stopNow(target.roomId);
+    else void removeMemberNow(target.roomId, target.memberId);
   });
-  const pendingAction = coyote.state.status === "armed" ? coyote.state.action : null;
+  const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
+  const pendingAction = armedAction?.roomId === props.roomId ? armedAction : null;
   const pendingMemberId = pendingAction?.kind === "removeMember" ? pendingAction.memberId : null;
   const stopPending = pendingAction?.kind === "stop";
   const visibleMembers = members.filter((member) => member.memberId !== pendingMemberId);
@@ -289,7 +289,7 @@ export function RoomView(props: {
     items: serverItems,
     ...(state === null ? {} : { epoch: state.epoch }),
   });
-  const threadedItems = mergeRoomOptimisticMessages(items, optimisticPosts);
+  const threadedItems = mergeRoomOptimisticMessages(items, optimisticPosts, props.roomId);
   const proposalCount = threadedItems.filter(
     (item) =>
       item.type === "proposal" &&
@@ -371,6 +371,7 @@ export function RoomView(props: {
     setOptimisticPosts((current) => [
       ...current,
       {
+        roomId: props.roomId,
         localId,
         threadId: host?.threadId ?? "",
         author: { kind: "human", name: host?.name ?? "" },
@@ -439,7 +440,7 @@ export function RoomView(props: {
               size="compact"
               variant="outline"
               disabled={!canOperate || stopPending}
-              onClick={() => coyote.arm({ kind: "stop" })}
+              onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
             >
               <SquareIcon aria-hidden />
               <T>Stop</T>
@@ -482,6 +483,7 @@ export function RoomView(props: {
                     ? () =>
                         coyote.arm({
                           kind: "removeMember",
+                          roomId: props.roomId,
                           memberId: member.memberId,
                           name: member.name,
                         })
@@ -499,6 +501,11 @@ export function RoomView(props: {
               m(msg`${{ name: pendingAction.name }} will leave the room.`)
             )}
           </CoyoteUndoBanner>
+        )}
+        {timelineQuery.error === null ? null : (
+          <p role="alert" className="text-sm text-destructive">
+            {timelineQuery.error}
+          </p>
         )}
         {actionError === null ? null : (
           <p role="alert" className="text-sm text-destructive">

@@ -17,6 +17,12 @@ import { roomContextEnvironment } from "./roomContextAtoms";
 
 const OPTIMISTIC_PIN_PREFIX = "optimistic:";
 
+type RoomPinCoyoteAction = {
+  readonly kind: "removePin";
+  readonly roomId: RoomId;
+  readonly pinId: string;
+};
+
 export function RoomPinsEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
@@ -34,21 +40,22 @@ export function RoomPinsEditor(props: {
   const [error, setError] = useState<string | null>(null);
   const addPin = useAtomCommand(roomContextEnvironment.addPin, { reportFailure: false });
   const removePin = useAtomCommand(roomContextEnvironment.removePin, { reportFailure: false });
-  const removePinNow = async (pinId: string) => {
+  const removePinNow = async (action: RoomPinCoyoteAction) => {
     setBusy(true);
     setError(null);
     const result = await removePin({
       environmentId: props.environmentId,
-      input: { roomId: props.roomId, pinId },
+      input: { roomId: action.roomId, pinId: action.pinId },
     });
     setBusy(false);
     const failure = roomCommandFailure(result);
     if (failure !== null) setError(failure);
   };
-  const coyote = useCoyoteUndo<{ readonly kind: "removePin"; readonly pinId: string }>((action) => {
-    void removePinNow(action.pinId);
+  const coyote = useCoyoteUndo<RoomPinCoyoteAction>((action) => {
+    void removePinNow(action);
   });
-  const pendingRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
+  const armedRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
+  const pendingRemoval = armedRemoval?.roomId === props.roomId ? armedRemoval : null;
   const loaded = props.status === "ready" && props.board !== null;
   const limits = props.board?.limits ?? null;
   const deliveredPins = props.board?.pins ?? [];
@@ -139,7 +146,9 @@ export function RoomPinsEditor(props: {
                     className="ms-auto cursor-pointer rounded-sm p-0.5 hover:text-destructive"
                     aria-label={m(msg("Remove pin"))}
                     disabled={busy}
-                    onClick={() => coyote.arm({ kind: "removePin", pinId: pin.pinId })}
+                    onClick={() =>
+                      coyote.arm({ kind: "removePin", roomId: props.roomId, pinId: pin.pinId })
+                    }
                   >
                     <T>Remove</T>
                   </button>

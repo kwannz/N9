@@ -26,8 +26,10 @@ import {
   mentionTokenAt,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  roomCoyoteTarget,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
+  type RoomCoyoteAction,
 } from "./roomTimeline.logic";
 
 const roomId = RoomId.make("room:test");
@@ -432,12 +434,16 @@ describe("completeMention", () => {
   });
 });
 
+const otherRoomId = RoomId.make("room:test-other");
+
 const optimistic = (input: {
+  readonly roomId?: RoomId;
   readonly localId: string;
   readonly text: string;
   readonly threadId?: string;
   readonly authorName?: string;
 }): OptimisticRoomMessage => ({
+  roomId: input.roomId ?? roomId,
   localId: input.localId,
   threadId: input.threadId ?? "thread:host",
   author: { kind: "human", name: input.authorName ?? "You" },
@@ -474,6 +480,7 @@ describe("mergeRoomOptimisticMessages", () => {
             pendingMessages.map((entry) =>
               optimistic({ localId: entry.id, text: `local ${entry.text}` }),
             ),
+            roomId,
           );
           const serverIds = new Set(
             items.map((item) => (item.type === "message" ? item.messageId : "")),
@@ -493,6 +500,7 @@ describe("mergeRoomOptimisticMessages", () => {
               pendingMessages.map((entry) =>
                 optimistic({ localId: entry.id, text: `local ${entry.text}` }),
               ),
+              roomId,
             ),
           ).toEqual(merged);
         },
@@ -502,10 +510,14 @@ describe("mergeRoomOptimisticMessages", () => {
 
   it("replaces an optimistic utterance once the server carries the same words", () => {
     const items = [message({ id: "room:1", order: 1, eventSequence: 1, text: "ship it" })];
-    const merged = mergeRoomOptimisticMessages(items, [
-      optimistic({ localId: "a", text: "ship it" }),
-      optimistic({ localId: "b", text: "and then test" }),
-    ]);
+    const merged = mergeRoomOptimisticMessages(
+      items,
+      [
+        optimistic({ localId: "a", text: "ship it" }),
+        optimistic({ localId: "b", text: "and then test" }),
+      ],
+      roomId,
+    );
     expect(
       merged.filter((item) => item.type === "message" && item.text === "ship it"),
     ).toHaveLength(1);
@@ -520,7 +532,11 @@ describe("mergeRoomOptimisticMessages", () => {
       message({ id: "room:1", order: 1, eventSequence: 1, text: "hello" }),
       proposal({ deliveryId: "room:p1", target: red.memberId, order: 2 }),
     ];
-    const merged = mergeRoomOptimisticMessages(items, [optimistic({ localId: "a", text: "next" })]);
+    const merged = mergeRoomOptimisticMessages(
+      items,
+      [optimistic({ localId: "a", text: "next" })],
+      roomId,
+    );
     expect(merged.some((item) => item.type === "proposal")).toBe(true);
     expect(merged.filter((item) => item.type === "message")).toHaveLength(2);
     expect(merged[merged.length - 1]!.type).toBe("proposal");
@@ -530,9 +546,100 @@ describe("mergeRoomOptimisticMessages", () => {
     const items = [
       message({ id: "room:1", order: 1, eventSequence: 1, text: "hello", utteranceNumber: 1 }),
     ];
-    expect(mergeRoomOptimisticMessages(items, [])).toBe(items);
-    expect(mergeRoomOptimisticMessages(items, [optimistic({ localId: "a", text: "hello" })])).toBe(
-      items,
+    expect(mergeRoomOptimisticMessages(items, [], roomId)).toBe(items);
+    expect(
+      mergeRoomOptimisticMessages(items, [optimistic({ localId: "a", text: "hello" })], roomId),
+    ).toBe(items);
+  });
+
+  it("∀ 多房间乐观消息：只合入目标房间，跨房消息零泄漏", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            roomId: fc.constantFrom(roomId, otherRoomId),
+            localId: fc.uuid(),
+            text: fc.string({ minLength: 1, maxLength: 40 }),
+            threadId: fc.constantFrom("thread:host", "thread:other"),
+          }),
+          { maxLength: 10 },
+        ),
+        fc.constantFrom(roomId, otherRoomId),
+        (entries, targetRoomId) => {
+          const items = [
+            message({ id: "room:server", order: 1, eventSequence: 1, text: "server" }),
+          ];
+          const scopedEntries = entries.map((entry, index) => ({
+            ...entry,
+            localId: `${index}-${entry.localId}`,
+          }));
+          const merged = mergeRoomOptimisticMessages(
+            items,
+            scopedEntries.map((entry) =>
+              optimistic({
+                roomId: entry.roomId,
+                localId: entry.localId,
+                text: `local ${entry.localId} ${entry.text}`,
+                threadId: entry.threadId,
+              }),
+            ),
+            targetRoomId,
+          );
+          const shownIds = new Set(
+            merged.flatMap((item) => (item.type === "message" ? [item.messageId] : [])),
+          );
+          for (const entry of scopedEntries) {
+            expect(shownIds.has(MessageId.make(`optimistic:${entry.localId}`))).toBe(
+              entry.roomId === targetRoomId,
+            );
+          }
+          const foreignTexts = scopedEntries
+            .filter((entry) => entry.roomId !== targetRoomId)
+            .map((entry) => `local ${entry.localId} ${entry.text}`);
+          for (const item of merged) {
+            if (item.type === "message") expect(foreignTexts).not.toContain(item.text);
+          }
+          if (!scopedEntries.some((entry) => entry.roomId === targetRoomId)) {
+            expect(merged).toBe(items);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("roomCoyoteTarget", () => {
+  it("∀ 撤回动作与当前房间：目标始终是动作绑定的房间与成员", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(roomId, otherRoomId),
+        fc.constantFrom(roomId, otherRoomId),
+        fc.record({
+          kind: fc.constantFrom("stop" as const, "removeMember" as const),
+          memberId: fc.uuid(),
+          name: fc.string({ minLength: 1, maxLength: 24 }),
+        }),
+        (actionRoomId, currentRoomId, payload) => {
+          const action: RoomCoyoteAction =
+            payload.kind === "stop"
+              ? { kind: "stop", roomId: actionRoomId }
+              : {
+                  kind: "removeMember",
+                  roomId: actionRoomId,
+                  memberId: RoomMemberId.make(payload.memberId),
+                  name: payload.name,
+                };
+          const target = roomCoyoteTarget(action);
+          expect(target.kind).toBe(action.kind);
+          expect(target.roomId).toBe(actionRoomId);
+          expect(target.roomId === currentRoomId).toBe(actionRoomId === currentRoomId);
+          if (target.kind === "removeMember" && action.kind === "removeMember") {
+            expect(target.memberId).toBe(action.memberId);
+          }
+        },
+      ),
+      { numRuns: 250 },
     );
   });
 });

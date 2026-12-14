@@ -105,9 +105,11 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       ? null
       : (projectRooms.find((summary) => summary.room.id === selectedRoomId) ?? null);
   const activeRoom = selectedRoom ?? hostRoom;
-  const showCard = creating || activeRoom === null;
+  const roomsResolved = listQuery.data !== null;
+  const listLoading = !creating && !roomsResolved && listQuery.error === null;
+  const showCard = creating || (roomsResolved && activeRoom === null);
   const botsQuery = useEnvironmentQuery(
-    roomsLabsEnabled && showCard
+    roomsLabsEnabled && showCard && roomsResolved
       ? roomEnvironment.bots({ environmentId: threadRef.environmentId, input: {} })
       : null,
   );
@@ -290,7 +292,21 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           </span>
         </Button>
       </div>
-      {showCard ? (
+      {listQuery.error === null ? null : (
+        <p
+          role="alert"
+          className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-destructive text-xs"
+        >
+          {listQuery.error}
+        </p>
+      )}
+      {listLoading ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
+          <p role="status" className="text-muted-foreground text-xs">
+            <T>Loading T4 Bots rooms…</T>
+          </p>
+        </div>
+      ) : showCard ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
           <div className="flex flex-col gap-1">
             <h3 className="font-semibold text-sm">
@@ -308,7 +324,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               {botsQuery.error}
             </p>
           )}
-          {botsQuery.isPending && botsQuery.data === null ? (
+          {botsQuery.error !== null ? null : botsQuery.data === null ? (
             <p role="status" className="text-muted-foreground text-xs">
               <T>Loading T4 Bots…</T>
             </p>
@@ -470,6 +486,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             </p>
           )}
           <RoomView
+            key={activeRoom.room.id}
             environmentId={threadRef.environmentId}
             roomId={activeRoom.room.id}
             compact
@@ -477,6 +494,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             onAddMember={() => setAddingMember(true)}
           />
           <AddMemberDialog
+            key={activeRoom.room.id}
             environmentId={threadRef.environmentId}
             room={activeRoom}
             open={addingMember}
