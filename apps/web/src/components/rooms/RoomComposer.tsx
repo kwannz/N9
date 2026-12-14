@@ -27,7 +27,7 @@ export function RoomComposer(props: {
   /** 点击发送时先本地乐观上屏；返回的本地 id 用于失败回滚。 */
   readonly onPostStart: (text: string) => string;
   readonly onPostFailed: (localId: string) => void;
-  readonly onPostSettled: (localId: string) => void | Promise<void>;
+  readonly onPostSettled: (localId: string, utteranceNumber?: number) => void | Promise<void>;
 }) {
   const gt = useGT();
   const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
@@ -82,7 +82,8 @@ export function RoomComposer(props: {
       setError(failure);
       return;
     }
-    void props.onPostSettled(localId);
+    const utteranceNumber = result._tag === "Success" ? result.value.utteranceNumber : undefined;
+    void props.onPostSettled(localId, utteranceNumber);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

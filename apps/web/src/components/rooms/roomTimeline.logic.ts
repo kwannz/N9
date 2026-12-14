@@ -132,6 +132,10 @@ export interface OptimisticRoomMessage {
   readonly createdAt: string;
   /** Only messages delivered after this order may confirm the optimistic post. */
   readonly afterOrder?: number | undefined;
+  /** 同 eventSequence 连续发言的基线上界；推送的 utteranceNumber 必须更大。 */
+  readonly afterUtteranceNumber?: number | undefined;
+  /** 服务端确认的发言编号；存在时按编号精确 1:1 匹配。 */
+  readonly utteranceNumber?: number | undefined;
   /** RPC succeeded; keep visible until the server timeline carries or rolls past this post. */
   readonly settled?: boolean | undefined;
 }
@@ -170,13 +174,31 @@ const optimisticMessageId = (localId: string): MessageId =>
 const itemDeliversOptimisticMessage = (
   item: RoomTimelineItem,
   message: OptimisticRoomMessage,
-): boolean =>
-  item.type === "message" &&
-  item.messageId !== optimisticMessageId(message.localId) &&
-  item.threadId === message.threadId &&
-  item.author.name === message.author.name &&
-  item.text === message.text &&
-  (message.afterOrder === undefined || item.order > message.afterOrder);
+): boolean => {
+  if (
+    item.type !== "message" ||
+    item.messageId === optimisticMessageId(message.localId) ||
+    item.threadId !== message.threadId ||
+    item.author.name !== message.author.name ||
+    item.text !== message.text
+  ) {
+    return false;
+  }
+  if (message.utteranceNumber !== undefined && item.utteranceNumber !== undefined) {
+    return item.utteranceNumber === message.utteranceNumber;
+  }
+  if (
+    message.utteranceNumber === undefined &&
+    item.utteranceNumber !== undefined &&
+    message.afterUtteranceNumber !== undefined
+  ) {
+    return (
+      item.utteranceNumber > message.afterUtteranceNumber &&
+      (message.afterOrder === undefined || item.order >= message.afterOrder)
+    );
+  }
+  return message.afterOrder === undefined || item.order > message.afterOrder;
+};
 
 const partitionRoomOptimisticMessages = (
   optimistic: ReadonlyArray<OptimisticRoomMessage>,
@@ -189,13 +211,36 @@ const partitionRoomOptimisticMessages = (
   const usedMessageIds = new Set<string>();
   const deliveredLocalIds = new Set<string>();
   const pending: OptimisticRoomMessage[] = [];
-  let serverMessageCount = 0;
-  let minMessageOrder = Infinity;
+  let minItemOrder = Infinity;
+  let minUtteranceNumber = Infinity;
   for (const item of items) {
-    if (item.type !== "message") continue;
-    serverMessageCount += 1;
-    minMessageOrder = Math.min(minMessageOrder, item.order);
+    minItemOrder = Math.min(minItemOrder, item.order);
+    if (item.type === "message" && item.utteranceNumber !== undefined) {
+      minUtteranceNumber = Math.min(minUtteranceNumber, item.utteranceNumber);
+    }
   }
+  const windowFull = items.length >= ROOM_SERVER_MESSAGE_WINDOW;
+  const rolledOut = (message: OptimisticRoomMessage): boolean => {
+    if (message.utteranceNumber !== undefined) {
+      if (minUtteranceNumber !== Infinity && minUtteranceNumber > message.utteranceNumber) {
+        return true;
+      }
+      return (
+        message.afterOrder !== undefined &&
+        Number.isFinite(message.afterOrder) &&
+        minItemOrder > message.afterOrder
+      );
+    }
+    if (message.afterOrder === undefined || !Number.isFinite(message.afterOrder)) return true;
+    if (minItemOrder > message.afterOrder) return true;
+    return (
+      minItemOrder >= message.afterOrder &&
+      message.afterUtteranceNumber !== undefined &&
+      Number.isFinite(message.afterUtteranceNumber) &&
+      minUtteranceNumber !== Infinity &&
+      minUtteranceNumber > message.afterUtteranceNumber
+    );
+  };
   for (const message of optimistic) {
     if (message.roomId !== roomId) continue;
     const match = items.find(
@@ -205,14 +250,8 @@ const partitionRoomOptimisticMessages = (
         itemDeliversOptimisticMessage(item, message),
     );
     if (match === undefined || match.type !== "message") {
-      // 仅在满 200 条滑窗且已整体滚过 afterOrder 时代时回收已结算消息；在途请求绝不误吞。
-      if (
-        message.settled === true &&
-        serverMessageCount >= ROOM_SERVER_MESSAGE_WINDOW &&
-        (message.afterOrder === undefined ||
-          !Number.isFinite(message.afterOrder) ||
-          minMessageOrder > message.afterOrder)
-      ) {
+      // 服务端窗口含 notice/proposal，按全量条目数判断滑窗是否已滚过；在途请求绝不误吞。
+      if (message.settled === true && windowFull && rolledOut(message)) {
         deliveredLocalIds.add(message.localId);
         continue;
       }
@@ -249,14 +288,23 @@ export function settleOptimisticRoomMessage(
   localId: string,
   items: ReadonlyArray<RoomTimelineItem>,
   roomId: RoomId,
+  utteranceNumber?: number | undefined,
 ): ReadonlyArray<OptimisticRoomMessage> {
   let changed = false;
   const marked = optimistic.map((message) => {
-    if (message.roomId !== roomId || message.localId !== localId || message.settled === true) {
+    if (message.roomId !== roomId || message.localId !== localId) return message;
+    if (
+      message.settled === true &&
+      (utteranceNumber === undefined || message.utteranceNumber === utteranceNumber)
+    ) {
       return message;
     }
     changed = true;
-    return { ...message, settled: true };
+    return {
+      ...message,
+      settled: true,
+      ...(utteranceNumber === undefined ? {} : { utteranceNumber }),
+    };
   });
   return reclaimDeliveredOptimisticMessages(changed ? marked : optimistic, items, roomId);
 }

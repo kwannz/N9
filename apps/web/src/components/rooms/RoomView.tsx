@@ -376,8 +376,13 @@ export function RoomView(props: {
     // oxlint-disable-next-line react/purity -- oxc#27309 flags clock reads in event handlers; optimistic posts need a unique local id.
     const localId = `post-${optimisticPosts.length}-${Date.now()}`;
     let afterOrder = -Infinity;
+    let afterUtteranceNumber = -Infinity;
     for (const item of items) {
-      if (item.type === "message") afterOrder = Math.max(afterOrder, item.order);
+      if (item.type !== "message") continue;
+      afterOrder = Math.max(afterOrder, item.order);
+      if (item.utteranceNumber !== undefined) {
+        afterUtteranceNumber = Math.max(afterUtteranceNumber, item.utteranceNumber);
+      }
     }
     setOptimisticPosts((current) => [
       ...reclaimDeliveredOptimisticMessages(current, items, props.roomId),
@@ -389,6 +394,7 @@ export function RoomView(props: {
         text,
         createdAt: new Date().toISOString(),
         afterOrder,
+        afterUtteranceNumber,
       },
     ]);
     pinnedToBottom.current = true;
@@ -399,9 +405,15 @@ export function RoomView(props: {
       failOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
     );
   };
-  const settlePost = async (localId: string) => {
+  const settlePost = async (localId: string, utteranceNumber?: number) => {
     setOptimisticPosts((current) =>
-      settleOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
+      settleOptimisticRoomMessage(
+        current,
+        localId,
+        latestItemsRef.current.items,
+        props.roomId,
+        utteranceNumber,
+      ),
     );
     const incremented = await refreshFromCursor();
     if (!incremented) {
