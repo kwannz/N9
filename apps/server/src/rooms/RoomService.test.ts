@@ -13,6 +13,7 @@ import {
   roomMarkerRecord,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationV2Command,
   type RoomError,
   type RoomOpenTell,
   type RoomPendingDelivery,
@@ -78,9 +79,23 @@ interface ProviderThreadFixture {
   readonly updatedAt: string;
 }
 
+type ThreadCreateCommand = Extract<OrchestrationV2Command, { readonly type: "thread.create" }>;
+
+interface CreatedThreadShell {
+  readonly projectId: string;
+  readonly title: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: string;
+  readonly modelSelection: ModelSelection;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}
+
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
   readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
+  readonly threadCreates: Ref.Ref<ReadonlyArray<ThreadCreateCommand>>;
+  readonly deferCreatedThreadShells: Ref.Ref<boolean>;
   readonly busy: Ref.Ref<ReadonlySet<string>>;
   readonly waiting: Ref.Ref<ReadonlySet<string>>;
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
@@ -103,6 +118,8 @@ const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: Thread
     interactionMode: "default",
     modelSelection: model,
     providerInstanceId: "claudeAgent",
+    branch: threadId === hostThread ? "main" : null,
+    worktreePath: threadId === hostThread ? "/tmp/room-host" : null,
     lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
   } as never;
 };
@@ -113,6 +130,9 @@ const withHarness = <A, E>(
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
+    const threadCreates = yield* Ref.make<ReadonlyArray<ThreadCreateCommand>>([]);
+    const deferCreatedThreadShells = yield* Ref.make(false);
+    const createdThreadShells = yield* Ref.make<Readonly<Record<string, CreatedThreadShell>>>({});
     const busy = yield* Ref.make<ReadonlySet<string>>(new Set());
     const waiting = yield* Ref.make<ReadonlySet<string>>(new Set());
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
@@ -125,7 +145,24 @@ const withHarness = <A, E>(
       getThreadShell: (threadId: ThreadId) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(modes);
-          return shellFor(current, threadId);
+          const existing = shellFor(current, threadId);
+          if (existing !== null) return existing;
+          const created = (yield* Ref.get(createdThreadShells))[threadId];
+          if (created === undefined) return null;
+          return {
+            id: threadId,
+            projectId: created.projectId,
+            title: created.title,
+            runtimeMode: created.runtimeMode,
+            archivedAt: null,
+            deletedAt: null,
+            interactionMode: created.interactionMode,
+            modelSelection: created.modelSelection,
+            providerInstanceId: created.modelSelection.instanceId,
+            branch: created.branch,
+            worktreePath: created.worktreePath,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+          } as never;
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
@@ -184,6 +221,24 @@ const withHarness = <A, E>(
               },
             ]);
           }
+          if (command.type === "thread.create") {
+            yield* Ref.update(threadCreates, (current) => [...current, command]);
+            const deferred = yield* Ref.get(deferCreatedThreadShells);
+            if (!deferred) {
+              yield* Ref.update(createdThreadShells, (current) => ({
+                ...current,
+                [command.threadId]: {
+                  projectId: command.projectId,
+                  title: command.title,
+                  runtimeMode: command.runtimeMode,
+                  interactionMode: command.interactionMode,
+                  modelSelection: command.modelSelection,
+                  branch: command.branch,
+                  worktreePath: command.worktreePath,
+                },
+              }));
+            }
+          }
           return { sequence: 1, storedEvents: [] } as never;
         }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
@@ -203,7 +258,7 @@ const withHarness = <A, E>(
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
     );
-    const layer = RoomService.layer.pipe(
+    const layer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
@@ -214,6 +269,8 @@ const withHarness = <A, E>(
       return yield* use({
         rooms,
         dispatched,
+        threadCreates,
+        deferCreatedThreadShells,
         busy,
         waiting,
         modes,
@@ -2788,6 +2845,170 @@ describe("structured handoff schema", () => {
           }),
         ),
       );
+    }),
+  );
+});
+
+describe("room member thread creation and Unicode bots", () => {
+  it.effect(
+    "creates a member thread when threadId is omitted and exposes the member immediately",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const bot = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
+            const summary = yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
+            const creates = yield* Ref.get(harness.threadCreates);
+            assert.lengthOf(creates, 1);
+            const create = creates[0]!;
+            assert.strictEqual(create.title, "red · daily");
+            assert.isTrue(create.titleRenamed);
+            assert.strictEqual(create.projectId, projectId);
+            assert.deepStrictEqual(create.modelSelection, bot.defaultModel);
+            assert.strictEqual(create.runtimeMode, "full-access");
+            assert.strictEqual(create.interactionMode, "default");
+            assert.strictEqual(create.branch, "main");
+            assert.strictEqual(create.worktreePath, "/tmp/room-host");
+            const member = summary.members.find((candidate) => candidate.kind === "bot");
+            assert.isDefined(member);
+            assert.strictEqual(member!.threadId, create.threadId);
+            assert.strictEqual(member!.name, "red");
+            const posted = yield* harness.rooms.postHumanMessage({
+              roomId: room.room.id,
+              text: "@red hello",
+            });
+            assert.lengthOf(posted.recipients, 1);
+            const duplicate = yield* harness.rooms
+              .addMember({ roomId: room.room.id, botId: bot.id })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(duplicate), "conflict");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("keeps a new member visible when the created thread projection lags", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* Ref.set(harness.deferCreatedThreadShells, true);
+          const bot = yield* harness.rooms.createBot({
+            name: "blue",
+            persona: "implementer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
+          const summary = yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.lengthOf(creates, 1);
+          const member = summary.members.find((candidate) => candidate.kind === "bot");
+          assert.isDefined(member);
+          assert.strictEqual(member!.threadId, creates[0]!.threadId);
+          const again = yield* harness.rooms.getRoom(room.room.id);
+          assert.isDefined(
+            again.members.find((candidate) => candidate.memberId === member!.memberId),
+          );
+          const posted = yield* harness.rooms.postHumanMessage({
+            roomId: room.room.id,
+            text: "@blue hello",
+          });
+          assert.lengthOf(posted.recipients, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "caps an auto-created member thread at the host runtime mode without mode_ceiling",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const bot = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            const room = yield* harness.rooms.createRoom(roomInput(5));
+            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+              ...current,
+              [hostThread]: "auto",
+            }));
+            const summary = yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
+            assert.lengthOf(
+              summary.members.filter((member) => member.kind === "bot"),
+              1,
+            );
+            const create = (yield* Ref.get(harness.threadCreates))[0]!;
+            assert.strictEqual(create.runtimeMode, "auto");
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("creates, mentions by @中文名, and updates Unicode bot names", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const invalid = yield* harness.rooms
+            .createBot({
+              name: "Bad Name",
+              persona: "",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(invalid), "invalid_request");
+          const bot = yield* harness.rooms.createBot({
+            name: "规划师",
+            persona: "planner",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          assert.strictEqual(bot.name, "规划师");
+          const listed = yield* harness.rooms.listBots();
+          assert.include(
+            listed.bots.map((candidate) => candidate.name),
+            "规划师",
+          );
+          const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
+          yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
+          const posted = yield* harness.rooms.postHumanMessage({
+            roomId: room.room.id,
+            text: "请@规划师 看下",
+          });
+          assert.lengthOf(posted.recipients, 1);
+          const updated = yield* harness.rooms.updateBot({
+            botId: bot.id,
+            name: "规划者和监督者",
+            persona: "lead",
+          });
+          assert.strictEqual(updated.name, "规划者和监督者");
+          assert.strictEqual(updated.persona, "lead");
+          const afterUpdate = yield* harness.rooms.listBots();
+          assert.include(
+            afterUpdate.bots.map((candidate) => candidate.name),
+            "规划者和监督者",
+          );
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
 });

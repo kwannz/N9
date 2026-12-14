@@ -5,12 +5,16 @@ import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { RoomTimeline, RoomTimelineInput } from "./room.ts";
+import { RoomAddMemberInput, RoomBot, RoomTimeline, RoomTimelineInput } from "./room.ts";
 
 const decodeTimelineInput = Schema.decodeUnknownSync(RoomTimelineInput);
 const encodeTimelineInput = Schema.encodeSync(RoomTimelineInput);
 const decodeTimeline = Schema.decodeUnknownSync(RoomTimeline);
 const encodeTimeline = Schema.encodeSync(RoomTimeline);
+const decodeBot = Schema.decodeUnknownSync(RoomBot);
+const encodeBot = Schema.encodeSync(RoomBot);
+const decodeAddMember = Schema.decodeUnknownSync(RoomAddMemberInput);
+const encodeAddMember = Schema.encodeSync(RoomAddMemberInput);
 
 const room = {
   id: "room-1",
@@ -129,5 +133,71 @@ describe("RoomTimeline.latestSequence", () => {
         expect(request.afterSequence).toBe(response.latestSequence);
       }),
     );
+  });
+});
+
+describe("RoomBot and RoomAddMemberInput compatibility", () => {
+  const baseBot = {
+    id: "bot-1",
+    name: "规划师",
+    persona: "planner",
+    defaultModel: { instanceId: "claudeAgent", model: "claude-sonnet-4-5" },
+    runtimeModeLimit: "full-access",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  } as const;
+
+  it("omits the new bot metadata fields for an old payload", () => {
+    const decoded = decodeBot(baseBot);
+    expect(decoded.sourceDir).toBeUndefined();
+    expect(decoded.agentHint).toBeUndefined();
+    expect(decoded.avatar).toBeUndefined();
+    const encoded = encodeBot(decoded);
+    expect(Object.hasOwn(encoded, "sourceDir")).toBe(false);
+    expect(Object.hasOwn(encoded, "agentHint")).toBe(false);
+    expect(Object.hasOwn(encoded, "avatar")).toBe(false);
+  });
+
+  it("round-trips the optional T4 disk metadata fields", () => {
+    const rich = {
+      ...baseBot,
+      sourceDir: "bug-investigation",
+      agentHint: "antigravity",
+      avatar: "mascot:H1",
+    };
+    const decoded = decodeBot(rich);
+    expect(decoded.sourceDir).toBe("bug-investigation");
+    expect(decoded.agentHint).toBe("antigravity");
+    expect(decoded.avatar).toBe("mascot:H1");
+    const encoded = encodeBot(decoded);
+    expect(encoded.sourceDir).toBe("bug-investigation");
+    expect(encoded.agentHint).toBe("antigravity");
+    expect(encoded.avatar).toBe("mascot:H1");
+  });
+
+  it("keeps explicit thread ids decodable without modelSelection", () => {
+    const decoded = decodeAddMember({
+      roomId: "room-1",
+      botId: "bot-1",
+      threadId: "thread-1",
+    });
+    expect(decoded.threadId).toBe("thread-1");
+    expect(decoded.modelSelection).toBeUndefined();
+    const encoded = encodeAddMember(decoded);
+    expect(encoded.threadId).toBe("thread-1");
+    expect(Object.hasOwn(encoded, "modelSelection")).toBe(false);
+  });
+
+  it("accepts an omitted thread id with a model selection", () => {
+    const decoded = decodeAddMember({
+      roomId: "room-1",
+      botId: "bot-1",
+      modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
+    });
+    expect(decoded.threadId).toBeUndefined();
+    expect(decoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
+    const encoded = encodeAddMember(decoded);
+    expect(Object.hasOwn(encoded, "threadId")).toBe(false);
+    expect(encoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
   });
 });
