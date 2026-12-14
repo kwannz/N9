@@ -1,7 +1,7 @@
-// 职责：中转站模型发现区块：探测 `/v1/models`、过滤勾选/全选/清空、手动批量录入与已选 tag 管理。
-// 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算复用 providerRelay.logic。
+// 职责：中转站模型发现区块：探测 `/v1/models`、按过滤可见集勾选/全选/清空、手动批量录入与已选 tag 管理。
+// 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算与过滤复用 providerRelay.logic。
 // 不变量：探测按钮在无地址或禁用时不可用；任何错误文案与界面绝不回显 API Key 原文；
-// 已选模型保持非本次发现条目的顺序与存在；大列表按固定窗口渲染，归一化地址仅在能写回时提示。
+// 已选模型保持非本次发现条目的顺序与存在；过期在途响应不得更新状态或回调；归一化地址仅在能写回时提示。
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -15,7 +15,7 @@ import type {
 } from "@t4tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -27,6 +27,7 @@ import { Textarea } from "../ui/textarea";
 import { formatContextWindow } from "./customModelEditor.logic";
 import {
   clearDiscoveredRelayModels,
+  filterDiscoveredRelayModels,
   mergeCustomRelayModels,
   parseManualRelayModelInput,
   selectAllDiscoveredRelayModels,
@@ -60,6 +61,31 @@ type DiscoveryFailureView =
   | { readonly kind: "reason"; readonly reason: string }
   | { readonly kind: "message"; readonly message: string }
   | { readonly kind: "generic" };
+
+interface DiscoverySuccessState {
+  readonly requestKey: string;
+  readonly result: DiscoverProviderModelsResult;
+  readonly normalizedUrl: string | null;
+}
+
+interface DiscoveryFailureState {
+  readonly requestKey: string;
+  readonly failure: DiscoveryFailureView;
+}
+
+const discoveryRequestKey = (protocol: ProviderRelayDiscoveryProtocol, baseUrl: string): string =>
+  `${protocol}\u0000${baseUrl}`;
+
+const matchesDiscoveryRequestKey = (
+  currentRequestKey: string,
+  protocol: ProviderRelayDiscoveryProtocol,
+  requestKey: string,
+  normalizedUrl: string | null,
+): boolean =>
+  currentRequestKey === requestKey ||
+  (normalizedUrl !== null &&
+    normalizedUrl.length > 0 &&
+    currentRequestKey === discoveryRequestKey(protocol, normalizedUrl));
 
 const redactDraftSecret = (message: string, secret: string): string => {
   if (secret.length === 0) return message;
@@ -184,34 +210,57 @@ export function RelayModelDiscoverySection({
     reportFailure: false,
   });
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<DiscoverProviderModelsResult | null>(null);
-  const [failure, setFailure] = useState<DiscoveryFailureView | null>(null);
-  const [normalizedUrl, setNormalizedUrl] = useState<string | null>(null);
+  const [resultState, setResultState] = useState<DiscoverySuccessState | null>(null);
+  const [failureState, setFailureState] = useState<DiscoveryFailureState | null>(null);
   const [filter, setFilter] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(DISCOVERED_MODELS_PAGE_SIZE);
   const [selectedExpanded, setSelectedExpanded] = useState(false);
   const [manualInput, setManualInput] = useState("");
 
   const trimmedBaseUrl = baseUrl.trim();
+  const currentRequestKey = discoveryRequestKey(protocol, trimmedBaseUrl);
+  const mountedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const latestRequestKeyRef = useRef(currentRequestKey);
+
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- publishes the committed endpoint key before an async discovery response checks it
+  useLayoutEffect(() => {
+    latestRequestKeyRef.current = currentRequestKey;
+  }, [currentRequestKey]);
+
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- tracks this section's mount lifecycle so a late discovery response cannot update state or parent callbacks
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  const activeResultState =
+    resultState !== null &&
+    matchesDiscoveryRequestKey(
+      currentRequestKey,
+      protocol,
+      resultState.requestKey,
+      resultState.normalizedUrl,
+    )
+      ? resultState
+      : null;
+  const result = activeResultState?.result ?? null;
+  const normalizedUrl = activeResultState?.normalizedUrl ?? null;
+  const failure =
+    failureState !== null && failureState.requestKey === currentRequestKey
+      ? failureState.failure
+      : null;
   const trimmedApiKey = (apiKey ?? "").trim();
   const selectedSet = new Set(selectedModels);
-  const normalizedFilter = filter.trim().toLowerCase();
-  const visibleModels =
-    result === null
-      ? []
-      : normalizedFilter.length === 0
-        ? result.models
-        : result.models.filter((model) => {
-            const haystacks = [model.id, model.label, model.ownedBy];
-            return haystacks.some(
-              (value) => value !== undefined && value.toLowerCase().includes(normalizedFilter),
-            );
-          });
+  const visibleModels = result === null ? [] : filterDiscoveredRelayModels(result.models, filter);
+  const visibleModelIds = visibleModels.map((model) => model.id);
   const displayedModels = visibleModels.slice(0, visibleLimit);
   const displayedSelectedModels = selectedExpanded
     ? selectedModels
     : selectedModels.slice(0, SELECTED_MODELS_PREVIEW_LIMIT);
-  const discoveredIds = result?.models.map((model) => model.id) ?? [];
   const canFetch = !disabled && !loading && trimmedBaseUrl.length > 0;
 
   const notifySelectedModels = (next: ReadonlyArray<string>) => {
@@ -222,36 +271,48 @@ export function RelayModelDiscoverySection({
 
   const handleFetch = async () => {
     if (!canFetch) return;
+    const requestSeq = requestSeqRef.current + 1;
+    requestSeqRef.current = requestSeq;
+    const requestProtocol = protocol;
+    const requestBaseUrl = trimmedBaseUrl;
+    const requestKey = discoveryRequestKey(requestProtocol, requestBaseUrl);
+    const requestApiKey = trimmedApiKey;
     setVisibleLimit(DISCOVERED_MODELS_PAGE_SIZE);
     setLoading(true);
-    setFailure(null);
+    setFailureState(null);
     const outcome = await discover({
       environmentId,
       input: {
-        protocol,
-        baseUrl: trimmedBaseUrl,
-        ...(trimmedApiKey.length > 0 ? { apiKey: trimmedApiKey } : {}),
+        protocol: requestProtocol,
+        baseUrl: requestBaseUrl,
+        ...(requestApiKey.length > 0 ? { apiKey: requestApiKey } : {}),
         ...(instanceId !== undefined ? { instanceId } : {}),
       },
     });
+    if (!mountedRef.current || requestSeq !== requestSeqRef.current) return;
+    const normalized = outcome._tag === "Success" ? outcome.value.normalizedBaseUrl : "";
+    const requestMatchesCurrentEndpoint =
+      latestRequestKeyRef.current === requestKey ||
+      (outcome._tag === "Success" &&
+        normalized.length > 0 &&
+        latestRequestKeyRef.current === discoveryRequestKey(requestProtocol, normalized));
     setLoading(false);
+    if (!requestMatchesCurrentEndpoint) return;
     if (outcome._tag === "Success") {
-      setResult(outcome.value);
+      const nextNormalizedUrl =
+        normalized.length > 0 && normalized !== requestBaseUrl ? normalized : null;
+      setResultState({ requestKey, result: outcome.value, normalizedUrl: nextNormalizedUrl });
       onDiscoveredModelsChange?.(outcome.value.models);
-      const normalized = outcome.value.normalizedBaseUrl;
-      if (normalized.length > 0 && normalized !== trimmedBaseUrl) {
-        setNormalizedUrl(normalized);
-        onNormalizedBaseUrl?.(normalized);
-      } else {
-        setNormalizedUrl(null);
-      }
+      if (nextNormalizedUrl !== null) onNormalizedBaseUrl?.(nextNormalizedUrl);
       return;
     }
     if (isAtomCommandInterrupted(outcome)) return;
-    setResult(null);
-    setNormalizedUrl(null);
+    setResultState(null);
     onDiscoveredModelsChange?.([]);
-    setFailure(discoveryFailureView(squashAtomCommandFailure(outcome), trimmedApiKey));
+    setFailureState({
+      requestKey,
+      failure: discoveryFailureView(squashAtomCommandFailure(outcome), requestApiKey),
+    });
   };
 
   const handleToggleModel = (modelId: string) => {
@@ -259,11 +320,11 @@ export function RelayModelDiscoverySection({
   };
 
   const handleSelectAll = () => {
-    notifySelectedModels(selectAllDiscoveredRelayModels(selectedModels, discoveredIds));
+    notifySelectedModels(selectAllDiscoveredRelayModels(selectedModels, visibleModelIds));
   };
 
   const handleClear = () => {
-    notifySelectedModels(clearDiscoveredRelayModels(selectedModels, discoveredIds));
+    notifySelectedModels(clearDiscoveredRelayModels(selectedModels, visibleModelIds));
   };
 
   const commitManualModels = () => {
@@ -281,7 +342,9 @@ export function RelayModelDiscoverySection({
     notifySelectedModels(selectedModels.filter((selected) => selected !== slug));
   };
 
-  const hasDiscoveredSelected = discoveredIds.some((id) => selectedSet.has(id));
+  const hasVisibleSelected = visibleModelIds.some((id) => selectedSet.has(id));
+  const allVisibleSelected =
+    visibleModelIds.length > 0 && visibleModelIds.every((id) => selectedSet.has(id));
 
   return (
     <div className="grid gap-3">
@@ -343,7 +406,7 @@ export function RelayModelDiscoverySection({
               type="button"
               size="xs"
               variant="outline"
-              disabled={disabled || discoveredIds.length === 0}
+              disabled={disabled || visibleModelIds.length === 0 || allVisibleSelected}
               onClick={handleSelectAll}
             >
               <T>Select all</T>
@@ -352,7 +415,7 @@ export function RelayModelDiscoverySection({
               type="button"
               size="xs"
               variant="ghost"
-              disabled={disabled || !hasDiscoveredSelected}
+              disabled={disabled || !hasVisibleSelected}
               onClick={handleClear}
             >
               <T>Clear</T>

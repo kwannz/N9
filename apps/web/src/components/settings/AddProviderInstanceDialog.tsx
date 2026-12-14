@@ -60,6 +60,7 @@ import {
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
   resolveAcpRegistryWizardNavigation,
+  resetRelaySelectionForPresetSwitch,
   resolveWizardNavigation,
   shouldEnableT4HarnessOnCreate,
   suggestRelayPresetInstanceLabel,
@@ -468,7 +469,12 @@ export function AddProviderInstanceDialog({
       [driver]: (existing[driver] ?? 0) + 1,
     }));
     setDiscoveredModelsByDriver((existing) => ({ ...existing, [driver]: [] }));
-    setRelayDraftByDriver((existing) => ({ ...existing, [driver]: "" }));
+    const resetRelaySelection = resetRelaySelectionForPresetSwitch(
+      { selectedModelsByDriver, relayDraftByDriver },
+      driver,
+    );
+    setSelectedModelsByDriver(resetRelaySelection.selectedModelsByDriver);
+    setRelayDraftByDriver(resetRelaySelection.relayDraftByDriver);
     const suggestedLabel = suggestRelayPresetInstanceLabel(label, driverOption.label, preset);
     if (suggestedLabel !== label) {
       setIdentityDraft({ label: suggestedLabel });

@@ -17,6 +17,7 @@ import {
   buildCreateProviderInstanceConfig,
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
+  resetRelaySelectionForPresetSwitch,
   shouldEnableT4HarnessOnCreate,
   suggestRelayPresetInstanceLabel,
 } from "./AddProviderInstanceDialog.logic";
@@ -259,6 +260,64 @@ describe("RELAY_STATION_PRESETS application", () => {
           );
         },
       ),
+    );
+  });
+});
+
+describe("resetRelaySelectionForPresetSwitch", () => {
+  it("clears selected models and manual draft for the switched driver only", () => {
+    expect(
+      resetRelaySelectionForPresetSwitch(
+        {
+          selectedModelsByDriver: {
+            t4: ["gpt-4o", "manual-a"],
+            claudeAgent: ["claude-sonnet"],
+          },
+          relayDraftByDriver: { t4: "manual-a, manual-b", claudeAgent: "claude-draft" },
+        },
+        "t4",
+      ),
+    ).toEqual({
+      selectedModelsByDriver: { t4: [], claudeAgent: ["claude-sonnet"] },
+      relayDraftByDriver: { t4: "", claudeAgent: "claude-draft" },
+    });
+  });
+
+  it("never keeps selected models or manual drafts from a previous preset across switches", () => {
+    const modelId = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,15}$/);
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.array(modelId, { maxLength: 8 }),
+        fc.string(),
+        fc.dictionary(fc.constantFrom("codex", "claudeAgent"), fc.array(modelId, { maxLength: 4 })),
+        (firstPreset, secondPreset, selectedModels, manualDraft, otherSelections) => {
+          const configAfterSwitch = applyRelayStationPreset(
+            applyRelayStationPreset({}, firstPreset),
+            secondPreset,
+          );
+          const afterSwitch = resetRelaySelectionForPresetSwitch(
+            {
+              selectedModelsByDriver: { ...otherSelections, t4: selectedModels },
+              relayDraftByDriver: { t4: manualDraft, codex: manualDraft },
+            },
+            "t4",
+          );
+
+          expect(configAfterSwitch.protocol).toBe(secondPreset.protocol);
+          if (secondPreset.defaultBaseUrl !== null) {
+            expect(configAfterSwitch.baseUrl).toBe(secondPreset.defaultBaseUrl);
+          }
+          expect(afterSwitch.selectedModelsByDriver.t4).toEqual([]);
+          expect(afterSwitch.relayDraftByDriver.t4).toBe("");
+          for (const [otherDriver, models] of Object.entries(otherSelections)) {
+            expect(afterSwitch.selectedModelsByDriver[otherDriver]).toEqual(models);
+          }
+          expect(afterSwitch.relayDraftByDriver.codex).toBe(manualDraft);
+        },
+      ),
+      { numRuns: 300 },
     );
   });
 });

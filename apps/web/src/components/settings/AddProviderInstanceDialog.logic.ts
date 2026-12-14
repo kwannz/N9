@@ -169,6 +169,25 @@ export function shouldEnableT4HarnessOnCreate(
   return driver === T4_HARNESS_DRIVER_KIND && t4HarnessEnabled !== true;
 }
 
+export interface RelayPresetSelectionState {
+  readonly selectedModelsByDriver: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly relayDraftByDriver: Readonly<Record<string, string>>;
+}
+
+/** 切换中转站预设时丢弃当前驱动残留的已选模型与手动草稿，避免旧端点模型跨预设保留。 */
+export function resetRelaySelectionForPresetSwitch(
+  state: RelayPresetSelectionState,
+  driver: string,
+): {
+  readonly selectedModelsByDriver: Record<string, ReadonlyArray<string>>;
+  readonly relayDraftByDriver: Record<string, string>;
+} {
+  return {
+    selectedModelsByDriver: { ...state.selectedModelsByDriver, [driver]: [] },
+    relayDraftByDriver: { ...state.relayDraftByDriver, [driver]: "" },
+  };
+}
+
 /** 把中转站预设写入 t4 配置草稿，保留其他字段并清理无意义空地址或旧预设官方地址。 */
 export function applyRelayStationPreset(
   existingConfig: Readonly<Record<string, unknown>> | undefined,
