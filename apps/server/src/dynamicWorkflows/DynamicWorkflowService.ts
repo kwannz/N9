@@ -438,8 +438,6 @@ const phasesFromApproval = (
     status: status === "completed" ? "completed" : "pending",
   }));
 
-/** 活跃运行的投影器，让 get/list 在运行中看到与线程投影同一份聚合状态。 */
-const liveProjectors = new Map<string, WorkflowProjector>();
 /**
  * 已写终态但代理端口仍未退出的运行（I31）：resume 在这些运行清空前一律拒绝，
  * 否则旧一代的子回合会与新一代重叠。
@@ -616,6 +614,12 @@ const make = Effect.gen(function* () {
     send: (subagent: Parameters<typeof projection.write>[0]) =>
       void runFork(projection.write(subagent)),
   };
+
+  /**
+   * 活跃运行的投影器：让 get/list 看到与线程投影同一份聚合状态。
+   * 必须与 projectionTransport 同生命周期，否则重建 Layer 时会向已关闭的 scope fork。
+   */
+  const liveProjectors = new Map<string, WorkflowProjector>();
 
   const runOf = (
     row: DynamicWorkflowRunRow,
@@ -2042,7 +2046,9 @@ const make = Effect.gen(function* () {
     if (old.value.status === "running") {
       // Its process is gone (no active handle), so no agent of it is still running here.
       yield* db(store.updateRun({ runId: old.value.runId, status: "stopped", endedAt: isoNow() }));
-      liveProjectors.get(old.value.runId)?.setStatus("stopped");
+      // 重启后旧卡片没有存活投影器：重建一个再落终态，否则它会永远停在 running。
+      const oldProjector = yield* ensureProjectorForRow(old.value);
+      oldProjector.setStatus("stopped");
       liveProjectors.delete(old.value.runId);
     }
     const shell = yield* shellOf(old.value.parentThreadId as ThreadId);

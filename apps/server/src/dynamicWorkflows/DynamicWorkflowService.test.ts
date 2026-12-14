@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import {
+  type DynamicWorkflowJournalEntry,
   type DynamicWorkflowRunStatus,
   ProjectId,
   ProviderDriverKind,
@@ -147,6 +148,11 @@ interface Harness {
   readonly personalRoot: string;
   /** 直接写一条运行行：模拟上一个进程留下的状态，本进程的 liveProjectors 从未见过它。 */
   readonly insertRun: (row: DynamicWorkflowRunRow) => Effect.Effect<void>;
+  /** 直接写一条重放日志：模拟上一个进程留下的归档前缀。 */
+  readonly insertJournal: (
+    runId: string,
+    entry: DynamicWorkflowJournalEntry,
+  ) => Effect.Effect<void>;
   readonly writeScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly writeOutsideScript: (name: string, contents: string) => Effect.Effect<string>;
   readonly linkInside: (target: string, name: string) => Effect.Effect<string>;
@@ -402,6 +408,7 @@ const withHarness = <A, E>(
       enabled,
       workspaceRoot,
       insertRun: undefined as never,
+      insertJournal: undefined as never,
       stateDir,
       personalRoot,
       codexHome,
@@ -434,6 +441,7 @@ const withHarness = <A, E>(
         ...harness,
         service,
         insertRun: (row) => store.insertRun(row).pipe(Effect.orDie),
+        insertJournal: (runId, entry) => store.upsertJournalEntry(runId, entry).pipe(Effect.orDie),
       };
       return yield* body(withService);
     }).pipe(Effect.provide(layer));
@@ -937,6 +945,35 @@ it.live("projects the terminal card for deny and stop on runs left by a previous
       );
       assert.strictEqual(orphan.status, "cancelled");
       assert.strictEqual(orphan.driver, "unknown");
+
+      // 遗留的 running 运行：resume 必须先把旧卡片推到终态，不能让它停在 running。
+      yield* h.insertRun(
+        previousProcessRun({
+          runId: "run-resumed",
+          parentThreadId: "parent-1",
+          status: "running",
+        }),
+      );
+      yield* h.insertJournal("run-resumed", {
+        seq: 1,
+        group: 1,
+        kind: "agent",
+        signature: "sig-1",
+        status: "completed",
+        prompt: "one",
+        outcome: "ok",
+        result: "done",
+      });
+      const resumed = yield* h.service.resume({ runId: "run-resumed", script: script(["one"]) });
+      assert.notStrictEqual(resumed.runId, "run-resumed");
+      assert.strictEqual((yield* h.service.get({ runId: "run-resumed" })).run.status, "stopped");
+      const retired = yield* awaitProjection(
+        h,
+        (projection) =>
+          projection.workflow?.runHandles?.runId === "run-resumed" &&
+          projection.status === "interrupted",
+      );
+      assert.strictEqual(retired.status, "interrupted");
     }),
   ),
 );
