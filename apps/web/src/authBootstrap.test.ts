@@ -3,6 +3,7 @@ import {
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
   type AuthBrowserSessionResult,
   type AuthCreatePairingCredentialInput,
   type AuthSessionState,
@@ -505,6 +506,162 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(testApi.calls.browserSession).toEqual([
       { credential: "expired-desktop-bootstrap-token" },
     ]);
+  });
+
+  it.each([
+    { suffix: "?token=secret-query-token", carrier: "query" },
+    { suffix: "#token=secret-hash-token", carrier: "hash" },
+  ])("strips $suffix before the first session request", async ({ suffix, carrier }) => {
+    let requestedLocation: string | null = null;
+    let testWindowRef: TestWindow | null = null;
+    const testApi = await installAuthApi({
+      session: () => {
+        requestedLocation = testWindowRef!.location.toString();
+        return openAccessSession(LOOPBACK_AUTH);
+      },
+      browserSession: () => Effect.succeed(browserSession([...AuthAdministrativeClientScopes])),
+    });
+    const testWindow = installTestBrowser(`http://localhost/pair${suffix}`);
+    testWindowRef = testWindow;
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    const gate = resolveInitialServerAuthGateState();
+    // The one-time token is stripped synchronously before the request starts, so Referer never
+    // carries it and the history-triggered gate reload joins this attempt.
+    expect(new URL(testWindow.location.href).searchParams.get("token")).toBeNull();
+    expect(new URL(testWindow.location.href).hash).not.toContain("token=");
+    await expect(gate).resolves.toEqual({ status: "authenticated" });
+    expect(requestedLocation).not.toBeNull();
+    const requested = new URL(requestedLocation!);
+    expect(requested.searchParams.get("token")).toBeNull();
+    expect(requested.hash).not.toContain("token=");
+    expect(testApi.calls.session).toBe(1);
+    const expectedToken = carrier === "query" ? "secret-query-token" : "secret-hash-token";
+    expect(testApi.calls.browserSession).toEqual([{ credential: expectedToken }]);
+  });
+
+  it.each([429, 500])("retries a transient HTTP %s while fetching the session", async (status) => {
+    const testApi = await installAuthApi({
+      session: () => openAccessSession(LOOPBACK_AUTH),
+    });
+    const transient = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.StatusCodeError({
+        request: HttpClientRequest.get("http://localhost/api/auth/session"),
+        response: { status } as never,
+      }),
+    });
+    let failFirst = true;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      if (failFirst) {
+        failFirst = false;
+        return Promise.reject(transient);
+      }
+      return testApi.run(effect);
+    });
+    installTestBrowser("http://localhost/");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await Promise.all([
+      expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "authenticated",
+      }),
+      vi.advanceTimersByTimeAsync(1_000),
+    ]);
+    expect(testApi.calls.session).toBe(1);
+  });
+
+  it("retries after a single request times out beyond 10s", async () => {
+    const testApi = await installAuthApi({
+      session: () => openAccessSession(LOOPBACK_AUTH),
+    });
+    let calls = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      calls += 1;
+      if (calls === 1) return new Promise(() => {});
+      return testApi.run(effect);
+    });
+    installTestBrowser("http://localhost/");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const gate = resolveInitialServerAuthGateState();
+    await Promise.all([
+      expect(gate).resolves.toEqual({ status: "authenticated" }),
+      (async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+      })(),
+    ]);
+    expect(calls).toBe(2);
+    expect(testApi.calls.session).toBe(1);
+  });
+
+  it("caps session establishment at 2s when 503 persists", async () => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(LOOPBACK_AUTH),
+      browserSession: () => Effect.succeed(browserSession([...AuthAdministrativeClientScopes])),
+    });
+    const unavailable = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.StatusCodeError({
+        request: HttpClientRequest.get("http://localhost/api/auth/session"),
+        response: { status: 503 } as never,
+      }),
+    });
+    let runnerCalls = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      runnerCalls += 1;
+      if (runnerCalls === 1) return testApi.run(effect);
+      return Promise.reject(unavailable);
+    });
+    installTestBrowser("http://localhost/");
+    const { submitServerAuthCredential } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const submitted = submitServerAuthCredential("pairing-token");
+    await Promise.all([
+      expect(submitted).rejects.toMatchObject({
+        _tag: "PrimaryEnvironmentAuthSessionTimeoutError",
+        timeoutMs: 2_000,
+      }),
+      vi.advanceTimersByTimeAsync(2_500),
+    ]);
+    expect(runnerCalls).toBeGreaterThanOrEqual(2);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "pairing-token" }]);
+  });
+
+  it("retries a transient urlCredential exchange on an already authenticated session", async () => {
+    const testApi = await installAuthApi({
+      session: () => openAccessSession(LOOPBACK_AUTH),
+      browserSession: () => Effect.succeed(browserSession([...AuthAdministrativeClientScopes])),
+    });
+    let runnerCalls = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      runnerCalls += 1;
+      if (runnerCalls === 2) {
+        return Promise.reject(
+          new EnvironmentInternalError({
+            code: "internal_error",
+            reason: "browser_session_issuance_failed",
+            traceId: "trace-transient-exchange",
+          }),
+        );
+      }
+      return testApi.run(effect);
+    });
+    installTestBrowser("http://localhost/pair#token=upgrade-token");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await Promise.all([
+      expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "authenticated",
+      }),
+      vi.advanceTimersByTimeAsync(1_000),
+    ]);
+    expect(runnerCalls).toBe(3);
+    expect(testApi.calls.session).toBe(1);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "upgrade-token" }]);
   });
 
   const tokenArb = fc

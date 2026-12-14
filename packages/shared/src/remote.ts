@@ -76,7 +76,7 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
-const normalizeRemoteBaseUrl = (
+export const normalizeRemoteBaseUrl = (
   rawValue: string,
   source: RemoteBackendUrlInvalidError["source"],
 ): URL => {
@@ -100,6 +100,9 @@ const normalizeRemoteBaseUrl = (
       source,
       protocol: url.protocol,
     });
+  }
+  if (url.username !== "" || url.password !== "") {
+    throw new RemoteBackendUrlInvalidError({ source });
   }
   url.pathname = "/";
   url.search = "";
@@ -219,6 +222,9 @@ export const resolveRemotePairingTarget = (input: {
       throw new RemotePairingUrlInvalidError({
         protocol: url.protocol,
       });
+    }
+    if (url.username !== "" || url.password !== "") {
+      throw new RemotePairingUrlInvalidError({});
     }
     const hostedPairingRequest = readHostedPairingRequest(url);
     if (hostedPairingRequest) {

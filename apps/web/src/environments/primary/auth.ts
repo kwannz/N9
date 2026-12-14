@@ -24,7 +24,7 @@ import {
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@t4tools/shared/remote";
 
-import { PrimaryEnvironmentHttpClient } from "./httpClient";
+import * as PrimaryEnvironmentHttpClient from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -181,21 +181,81 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
-export async function fetchSessionState(): Promise<AuthSessionState> {
-  return retryTransientBootstrap(async () => {
-    try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
-          Effect.flatMap((client) => client.auth.session({ headers: {} })),
+export class PrimaryEnvironmentRequestTimeoutError extends Schema.TaggedError<PrimaryEnvironmentRequestTimeoutError>()(
+  "PrimaryEnvironmentRequestTimeoutError",
+  { timeoutMs: Schema.Number },
+) {
+  override get message(): string {
+    return `Primary environment request timed out after ${this.timeoutMs}ms.`;
+  }
+}
+
+const isPrimaryEnvironmentRequestTimeoutError = Schema.is(PrimaryEnvironmentRequestTimeoutError);
+
+const PRIMARY_REQUEST_TIMEOUT_MS = 10_000;
+
+async function runPrimaryRequestWithTimeout<A, E>(
+  effect: Effect.Effect<A, E, PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient>,
+  timeoutMs = PRIMARY_REQUEST_TIMEOUT_MS,
+): Promise<A> {
+  const effectiveTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      runPrimaryHttp(
+        effect.pipe(
+          Effect.timeoutOrElse({
+            duration: effectiveTimeoutMs,
+            orElse: () =>
+              Effect.fail(
+                new PrimaryEnvironmentRequestTimeoutError({ timeoutMs: effectiveTimeoutMs }),
+              ),
+          }),
         ),
-      );
-    } catch (error) {
-      throw PrimaryEnvironmentRequestError.fromCause({
-        operation: "fetch-session-state",
-        cause: error,
-      });
-    }
-  });
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(new PrimaryEnvironmentRequestTimeoutError({ timeoutMs: effectiveTimeoutMs })),
+          effectiveTimeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+interface FetchSessionStateBudget {
+  readonly requestTimeoutMs?: number;
+  readonly retryTimeoutMs?: number;
+}
+
+async function fetchSessionStateWithin(
+  budget: FetchSessionStateBudget = {},
+): Promise<AuthSessionState> {
+  return retryTransientBootstrap(
+    async () => {
+      try {
+        return await runPrimaryRequestWithTimeout(
+          PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient.pipe(
+            Effect.flatMap((client) => client.auth.session({ headers: {} })),
+          ),
+          budget.requestTimeoutMs,
+        );
+      } catch (error) {
+        throw PrimaryEnvironmentRequestError.fromCause({
+          operation: "fetch-session-state",
+          cause: error,
+        });
+      }
+    },
+    budget.retryTimeoutMs === undefined ? {} : { timeoutMs: budget.retryTimeoutMs },
+  );
+}
+
+export async function fetchSessionState(): Promise<AuthSessionState> {
+  return fetchSessionStateWithin();
 }
 
 function readHttpApiStatus(error: unknown): number | null {
@@ -227,8 +287,8 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
 async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
+      return await runPrimaryRequestWithTimeout(
+        PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.browserSession({ payload: { credential } })),
         ),
       );
@@ -253,30 +313,59 @@ async function exchangeBootstrapCredential(credential: string): Promise<AuthBrow
 
 async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionState> {
   const startedAt = Date.now();
+  const timeoutError = (elapsedMs: number) =>
+    new PrimaryEnvironmentAuthSessionTimeoutError({
+      timeoutMs: AUTH_SESSION_ESTABLISH_TIMEOUT_MS,
+      elapsedMs: Math.max(0, elapsedMs),
+    });
 
   while (true) {
-    const session = await fetchSessionState();
+    const remainingMs = AUTH_SESSION_ESTABLISH_TIMEOUT_MS - (Date.now() - startedAt);
+    if (remainingMs <= 0) {
+      throw timeoutError(Date.now() - startedAt);
+    }
+
+    let session: AuthSessionState;
+    try {
+      session = await fetchSessionStateWithin({
+        requestTimeoutMs: Math.max(1, Math.min(PRIMARY_REQUEST_TIMEOUT_MS, remainingMs)),
+        retryTimeoutMs: Math.max(1, remainingMs),
+      });
+    } catch (error) {
+      if (!isTransientBootstrapError(error)) throw error;
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs >= AUTH_SESSION_ESTABLISH_TIMEOUT_MS) {
+        throw timeoutError(elapsedMs);
+      }
+      await waitForBootstrapRetry(
+        Math.min(AUTH_SESSION_ESTABLISH_STEP_MS, AUTH_SESSION_ESTABLISH_TIMEOUT_MS - elapsedMs),
+      );
+      continue;
+    }
     if (session.authenticated) {
       return session;
     }
 
     const elapsedMs = Date.now() - startedAt;
     if (elapsedMs >= AUTH_SESSION_ESTABLISH_TIMEOUT_MS) {
-      throw new PrimaryEnvironmentAuthSessionTimeoutError({
-        timeoutMs: AUTH_SESSION_ESTABLISH_TIMEOUT_MS,
-        elapsedMs,
-      });
+      throw timeoutError(elapsedMs);
     }
 
-    await waitForBootstrapRetry(AUTH_SESSION_ESTABLISH_STEP_MS);
+    await waitForBootstrapRetry(
+      Math.min(AUTH_SESSION_ESTABLISH_STEP_MS, AUTH_SESSION_ESTABLISH_TIMEOUT_MS - elapsedMs),
+    );
   }
 }
 
-const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
+const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = 15_000;
 const BOOTSTRAP_RETRY_STEP_MS = 500;
 
-async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<T> {
+async function retryTransientBootstrap<T>(
+  operation: () => Promise<T>,
+  options: { readonly timeoutMs?: number } = {},
+): Promise<T> {
+  const timeoutMs = Math.max(0, options.timeoutMs ?? BOOTSTRAP_RETRY_TIMEOUT_MS);
   const startedAt = Date.now();
   while (true) {
     try {
@@ -286,11 +375,12 @@ async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<
         throw error;
       }
 
-      if (Date.now() - startedAt >= BOOTSTRAP_RETRY_TIMEOUT_MS) {
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs >= timeoutMs) {
         throw error;
       }
 
-      await waitForBootstrapRetry(BOOTSTRAP_RETRY_STEP_MS);
+      await waitForBootstrapRetry(Math.min(BOOTSTRAP_RETRY_STEP_MS, timeoutMs - elapsedMs));
     }
   }
 }
@@ -302,8 +392,16 @@ function waitForBootstrapRetry(delayMs: number): Promise<void> {
 }
 
 function isTransientBootstrapError(error: unknown): boolean {
+  if (isPrimaryEnvironmentRequestTimeoutError(error)) {
+    return true;
+  }
+
   if (isPrimaryEnvironmentRequestError(error)) {
-    return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) || isTransportError(error.cause);
+    return (
+      isPrimaryEnvironmentRequestTimeoutError(error.cause) ||
+      TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) ||
+      isTransportError(error.cause)
+    );
   }
 
   if (error instanceof TypeError) {
@@ -402,7 +500,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
           resolvedAuthenticatedGateState = null;
           return bootstrapServerAuth(urlCredential);
         })
-    : bootstrapServerAuth(urlCredential);
+    : Promise.resolve().then(() => bootstrapServerAuth(urlCredential));
   bootstrapPromise = nextPromise;
   // Strip the one-time token after the attempt is visible, so a gate reload caused by the history
   // update joins this attempt instead of starting a competing bootstrap.

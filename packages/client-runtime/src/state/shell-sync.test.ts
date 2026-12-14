@@ -17,6 +17,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -24,6 +25,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -31,12 +33,18 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import {
+  createEnvironmentShellAtoms,
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+  shellCommandHistoryInvalidated,
+} from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -2499,4 +2507,176 @@ describe("environment shell cold start", () => {
       yield* Deferred.succeed(firstLinks, new Map());
     }),
   );
+});
+
+const waitForAtom = <A>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<A>,
+  done: (value: A) => boolean,
+) =>
+  Effect.callback<void>((resume) => {
+    if (done(registry.get(atom))) return resume(Effect.void);
+    const unsubscribe = registry.subscribe(atom, (value) => {
+      if (!done(value)) return;
+      unsubscribe();
+      resume(Effect.void);
+    });
+    return Effect.sync(unsubscribe);
+  });
+
+const makeShellAtomsHarness = Effect.fn("test.makeShellAtomsHarness")(function* () {
+  const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const client = {
+    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+  } as unknown as WsRpcProtocolClient;
+  const rpcSession = session(client);
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: TARGET,
+    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+    prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+  const cache = Persistence.EnvironmentCacheStore.of({
+    loadShell: () => Effect.succeedNone,
+    saveShell: () => Effect.void,
+    loadThread: () => Effect.succeedNone,
+    saveThread: () => Effect.void,
+    removeThread: () => Effect.void,
+    loadServerConfig: () => Effect.succeedNone,
+    saveServerConfig: () => Effect.void,
+    loadVcsRefs: () => Effect.succeedNone,
+    saveVcsRefs: () => Effect.void,
+    removeVcsRefs: () => Effect.void,
+    clearVcsRefs: () => Effect.void,
+    clear: () => Effect.void,
+  });
+  const loader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+    load: () => Effect.succeedNone,
+  });
+  const entries = yield* SubscriptionRef.make(new Map([[TARGET.environmentId, {} as never]]));
+  const runtime = Atom.runtime(
+    Layer.mergeAll(
+      Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      Layer.succeed(ShellSnapshotLoader.ShellSnapshotLoader, loader),
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+        entries,
+        followStream: (
+          _environmentId: EnvironmentId,
+          stream: Stream.Stream<unknown, unknown, unknown>,
+        ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+    ),
+  );
+  const atoms = createEnvironmentShellAtoms(runtime);
+  const registry = AtomRegistry.make();
+  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  const environmentId = TARGET.environmentId;
+  const historyAtom = atoms.commandHistoryAtom(environmentId);
+  const statusAtom = atoms.statusAtom(environmentId);
+  registry.mount(atoms.stateValueAtom(environmentId));
+  registry.mount(historyAtom);
+  registry.mount(statusAtom);
+  return { events, atoms, registry, environmentId, historyAtom, statusAtom, rpcSession };
+});
+
+describe("shell command history invalidation", () => {
+  it.effect(
+    "records generation in commandHistoryAtom and invalidates on same-session bootstrap rewind",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeShellAtomsHarness();
+        yield* waitForAtom(h.registry, h.statusAtom, (status) => status === "synchronizing");
+        const initialSnapshot: OrchestrationV2ShellSnapshot = {
+          ...v2ShellSnapshot,
+          snapshotSequence: 10,
+        };
+        yield* Queue.offer(h.events, { kind: "snapshot", snapshot: initialSnapshot });
+        yield* waitForAtom(
+          h.registry,
+          h.historyAtom,
+          (history) => history?.generation !== undefined && history.rewind === undefined,
+        );
+        const dispatchedHistory = h.registry.get(h.historyAtom);
+        expect(dispatchedHistory?.generation).toBeGreaterThan(0);
+        const dispatched = { session: h.rpcSession, history: dispatchedHistory };
+
+        // Before the synchronized marker the same session's authoritative refresh at the held
+        // cursor is a same-session bootstrap rewind.
+        yield* Queue.offer(h.events, { kind: "snapshot", snapshot: initialSnapshot });
+        yield* waitForAtom(h.registry, h.historyAtom, (history) => history?.rewind !== undefined);
+        const currentHistory = h.registry.get(h.historyAtom);
+        expect(currentHistory?.rewind).toMatchObject({
+          session: h.rpcSession,
+          bootstrap: true,
+        });
+        expect(currentHistory?.rewind?.generation).toBeGreaterThan(
+          dispatchedHistory?.generation ?? 0,
+        );
+        expect(shellCommandHistoryInvalidated(dispatched, currentHistory)).toBe(true);
+      }),
+  );
+
+  it.effect("invalidates from commandHistoryAtom generation when a later rewind advances it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeShellAtomsHarness();
+      yield* waitForAtom(h.registry, h.statusAtom, (status) => status === "synchronizing");
+      const initialSnapshot: OrchestrationV2ShellSnapshot = {
+        ...v2ShellSnapshot,
+        snapshotSequence: 10,
+      };
+      yield* Queue.offer(h.events, { kind: "snapshot", snapshot: initialSnapshot });
+      yield* waitForAtom(
+        h.registry,
+        h.historyAtom,
+        (history) => history?.generation !== undefined && history.rewind === undefined,
+      );
+      yield* Queue.offer(h.events, { kind: "synchronized" });
+      yield* waitForAtom(h.registry, h.statusAtom, (status) => status === "live");
+      const dispatchedHistory = h.registry.get(h.historyAtom);
+      expect(dispatchedHistory?.generation).toBeGreaterThan(0);
+      expect(dispatchedHistory?.rewind).toBeUndefined();
+      const dispatched = { session: h.rpcSession, history: dispatchedHistory };
+
+      yield* Queue.offer(h.events, {
+        kind: "snapshot",
+        snapshot: { ...v2ShellSnapshot, snapshotSequence: 5 },
+      });
+      yield* waitForAtom(h.registry, h.historyAtom, (history) => history?.rewind !== undefined);
+      const currentHistory = h.registry.get(h.historyAtom);
+      expect(currentHistory?.rewind?.generation).toBeGreaterThan(
+        dispatchedHistory?.generation ?? 0,
+      );
+      expect(shellCommandHistoryInvalidated(dispatched, currentHistory)).toBe(true);
+    }),
+  );
+
+  it("invalidates on same-session bootstrap rewinds and cleared history", () => {
+    const session = {} as RpcSession.RpcSession;
+    const history = { rewind: { generation: 1, session, bootstrap: false } };
+    const dispatched = { session, history };
+    expect(shellCommandHistoryInvalidated(dispatched, undefined)).toBe(true);
+    expect(shellCommandHistoryInvalidated({ session, history: undefined }, undefined)).toBe(false);
+    expect(shellCommandHistoryInvalidated(undefined, undefined)).toBe(false);
+    expect(
+      shellCommandHistoryInvalidated(dispatched, {
+        rewind: { generation: 2, session, bootstrap: true },
+      }),
+    ).toBe(true);
+    expect(
+      shellCommandHistoryInvalidated(
+        { session, history, generation: 1 },
+        {
+          rewind: { generation: 2, session, bootstrap: false },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      shellCommandHistoryInvalidated(dispatched, {
+        synchronizedSession: {} as RpcSession.RpcSession,
+      }),
+    ).toBe(true);
+  });
 });

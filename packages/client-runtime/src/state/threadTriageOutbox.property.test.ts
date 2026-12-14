@@ -23,6 +23,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as fc from "fast-check";
 import { RpcClientError } from "effect/rpc";
@@ -44,9 +45,20 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2ShellSnapshot, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
+import type {
+  EnvironmentShellState,
+  EnvironmentShellStatus,
+  ShellCommandReceipt,
+} from "./shell.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import {
+  activePendingTriageEntries,
+  createThreadTriageOutbox,
+  MAX_TRANSIENT_RETRIES,
+  nextTransientRetryDecision,
+} from "./threadTriageOutbox.ts";
+import type { AtomCommand } from "./runtime.ts";
 import {
   claimPendingEntry,
   decodePendingSeen,
@@ -342,7 +354,7 @@ describe("threadTriageOutbox protocol modelRun", () => {
           generated,
         );
       }),
-      { numRuns: 30, seed: 17 },
+      { numRuns: 250, seed: 17 },
     );
   });
 });
@@ -464,4 +476,318 @@ describe("threadTriageOutbox retry and cross-tab behavior", () => {
       expect(queued(storage)).toEqual([]);
     }),
   );
+});
+
+describe("threadTriageOutbox snapshot wake and retry exhaustion", () => {
+  it.effect(
+    "wakes replay when the authoritative snapshot changes and drops stale queued work",
+    () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        const h = yield* makeHarness({ connected: false });
+        yield* Effect.exit(
+          h.commands.settle.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: SETTLE_INPUT,
+          }),
+        );
+        const entry = queued(h.storage)[0]!;
+        yield* h.reconnect();
+        const first = yield* Queue.take(h.requests);
+        yield* Deferred.fail(
+          first.reply,
+          new RpcClientError.RpcClientError({
+            reason: new RpcClientError.RpcClientDefect({
+              message: "socket closed",
+              cause: new Error("socket closed"),
+            }),
+          }),
+        );
+
+        // A newer authoritative snapshot that matches the queued action's seen state wakes replay
+        // immediately instead of waiting for the backoff tick.
+        const authoritative = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [{ ...SNAPSHOT.threads[0]! }],
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), authoritative);
+        const resent = yield* Queue.take(h.requests);
+        expect(resent.command).toMatchObject({
+          type: "thread.settle",
+          commandId: entry.commandId,
+        });
+        yield* Deferred.fail(
+          resent.reply,
+          new RpcClientError.RpcClientError({
+            reason: new RpcClientError.RpcClientDefect({
+              message: "socket closed",
+              cause: new Error("socket closed"),
+            }),
+          }),
+        );
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
+        const third = yield* Queue.take(h.requests);
+        yield* Deferred.fail(
+          third.reply,
+          new RpcClientError.RpcClientError({
+            reason: new RpcClientError.RpcClientDefect({
+              message: "socket closed",
+              cause: new Error("socket closed"),
+            }),
+          }),
+        );
+
+        // A snapshot where the row moved on makes the queued action stale: replay forgets it.
+        const settled = {
+          ...authoritative,
+          snapshotSequence: 3,
+          threads: [
+            {
+              ...authoritative.threads[0]!,
+              settledOverride: "settled" as const,
+              settledAt: NOW,
+            },
+          ],
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), settled);
+        yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.size === 0);
+        expect(queued(h.storage)).toEqual([]);
+        expect(h.registry.get(h.commands.snapshotAtom(ENVIRONMENT_ID))).toBe(settled);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(yield* Queue.poll(h.requests)).toBe(Option.none());
+      }),
+  );
+
+  it.effect(
+    "exhausted transient retries stop overlaying stale state and recover on a new shell",
+    () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        const h = yield* makeHarness({ connected: false });
+        yield* Effect.exit(
+          h.commands.settle.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: SETTLE_INPUT,
+          }),
+        );
+        const entry = queued(h.storage)[0]!;
+        yield* h.reconnect();
+        for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+          const request = yield* Queue.take(h.requests);
+          expect(request.command).toMatchObject({
+            type: "thread.settle",
+            commandId: entry.commandId,
+          });
+          yield* Deferred.fail(
+            request.reply,
+            new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            }),
+          );
+          if (attempt < MAX_TRANSIENT_RETRIES) {
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250 * 2 ** attempt));
+          }
+        }
+        yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.size === 0);
+        expect(h.registry.get(h.commands.snapshotAtom(ENVIRONMENT_ID))).toBe(SNAPSHOT);
+        expect(queued(h.storage).map((item) => item.commandId)).toEqual([entry.commandId]);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(yield* Queue.poll(h.requests)).toBe(Option.none());
+
+        // A new authoritative snapshot is a controlled reset: the still-stored change retries.
+        const refreshed = { ...SNAPSHOT, snapshotSequence: 2 };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), refreshed);
+        const recovered = yield* Queue.take(h.requests);
+        expect(recovered.command).toMatchObject({
+          type: "thread.settle",
+          commandId: entry.commandId,
+        });
+        yield* Deferred.succeed(recovered.reply, { sequence: 2 });
+        yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.size === 0);
+        expect(queued(h.storage)).toEqual([]);
+      }),
+  );
+
+  it.effect("observes exhausted entry ids on the outbox and clears them after recovery", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const storage = { value: null as string | null };
+      const store = makeThreadTriageOutboxStore((next) =>
+        Effect.sync(() => {
+          storage.value = next(storage.value) ?? storage.value;
+        }),
+      );
+      const transient = new RpcClientError.RpcClientError({
+        reason: new RpcClientError.RpcClientDefect({
+          message: "socket closed",
+          cause: new Error("socket closed"),
+        }),
+      });
+      const requests = yield* Queue.unbounded<Deferred.Deferred<{ sequence: number }, Error>>();
+      const runtime = Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
+          ),
+          Layer.succeed(ThreadTriageOutboxStore, store),
+        ),
+      );
+      const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
+        Atom.make<typeof SNAPSHOT | null>(SNAPSHOT),
+      );
+      const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
+        Atom.make<EnvironmentShellStatus>("cached"),
+      );
+      const outbox = createThreadTriageOutbox({
+        runtime,
+        sourceSnapshotAtom: snapshotAtom,
+        shellStatusAtom: statusAtom,
+        apply: (thread, action, queuedAt) =>
+          action.type === "settle"
+            ? {
+                ...thread,
+                pendingRuntimeRequest: null,
+                settledOverride: "settled",
+                settledAt: queuedAt,
+              }
+            : {
+                ...thread,
+                snoozedUntil: DateTime.makeUnsafe(action.snoozedUntil),
+                snoozedAt: queuedAt,
+              },
+        send: () =>
+          Effect.gen(function* () {
+            const reply = yield* Deferred.make<{ sequence: number }, Error>();
+            yield* Queue.offer(requests, reply);
+            return yield* Deferred.await(reply);
+          }),
+        readFamily: {
+          label: "unused",
+          run: () => Effect.die("unused"),
+        } satisfies AtomCommand<
+          {
+            readonly environmentId: EnvironmentId;
+            readonly input: { readonly threadId: ThreadId };
+          },
+          OrchestrationV2ThreadFamily,
+          never
+        >,
+      });
+      const offline = {
+        label: "offline-settle",
+        run: () =>
+          Effect.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: ENVIRONMENT_ID,
+              message: "offline",
+            }),
+          ),
+      } satisfies AtomCommand<
+        { readonly environmentId: EnvironmentId; readonly input: { readonly threadId: ThreadId } },
+        ShellCommandReceipt,
+        EnvironmentRpcUnavailableError
+      >;
+      const settle = outbox.queueWhenOffline(offline, () => ({ type: "settle" as const }));
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.mount(outbox.snapshotAtom(ENVIRONMENT_ID));
+      registry.mount(outbox.pendingSyncAtom(ENVIRONMENT_ID));
+      registry.mount(outbox.failedEntryIdsAtom(ENVIRONMENT_ID));
+      yield* Effect.exit(
+        settle.run(registry, { environmentId: ENVIRONMENT_ID, input: SETTLE_INPUT }),
+      );
+      const entry = queued(storage)[0]!;
+      registry.set(statusAtom(ENVIRONMENT_ID), "live");
+      for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+        const reply = yield* Queue.take(requests);
+        yield* Deferred.fail(reply, transient);
+        if (attempt < MAX_TRANSIENT_RETRIES) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250 * 2 ** attempt));
+        }
+      }
+      yield* waitFor(registry, outbox.failedEntryIdsAtom(ENVIRONMENT_ID), (ids) =>
+        ids.has(entry.commandId),
+      );
+      expect(registry.get(outbox.pendingSyncAtom(ENVIRONMENT_ID)).size).toBe(0);
+      expect(registry.get(outbox.snapshotAtom(ENVIRONMENT_ID))).toBe(SNAPSHOT);
+      expect(queued(storage).map((item) => item.commandId)).toEqual([entry.commandId]);
+
+      registry.set(statusAtom(ENVIRONMENT_ID), "cached");
+      registry.set(statusAtom(ENVIRONMENT_ID), "live");
+      const recovered = yield* Queue.take(requests);
+      yield* Deferred.succeed(recovered, { sequence: 2 });
+      yield* waitFor(
+        registry,
+        outbox.pendingSyncAtom(ENVIRONMENT_ID),
+        (threads) => threads.size === 0,
+      );
+      expect(registry.get(outbox.failedEntryIdsAtom(ENVIRONMENT_ID)).size).toBe(0);
+      expect(queued(storage)).toEqual([]);
+    }),
+  );
+
+  it("∀ entries and failed ids: exhausted entries are never overlaid or marked syncing", () => {
+    const entryArb = fc
+      .tuple(fc.integer({ min: 1, max: 40 }), fc.constantFrom("settle" as const, "snooze" as const))
+      .map(([id, kind]): PendingThreadTriage => ({
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make(`thread-${id}`),
+        commandId: CommandId.make(`cmd-${id}`),
+        action:
+          kind === "settle"
+            ? { type: "settle" }
+            : { type: "snooze", snoozedUntil: "2099-01-01T00:00:00.000Z" },
+        queuedAt: NOW,
+        seen: "seen",
+      }));
+    const payload = fc.array(entryArb, { maxLength: 12 }).chain((entries) =>
+      fc
+        .array(fc.boolean(), { minLength: entries.length, maxLength: entries.length })
+        .map((flags) => ({
+          entries,
+          failed: new Set(
+            entries.flatMap((entry, index) => (flags[index] ? [entry.commandId] : [])),
+          ),
+        })),
+    );
+    fc.assert(
+      fc.property(payload, ({ entries, failed }) => {
+        const active = activePendingTriageEntries(entries, failed);
+        expect(active.every((entry) => !failed.has(entry.commandId))).toBe(true);
+        expect(active.length).toBe(
+          entries.length - entries.filter((entry) => failed.has(entry.commandId)).length,
+        );
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ attempt and retry budget: decisions schedule up to the cap, then exhaust or clear", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 30 }),
+        fc.integer({ min: 0, max: 10 }),
+        fc.boolean(),
+        (attempt, maxRetries, retrying) => {
+          const decision = nextTransientRetryDecision({ attempt, retrying, maxRetries });
+          if (!retrying) {
+            expect(decision).toEqual({ kind: "clear" });
+          } else if (attempt >= maxRetries) {
+            expect(decision).toEqual({ kind: "exhausted" });
+          } else {
+            expect(decision).toEqual({ kind: "schedule", attempt: attempt + 1 });
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
 });

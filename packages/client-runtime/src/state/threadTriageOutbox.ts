@@ -80,6 +80,34 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
+export const MAX_TRANSIENT_RETRIES = 5;
+
+/** Entries that still take part in optimistic overlays and active sync bookkeeping. */
+export function activePendingTriageEntries(
+  entries: PendingThreadTriages,
+  failedEntryIds: ReadonlySet<CommandId>,
+): PendingThreadTriages {
+  return failedEntryIds.size === 0
+    ? entries
+    : entries.filter((entry) => !failedEntryIds.has(entry.commandId));
+}
+
+export type TransientRetryDecision =
+  | { readonly kind: "clear" }
+  | { readonly kind: "schedule"; readonly attempt: number }
+  | { readonly kind: "exhausted" };
+
+/** One retry tick: schedule the next backoff, stop retrying, or report exhaustion. */
+export function nextTransientRetryDecision(input: {
+  readonly attempt: number;
+  readonly retrying: boolean;
+  readonly maxRetries?: number;
+}): TransientRetryDecision {
+  if (!input.retrying) return { kind: "clear" };
+  if (input.attempt >= (input.maxRetries ?? MAX_TRANSIENT_RETRIES)) return { kind: "exhausted" };
+  return { kind: "schedule", attempt: input.attempt + 1 };
+}
+
 /**
  * Settle and snooze for an environment that is not connected: the change is stored on the
  * device, shown at once, and sent when the environment's shell is synchronized again.
@@ -108,6 +136,42 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const order = Semaphore.makeUnsafe(1);
   // Untraced, like `replay`: both run on every shell status of every environment, mostly to read
   // an empty store, and a traced call captures a stack each time.
+  const transientRetries = new Map<EnvironmentId, number>();
+  const exhaustedEntries = new Map<EnvironmentId, Set<CommandId>>();
+  const failedEntryIdsAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<ReadonlySet<CommandId>>(new Set<CommandId>()).pipe(Atom.keepAlive),
+  );
+  const sameIdSet = (left: ReadonlySet<CommandId>, right: ReadonlySet<CommandId>) =>
+    left.size === right.size && [...left].every((id) => right.has(id));
+  const setExhausted = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    ids: ReadonlySet<CommandId>,
+  ) => {
+    if (ids.size === 0) exhaustedEntries.delete(environmentId);
+    else exhaustedEntries.set(environmentId, new Set(ids));
+    const next = ids.size === 0 ? new Set<CommandId>() : new Set(ids);
+    if (!sameIdSet(registry.get(failedEntryIdsAtom(environmentId)), next)) {
+      registry.set(failedEntryIdsAtom(environmentId), next);
+    }
+  };
+  const pruneExhausted = (registry: AtomRegistry.AtomRegistry, entries: PendingThreadTriages) => {
+    for (const [environmentId, ids] of exhaustedEntries) {
+      const next = new Set(
+        [...ids].filter((id) =>
+          entries.some((entry) => entry.environmentId === environmentId && entry.commandId === id),
+        ),
+      );
+      if (next.size !== ids.size) {
+        setExhausted(registry, environmentId, next);
+        if (next.size === 0) transientRetries.delete(environmentId);
+      }
+    }
+  };
+  const resetRetries = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
+    transientRetries.delete(environmentId);
+    setExhausted(registry, environmentId, new Set());
+  };
   const update = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
@@ -116,6 +180,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     return yield* store.update(change).pipe(
       Effect.tap((entries) =>
         Effect.sync(() => {
+          pruneExhausted(registry, entries);
           if (!sameEntries(registry.get(entriesAtom), entries)) {
             registry.set(entriesAtom, entries);
           }
@@ -135,8 +200,6 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       .get(entriesAtom)
       .find((entry) => entry.environmentId === environmentId && entry.threadId === threadId);
   const retryTickAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
-  const transientRetries = new Map<EnvironmentId, number>();
-  const MAX_TRANSIENT_RETRIES = 5;
   const TRANSIENT_RETRY_BASE = "250 millis";
   const claim = (registry: AtomRegistry.AtomRegistry, commandId: CommandId) =>
     Effect.suspend(() => {
@@ -169,6 +232,8 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
 
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, Set<CommandId>>();
+  // The authoritative snapshot last judged for an environment; a new one resets retry backoff.
+  const lastSnapshots = new Map<EnvironmentId, OrchestrationV2ShellSnapshot | null>();
   // The live shell is the server's state: it wins over a change made against an older one.
   const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
@@ -177,7 +242,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     const entries = yield* read(registry);
     const seenCommands = new Set(entries.map((entry) => entry.commandId));
     replayed.set(environmentId, seenCommands);
-    let retry = false;
+    const retryCommands = new Set<CommandId>();
     for (const storedEntry of entries) {
       if (storedEntry.environmentId !== environmentId) continue;
       const entry = { ...storedEntry, seen: decodePendingSeen(storedEntry.seen) };
@@ -191,7 +256,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           : undefined;
       if (family?._tag === "Failure") {
         seenCommands.delete(entry.commandId);
-        retry = true;
+        retryCommands.add(entry.commandId);
         continue;
       }
       // Read again: this or another tab may have cancelled or replaced it while an earlier
@@ -201,12 +266,12 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       // A shell past the host's read may have changed or removed the row: replay with a new read.
       if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
         registry.refresh(syncAtom(environmentId));
-        return retry;
+        return { retry: retryCommands.size > 0, retryCommands };
       }
       // The shell may have trimmed the row while storage was read; the host may still have it.
       if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined) {
         registry.refresh(syncAtom(environmentId));
-        return retry;
+        return { retry: retryCommands.size > 0, retryCommands };
       }
       const thread = find(family?.value ?? shell());
       if (
@@ -220,37 +285,52 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         const sent = yield* Effect.exit(input.send(registry, claimed));
         if (Exit.isFailure(sent) && isTransient(sent.cause)) {
           seenCommands.delete(entry.commandId);
-          retry = true;
+          retryCommands.add(entry.commandId);
           continue;
         }
       }
       yield* forget(registry, entry.commandId);
     }
-    return retry;
+    return { retry: retryCommands.size > 0, retryCommands };
   });
-  // Rebuilt on entries/retry ticks while live; stops retries when shell leaves live or atom unmounts.
+  // Rebuilt on snapshot/entries/retry ticks while live; stops retries or atom unmount clears it.
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
     input.runtime.atom((get) => {
       get.addFinalizer(() => replayed.delete(environmentId));
+      const snapshot = get(input.sourceSnapshotAtom(environmentId));
       const status = get(input.shellStatusAtom(environmentId));
       get(entriesAtom);
       get(retryTickAtom(environmentId));
       if (status !== "live") {
-        transientRetries.delete(environmentId);
-        return Effect.asVoid(read(get.registry));
+        return Effect.gen(function* () {
+          resetRetries(get.registry, environmentId);
+          lastSnapshots.delete(environmentId);
+          yield* read(get.registry);
+        });
       }
       return Effect.gen(function* () {
-        const retry = yield* replay(get.registry, environmentId);
-        if (!retry) {
-          transientRetries.delete(environmentId);
-          return;
+        if (!lastSnapshots.has(environmentId) || lastSnapshots.get(environmentId) !== snapshot) {
+          lastSnapshots.set(environmentId, snapshot);
+          resetRetries(get.registry, environmentId);
         }
+        const outcome = yield* replay(get.registry, environmentId);
         const attempt = transientRetries.get(environmentId) ?? 0;
-        if (attempt >= MAX_TRANSIENT_RETRIES) {
-          transientRetries.delete(environmentId);
+        const decision = nextTransientRetryDecision({ attempt, retrying: outcome.retry });
+        if (decision.kind === "clear") {
+          resetRetries(get.registry, environmentId);
           return;
         }
-        transientRetries.set(environmentId, attempt + 1);
+        const existing = exhaustedEntries.get(environmentId);
+        const stillRetrying = new Set(
+          existing === undefined ? [] : [...existing].filter((id) => outcome.retryCommands.has(id)),
+        );
+        if (decision.kind === "exhausted") {
+          for (const id of outcome.retryCommands) stillRetrying.add(id);
+          setExhausted(get.registry, environmentId, stillRetrying);
+          return;
+        }
+        setExhausted(get.registry, environmentId, stillRetrying);
+        transientRetries.set(environmentId, decision.attempt);
         yield* Effect.sleep(subscriptionRetryDelay(TRANSIENT_RETRY_BASE, attempt));
         get.registry.update(retryTickAtom(environmentId), (tick) => tick + 1);
       });
@@ -265,8 +345,12 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           Effect.map((entries) => {
             for (const { environmentId, commandId } of entries) {
               const seen = replayed.get(environmentId);
-              if (seen === undefined || !seen.has(commandId)) {
-                transientRetries.delete(environmentId);
+              if (
+                seen === undefined ||
+                !seen.has(commandId) ||
+                exhaustedEntries.get(environmentId)?.has(commandId) === true
+              ) {
+                resetRetries(get.registry, environmentId);
                 get.registry.refresh(syncAtom(environmentId));
               }
             }
@@ -284,10 +368,16 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     }),
   );
 
+  const activeEntriesFor = (get: <A>(atom: Atom.Atom<A>) => A, environmentId: EnvironmentId) =>
+    activePendingTriageEntries(
+      get(environmentEntriesAtom(environmentId)),
+      get(failedEntryIdsAtom(environmentId)),
+    );
+
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const snapshot = get(input.sourceSnapshotAtom(environmentId));
-      const entries = get(environmentEntriesAtom(environmentId));
+      const entries = activeEntriesFor(get, environmentId);
       if (snapshot === null || entries.length === 0) return snapshot;
       const byThread = new Map(entries.map((entry) => [entry.threadId, entry]));
       return {
@@ -303,7 +393,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
       (get): ReadonlySet<ThreadId> =>
-        new Set(get(environmentEntriesAtom(environmentId)).map((entry) => entry.threadId)),
+        new Set(activeEntriesFor(get, environmentId).map((entry) => entry.threadId)),
     ),
   );
 
@@ -316,7 +406,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   ) {
     const random = yield* SecureRandom.SecureRandom;
     const commandId = CommandId.make(yield* random.uuidV4());
-    transientRetries.delete(environmentId);
+    resetRetries(registry, environmentId);
     const stored = yield* update(registry, (current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
@@ -443,5 +533,11 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     };
   }
 
-  return { snapshotAtom, pendingSyncAtom, queueWhenOffline, cancelQueued };
+  return {
+    snapshotAtom,
+    pendingSyncAtom,
+    failedEntryIdsAtom,
+    queueWhenOffline,
+    cancelQueued,
+  };
 }

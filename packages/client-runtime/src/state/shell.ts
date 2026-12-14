@@ -71,6 +71,8 @@ export interface EnvironmentShellState {
    */
   readonly generation: number;
   readonly commandHistory?: {
+    /** Authoritative shell generation recorded when the history last changed. */
+    readonly generation?: number;
     readonly rewind?: {
       readonly generation: number;
       readonly session: RpcSession | undefined;
@@ -82,9 +84,11 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
-interface ShellCommandDispatch {
+export interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];
+  /** Authoritative shell generation at dispatch, when the caller tracked one. */
+  readonly generation?: number;
 }
 
 export interface ShellCommandReceipt {
@@ -96,16 +100,28 @@ export function shellCommandHistoryInvalidated(
   dispatched: ShellCommandDispatch | undefined,
   current: EnvironmentShellState["commandHistory"],
 ): boolean {
-  if (dispatched === undefined || current === undefined) return false;
+  if (dispatched === undefined) return false;
+  if (current === undefined) return dispatched.history !== undefined;
   const { session, history } = dispatched;
   const rewind = current.rewind;
+  if (rewind !== undefined && rewind !== history?.rewind) {
+    const dispatchedGeneration =
+      dispatched.generation ?? history?.generation ?? history?.rewind?.generation;
+    const generationAdvanced =
+      dispatchedGeneration !== undefined && dispatchedGeneration < rewind.generation;
+    // A same-session bootstrap or snapshot rewind replaces the authoritative shell too.
+    if (
+      rewind.bootstrap ||
+      generationAdvanced ||
+      (rewind.session !== undefined && rewind.session !== session)
+    ) {
+      return true;
+    }
+  }
   return (
-    (rewind !== undefined &&
-      rewind !== history?.rewind &&
-      (!rewind.bootstrap || (rewind.session !== undefined && rewind.session !== session))) ||
-    (current.synchronizedSession !== undefined &&
-      current.synchronizedSession !== history?.synchronizedSession &&
-      current.synchronizedSession !== session)
+    current.synchronizedSession !== undefined &&
+    current.synchronizedSession !== history?.synchronizedSession &&
+    current.synchronizedSession !== session
   );
 }
 
@@ -629,16 +645,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             item.throughSequence > currentSnapshot.snapshotSequence
               ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
               : currentSnapshot;
+          // A cache resume that caught up is as current as a snapshot for generation readers.
+          const synchronizedGeneration =
+            next.generation === 0 ? ++lastShellGeneration : next.generation;
+          const synchronizedSessionChanged =
+            session !== undefined && session !== next.commandHistory?.synchronizedSession;
+          const commandHistory =
+            next.commandHistory?.generation === synchronizedGeneration &&
+            !synchronizedSessionChanged
+              ? next.commandHistory
+              : {
+                  ...next.commandHistory,
+                  generation: synchronizedGeneration,
+                  ...(synchronizedSessionChanged ? { synchronizedSession: session } : {}),
+                };
           next = {
             ...next,
             snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
             status: "live",
             error: Option.none(),
-            // A cache resume that caught up is as current as a snapshot for generation readers.
-            generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
-            ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
-              ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
-              : {}),
+            generation: synchronizedGeneration,
+            ...(commandHistory === next.commandHistory ? {} : { commandHistory }),
           };
         } else {
           // A completion marker with no snapshot would leave status stuck in synchronizing.
@@ -686,20 +713,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      const commandHistory =
+        authoritative || rewound
+          ? {
+              ...next.commandHistory,
+              ...(authoritative ? { generation } : {}),
+              ...(rewound
+                ? {
+                    rewind: {
+                      generation,
+                      session,
+                      bootstrap,
+                    },
+                  }
+                : {}),
+            }
+          : next.commandHistory;
       next = {
         ...next,
-        ...(rewound
-          ? {
-              commandHistory: {
-                ...next.commandHistory,
-                rewind: {
-                  generation,
-                  session,
-                  bootstrap,
-                },
-              },
-            }
-          : {}),
+        ...(commandHistory === next.commandHistory ? {} : { commandHistory }),
         snapshot: Option.some(nextSnapshot),
         status:
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",

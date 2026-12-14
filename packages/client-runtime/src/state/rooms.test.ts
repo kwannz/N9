@@ -144,7 +144,7 @@ describe("room timeline signature", () => {
           );
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -172,7 +172,7 @@ describe("room timeline signature", () => {
           expect(roomTimelineSignature(snapshotOf(order, attention), order)).not.toBe(before);
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -189,7 +189,62 @@ describe("room timeline signature", () => {
           expect(roomTimelineSignature(snapshot([]), order)).toContain(":missing");
         },
       ),
-      { numRuns: 100 },
+      { numRuns: 250 },
+    );
+  });
+
+  it("tracks route state epoch, paused, stopReason and handoffCount in the signature", () => {
+    const base = { epoch: 1, paused: false, stopReason: null, handoffCount: 0 } as const;
+    const signature = roomTimelineSignature(snapshot([]), [], base);
+    expect(roomTimelineSignature(snapshot([]), [], { ...base })).toBe(signature);
+    expect(roomTimelineSignature(snapshot([]), [], { ...base, epoch: 2 })).not.toBe(signature);
+    expect(roomTimelineSignature(snapshot([]), [], { ...base, paused: true })).not.toBe(signature);
+    expect(roomTimelineSignature(snapshot([]), [], { ...base, stopReason: "user" })).not.toBe(
+      signature,
+    );
+    expect(roomTimelineSignature(snapshot([]), [], { ...base, handoffCount: 1 })).not.toBe(
+      signature,
+    );
+    expect(roomTimelineSignature({ ...snapshot([]), state: base }, [])).toBe(signature);
+  });
+
+  it("∀ route state: changing any tracked field moves the signature", () => {
+    const routeState = fc.record({
+      epoch: fc.nat({ max: 100 }),
+      paused: fc.boolean(),
+      stopReason: fc.constantFrom(
+        null as null | "user" | "handoff_limit",
+        "user" as const,
+        "handoff_limit" as const,
+      ),
+      handoffCount: fc.nat({ max: 50 }),
+    });
+    const nextStopReason = (value: "user" | "handoff_limit" | null) =>
+      value === null ? "user" : value === "user" ? "handoff_limit" : null;
+    fc.assert(
+      fc.property(routeState, (state) => {
+        const base = roomTimelineSignature(snapshot([]), [], state);
+        expect(roomTimelineSignature(snapshot([]), [], { ...state })).toBe(base);
+        expect(
+          roomTimelineSignature(snapshot([]), [], { ...state, epoch: state.epoch + 1 }),
+        ).not.toBe(base);
+        expect(
+          roomTimelineSignature(snapshot([]), [], { ...state, paused: !state.paused }),
+        ).not.toBe(base);
+        expect(
+          roomTimelineSignature(snapshot([]), [], {
+            ...state,
+            stopReason: nextStopReason(state.stopReason),
+          }),
+        ).not.toBe(base);
+        expect(
+          roomTimelineSignature(snapshot([]), [], {
+            ...state,
+            handoffCount: state.handoffCount + 1,
+          }),
+        ).not.toBe(base);
+      }),
+      { numRuns: 250 },
     );
   });
 
@@ -205,7 +260,7 @@ describe("room timeline signature", () => {
           expect(shouldRefreshRoomTimeline(first, `${first}!`)).toBe(true);
         },
       ),
-      { numRuns: 100 },
+      { numRuns: 250 },
     );
   });
 });
@@ -341,7 +396,7 @@ describe("room timeline cursor", () => {
           );
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -364,7 +419,7 @@ describe("room timeline cursor", () => {
           );
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -413,7 +468,7 @@ describe("room timeline increment merge", () => {
           }
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -445,7 +500,7 @@ describe("room timeline increment merge", () => {
           );
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -467,7 +522,7 @@ describe("room timeline increment merge", () => {
           }
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -493,7 +548,7 @@ describe("room timeline increment merge", () => {
           expect(mergeRoomTimelineIncrement(resumed, [], 1_000)).toEqual(resumed);
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -507,7 +562,7 @@ describe("room timeline increment merge", () => {
         );
         expect(mergeRoomTimelineIncrement(merged, [], 1_000)).toEqual(merged);
       }),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 
@@ -552,7 +607,7 @@ describe("room timeline increment merge", () => {
           }
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 

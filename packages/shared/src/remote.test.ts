@@ -1,6 +1,12 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
+import {
+  buildPairingAppLink,
+  normalizeRemoteBaseUrl,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "./remote.ts";
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -80,5 +86,112 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+  });
+});
+
+describe("remote embedded credentials rejection", () => {
+  const expectTaggedError = (run: () => unknown, tag: string) => {
+    let thrown: unknown;
+    try {
+      run();
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ _tag: tag });
+  };
+
+  it("rejects userinfo in normalized backend and pairing urls", () => {
+    expectTaggedError(
+      () => normalizeRemoteBaseUrl("https://user:secret@remote.example.com", "direct-host"),
+      "RemoteBackendUrlInvalidError",
+    );
+    expectTaggedError(
+      () => normalizeRemoteBaseUrl("https://user@remote.example.com", "hosted-pairing-host"),
+      "RemoteBackendUrlInvalidError",
+    );
+    expectTaggedError(
+      () =>
+        resolveRemotePairingTarget({
+          pairingUrl: "https://user:secret@remote.example.com/pair#token=pairing-token",
+        }),
+      "RemotePairingUrlInvalidError",
+    );
+    expectTaggedError(
+      () =>
+        resolveRemotePairingTarget({
+          host: "https://user@remote.example.com",
+          pairingCode: "pairing-token",
+        }),
+      "RemoteBackendUrlInvalidError",
+    );
+  });
+
+  it("∀ scheme, credentials and token carrier: userinfo is rejected everywhere", () => {
+    const label = fc.stringMatching(/^[a-zA-Z0-9-]{1,12}$/);
+    const credentials = fc
+      .tuple(label, fc.option(label, { nil: undefined }))
+      .map(([user, password]) =>
+        password === undefined
+          ? encodeURIComponent(user)
+          : `${encodeURIComponent(user)}:${encodeURIComponent(password)}`,
+      );
+    fc.assert(
+      fc.property(
+        fc.constantFrom("http", "https", "ws", "wss"),
+        credentials,
+        label,
+        fc.constantFrom(null, "#token=pairing-token", "?token=pairing-token"),
+        (protocol, userinfo, host, carrier) => {
+          const pairingUrl = `${protocol}://${userinfo}@${host}.example.com/pair${carrier ?? ""}`;
+          expectTaggedError(
+            () => normalizeRemoteBaseUrl(pairingUrl, "direct-host"),
+            "RemoteBackendUrlInvalidError",
+          );
+          expectTaggedError(
+            () => resolveRemotePairingTarget({ pairingUrl }),
+            "RemotePairingUrlInvalidError",
+          );
+          expectTaggedError(
+            () =>
+              resolveRemotePairingTarget({
+                host: `${protocol}://${userinfo}@${host}.example.com`,
+                pairingCode: "pairing-code",
+              }),
+            "RemoteBackendUrlInvalidError",
+          );
+          expectTaggedError(
+            () =>
+              resolveRemotePairingTarget({
+                pairingUrl: `https://app.t4.codes/pair?host=${encodeURIComponent(
+                  `${protocol}://${userinfo}@${host}.example.com`,
+                )}#token=pairing-token`,
+              }),
+            "RemoteBackendUrlInvalidError",
+          );
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ host and token: urls without userinfo still resolve", () => {
+    const label = fc.stringMatching(/^[a-zA-Z0-9-]{1,12}$/);
+    const token = fc.stringMatching(/^[a-zA-Z0-9._-]{1,24}$/);
+    fc.assert(
+      fc.property(
+        fc.constantFrom("http", "https"),
+        label,
+        token,
+        (protocol, host, pairingToken) => {
+          const target = resolveRemotePairingTarget({
+            pairingUrl: `${protocol}://${host}.example.com/pair#token=${pairingToken}`,
+          });
+          expect(target.credential).toBe(pairingToken);
+          expect(target.httpBaseUrl).not.toContain("@");
+          expect(target.wsBaseUrl).not.toContain("@");
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 });
