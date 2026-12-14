@@ -14,6 +14,7 @@ import {
 } from "@t4tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
@@ -22,6 +23,7 @@ import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretReso
 import * as ServerSettingsService from "../serverSettings.ts";
 import {
   ANTHROPIC_VERSION,
+  MAX_DISCOVERY_RESPONSE_BYTES,
   RELAY_MODEL_DISCOVERY_TIMEOUT_MS,
   type DiscoverProviderModelsOptions,
   discoverProviderModels,
@@ -54,6 +56,45 @@ const jsonResponse = (body: unknown, status = 200): Response =>
     status,
     headers: { "content-type": "application/json" },
   });
+
+const cancellableResponse = (input: {
+  readonly body: ReadableStream<Uint8Array> | null;
+  readonly status?: number | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly onCancel: () => void;
+}): Response => {
+  const stream =
+    input.body === null
+      ? null
+      : new ReadableStream<Uint8Array>({
+          start(controller) {
+            const reader = input.body!.getReader();
+            void (async () => {
+              for (;;) {
+                const next = await reader.read();
+                if (next.done) {
+                  controller.close();
+                  return;
+                }
+                controller.enqueue(next.value);
+              }
+            })().catch(() => {});
+          },
+          cancel() {
+            input.onCancel();
+          },
+        });
+  return {
+    status: input.status ?? 200,
+    headers: new Headers({
+      "content-type": "application/json",
+      ...input.headers,
+    }),
+    body: stream,
+    text: async () => "",
+    json: async () => ({}),
+  } as unknown as Response;
+};
 
 const requestsHeaders = (request: RecordedRequest): Record<string, string> =>
   request.init.headers as Record<string, string>;
@@ -285,6 +326,62 @@ describe("relay models endpoint normalization", () => {
     }
   });
 
+  it("normalizes custom gateway subpaths such as Cloudflare AI Gateway without duplicating /models", () => {
+    const gateway = "https://gateway.ai.cloudflare.com/v1/acct-1/gw-1";
+    const cases: ReadonlyArray<readonly [url: string, normalized: string, endpoint: string]> = [
+      [`${gateway}/openai/models`, `${gateway}/openai`, `${gateway}/openai/models`],
+      [`${gateway}/openai/chat/completions`, `${gateway}/openai`, `${gateway}/openai/models`],
+      [`${gateway}/custom/messages`, `${gateway}/custom`, `${gateway}/custom/models`],
+      [`${gateway}/custom/responses`, `${gateway}/custom`, `${gateway}/custom/models`],
+    ];
+    for (const protocol of ["openai-chat", "openai-responses"] as const) {
+      for (const [url, normalized, endpoint] of cases) {
+        const resolved = resolveRelayModelsEndpoint(url, protocol);
+        assert.deepEqual(resolved, { normalizedBaseUrl: normalized, endpointUrl: endpoint }, url);
+        const repeated = resolveRelayModelsEndpoint(resolved!.normalizedBaseUrl, protocol);
+        assert.deepEqual(repeated, resolved, `idempotent ${url}`);
+        const fromEndpoint = resolveRelayModelsEndpoint(resolved!.endpointUrl, protocol);
+        assert.deepEqual(fromEndpoint, resolved, `endpoint idempotent ${url}`);
+      }
+    }
+    for (const suffix of ["/models", "/chat/completions", "/messages", "/responses"]) {
+      const resolved = resolveRelayModelsEndpoint(`${gateway}/custom${suffix}`, "anthropic");
+      assert.deepEqual(resolved, {
+        normalizedBaseUrl: `${gateway}/custom`,
+        endpointUrl: `${gateway}/custom/models`,
+      });
+      assert.deepEqual(
+        resolveRelayModelsEndpoint(resolved!.normalizedBaseUrl, "anthropic"),
+        resolved,
+      );
+    }
+  });
+
+  it("blocks cloud metadata hosts and IPs while keeping loopback model servers", () => {
+    const blocked = [
+      "http://169.254.169.254/latest/meta-data",
+      "http://169.254.170.2/v2/credentials",
+      "http://169.254.1.2/v1",
+      "http://[fd00:ec2::254]/v1",
+      "http://[::ffff:169.254.169.254]/v1",
+      "http://[::ffff:a9fe:a9fe]/v1",
+      "http://metadata.google.internal/computeMetadata/v1",
+      "http://metadata.google.internal./computeMetadata/v1",
+      "https://100.100.100.200/latest/meta-data",
+    ];
+    for (const url of blocked) {
+      expect(resolveRelayModelsEndpoint(url, "openai-chat"), url).toBeUndefined();
+      expect(resolveRelayModelsEndpoint(url, "anthropic"), url).toBeUndefined();
+    }
+    for (const url of [
+      "http://127.0.0.1:11434/v1",
+      "http://localhost:11434/v1",
+      "http://[::1]:11434/v1",
+    ]) {
+      assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
+    }
+  });
+
   it("rejects anything that is not a plain absolute http(s) URL without a query", () => {
     for (const baseUrl of [
       "",
@@ -345,7 +442,7 @@ describe("relay models endpoint normalization", () => {
           expect(resolved.normalizedBaseUrl.includes("?")).toBe(false);
         },
       ),
-      { numRuns: 150 },
+      { numRuns: 200 },
     );
   });
 
@@ -940,34 +1037,85 @@ describe("relay model discovery requests", () => {
     }),
   );
 
-  it.effect("times out after the configured budget and aborts the request", () =>
-    // it.effect 默认提供 TestClock；这里验证真实时间预算，所以用 live 时钟。
-    TestClock.withLive(
-      Effect.gen(function* () {
-        let aborted = false;
-        const fetch = makeFetch(
-          ({ init }) =>
-            new Promise<Response>((_resolve, reject) => {
-              init.signal?.addEventListener(
-                "abort",
-                () => {
-                  aborted = true;
-                  reject(new Error("aborted"));
-                },
-                { once: true },
-              );
-            }),
-        );
-        const error = yield* runFlip(
-          { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-slow" },
-          { fetch, timeoutMs: 50 },
-        );
-        expect(error.reason).toBe("network_error");
-        expect(error.message).toContain("did not answer within 50 ms");
-        expect(aborted).toBe(true);
-        expect(RELAY_MODEL_DISCOVERY_TIMEOUT_MS).toBe(10_000);
-      }),
-    ),
+  it.effect("rejects cloud metadata endpoints as invalid_url without fetching", () =>
+    Effect.gen(function* () {
+      const recorded: Array<RecordedRequest> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const error = yield* runFlip(
+        {
+          protocol: "openai-chat",
+          baseUrl: "http://169.254.169.254/latest/meta-data",
+          apiKey: "sk-meta",
+        },
+        { fetch },
+      );
+      expect(error.reason).toBe("invalid_url");
+      expect(recorded).toHaveLength(0);
+    }),
+  );
+
+  it.effect("times out after 10 seconds and aborts the request", () =>
+    Effect.gen(function* () {
+      let aborted = false;
+      const fetch = makeFetch(
+        ({ init }) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener(
+              "abort",
+              () => {
+                aborted = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          }),
+      );
+      const fiber = yield* runFlip(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-slow" },
+        { fetch },
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("10 seconds");
+      const error = yield* Fiber.join(fiber);
+      expect(error.reason).toBe("network_error");
+      expect(error.message).toContain(
+        `did not answer within ${RELAY_MODEL_DISCOVERY_TIMEOUT_MS} ms`,
+      );
+      expect(aborted).toBe(true);
+      expect(RELAY_MODEL_DISCOVERY_TIMEOUT_MS).toBe(10_000);
+    }),
+  );
+
+  it.effect("aborts a slowloris body after the full 10 second budget", () =>
+    Effect.gen(function* () {
+      let capturedSignal: AbortSignal | null | undefined;
+      let cancelled = false;
+      const fetch = makeFetch(({ init }) => {
+        capturedSignal = init.signal;
+        const body = new ReadableStream<Uint8Array>({
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+      const fiber = yield* runFlip(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://relay.example.com/v1",
+          apiKey: "sk-slow-body",
+        },
+        { fetch },
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("10 seconds");
+      const error = yield* Fiber.join(fiber);
+      expect(error.reason).toBe("network_error");
+      expect(error.message).toContain("did not answer within 10000 ms");
+      expect(capturedSignal?.aborted).toBe(true);
+      assert.isTrue(cancelled);
+    }),
   );
 
   it.effect("reports fetch failures as network errors without leaking the key", () =>
@@ -1048,6 +1196,105 @@ describe("relay model discovery responses", () => {
     ]);
   });
 
+  it.effect("rejects a content-length above 4 MiB and cancels the body", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const response = cancellableResponse({
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(1));
+          },
+        }),
+        headers: { "content-length": String(MAX_DISCOVERY_RESPONSE_BYTES + 1) },
+        onCancel: () => {
+          cancelled = true;
+        },
+      });
+      const fetch = makeFetch(() => response);
+      const error = yield* runFlip(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-length" },
+        { fetch },
+      );
+      expect(error.reason).toBe("invalid_response");
+      expect(error.message).toContain("byte limit");
+      assert.isTrue(cancelled);
+    }),
+  );
+
+  it.effect("rejects a chunked body above 4 MiB and cancels the reader", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls > 8) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(new Uint8Array(1024 * 1024));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const response = new Response(body, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+      expect(response.headers.get("content-length")).toBeNull();
+      const fetch = makeFetch(() => response);
+      const error = yield* runFlip(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-chunk" },
+        { fetch },
+      );
+      expect(error.reason).toBe("invalid_response");
+      expect(error.message).toContain("byte limit");
+      assert.isTrue(cancelled);
+      assert.isAtMost(pulls, 6);
+    }),
+  );
+
+  it.effect("decodes multibyte UTF-8 split across response chunks", () =>
+    Effect.gen(function* () {
+      const encoded = new TextEncoder().encode(JSON.stringify({ data: [{ id: "模型-α" }] }));
+      const split = encoded.indexOf(0xe6) + 1;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoded.slice(0, split));
+          controller.enqueue(encoded.slice(split));
+          controller.close();
+        },
+      });
+      const fetch = makeFetch(
+        () =>
+          new Response(body, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      const result = yield* run(
+        { protocol: "openai-chat", baseUrl: "https://relay.example.com/v1", apiKey: "sk-utf8" },
+        { fetch },
+      );
+      expect(result.models.map((model) => model.id)).toEqual(["模型-α"]);
+    }),
+  );
+
+  it("keeps at most the first 2000 unique models", () => {
+    const entries = Array.from({ length: 2_050 }, (_, index) => ({
+      id: `model-${String(index).padStart(4, "0")}`,
+    }));
+    entries.splice(5, 0, { id: "model-0000" }, { id: "model-0001" });
+    const models = parseDiscoveredRelayModels({ data: entries });
+    assert.isDefined(models);
+    assert.lengthOf(models, 2_000);
+    assert.strictEqual(models[0]!.id, "model-0000");
+    assert.strictEqual(models[1]!.id, "model-0001");
+    assert.strictEqual(models[2]!.id, "model-0002");
+    assert.strictEqual(models.at(-1)!.id, "model-1999");
+  });
+
   it.effect("rejects bodies without a model list", () =>
     Effect.gen(function* () {
       const bodies: ReadonlyArray<unknown> = [
@@ -1079,6 +1326,15 @@ describe("relay model discovery responses", () => {
     }),
   );
 
+  it("∀ link-local IPv4 addresses in 169.254/16: metadata SSRF is rejected", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), (c, d) => {
+        expect(resolveRelayModelsEndpoint(`http://169.254.${c}.${d}/v1`)).toBeUndefined();
+      }),
+      { numRuns: 200 },
+    );
+  });
+
   it("∀ duplicated catalogs: ids stay unique and in first-seen order", () => {
     const entry = fc.record(
       {
@@ -1096,7 +1352,7 @@ describe("relay model discovery responses", () => {
         const firstSeen = [...new Set(entries.map((candidate) => candidate.id))];
         expect(ids).toEqual(firstSeen);
       }),
-      { numRuns: 120 },
+      { numRuns: 200 },
     );
   });
 });

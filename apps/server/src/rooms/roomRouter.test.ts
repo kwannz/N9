@@ -806,6 +806,139 @@ describe("room routing delivery-time fixes", () => {
   );
 });
 
+describe("room mention prefix, code block and normalization support", () => {
+  const members = [{ name: "规划师" }, { name: "多并行开发者" }, { name: "leon" }] as const;
+
+  it.effect("matches Chinese concatenated @names and punctuation-separated lists", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(parseRoomMentions("@规划师请评估", members), {
+        everyone: false,
+        names: ["规划师"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("请@多并行开发者处理", members), {
+        everyone: false,
+        names: ["多并行开发者"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@规划师、@多并行开发者", members), {
+        everyone: false,
+        names: ["规划师", "多并行开发者"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@规划师”…—～ 请看", members), {
+        everyone: false,
+        names: ["规划师"],
+      });
+      // Longest known name wins when one name is a prefix of another.
+      assert.deepStrictEqual(
+        parseRoomMentions("@规划师助理请处理", [{ name: "规划师" }, { name: "规划师助理" }]),
+        { everyone: false, names: ["规划师助理"] },
+      );
+    }),
+  );
+
+  it.effect("ignores @mentions inside fenced and inline code blocks", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(parseRoomMentions("`@规划师` 请看", members), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(
+        parseRoomMentions("```ts\n@规划师\n```\n请 @多并行开发者 处理", members),
+        { everyone: false, names: ["多并行开发者"] },
+      );
+      assert.deepStrictEqual(parseRoomMentions("~~~\n@规划师\n~~~\n@leon", members), {
+        everyone: false,
+        names: ["leon"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("`@everyone` 不算", members), {
+        everyone: false,
+        names: [],
+      });
+    }),
+  );
+
+  it.effect("normalizes NFC and NFD member names and text in both directions", () =>
+    Effect.sync(() => {
+      const decomposed = "cafe\u0301";
+      const composed = "café";
+      assert.deepStrictEqual(parseRoomMentions(`@${composed} 请看`, [{ name: decomposed }]), {
+        everyone: false,
+        names: [composed],
+      });
+      assert.deepStrictEqual(parseRoomMentions(`@${decomposed} 请看`, [{ name: composed }]), {
+        everyone: false,
+        names: [composed],
+      });
+      const nfdMember: RoomRouteMember = {
+        ...bot("accent"),
+        name: decomposed,
+      };
+      assert.deepStrictEqual(
+        humanRecipients("mentions", parseRoomMentions(`@${composed} 请看`, [nfdMember]), [
+          human,
+          nfdMember,
+        ]),
+        [nfdMember.memberId],
+      );
+    }),
+  );
+
+  it.effect("property: arbitrary Chinese prefixes, lists and code blocks route precisely", () =>
+    Effect.sync(() => {
+      const names = ["规划师", "多并行开发者", "规划者与监督者", "发布就绪", "leon"] as const;
+      const prefixes = ["", " ", "请", "麻烦", "请看。", "hello ", "\n"] as const;
+      const suffixes = [" 看下", "请评估", "处理", "、", "。", "”", "…", "—", "～"] as const;
+      fc.assert(
+        fc.property(
+          fc.constantFrom(...names),
+          fc.constantFrom(...prefixes),
+          fc.constantFrom(...suffixes),
+          (name, prefix, suffix) => {
+            const parsed = parseRoomMentions(`${prefix}@${name}${suffix}`, [{ name }]);
+            assert.deepStrictEqual(parsed, { everyone: false, names: [name.toLowerCase()] });
+          },
+        ),
+        { numRuns: 250 },
+      );
+      fc.assert(
+        fc.property(
+          fc.constantFrom(...names),
+          fc.constantFrom("`", "```", "~~~"),
+          (name, fence) => {
+            const text =
+              fence === "`"
+                ? `${fence}@${name}${fence}`
+                : `${fence}\n@${name}\n${fence}\noutside @${name} 请处理`;
+            const parsed = parseRoomMentions(text, [{ name }]);
+            if (fence === "`") {
+              assert.deepStrictEqual(parsed, { everyone: false, names: [] });
+            } else {
+              assert.deepStrictEqual(parsed, { everyone: false, names: [name.toLowerCase()] });
+            }
+          },
+        ),
+        { numRuns: 250 },
+      );
+      fc.assert(
+        fc.property(
+          fc.constantFrom("café", "naïve", "规划师", "leon"),
+          fc.constantFrom<"NFC" | "NFD">("NFC", "NFD"),
+          fc.constantFrom<"NFC" | "NFD">("NFC", "NFD"),
+          (rawName, memberForm, textForm) => {
+            const memberName = rawName.normalize(memberForm);
+            const textName = rawName.normalize(textForm);
+            const parsed = parseRoomMentions(`@${textName} 请看`, [{ name: memberName }]);
+            assert.deepStrictEqual(parsed, {
+              everyone: false,
+              names: [rawName.normalize("NFC").toLowerCase()],
+            });
+          },
+        ),
+        { numRuns: 250 },
+      );
+    }),
+  );
+});
+
 describe("room mention Unicode and email routing", () => {
   it.effect("property: Chinese names match without a space while email addresses never do", () =>
     Effect.sync(() => {

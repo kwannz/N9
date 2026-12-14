@@ -354,12 +354,13 @@ const withIdentity =
     continuation: { groupKey: input.continuationGroupKey },
   });
 
-function mapSettings(settings: T4HarnessSettings): PiSettings {
+/** 映射到 Pi 设置；`--no-approve` 避免 Pi 在聊天里发出项目未信任目录警告。 */
+export function mapSettings(settings: T4HarnessSettings): PiSettings {
   return decodePiSettings({
     enabled: settings.enabled,
     binaryPath: settings.binaryPath,
-    // T4 owns the session mode and session selection; the endpoint form adds no launch flags.
-    launchArgs: "",
+    // T4 owns the session mode and session selection; only trust approval is skipped.
+    launchArgs: "--no-approve",
     customModels: [],
   });
 }

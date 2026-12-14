@@ -144,6 +144,8 @@ export const layerSettingsWatcher = (
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
+      let t4HarnessEnabled = initialSettings?.t4HarnessEnabled === true;
+      const t4Driver = ProviderDriverKind.make("t4");
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
@@ -151,7 +153,17 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
-                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
+                const configMap = deriveProviderInstanceConfigMap(current);
+                yield* mutator.reconcile(configMap);
+                // 运行期切换 Labs 开关必须让 t4 实例重新读取开关并重探测快照，而不是等重启。
+                const nextT4HarnessEnabled = current.t4HarnessEnabled === true;
+                if (nextT4HarnessEnabled !== t4HarnessEnabled) {
+                  t4HarnessEnabled = nextT4HarnessEnabled;
+                  const t4InstanceIds = Object.entries(configMap)
+                    .filter(([, instance]) => instance.driver === t4Driver)
+                    .map(([rawInstanceId]) => ProviderInstanceId.make(rawInstanceId));
+                  if (t4InstanceIds.length > 0) yield* mutator.rebuild(t4InstanceIds);
+                }
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);

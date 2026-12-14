@@ -24,8 +24,10 @@ import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretReso
 import { ServerSettingsService } from "../serverSettings.ts";
 
 export const RELAY_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
+export const MAX_DISCOVERY_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const ANTHROPIC_VERSION = "2023-06-01";
 
+const MAX_DISCOVERED_RELAY_MODELS = 2_000;
 const REDACTED = "[REDACTED]";
 
 /** 已知的端点后缀：粘贴完整地址时剥掉它们，避免拼出 `/v1/models/models`。 */
@@ -35,7 +37,7 @@ const KNOWN_ENDPOINT_SUFFIXES = [
   "/messages",
   "/responses",
 ] as const;
-const VERSION_SEGMENT = /(?:^|\/)v\d+[a-z]*\d*$/iu;
+const VERSION_SEGMENT_IN_PATH = /(?:^|\/)v\d+[a-z]*\d*(?=\/|$)/iu;
 const TRAILING_SLASHES = /\/+$/u;
 
 /** 认证头由协议装配；自定义头不能顶替或叠加它们。 */
@@ -55,6 +57,7 @@ const T4RelayInstanceSettings = Schema.Struct({
 });
 
 const decodeT4RelayInstanceSettings = Schema.decodeUnknownOption(T4RelayInstanceSettings);
+const decodeJsonBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export interface RelayModelsEndpoint {
   /** 去掉端点后缀后的 API 根地址。 */
@@ -68,8 +71,6 @@ const stripTrailingSlashes = (pathname: string): string => {
   return stripped.length === 0 ? "/" : stripped;
 };
 
-const endsWithVersionSegment = (pathname: string): boolean => VERSION_SEGMENT.test(pathname);
-
 const stripKnownEndpointSuffix = (pathname: string): string | undefined => {
   const lower = pathname.toLowerCase();
   for (const suffix of KNOWN_ENDPOINT_SUFFIXES) {
@@ -77,6 +78,47 @@ const stripKnownEndpointSuffix = (pathname: string): string | undefined => {
     return stripTrailingSlashes(pathname.slice(0, pathname.length - suffix.length));
   }
   return undefined;
+};
+
+const parseIpv4 = (host: string): readonly [number, number, number, number] | undefined => {
+  const parts = host.split(".");
+  if (parts.length !== 4) return undefined;
+  const octets: Array<number> = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return undefined;
+    const value = Number(part);
+    if (value > 255) return undefined;
+    octets.push(value);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+};
+
+const isBlockedMetadataIpv4 = (octets: readonly [number, number, number, number]): boolean =>
+  // 169.254.0.0/16 覆盖云厂商 link-local 元数据地址（169.254.169.254、169.254.170.2 等）。
+  (octets[0] === 169 && octets[1] === 254) ||
+  (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
+
+const ipv4FromMappedIpv6 = (host: string): string | undefined => {
+  const dotted = /^(?:::ffff:|0*:ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(host);
+  if (dotted !== null) return dotted[1];
+  const hex = /^(?:::ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host);
+  if (hex === null) return undefined;
+  const high = Number.parseInt(hex[1]!, 16);
+  const low = Number.parseInt(hex[2]!, 16);
+  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+};
+
+const isBlockedMetadataHost = (rawHostname: string): boolean => {
+  const lower = rawHostname.trim().toLowerCase();
+  const bracketed = lower.startsWith("[") && lower.endsWith("]");
+  const host = bracketed ? lower.slice(1, -1) : lower;
+  const withoutTrailingDots = host.replace(/\.+$/u, "");
+  if (withoutTrailingDots === "metadata.google.internal") return true;
+  if (withoutTrailingDots === "fd00:ec2::254") return true;
+  const ipv4 = bracketed ? ipv4FromMappedIpv6(host) : withoutTrailingDots;
+  if (ipv4 === undefined) return false;
+  const octets = parseIpv4(ipv4);
+  return octets !== undefined && isBlockedMetadataIpv4(octets);
 };
 
 /**
@@ -99,6 +141,7 @@ export function resolveRelayModelsEndpoint(
   if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
   if (url.username.length > 0 || url.password.length > 0) return undefined;
   if (url.hostname.length === 0) return undefined;
+  if (isBlockedMetadataHost(url.hostname)) return undefined;
   // 查询串不是端点身份的一部分：允许它会让同一个端点多出无穷种写法。
   if (url.search.length > 0) return undefined;
 
@@ -107,10 +150,7 @@ export function resolveRelayModelsEndpoint(
   // 反复剥到不动点：既兼容粘贴来的完整端点地址，也保证剥完后的地址再次归一化不变。
   for (;;) {
     const withoutSuffix = stripKnownEndpointSuffix(pathname);
-    if (
-      withoutSuffix !== undefined &&
-      (withoutSuffix === "/" || endsWithVersionSegment(withoutSuffix))
-    ) {
+    if (withoutSuffix !== undefined) {
       pathname = withoutSuffix;
       continue;
     }
@@ -121,7 +161,8 @@ export function resolveRelayModelsEndpoint(
     }
     break;
   }
-  const basePath = endsWithVersionSegment(pathname)
+  // 路径里已有版本段（包括 Cloudflare AI Gateway 的 `/v1/<acct>/<gw>/openai`）时不再追加 `/v1`。
+  const basePath = VERSION_SEGMENT_IN_PATH.test(pathname)
     ? pathname
     : `${pathname === "/" ? "" : pathname}/v1`;
   const origin = url.origin;
@@ -303,6 +344,7 @@ export function parseDiscoveredRelayModels(
   const seen = new Set<string>();
   const models: Array<DiscoveredRelayModel> = [];
   for (const entry of list) {
+    if (models.length >= MAX_DISCOVERED_RELAY_MODELS) break;
     if (!isRecord(entry)) continue;
     const id = firstString(entry, ["id", "name", "model"]);
     if (id === undefined || seen.has(id)) continue;
@@ -435,75 +477,166 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
     );
   }
 
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Explicit abort() in Effect.ensuring must cancel the fetch and body stream on timeout, interruption, or failure.
+  const controller = new AbortController();
+
+  const cancelResponseBody = (response: Response): Effect.Effect<void> =>
+    Effect.promise(async () => {
+      await response.body?.cancel().catch(() => {});
+    });
+
   const performRequest = (
     headers: Readonly<Record<string, string>>,
   ): Effect.Effect<Response, DiscoverProviderModelsError> =>
     Effect.tryPromise({
-      try: (signal) =>
+      try: () =>
         fetchFn(endpoint.endpointUrl, {
           method: "GET",
           headers: { ...headers },
           redirect: "error",
-          signal,
+          signal: controller.signal,
         }),
       catch: (cause) =>
         failure("network_error", `Model discovery request failed: ${causeDescription(cause)}`, {
           secret: apiKey,
         }),
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: timeoutMs,
-        orElse: () =>
-          Effect.fail(
-            failure("network_error", `The endpoint did not answer within ${timeoutMs} ms.`, {
-              secret: apiKey,
-            }),
-          ),
-      }),
-    );
+    });
 
-  let response = yield* performRequest(
-    relayDiscoveryRequestHeaders({
-      protocol: input.protocol,
-      apiKey,
-      customHeaders: input.customHeaders,
-    }),
-  );
-  // 有的中转站只认 Bearer：Anthropic 协议在 401/403 时按同一密钥重试一次。
-  if (input.protocol === "anthropic" && ANTHROPIC_BEARER_FALLBACK_STATUSES.has(response.status)) {
-    response = yield* performRequest(
+  const readResponseText = Effect.fn("relayModelDiscovery.readResponseText")(function* (
+    response: Response,
+  ): Effect.fn.Return<string, DiscoverProviderModelsError> {
+    const contentLength = response.headers.get("content-length");
+    if (contentLength !== null) {
+      const declared = Number(contentLength.trim());
+      if (Number.isFinite(declared) && declared > MAX_DISCOVERY_RESPONSE_BYTES) {
+        yield* cancelResponseBody(response);
+        return yield* failure(
+          "invalid_response",
+          `The endpoint response exceeded the ${MAX_DISCOVERY_RESPONSE_BYTES} byte limit.`,
+          { secret: apiKey },
+        );
+      }
+    }
+    const body = response.body;
+    if (body === null) {
+      const text = yield* Effect.tryPromise({
+        try: () => response.text(),
+        catch: (cause) =>
+          failure(
+            "network_error",
+            `Failed to read the model discovery response: ${causeDescription(cause)}`,
+            { secret: apiKey },
+          ),
+      });
+      if (new TextEncoder().encode(text).byteLength > MAX_DISCOVERY_RESPONSE_BYTES) {
+        return yield* failure(
+          "invalid_response",
+          `The endpoint response exceeded the ${MAX_DISCOVERY_RESPONSE_BYTES} byte limit.`,
+          { secret: apiKey },
+        );
+      }
+      return text;
+    }
+    const reader = body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    const chunks: Array<string> = [];
+    let totalBytes = 0;
+    const cancelReader = () =>
+      Effect.promise(async () => {
+        await reader.cancel().catch(() => {});
+      });
+    const readLoop = Effect.gen(function* () {
+      for (;;) {
+        const { done, value } = yield* Effect.tryPromise({
+          try: () => reader.read(),
+          catch: (cause) =>
+            failure(
+              "network_error",
+              `Failed to read the model discovery response: ${causeDescription(cause)}`,
+              { secret: apiKey },
+            ),
+        });
+        if (done) break;
+        if (value === undefined) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_DISCOVERY_RESPONSE_BYTES) {
+          yield* cancelReader();
+          return yield* failure(
+            "invalid_response",
+            `The endpoint response exceeded the ${MAX_DISCOVERY_RESPONSE_BYTES} byte limit.`,
+            { secret: apiKey },
+          );
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      return chunks.join("");
+    });
+    return yield* readLoop.pipe(Effect.onInterrupt(() => cancelReader()));
+  });
+
+  const attempt = Effect.gen(function* () {
+    let response = yield* performRequest(
       relayDiscoveryRequestHeaders({
         protocol: input.protocol,
         apiKey,
         customHeaders: input.customHeaders,
-        bearerFallback: true,
       }),
     );
-  }
+    // 有的中转站只认 Bearer：Anthropic 协议在 401/403 时按同一密钥重试一次。
+    if (input.protocol === "anthropic" && ANTHROPIC_BEARER_FALLBACK_STATUSES.has(response.status)) {
+      yield* cancelResponseBody(response);
+      response = yield* performRequest(
+        relayDiscoveryRequestHeaders({
+          protocol: input.protocol,
+          apiKey,
+          customHeaders: input.customHeaders,
+          bearerFallback: true,
+        }),
+      );
+    }
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* statusFailure(response.status, apiKey);
-  }
+    if (response.status < 200 || response.status >= 300) {
+      yield* cancelResponseBody(response);
+      return yield* statusFailure(response.status, apiKey);
+    }
 
-  const body = yield* Effect.tryPromise({
-    try: () => response.json() as Promise<unknown>,
-    catch: () =>
-      failure("invalid_response", "The endpoint answered with a body that is not valid JSON.", {
-        secret: apiKey,
-      }),
+    const text = yield* readResponseText(response);
+    const decodedBody = decodeJsonBody(text);
+    if (Option.isNone(decodedBody)) {
+      return yield* failure(
+        "invalid_response",
+        "The endpoint answered with a body that is not valid JSON.",
+        { secret: apiKey },
+      );
+    }
+    const body = decodedBody.value;
+    const models = parseDiscoveredRelayModels(body);
+    if (models === undefined) {
+      return yield* failure(
+        "invalid_response",
+        "The endpoint answered without a model list: expected `data` or `models`.",
+        { secret: apiKey },
+      );
+    }
+    const result: DiscoverProviderModelsResult = {
+      models: [...models],
+      normalizedBaseUrl: endpoint.normalizedBaseUrl,
+      endpointUrl: endpoint.endpointUrl,
+    };
+    return result;
   });
-  const models = parseDiscoveredRelayModels(body);
-  if (models === undefined) {
-    return yield* failure(
-      "invalid_response",
-      "The endpoint answered without a model list: expected `data` or `models`.",
-      { secret: apiKey },
-    );
-  }
-  const result: DiscoverProviderModelsResult = {
-    models: [...models],
-    normalizedBaseUrl: endpoint.normalizedBaseUrl,
-    endpointUrl: endpoint.endpointUrl,
-  };
-  return result;
+
+  return yield* attempt.pipe(
+    Effect.timeoutOrElse({
+      duration: timeoutMs,
+      orElse: () =>
+        Effect.fail(
+          failure("network_error", `The endpoint did not answer within ${timeoutMs} ms.`, {
+            secret: apiKey,
+          }),
+        ),
+    }),
+    Effect.ensuring(Effect.sync(() => controller.abort())),
+  );
 });

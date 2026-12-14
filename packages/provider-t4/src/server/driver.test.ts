@@ -29,16 +29,19 @@ import {
 } from "@t4tools/provider-t4/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as fc from "fast-check";
@@ -47,6 +50,7 @@ import { T4_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
 import { t4HarnessEndpointIdentity } from "./conformance.ts";
 import {
   T4HarnessDriver,
+  mapSettings,
   t4HarnessPiModelSelection,
   t4HarnessPiModelSlug,
   t4HarnessProcessEnvironment,
@@ -76,6 +80,11 @@ const testHostLayer = Layer.effectContext(
       ...DEFAULT_SERVER_SETTINGS,
       t4HarnessEnabled: true,
     });
+    const settingsChanges = yield* Effect.acquireRelease(
+      PubSub.unbounded<ServerSettings>(),
+      PubSub.shutdown,
+    );
+    const changes = Stream.fromPubSub(settingsChanges);
     const host = ProviderHost.ProviderHost.of({
       compatibility: noCompatibilityPolicy,
       paths: {
@@ -88,8 +97,8 @@ const testHostLayer = Layer.effectContext(
       settings: {
         get: Ref.get(settings),
         withSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
-        changes: Stream.empty,
-        subscribe: Effect.succeed(Stream.empty),
+        changes,
+        subscribe: Effect.succeed(changes),
       },
       shouldRunBackgroundWork: Effect.fn("TestProviderHost.shouldRunBackgroundWork")(function () {
         return Effect.succeed(false);
@@ -109,7 +118,11 @@ const testHostLayer = Layer.effectContext(
     });
     return Context.make(ProviderHost.ProviderHost, host).pipe(
       Context.add(TestSettings, {
-        set: (next) => Ref.set(settings, next),
+        set: (next) =>
+          Ref.set(settings, next).pipe(
+            Effect.andThen(PubSub.publish(settingsChanges, next)),
+            Effect.asVoid,
+          ),
       }),
     );
   }),
@@ -188,7 +201,7 @@ const ultracodeIds = (snapshot: ServerProvider) =>
  * 最小 Pi RPC 替身：只回答注册/恢复线程需要的 get_state、模型列表与 get_entries。
  * 用于验证注入的 driver 能贯穿真实驱动，而不必启动 Pi。
  */
-function makeHandshakeSpawner(sessionFile: string) {
+function makeHandshakeSpawner(sessionFile: string, launches?: Array<ReadonlyArray<string>>) {
   const replyFor = (request: Record<string, unknown>): Record<string, unknown> => {
     const id = request["id"];
     const type = request["type"];
@@ -208,8 +221,11 @@ function makeHandshakeSpawner(sessionFile: string) {
       ...(data === undefined ? {} : { data }),
     };
   };
-  return ChildProcessSpawner.make(() =>
+  return ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
+      if (launches !== undefined && ChildProcess.isStandardCommand(command)) {
+        launches.push(command.args.map((arg) => String(arg)));
+      }
       const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -306,8 +322,9 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
     ),
   );
 
-  it.effect("keeps the T4 driver kind through open, register and resume", () =>
-    Effect.scoped(
+  it.effect("keeps the T4 driver kind through open, register and resume", () => {
+    const launches: Array<ReadonlyArray<string>> = [];
+    return Effect.scoped(
       Effect.gen(function* () {
         const instanceId = ProviderInstanceId.make("t4-driver-kind");
         // 共享 layer 的上一个用例关掉了 Labs，这里重新打开。
@@ -330,6 +347,10 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
         });
         assert.equal(runtime.driver, T4_HARNESS_DRIVER_KIND);
         assert.equal(runtime.providerSession.driver, T4_HARNESS_DRIVER_KIND);
+        assert.isTrue(
+          launches.some((args) => args.includes("--no-approve")),
+          "the Pi launch command must carry --no-approve",
+        );
 
         const providerThread = yield* runtime.ensureThread({
           threadId: ThreadId.make("thread-t4-driver-kind"),
@@ -346,9 +367,50 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
       }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
-          makeHandshakeSpawner("/pi-sessions/t4-harness.jsonl"),
+          makeHandshakeSpawner("/pi-sessions/t4-harness.jsonl", launches),
         ),
       ),
+    );
+  });
+});
+
+it.layer(layerTest)("T4 Harness Labs snapshot refresh", (it) => {
+  it.effect("maps settings to Pi settings with --no-approve", () =>
+    Effect.sync(() => {
+      const mapped = mapSettings(config);
+      assert.include(mapped.launchArgs.split(/\s+/u), "--no-approve");
+      assert.equal(mapped.binaryPath, config.binaryPath);
+      assert.equal(mapped.enabled, config.enabled);
+      assert.deepEqual(mapped.customModels, []);
+    }),
+  );
+
+  it.effect("refreshes the snapshot when t4HarnessEnabled toggles at runtime", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const instance = yield* create(ProviderInstanceId.make("t4-live-labs"));
+        const disabledSnapshots = yield* Deferred.make<ServerProvider>();
+        const enabledSnapshots = yield* Deferred.make<ServerProvider>();
+        yield* Effect.forkScoped(
+          instance.snapshot.streamChanges.pipe(
+            Stream.runForEach((snapshot) =>
+              snapshot.enabled
+                ? Deferred.succeed(enabledSnapshots, snapshot).pipe(Effect.asVoid)
+                : snapshot.message === "T4 Harness is disabled in Labs settings."
+                  ? Deferred.succeed(disabledSnapshots, snapshot).pipe(Effect.asVoid)
+                  : Effect.void,
+            ),
+          ),
+        );
+        yield* Effect.yieldNow;
+        const settings = yield* TestSettings;
+        yield* settings.set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: false });
+        const disabled = yield* Deferred.await(disabledSnapshots);
+        assert.isFalse(disabled.enabled);
+        yield* settings.set({ ...DEFAULT_SERVER_SETTINGS, t4HarnessEnabled: true });
+        const enabled = yield* Deferred.await(enabledSnapshots);
+        assert.isTrue(enabled.enabled);
+      }),
     ),
   );
 });

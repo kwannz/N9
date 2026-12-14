@@ -2849,6 +2849,67 @@ describe("structured handoff schema", () => {
   );
 });
 
+describe("room bot concurrent operations", () => {
+  it.effect("serializes 20 concurrent list, note and bot updates without losing data", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const bot = yield* harness.rooms.createBot({
+            name: "stress-bot",
+            persona: "initial",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const jobs = Array.from({ length: 20 }, (_, index) =>
+            Effect.gen(function* () {
+              const listed = yield* harness.rooms.listBots();
+              const note = yield* harness.rooms.addBotNote({
+                botId: bot.id,
+                text: `stress note ${index}\nsecond line`,
+                source: "person",
+              });
+              yield* harness.rooms.updateBotNote({
+                botId: bot.id,
+                noteId: note.noteId,
+                text: `stress note ${index} edited`,
+              });
+              yield* harness.rooms.updateBot({
+                botId: bot.id,
+                name: `stress-bot-${index}`,
+                persona: `persona ${index}`,
+              });
+              if (index % 2 === 0) {
+                yield* harness.rooms.removeBotNote({
+                  botId: bot.id,
+                  noteId: note.noteId,
+                });
+              }
+              return listed.bots.length;
+            }),
+          );
+          const counts = yield* Effect.all(jobs, { concurrency: 20 });
+          assert.lengthOf(counts, 20);
+          const notes = yield* harness.rooms.listBotNotes(bot.id);
+          assert.lengthOf(notes, 10);
+          for (const note of notes) {
+            assert.isFalse(note.text.includes("\n"));
+            assert.match(note.text, /^stress note \d+ edited$/u);
+          }
+          const finalBot = (yield* harness.rooms.listBots()).bots.find(
+            (candidate) => candidate.id === bot.id,
+          );
+          assert.isDefined(finalBot);
+          assert.match(finalBot?.persona ?? "", /^persona \d+$/u);
+          assert.match(finalBot?.name ?? "", /^stress-bot-\d+$/u);
+        }),
+      ).pipe(
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(db.dir, { recursive: true, force: true }))),
+      );
+    }),
+  );
+});
+
 describe("room member thread creation and Unicode bots", () => {
   it.effect(
     "creates a member thread when threadId is omitted and exposes the member immediately",

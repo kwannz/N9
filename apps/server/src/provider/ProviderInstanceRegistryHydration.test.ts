@@ -73,10 +73,14 @@ describe("layerSettingsWatcher", () => {
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<void>();
       let reloads = 0;
+      const rebuilds: Array<ReadonlyArray<ProviderInstanceId>> = [];
       const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
         reconcile: () => Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
-        rebuild: () => Effect.void,
+        rebuild: (instanceIds) =>
+          Effect.sync(() => {
+            rebuilds.push(instanceIds);
+          }),
         applySecret: () => Effect.succeed([]),
       });
       yield* Layer.build(
@@ -84,6 +88,7 @@ describe("layerSettingsWatcher", () => {
       );
       return {
         reloads: () => reloads,
+        rebuilds: () => rebuilds,
         // Changes run one at a time, so the repeat's reconcile means the first one's reload decision is done.
         change: (settings: ServerSettings) =>
           Queue.offerAll(changes, [settings, settings]).pipe(
@@ -107,5 +112,30 @@ describe("layerSettingsWatcher", () => {
         yield* change(yield* settings.updateSettings({ secretProviders: provider("Renamed") }));
         expect(reloads()).toBe(1);
       }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
+  );
+
+  effectIt.effect("rebuilds t4 instances in real time when t4HarnessEnabled toggles", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const t4InstanceId = ProviderInstanceId.make("t4_main");
+      const codexInstanceId = ProviderInstanceId.make("codex_work");
+      const initial = yield* settings.updateSettings({
+        t4HarnessEnabled: false,
+        providerInstances: {
+          [t4InstanceId]: { driver: ProviderDriverKind.make("t4"), enabled: true },
+          [codexInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+      });
+      const { rebuilds, change } = yield* watch(initial);
+
+      yield* change(yield* settings.updateSettings({ t4HarnessEnabled: true }));
+      expect(rebuilds()).toEqual([[t4InstanceId]]);
+
+      yield* change(yield* settings.updateSettings({ t4HarnessEnabled: false }));
+      expect(rebuilds()).toEqual([[t4InstanceId], [t4InstanceId]]);
+
+      yield* change(yield* settings.updateSettings({ enableProviderUpdateChecks: false }));
+      expect(rebuilds()).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
   );
 });
