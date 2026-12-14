@@ -74,7 +74,7 @@ function checkForkMigrationHistory(databasePath: string): { readonly reason?: st
     const recorded = new Map(rows.map((row) => [row.id, row.name]));
     const maxRecorded = Math.max(0, ...recorded.keys());
     for (const [id, name] of forkMigrationManifest) {
-      if (id >= maxRecorded) continue;
+      if (id > maxRecorded) continue;
       const actual = recorded.get(id);
       if (actual !== name) {
         return {

@@ -109,16 +109,17 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* (
 export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* (
   entries: ReadonlyArray<ForkMigration> = forkMigrations,
 ) {
+  if (entries.length === 0) return false;
+  yield* assertForkLedgerCompatible(entries);
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
   `;
   if (tables.length === 0) return true;
-  if (entries.length === 0) return false;
-  yield* assertForkLedgerCompatible(entries);
   const rows = yield* sql<{ readonly migration_id: number }>`
     SELECT migration_id FROM ${sql(FORK_MIGRATIONS_TABLE)}
   `;
-  const recorded = new Set(rows.map((row) => Number(row.migration_id)));
-  return entries.some(([name]) => !recorded.has(forkMigrationId(name)));
+  const maxRecorded =
+    rows.length === 0 ? -1 : Math.max(...rows.map((row) => Number(row.migration_id)));
+  return entries.some(([name]) => forkMigrationId(name) > maxRecorded);
 });

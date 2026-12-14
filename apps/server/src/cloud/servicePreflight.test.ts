@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { forkMigrationManifest } from "../persistence/ForkMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
@@ -131,6 +132,20 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(forkHole.status).toBe("blocked");
       expect(forkHole.status === "blocked" ? forkHole.reason : "").toContain(
         "5_F005_DynamicWorkflows",
+      );
+      const forkMaxRenamed = preflight(
+        makeForkDatabase(
+          "fork-max-renamed",
+          forkMigrationManifest.map(([id, name]) =>
+            id === forkMigrationManifest.at(-1)![0]
+              ? ([id, "F010_OldRenamed"] as const)
+              : ([id, name] as const),
+          ),
+        ),
+      );
+      expect(forkMaxRenamed.status).toBe("blocked");
+      expect(forkMaxRenamed.status === "blocked" ? forkMaxRenamed.reason : "").toContain(
+        "10_F010_RoomTimelineSourceMessageId",
       );
       expect(
         preflight(

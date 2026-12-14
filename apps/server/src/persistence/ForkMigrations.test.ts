@@ -130,14 +130,42 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("checks every manifest entry rather than only the highest recorded id", () =>
+  it.effect("reports a custom fork ledger as settled after its highest entry is recorded", () =>
     Effect.gen(function* () {
       yield* runMigrations({ toMigrationInclusive: 134 });
       yield* runForkMigrations(extraMigrations);
-      // Default entries 1..10 are absent from a custom ledger; they are pending, not a hole.
-      assert.isTrue(yield* hasPendingForkMigrations());
+      // Custom ids 101..102 are above default entries 1..10; the default manifest is not pending.
+      assert.isFalse(yield* hasPendingForkMigrations());
       assert.deepStrictEqual(yield* runForkMigrations(extraMigrations), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "logs started and finished together for a custom fork ledger under the default manifest",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations({ toMigrationInclusive: 134 });
+        yield* runForkMigrations(extraMigrations);
+        yield* runMigrations();
+        assert.isFalse(yield* hasPendingForkMigrations());
+
+        const messages: Array<string> = [];
+        const captureLogger = Logger.make(({ message }) => {
+          messages.push(Array.isArray(message) ? message.map(String).join(" ") : String(message));
+        });
+        assert.deepStrictEqual(
+          yield* runMigrations().pipe(Effect.provide(Logger.layer([captureLogger]))),
+          [],
+        );
+        const started = messages.some((msg) => msg.includes(DATABASE_MIGRATIONS_STARTED_MESSAGE));
+        const finished = messages.some((msg) => msg.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE));
+        assert.isFalse(
+          started && !finished,
+          `started without finished in ${JSON.stringify(messages)}`,
+        );
+        assert.isFalse(started);
+        assert.isFalse(finished);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("creates the branch's local issue tables through the fork ledger", () =>
