@@ -92,6 +92,29 @@ describe("reopenClosedView", () => {
     },
   );
 
+  it("restores a file preview tab's tabMode instead of turning it into a kept tab", async () => {
+    const panels = useRightPanelStore.getState();
+    panels.openFile(threadRef, "src/app.ts", 18, "preview");
+    const opened = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    const expected = opened.surfaces[0]!;
+    expect(expected.kind === "file" && expected.tabMode).toBe("preview");
+    panels.closeSurface(threadRef, expected.id);
+    const entries = useClosedViewStore.getState().entries;
+    expect(entries).toHaveLength(1);
+    const openPreview = vi.fn();
+    const reopened = await reopenClosedView(entries[0]!, {
+      openPreview,
+      workspaceAvailable: true,
+    });
+    expect(reopened).toBe(true);
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    expect(state.surfaces).toEqual([expect.objectContaining({ kind: "file", tabMode: "preview" })]);
+    expect(openPreview).not.toHaveBeenCalled();
+  });
+
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
     const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));

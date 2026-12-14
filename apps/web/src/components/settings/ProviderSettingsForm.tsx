@@ -251,7 +251,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Never", msg({ context: "option, never compact idle threads" })`Never`],
   ["Use default", msg("Use default")],
   ["Google account", msg("Google account")],
+  ["Gemini Enterprise", msg("Gemini Enterprise")],
   ["Gemini API key", msg("Gemini API key")],
+  ["Agent Platform (Vertex AI)", msg("Agent Platform (Vertex AI)")],
+  ["ACP Registry", msg("ACP Registry")],
   ["Local command", msg("Local command")],
   ["Endpoint URL", msg("Endpoint URL")],
   [
@@ -335,6 +338,10 @@ export function deriveProviderSettingsFields(
   value?: unknown,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
+  const resolveFallbackLabel = (key: string): string => {
+    const titleized = titleizeFieldKey(key);
+    return resolve(PACKAGE_FIELD_TEXT.get(titleized) ?? titleized);
+  };
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";
@@ -386,7 +393,7 @@ export function deriveProviderSettingsFields(
               ? resolve(msg("Executable"))
               : annotatedTitle !== undefined
                 ? packageFieldText(annotatedTitle, resolve)
-                : titleizeFieldKey(key),
+                : resolveFallbackLabel(key),
           ...(isLocalAcp && key === "commandPath"
             ? { description: resolve(msg("Executable name or path on this environment.")) }
             : annotatedDescription !== undefined

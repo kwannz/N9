@@ -193,22 +193,70 @@ export function RoomsPage() {
               )}
             </div>
           </aside>
-          {environmentId === null || selectedRoom === null ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-1 p-8 text-center">
-              <p className="font-medium">
-                <T>Pick a T4 Bots room</T>
-              </p>
-              <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Or create one and invite T4 Bots to work together.</T>
-              </p>
-            </div>
-          ) : (
+          {environmentId !== null && selectedRoom !== null ? (
             <RoomView
               key={selectedRoom.room.id}
               environmentId={environmentId}
               roomId={selectedRoom.room.id}
               onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
             />
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+              {environmentId === null ? (
+                <>
+                  <p className="font-medium">
+                    {asked === null ? (
+                      <T>Connect an environment to use T4 Bots.</T>
+                    ) : (
+                      <T>This environment is not connected.</T>
+                    )}
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Connect an environment in Settings to start using T4 Bots.</T>
+                  </p>
+                </>
+              ) : listQuery.error !== null ? (
+                <>
+                  <p role="alert" className="text-destructive text-sm">
+                    {listQuery.error}
+                  </p>
+                  <Button size="compact" variant="outline" onClick={() => listQuery.refresh()}>
+                    <T>Retry</T>
+                  </Button>
+                </>
+              ) : listQuery.isPending ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  <T>Loading T4 Bots rooms…</T>
+                </p>
+              ) : search.room !== undefined ? (
+                <>
+                  <p className="font-medium">
+                    <T>That T4 Bots room is not available.</T>
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Pick another room from the list or create a new one.</T>
+                  </p>
+                </>
+              ) : rooms.length === 0 ? (
+                <>
+                  <p className="font-medium">
+                    <T>No T4 Bots rooms yet.</T>
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Or create one and invite T4 Bots to work together.</T>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium">
+                    <T>Pick a T4 Bots room</T>
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Or create one and invite T4 Bots to work together.</T>
+                  </p>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -225,7 +273,7 @@ export function RoomsPage() {
       )}
       {addingMemberRoom === null || environmentId === null ? null : (
         <AddMemberDialog
-          key={`add-member:${addingMemberRoom.room.id}`}
+          key={`add-member:${environmentId}:${addingMemberRoom.room.id}`}
           environmentId={environmentId}
           room={addingMemberRoom}
           open={addingMemberTo !== null}

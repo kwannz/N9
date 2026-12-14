@@ -75,6 +75,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.relativePath === "string" &&
         (surface.revealLine === null || Number.isSafeInteger(surface.revealLine)) &&
         Number.isSafeInteger(surface.revealRequestId) &&
+        (surface.tabMode === undefined || surface.tabMode === "preview") &&
         (surface.attachment === undefined || isAttachment(surface.attachment))
       );
     case "device":

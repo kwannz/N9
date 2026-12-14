@@ -15,12 +15,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyCliRelayEnvironment,
   clearDiscoveredRelayModels,
+  cliRelayBaseUrlError,
   filterDiscoveredRelayModels,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
+  relayMissingCredentialGuidance,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
   type CliRelaySettingsDraft,
@@ -140,6 +142,105 @@ const arbitraryModelIds = fc.array(
   fc.oneof(cleanModelId, paddedModelId, fc.constant(""), fc.constant("   ")),
   { maxLength: 6 },
 );
+
+describe("cliRelayBaseUrlError", () => {
+  it("accepts an empty value and clean http(s) absolute URLs", () => {
+    for (const valid of [
+      "",
+      "   ",
+      "https://relay.example.com",
+      "http://localhost:8080/v1",
+      " https://relay.example.com/api/v1 ",
+    ]) {
+      expect(cliRelayBaseUrlError(valid)).toBeNull();
+    }
+  });
+
+  it("rejects relative, non-http(s), credential-bearing and query/hash URLs", () => {
+    for (const invalid of ["not-a-url", "relay.example.com/v1", "/v1"]) {
+      expect(cliRelayBaseUrlError(invalid)).toBe("invalid_url");
+    }
+    expect(cliRelayBaseUrlError("ftp://relay.example.com")).toBe("unsupported_protocol");
+    expect(cliRelayBaseUrlError("https://user:pass@relay.example.com")).toBe(
+      "embedded_credentials",
+    );
+    expect(cliRelayBaseUrlError("https://user@relay.example.com")).toBe("embedded_credentials");
+    expect(cliRelayBaseUrlError("https://relay.example.com/v1?key=1")).toBe("query_or_hash");
+    expect(cliRelayBaseUrlError("https://relay.example.com/v1#section")).toBe("query_or_hash");
+    expect(cliRelayBaseUrlError("https://relay.example.com/v1#")).toBe("query_or_hash");
+    expect(cliRelayBaseUrlError("https://relay.example.com/a b")).toBe("invalid_url");
+  });
+
+  it("∀ generated clean URLs validate, while credentials, query, hash and non-http schemes fail", () => {
+    const host = fc.stringMatching(/^[a-z0-9-]{1,12}(?:\.[a-z0-9-]{1,12}){0,2}$/);
+    const path = fc.array(fc.stringMatching(/^[A-Za-z0-9._~-]{1,10}$/), { maxLength: 3 });
+    const cleanUrl = fc
+      .tuple(fc.constantFrom("http", "https"), host, path)
+      .map(
+        ([protocol, hostname, segments]) =>
+          `${protocol}://${hostname}.example${segments.length === 0 ? "" : `/${segments.join("/")}`}`,
+      );
+
+    fc.assert(
+      fc.property(
+        cleanUrl,
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (base, addCredentials, addQuery, addHash) => {
+          expect(cliRelayBaseUrlError(base)).toBeNull();
+          expect(cliRelayBaseUrlError(`  ${base}  `)).toBeNull();
+
+          const withCredentials = addCredentials ? base.replace("://", "://user:pass@") : base;
+          const queried = addQuery
+            ? `${withCredentials}${withCredentials.includes("?") ? "&" : "?"}x=1`
+            : withCredentials;
+          const hashed = addHash ? `${queried}#frag` : queried;
+          if (addCredentials) {
+            expect(cliRelayBaseUrlError(hashed)).toBe("embedded_credentials");
+          } else if (addQuery || addHash) {
+            expect(cliRelayBaseUrlError(hashed)).toBe("query_or_hash");
+          } else {
+            expect(cliRelayBaseUrlError(hashed)).toBeNull();
+          }
+          expect(cliRelayBaseUrlError(base.replace(/^https?/, "ftp"))).toBe("unsupported_protocol");
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("relayMissingCredentialGuidance", () => {
+  it("distinguishes the add flow, unresolved secret references, and missing drafts", () => {
+    expect(relayMissingCredentialGuidance({ hasInstance: false, usesSecretReference: true })).toBe(
+      "save_instance_first",
+    );
+    expect(relayMissingCredentialGuidance({ hasInstance: false, usesSecretReference: false })).toBe(
+      "missing_credentials",
+    );
+    expect(relayMissingCredentialGuidance({ hasInstance: true, usesSecretReference: true })).toBe(
+      "secret_reference_unresolved",
+    );
+    expect(relayMissingCredentialGuidance({ hasInstance: true, usesSecretReference: false })).toBe(
+      "missing_credentials",
+    );
+
+    fc.assert(
+      fc.property(fc.boolean(), fc.boolean(), (hasInstance, usesSecretReference) => {
+        const guidance = relayMissingCredentialGuidance({ hasInstance, usesSecretReference });
+        expect(guidance).toBe(
+          !usesSecretReference
+            ? "missing_credentials"
+            : hasInstance
+              ? "secret_reference_unresolved"
+              : "save_instance_first",
+        );
+      }),
+      { numRuns: 250 },
+    );
+  });
+});
 
 describe("readCliRelayEnvironment", () => {
   it("trims the claude base URL and treats a redacted token as configured", () => {
@@ -287,6 +388,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             applied.slice(expectedOthers.length).every((entry) => reserved.has(entry.name)),
           ).toBe(true);
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -316,6 +418,7 @@ describe("applyCliRelayEnvironment invariants", () => {
           expect(readCliRelayEnvironment(driver, applied).hasApiKey).toBe(true);
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -337,6 +440,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             hasApiKey: false,
           });
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -350,6 +454,7 @@ describe("applyCliRelayEnvironment invariants", () => {
         expect(twice).toStrictEqual(once);
         expect(new Set(once.map((entry) => entry.name)).size).toBe(once.length);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -369,6 +474,7 @@ describe("applyCliRelayEnvironment invariants", () => {
             hasApiKey: draft.apiKey.trim().length > 0 || keptSecret,
           });
         }),
+        { numRuns: 250 },
       );
     },
   );
@@ -402,6 +508,7 @@ describe("parseManualRelayModelInput", () => {
         expect(parsed).toStrictEqual(normalizeModels(segments.map(([[, model]]) => model)));
         expect(parsed.every((model) => model.length > 0 && model === model.trim())).toBe(true);
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -484,7 +591,7 @@ describe("filterDiscoveredRelayModels", () => {
           }
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 250 },
     );
   });
 });
@@ -505,6 +612,7 @@ describe("relay model set algebra", () => {
         expect(merged.every((id) => id.length > 0 && id === id.trim())).toBe(true);
         expect(new Set(merged).size).toBe(merged.length);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -515,6 +623,8 @@ describe("relay model set algebra", () => {
     expect(toggleDiscoveredRelayModel([" a ", "b", "", " a "], " a ")).toStrictEqual(["b"]);
     expect(toggleDiscoveredRelayModel([], " gpt-4o ")).toStrictEqual(["gpt-4o"]);
     expect(toggleDiscoveredRelayModel(["gpt-4o"], "   ")).toStrictEqual(["gpt-4o"]);
+    expect(toggleDiscoveredRelayModel(["4-", "A"], "4-")).toStrictEqual(["A"]);
+    expect(toggleDiscoveredRelayModel(["A"], "4-")).toStrictEqual(["A", "4-"]);
 
     fc.assert(
       fc.property(
@@ -525,11 +635,15 @@ describe("relay model set algebra", () => {
           const expected = selected.includes(modelId)
             ? selected.filter((id) => id !== modelId)
             : [...selected, modelId];
+          const expectedRoundTrip = selected.includes(modelId)
+            ? [...selected.filter((id) => id !== modelId), modelId]
+            : selected;
 
           expect(toggled).toStrictEqual(expected);
-          expect(toggleDiscoveredRelayModel(toggled, modelId)).toStrictEqual(selected);
+          expect(toggleDiscoveredRelayModel(toggled, modelId)).toStrictEqual(expectedRoundTrip);
         },
       ),
+      { numRuns: 250 },
     );
   });
 
@@ -551,6 +665,7 @@ describe("relay model set algebra", () => {
           wasSelected && modelId.length > 0 ? [...remaining, modelId] : normalized,
         );
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -569,6 +684,7 @@ describe("relay model set algebra", () => {
         expect(selectedAll.every((id) => id.length > 0 && id === id.trim())).toBe(true);
         expect(selectAllDiscoveredRelayModels(selectedAll, discovered)).toStrictEqual(selectedAll);
       }),
+      { numRuns: 250 },
     );
   });
 
@@ -592,6 +708,7 @@ describe("relay model set algebra", () => {
         expect(cleared.every((id) => !discoveredSet.has(id))).toBe(true);
         expect(clearDiscoveredRelayModels(cleared, discovered)).toStrictEqual(cleared);
       }),
+      { numRuns: 250 },
     );
   });
 });
@@ -652,7 +769,7 @@ describe("providerDriverDiscoveryProtocol", () => {
           expect(result).toBeNull();
         }
       }),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 });
@@ -839,7 +956,7 @@ describe("mergeRelayCustomModels", () => {
           ).toStrictEqual(merged);
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
   });
 });

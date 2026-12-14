@@ -10645,6 +10645,7 @@
   "3237699bd13dd4bb": "Stop subagent",
   "492a438bf9dbd45d": "This side chat was deleted.",
   "255a537ab23ddd2d": "This thread is no longer available.",
+  "e78fbaab8f5608c8": "Loading thread…",
   "40e1974e273b1144": ["Skill ", ["label"]],
   "0b63f56d3b1ca80b": "No description is available for this skill.",
   "274e087f814611a7": "View instructions",
@@ -15965,6 +15966,7 @@
   "373b2d596e0d6651": "A bot becomes a room member through one thread in this room's project.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "New bot…",
+  "8e537622505ef7e5": "Loading bots…",
   "4680a96e5d3cd716": "Letters, digits, underscores or dashes, and unique on this machine.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Runtime mode limit",
@@ -15986,8 +15988,8 @@
   "cce49a6819116ac9": "Edit note",
   "ff24654e84731e74": "Proposed by the bot",
   "171cb53d132a1c5e": "Added by a person",
-  "ff90c856077e57e3": "Loading notes…",
   "ee372e40cf31837b": "Notes could not be loaded. Editing stays off until they are.",
+  "ff90c856077e57e3": "Loading notes…",
   "0fe5811407f794ec": "No notes yet.",
   "4e3fc0fd5484575f": "Add note",
   "d79e2fad28fc7cd7": "Read-only connection: notes cannot be changed here.",
@@ -16031,6 +16033,7 @@
   "a7fb2da6ddae4530": "Rotate session",
   "7f83cb8ec80c8375": "Loading persona…",
   "cf5f01cfd3308e33": "Persona could not be loaded.",
+  "e0a2c00e064e5287": "This bot is no longer available.",
   "a54d679601f2fe56": "Read-only connection: persona cannot be changed here.",
   "94a436b8f5449c7a": "Rolling summary",
   "8e9659b8f8934367": "Rebuilding…",
@@ -16070,6 +16073,32 @@
   "0aa34a7bc9811b45": "Pinned notes could not be loaded. Adding stays off until they are.",
   "8d2e38a7d3719cf5": "No pinned notes yet.",
   "111a44209dc6e701": "Remove",
+  "dd21e1f18dfcc2a6": [
+    "Pin text is limited to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bytes (currently",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " bytes"
+  ],
   "113ba0909ca4c919": "The pin board is full. Remove one first.",
   "9f20632581a1de90": "Pin",
   "bb2eceefd20d0422": "Read-only connection: pins cannot be changed here.",
@@ -16116,8 +16145,11 @@
   "5253b2ebd6c9e64b": "No T4 Bots rooms yet.",
   "b64caa335fca6053": "mentions",
   "c0850b88b708db27": "all",
-  "09ded482ac36c5c2": "Pick a T4 Bots room",
+  "bf6e7a16e3fbe5ed": "Connect an environment in Settings to start using T4 Bots.",
+  "1a0f197b9d4d59c3": "That T4 Bots room is not available.",
+  "a5806282c21a75e9": "Pick another room from the list or create a new one.",
   "72075313a5d94711": "Or create one and invite T4 Bots to work together.",
+  "09ded482ac36c5c2": "Pick a T4 Bots room",
   "e3c12bab85257cc2": "The room request failed.",
   "8ea93270a64cab1d": "Search project contents…",
   "3a69e037cacc240b": ["Search file contents in ", ["project"]],
@@ -16308,6 +16340,7 @@
   "2769938afa6ea521": "Instance ID must be 64 characters or fewer.",
   "26be4b5c77d7d068": "Instance ID must start with a letter and use only letters, digits, '-', or '_'.",
   "1353c99d1abbf66b": ["An instance named '", ["id"], "' already exists."],
+  "bdd4f321d5e8a584": "The settings update failed.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Optional",
   "b32fc56bbecf4451": [["provider"], " Workspace"],
@@ -16316,7 +16349,6 @@
   "41f5ded3b43327ed": "Local ACP command",
   "f2c54a3cbb70d886": "Local ACP",
   "b845e7c4b60b98a0": "Could not enable T4 Harness",
-  "bdd4f321d5e8a584": "The settings update failed.",
   "4d4bae0235d33bf5": "Could not add provider instance",
   "6b2748dff14da0f2": "Provider instance added",
   "2d287723ff1c491a": [["provider"], " instance '", ["instanceId"], "' was added."],
@@ -16348,6 +16380,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "No provider drivers are available on this environment. Ask an administrator to allow a provider.",
   "ad7e13b5449c0e58": "Connect a ChatGPT account instead",
   "87885e38700e366f": "Or choose from ACP Registry",
   "2b69552f9e747c4e": "Search registry",
@@ -18697,6 +18730,7 @@
   "e02e5f476042e71b": ["Clear ", ["field"]],
   "7933b7e2039e7160": "Variables",
   "105ecbbcd01f2146": "API keys, base URLs, and other per-instance CLI settings.",
+  "38dac586848d462c": "VARIABLE_NAME",
   "0cb6a967590dccb3": ["Environment variable name ", ["number"]],
   "8b7c490563b1d818": ["Remove environment variable ", ["name"]],
   "cf7fe486f775ae12": ["Mark environment variable ", ["name"], " as sensitive"],
@@ -18881,7 +18915,10 @@
   "25692f9f3c0e85da": "Registry default",
   "961b28144c57c466": "Never",
   "03061f8b23d9e122": "Google account",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Gemini API key",
+  "33cf868120557622": "Agent Platform (Vertex AI)",
+  "a1dd2ca7b02c0f85": "ACP Registry",
   "100e50358fc96dc1": "Local command",
   "f5b1b8a844c0bd76": "Endpoint URL",
   "6714322d2cc16303": "Base URL of the API endpoint, for example https://api.deepseek.com.",
@@ -19168,9 +19205,15 @@
   "d061e6b349414114": "Filter discovered models",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Remove ", ["model"]],
+  "e61925c0ee814428": "The Base URL must start with http:// or https://.",
+  "04c29989f419bd6f": "Remove the username and password from the Base URL.",
+  "2eb18b6d4e841718": "Remove the query string and fragment from the Base URL.",
+  "cdcb1302c4687b8a": "Enter a valid absolute http(s) URL, for example https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Could not fetch models from this endpoint. Check the URL and API key, then try again.",
   "80633a530a58de82": "The endpoint URL is invalid. Use an absolute http(s) URL without embedded credentials or a query string.",
   "a999a5ffb776900e": "This endpoint URL does not match the origin bound to the instance's saved API key, so the saved key was not sent. Enter the API key for the new address and fetch models again.",
+  "29b9bac21293c105": "Save this instance first, then fetch models. The server can only resolve a saved secret reference on an existing instance.",
+  "f735e1ce90f769e6": "The saved secret reference could not be resolved. Check the secret provider on this environment, or enter an API key above.",
   "a17ddb25b18932e1": "No API key is available for this endpoint. Enter an API key and fetch models again.",
   "8ebeafb6c605eb0d": "The endpoint rejected the API key (HTTP 401). Check the key and try again.",
   "4ed61221a1ac6813": "The endpoint refused this API key (HTTP 403). Check its permissions.",
@@ -19189,6 +19232,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Enter a Base URL first to fetch models.",
   "8f8048437dda737a": [
     "Endpoint:",
     " ",
@@ -21074,6 +21118,7 @@
   "a899361f5deb3476": "Any local files",
   "8c92f29a2b29adb5": "Uncommitted changes",
   "deb572d6e83f3818": "Edited tracked files",
+  "fe11fea98ad79ced": "The conformance check failed.",
   "c8fcc52cf1be7056": ["Workflow authoring (C11) failed: ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],

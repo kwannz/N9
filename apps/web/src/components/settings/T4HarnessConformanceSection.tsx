@@ -7,12 +7,13 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
 } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t4tools/client-runtime/state/runtime";
 import { useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -84,6 +85,7 @@ export function T4HarnessConformanceSection(props: {
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const run = useAtomCommand(serverEnvironment.runT4HarnessConformance);
   const canRun = useEnvironmentScope(props.environmentId ?? null, AuthOrchestrationOperateScope);
   const models = t4HarnessConformanceModels(props.config);
@@ -118,7 +120,10 @@ export function T4HarnessConformanceSection(props: {
     if (outcome._tag === "Success") {
       setSummary(summarizeConformanceResult(outcome.value));
     } else if (!isAtomCommandInterrupted(outcome)) {
-      setError(String(squashAtomCommandFailure(outcome)));
+      setError(
+        errorDisplayMessage(squashAtomCommandFailure(outcome), messages) ??
+          messages(msg("The conformance check failed.")),
+      );
     }
     setRunningKind(null);
   };

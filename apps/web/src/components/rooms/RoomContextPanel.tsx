@@ -9,13 +9,16 @@ import type {
   RoomTimelineItem,
 } from "@t4tools/contracts";
 import { msg, T, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOwnerWindow, isElementOfAnyWindow } from "../../lib/ownerWindow";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { RelativeTime } from "../RelativeTime";
 import { BotNotesEditor } from "./BotNotesEditor";
 import {
+  filterMemberRotations,
   filterSummaryUnits,
   handoffSummaryBody,
   parseRoomSummary,
@@ -68,6 +71,36 @@ export function RoomContextPanel(props: {
   });
   const [rebuildBusy, setRebuildBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const ownerWindow = useOwnerWindow();
+  const titleId = useId();
+  const panelRef = useRef<HTMLElement | null>(null);
+  const closePanel = useStableCallback(props.onClose);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- focuses the compact drawer on open, closes it on Escape, and restores focus to its trigger
+  useEffect(() => {
+    if (!props.compact) return;
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const previousFocus = panel.ownerDocument.activeElement;
+    panel.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closePanel();
+    };
+    ownerWindow.addEventListener("keydown", onKeyDown);
+    return () => {
+      ownerWindow.removeEventListener("keydown", onKeyDown);
+      if (
+        previousFocus !== null &&
+        isElementOfAnyWindow(previousFocus) &&
+        previousFocus.isConnected &&
+        "focus" in previousFocus &&
+        typeof previousFocus.focus === "function"
+      ) {
+        previousFocus.focus();
+      }
+    };
+  }, [closePanel, ownerWindow, props.compact]);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
     input: { roomId: props.roomId },
@@ -129,12 +162,12 @@ export function RoomContextPanel(props: {
     (member) => member.kind === "bot" && member.botId !== null,
   );
   const hostName = props.members.find((member) => member.kind === "human")?.name ?? "";
-  const rotation = overview?.rotations[0] ?? null;
+  const rotations = filterMemberRotations(overview?.rotations ?? [], props.members);
+  const rotation = rotations[0] ?? null;
   const rotationName =
     rotation === null
       ? null
-      : (props.members.find((member) => member.memberId === rotation.memberId)?.name ??
-        rotation.memberId);
+      : (props.members.find((member) => member.memberId === rotation.memberId)?.name ?? null);
 
   const jump = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
@@ -145,14 +178,19 @@ export function RoomContextPanel(props: {
 
   return (
     <aside
+      ref={panelRef}
+      role={props.compact ? "dialog" : undefined}
+      aria-modal={props.compact ? true : undefined}
+      aria-labelledby={props.compact ? titleId : undefined}
+      tabIndex={props.compact ? -1 : undefined}
       className={
         props.compact
-          ? "flex w-80 max-w-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
+          ? "flex w-80 max-w-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background outline-none"
           : "flex w-80 min-w-64 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
       }
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-        <h2 className="font-semibold text-sm">
+        <h2 id={titleId} className="font-semibold text-sm">
           <T>Room context</T>
         </h2>
         <Button size="compact" variant="ghost" onClick={props.onClose}>
@@ -173,8 +211,8 @@ export function RoomContextPanel(props: {
         <p className="border-b border-border/60 bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
           {m(msg`${{ name: rotationName }} started a new session`)}{" "}
           <RelativeTime timestamp={rotation.lastRotationAt} />
-          {overview !== null && overview.rotations.length > 1
-            ? ` · ${m(msg`${{ count: overview.rotations.length }} members rotated`)}`
+          {rotations.length > 1
+            ? ` · ${m(msg`${{ count: rotations.length }} members rotated`)}`
             : null}
         </p>
       )}
@@ -331,6 +369,11 @@ function BotPersonaEditor(props: {
           {props.loadError === null ? <T>Loading persona…</T> : <T>Persona could not be loaded.</T>}
         </p>
       )}
+      {props.loaded && props.bot === null ? (
+        <p className="text-xs text-muted-foreground">
+          <T>This bot is no longer available.</T>
+        </p>
+      ) : null}
       {botId === null ? null : (
         <>
           <Textarea

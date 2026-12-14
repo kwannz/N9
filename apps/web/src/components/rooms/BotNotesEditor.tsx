@@ -114,21 +114,32 @@ export function BotNotesEditor(props: {
           </span>
         ) : null}
       </div>
-      {!loaded ? (
-        <p
-          role={notesResult.error === null ? "status" : "alert"}
-          className={
-            notesResult.error === null
-              ? "text-xs text-muted-foreground"
-              : "text-xs text-destructive"
-          }
+      {notesResult.error !== null ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive"
         >
-          {notesResult.error === null ? (
-            <T>Loading notes…</T>
-          ) : (
+          <p>
             <T>Notes could not be loaded. Editing stays off until they are.</T>
-          )}
-        </p>
+          </p>
+          <p className="[overflow-wrap:anywhere]">{notesResult.error}</p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="w-fit"
+            onClick={() => notesResult.refresh()}
+          >
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : null}
+      {!loaded ? (
+        notesResult.error === null ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            <T>Loading notes…</T>
+          </p>
+        ) : null
       ) : notes.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           <T>No notes yet.</T>

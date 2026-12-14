@@ -25,6 +25,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type ProviderRelayDiscoveryProtocol,
   isManagedDriverAllowed,
+  isSecretReference,
 } from "@t4tools/contracts";
 
 import {
@@ -43,6 +44,7 @@ import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
+import { ManagedNotice } from "../ManagedPolicy";
 import { SecretInput } from "./SecretInput";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
@@ -60,6 +62,7 @@ import {
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
   resolveAcpRegistryWizardNavigation,
+  resolveAddProviderDriverSelection,
   resetRelaySelectionForPresetSwitch,
   resolveWizardNavigation,
   shouldEnableT4HarnessOnCreate,
@@ -70,13 +73,17 @@ import {
 } from "./AddProviderInstanceDialog.logic";
 import {
   RELAY_STATION_PRESETS,
+  cliRelayBaseUrlError,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
   type RelayStationPreset,
 } from "./providerRelay.logic";
-import { RelayModelDiscoverySection } from "./RelayModelDiscoverySection";
+import {
+  CliRelayBaseUrlErrorMessage,
+  RelayModelDiscoverySection,
+} from "./RelayModelDiscoverySection";
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
@@ -186,6 +193,7 @@ function CliRelayEndpointSection(props: {
   const baseUrlId = useId();
   const apiKeyId = useId();
   const [open, setOpen] = useState(false);
+  const baseUrlError = cliRelayBaseUrlError(props.baseUrl);
   return (
     <div className="rounded-lg border border-border/70">
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -220,7 +228,9 @@ function CliRelayEndpointSection(props: {
                 onChange={(event) => props.onChangeBaseUrl(event.target.value)}
                 placeholder={gt`https://api.example.com/v1`}
                 spellCheck={false}
+                aria-invalid={baseUrlError !== null || undefined}
               />
+              {baseUrlError === null ? null : <CliRelayBaseUrlErrorMessage error={baseUrlError} />}
             </div>
             <div className="grid gap-1">
               <label htmlFor={apiKeyId} className="text-xs font-medium text-foreground">
@@ -290,11 +300,11 @@ export function AddProviderInstanceDialog({
   const featuredDriverOptions = driverOptions.filter((option) => option.featured !== false);
   const moreDriverOptions = driverOptions.filter((option) => option.featured === false);
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const [driver, setDriver] = useState<ProviderDriverKind>(
-    () =>
-      (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
-      (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
-  );
+  const [selectedDriver, setDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
+  const hasNoAvailableDrivers = driverOptions.length === 0 && !acpRegistryAllowed;
+  const driver =
+    resolveAddProviderDriverSelection(providerClients.definitions, managedPolicy, selectedDriver) ??
+    selectedDriver;
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -382,6 +392,10 @@ export function AddProviderInstanceDialog({
     typeof configDraft.apiKey === "string" && configDraft.apiKey.trim().length > 0
       ? configDraft.apiKey
       : undefined;
+  const t4UsesSecretReference = isSecretReference(configDraft.apiKey);
+  const cliRelayBaseUrlIssue = isCliRelayDriver
+    ? cliRelayBaseUrlError(cliRelayDraft.baseUrl)
+    : null;
   const t4PresetPlaceholder = relayPlaceholderByDriver[driver] ?? null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
@@ -413,7 +427,9 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
-    setDriver(ProviderDriverKind.make(value));
+    const next = ProviderDriverKind.make(value);
+    if (!isManagedDriverAllowed(managedPolicy, next)) return;
+    setDriver(next);
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
   };
@@ -489,6 +505,7 @@ export function AddProviderInstanceDialog({
 
   const applyWizardNavigation = (navigation: WizardNavigation) => {
     if (isSaving || isPreparingRegistryAgent || createdInstanceId) return;
+    if (hasNoAvailableDrivers || !isManagedDriverAllowed(managedPolicy, driver)) return;
     if (navigation.kind === "blocked") {
       setHasAttemptedSubmit(true);
     }
@@ -590,7 +607,14 @@ export function AddProviderInstanceDialog({
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
-    if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
+    if (
+      hasNoAvailableDrivers ||
+      !isManagedDriverAllowed(managedPolicy, driver) ||
+      cliRelayBaseUrlIssue !== null ||
+      instanceIdError !== null ||
+      (isAcpRegistry && acpSelectionError !== null)
+    )
+      return;
 
     const pendingManualModels = parseManualRelayModelInput(relayDraftByDriver[driver] ?? "");
     const effectiveSelectedModels = mergeCustomRelayModels(selectedModels, pendingManualModels);
@@ -655,9 +679,7 @@ export function AddProviderInstanceDialog({
         type: "error",
         title: gt`Could not add provider instance`,
         description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-            : gt`The settings update failed.`,
+          thrownErrorMessage(error, resolveMessage) ?? m(msg("The settings update failed.")),
       });
       return;
     }
@@ -710,7 +732,12 @@ export function AddProviderInstanceDialog({
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
               steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS}
-              disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
+              disabled={
+                isSaving ||
+                isPreparingRegistryAgent ||
+                createdInstanceId !== null ||
+                hasNoAvailableDrivers
+              }
               identityStep={1}
               prerequisite={{ step: 0, error: acpSelectionError }}
               onNavigation={applyWizardNavigation}
@@ -720,7 +747,7 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              disabled={isSaving || isPreparingRegistryAgent}
+              disabled={isSaving || isPreparingRegistryAgent || hasNoAvailableDrivers}
               onNavigation={applyWizardNavigation}
             />
           )}
@@ -736,127 +763,147 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
-              <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
-                <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
-                  {gt({ context: "wizard step" })`Provider`}
-                </div>
-                <ProviderOptionGrid
-                  options={featuredDriverOptions}
-                  value={driver}
-                  disabled={isPreparingRegistryAgent}
-                  onValueChange={selectDriver}
-                  aria-labelledby="add-instance-driver-label"
-                />
-                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                {offerChatGptAccount &&
-                driver === "codex" &&
-                !driverLocks?.configKeys.has("setupMode") ? (
-                  <Button
-                    variant="ghost-muted"
-                    size="xs"
-                    className="w-fit"
-                    onClick={() => setAddingChatGptAccount(true)}
-                  >
-                    <T>Connect a ChatGPT account instead</T>
-                  </Button>
-                ) : null}
-              </div>
-
-              {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
-                <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
-                  <div className="flex pt-2">
-                    <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-                      {showMoreProviders ? gt`Show less` : gt`Show more`}
-                      <ChevronDownIcon
-                        aria-hidden
-                        className={cn("transition-transform", showMoreProviders && "rotate-180")}
-                      />
-                    </CollapsibleTrigger>
-                  </div>
-                  {/* WizardPanel already animates its height, so the fold opens without its own. */}
-                  <CollapsiblePanel animate={false}>
-                    <div className="space-y-4 pt-4">
-                      <ProviderOptionGrid
-                        options={moreDriverOptions}
-                        value={driver}
-                        disabled={isPreparingRegistryAgent}
-                        onValueChange={selectDriver}
-                        aria-label={gt`More providers`}
-                      />
-                      {!acpRegistryAllowed ? null : (
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                          <div aria-hidden className="flex-1 border-t border-border/70" />
-                          <span>
-                            <T>Or choose from ACP Registry</T>
-                          </span>
-                          <div aria-hidden className="flex-1 border-t border-border/70" />
-                        </div>
-                      )}
-                      {!acpRegistryAllowed ? null : isAcpRegistry && isManualAcpConfiguration ? (
-                        <div className="grid gap-4">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h3 className="text-sm font-medium text-foreground">
-                                {isLocalAcp ? gt`Local ACP command` : gt`Enter manually`}
-                              </h3>
-                              <p className="mt-0.5 text-xs text-muted-foreground">
-                                {isLocalAcp
-                                  ? gt`Run an installed ACP executable on ${{ environment: environmentLabel }}.`
-                                  : gt`Enter an official registry ID and any local executable or auth override.`}
-                              </p>
-                            </div>
-                            <Button
-                              onClick={() => {
-                                setIsManualAcpConfiguration(false);
-                                setHasAttemptedSubmit(false);
-                              }}
-                              size="xs"
-                              variant="ghost"
-                            >
-                              <T>Search registry</T>
-                            </Button>
-                          </div>
-                          <SettingsGroup variant="plain">
-                            <ProviderSettingsForm
-                              definition={driverOption}
-                              value={configDraft}
-                              idPrefix="add-provider-acpRegistry-manual"
-                              variant="settings"
-                              onChange={setConfigDraft}
-                              environmentId={environmentId}
-                            />
-                            {isLocalAcp ? (
-                              <ProviderEnvironmentSection
-                                environment={localEnvironment}
-                                onChange={setLocalEnvironment}
-                                secretSources={secretSources}
-                                environmentId={environmentId}
-                              />
-                            ) : null}
-                          </SettingsGroup>
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="text-2xs text-destructive">{acpSelectionError}</p>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <>
-                          <AcpRegistrySearchStep
-                            environmentId={environmentId}
-                            registry={registry}
-                            providerInstances={settings.providerInstances}
-                            onPrepared={handleAcpPrepared}
-                            onManualConfiguration={handleManualAcpConfiguration}
-                            onLocalConfiguration={handleLocalAcpConfiguration}
-                          />
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
-                          ) : null}
-                        </>
-                      )}
+              {hasNoAvailableDrivers ? (
+                <ManagedNotice>
+                  <T>
+                    No provider drivers are available on this environment. Ask an administrator to
+                    allow a provider.
+                  </T>
+                </ManagedNotice>
+              ) : (
+                <>
+                  <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
+                    <div
+                      id="add-instance-driver-label"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      {gt({ context: "wizard step" })`Provider`}
                     </div>
-                  </CollapsiblePanel>
-                </Collapsible>
-              ) : null}
+                    <ProviderOptionGrid
+                      options={featuredDriverOptions}
+                      value={driver}
+                      disabled={isPreparingRegistryAgent}
+                      onValueChange={selectDriver}
+                      aria-labelledby="add-instance-driver-label"
+                    />
+                    <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                    {offerChatGptAccount &&
+                    driver === "codex" &&
+                    !driverLocks?.configKeys.has("setupMode") ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="xs"
+                        className="w-fit"
+                        onClick={() => setAddingChatGptAccount(true)}
+                      >
+                        <T>Connect a ChatGPT account instead</T>
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
+                    <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
+                      <div className="flex pt-2">
+                        <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
+                          {showMoreProviders ? gt`Show less` : gt`Show more`}
+                          <ChevronDownIcon
+                            aria-hidden
+                            className={cn(
+                              "transition-transform",
+                              showMoreProviders && "rotate-180",
+                            )}
+                          />
+                        </CollapsibleTrigger>
+                      </div>
+                      {/* WizardPanel already animates its height, so the fold opens without its own. */}
+                      <CollapsiblePanel animate={false}>
+                        <div className="space-y-4 pt-4">
+                          <ProviderOptionGrid
+                            options={moreDriverOptions}
+                            value={driver}
+                            disabled={isPreparingRegistryAgent}
+                            onValueChange={selectDriver}
+                            aria-label={gt`More providers`}
+                          />
+                          {!acpRegistryAllowed ? null : (
+                            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                              <div aria-hidden className="flex-1 border-t border-border/70" />
+                              <span>
+                                <T>Or choose from ACP Registry</T>
+                              </span>
+                              <div aria-hidden className="flex-1 border-t border-border/70" />
+                            </div>
+                          )}
+                          {!acpRegistryAllowed ? null : isAcpRegistry &&
+                            isManualAcpConfiguration ? (
+                            <div className="grid gap-4">
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <h3 className="text-sm font-medium text-foreground">
+                                    {isLocalAcp ? gt`Local ACP command` : gt`Enter manually`}
+                                  </h3>
+                                  <p className="mt-0.5 text-xs text-muted-foreground">
+                                    {isLocalAcp
+                                      ? gt`Run an installed ACP executable on ${{ environment: environmentLabel }}.`
+                                      : gt`Enter an official registry ID and any local executable or auth override.`}
+                                  </p>
+                                </div>
+                                <Button
+                                  onClick={() => {
+                                    setIsManualAcpConfiguration(false);
+                                    setHasAttemptedSubmit(false);
+                                  }}
+                                  size="xs"
+                                  variant="ghost"
+                                >
+                                  <T>Search registry</T>
+                                </Button>
+                              </div>
+                              <SettingsGroup variant="plain">
+                                <ProviderSettingsForm
+                                  definition={driverOption}
+                                  value={configDraft}
+                                  idPrefix="add-provider-acpRegistry-manual"
+                                  variant="settings"
+                                  onChange={setConfigDraft}
+                                  environmentId={environmentId}
+                                />
+                                {isLocalAcp ? (
+                                  <ProviderEnvironmentSection
+                                    environment={localEnvironment}
+                                    onChange={setLocalEnvironment}
+                                    secretSources={secretSources}
+                                    environmentId={environmentId}
+                                  />
+                                ) : null}
+                              </SettingsGroup>
+                              {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                                <p className="text-2xs text-destructive">{acpSelectionError}</p>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <>
+                              <AcpRegistrySearchStep
+                                environmentId={environmentId}
+                                registry={registry}
+                                providerInstances={settings.providerInstances}
+                                onPrepared={handleAcpPrepared}
+                                onManualConfiguration={handleManualAcpConfiguration}
+                                onLocalConfiguration={handleLocalAcpConfiguration}
+                              />
+                              {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                                <p className="mt-2 text-2xs text-destructive">
+                                  {acpSelectionError}
+                                </p>
+                              ) : null}
+                            </>
+                          )}
+                        </div>
+                      </CollapsiblePanel>
+                    </Collapsible>
+                  ) : null}
+                </>
+              )}
 
               {isAcpRegistry && wizardStep === 1 && selectedAcp ? (
                 <div className="mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3">
@@ -1033,6 +1080,7 @@ export function AddProviderInstanceDialog({
                         protocol={t4DiscoveryProtocol}
                         baseUrl={t4BaseUrl}
                         apiKey={t4ApiKeyDraft}
+                        usesSecretReference={t4UsesSecretReference}
                         selectedModels={selectedModels}
                         onChangeSelectedModels={updateSelectedModels}
                         onDiscoveredModelsChange={updateDiscoveredModels}
@@ -1082,14 +1130,20 @@ export function AddProviderInstanceDialog({
               >
                 {wizardStep === 0 ? gt`Cancel` : gt`Back`}
               </Button>
-              {wizardStep === 0 && driver === "codex" ? (
+              {wizardStep === 0 && !hasNoAvailableDrivers && driver === "codex" ? (
                 <>
                   <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
                     <T>Configure manually</T>
                   </Button>
                   <Button
                     size="sm"
-                    disabled={isSaving || !canManageProviders || instanceIdError !== null}
+                    disabled={
+                      isSaving ||
+                      !canManageProviders ||
+                      hasNoAvailableDrivers ||
+                      instanceIdError !== null ||
+                      cliRelayBaseUrlIssue !== null
+                    }
                     onClick={() => void handleSave({ signIn: true })}
                   >
                     {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
@@ -1098,7 +1152,11 @@ export function AddProviderInstanceDialog({
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"
-                  disabled={isPreparingRegistryAgent}
+                  disabled={
+                    isPreparingRegistryAgent ||
+                    hasNoAvailableDrivers ||
+                    cliRelayBaseUrlIssue !== null
+                  }
                   onClick={() => navigateToStep(wizardStep + 1)}
                 >
                   <T>Next</T>
@@ -1106,7 +1164,12 @@ export function AddProviderInstanceDialog({
               ) : (
                 <Button
                   size="sm"
-                  disabled={isSaving || !canManageProviders}
+                  disabled={
+                    isSaving ||
+                    !canManageProviders ||
+                    hasNoAvailableDrivers ||
+                    cliRelayBaseUrlIssue !== null
+                  }
                   onClick={() => void handleSave()}
                 >
                   {isSaving

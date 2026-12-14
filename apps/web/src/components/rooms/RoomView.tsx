@@ -54,6 +54,7 @@ import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
+  reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
   type OptimisticRoomMessage,
@@ -367,9 +368,14 @@ export function RoomView(props: {
   };
   const startPost = (text: string): string => {
     const host = members.find((member) => member.kind === "human");
+    // oxlint-disable-next-line react/purity -- oxc#27309 flags clock reads in event handlers; optimistic posts need a unique local id.
     const localId = `post-${optimisticPosts.length}-${Date.now()}`;
+    let afterOrder = -Infinity;
+    for (const item of items) {
+      if (item.type === "message") afterOrder = Math.max(afterOrder, item.order);
+    }
     setOptimisticPosts((current) => [
-      ...current,
+      ...reclaimDeliveredOptimisticMessages(current, items, props.roomId),
       {
         roomId: props.roomId,
         localId,
@@ -377,13 +383,18 @@ export function RoomView(props: {
         author: { kind: "human", name: host?.name ?? "" },
         text,
         createdAt: new Date().toISOString(),
+        afterOrder,
       },
     ]);
     pinnedToBottom.current = true;
     return localId;
   };
   const failPost = (localId: string) =>
-    setOptimisticPosts((current) => current.filter((post) => post.localId !== localId));
+    setOptimisticPosts((current) =>
+      reclaimDeliveredOptimisticMessages(current, items, props.roomId).filter(
+        (post) => post.localId !== localId,
+      ),
+    );
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

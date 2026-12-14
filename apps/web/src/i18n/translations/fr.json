@@ -10865,6 +10865,7 @@
   "3237699bd13dd4bb": "Arrêter le sous-agent",
   "492a438bf9dbd45d": "Cette discussion annexe a été supprimée.",
   "255a537ab23ddd2d": "Ce fil n’est plus disponible.",
+  "e78fbaab8f5608c8": "Chargement du fil…",
   "40e1974e273b1144": ["Skill ", ["label"]],
   "0b63f56d3b1ca80b": "Aucune description n’est disponible pour ce skill.",
   "274e087f814611a7": "Voir les instructions",
@@ -16216,6 +16217,7 @@
   "373b2d596e0d6651": "Un bot devient membre de la salle par un fil dans le projet de cette salle.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "Nouveau bot…",
+  "8e537622505ef7e5": "Chargement des bots…",
   "4680a96e5d3cd716": "Lettres, chiffres, traits de soulignement ou tirets, unique sur cette machine.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Limite du mode d'exécution",
@@ -16237,8 +16239,8 @@
   "cce49a6819116ac9": "Modifier la note",
   "ff24654e84731e74": "Proposée par le bot",
   "171cb53d132a1c5e": "Ajouté par une personne",
-  "ff90c856077e57e3": "Chargement des notes…",
   "ee372e40cf31837b": "Les notes n'ont pas pu être chargées. L'édition reste désactivée jusqu'à leur chargement.",
+  "ff90c856077e57e3": "Chargement des notes…",
   "0fe5811407f794ec": "Pas encore de notes.",
   "4e3fc0fd5484575f": "Ajouter une note",
   "d79e2fad28fc7cd7": "Connexion en lecture seule : les notes ne peuvent pas être modifiées ici.",
@@ -16282,6 +16284,7 @@
   "a7fb2da6ddae4530": "Rotate session",
   "7f83cb8ec80c8375": "Chargement de la persona…",
   "cf5f01cfd3308e33": "Impossible de charger la persona.",
+  "e0a2c00e064e5287": "Ce bot n’est plus disponible.",
   "a54d679601f2fe56": "Connexion en lecture seule : la persona ne peut pas être modifiée ici.",
   "94a436b8f5449c7a": "Résumé glissant",
   "8e9659b8f8934367": "Rebuilding…",
@@ -16328,6 +16331,31 @@
   "0aa34a7bc9811b45": "Les notes épinglées n'ont pas pu être chargées. L'ajout reste désactivé jusqu'à leur chargement.",
   "8d2e38a7d3719cf5": "Pas encore de notes épinglées.",
   "111a44209dc6e701": "Supprimer",
+  "dd21e1f18dfcc2a6": [
+    "Le texte de l’épingle est limité à ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " octets (actuellement ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " octets"
+  ],
   "113ba0909ca4c919": "Le tableau d'épingles est plein. Retires-en une d'abord.",
   "9f20632581a1de90": "Épingler",
   "bb2eceefd20d0422": "Connexion en lecture seule : les épingles ne peuvent pas être modifiées ici.",
@@ -16374,8 +16402,11 @@
   "5253b2ebd6c9e64b": "Aucun salon T4 Bots pour l'instant.",
   "b64caa335fca6053": "mentions",
   "c0850b88b708db27": "tous",
-  "09ded482ac36c5c2": "Choisissez un salon T4 Bots",
+  "bf6e7a16e3fbe5ed": "Connectez un environnement dans Paramètres pour utiliser T4 Bots.",
+  "1a0f197b9d4d59c3": "Cette salle T4 Bots n’est pas disponible.",
+  "a5806282c21a75e9": "Choisissez une autre salle dans la liste ou créez-en une nouvelle.",
   "72075313a5d94711": "Ou créez-en un et invitez des T4 Bots à collaborer.",
+  "09ded482ac36c5c2": "Choisissez un salon T4 Bots",
   "e3c12bab85257cc2": "La requête de la salle a échoué.",
   "8ea93270a64cab1d": "Rechercher dans le contenu du projet…",
   "3a69e037cacc240b": ["Rechercher dans le contenu des fichiers de ", ["project"]],
@@ -16568,6 +16599,7 @@
   "2769938afa6ea521": "L’ID d’instance doit faire 64 caractères maximum.",
   "26be4b5c77d7d068": "L’ID d’instance doit commencer par une lettre et n’utiliser que des lettres, des chiffres, '-' ou '_'.",
   "1353c99d1abbf66b": ["Une instance nommée '", ["id"], "' existe déjà."],
+  "bdd4f321d5e8a584": "La mise à jour des paramètres a échoué.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Facultatif",
   "b32fc56bbecf4451": ["Espace de travail ", ["provider"]],
@@ -16576,7 +16608,6 @@
   "41f5ded3b43327ed": "Commande ACP locale",
   "f2c54a3cbb70d886": "ACP local",
   "b845e7c4b60b98a0": "Impossible d’activer T4 Harness",
-  "bdd4f321d5e8a584": "La mise à jour des paramètres a échoué.",
   "4d4bae0235d33bf5": "Impossible d’ajouter l’instance du fournisseur",
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "2d287723ff1c491a": ["L’instance ", ["provider"], " '", ["instanceId"], "' a été ajoutée."],
@@ -16608,6 +16639,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "Aucun pilote de fournisseur n’est disponible sur cet environnement. Demandez à un administrateur d’autoriser un fournisseur.",
   "ad7e13b5449c0e58": "Connecter plutôt un compte ChatGPT",
   "87885e38700e366f": "Ou choisissez dans l’ACP Registry",
   "2b69552f9e747c4e": "Rechercher dans le registre",
@@ -18988,6 +19020,7 @@
   "e02e5f476042e71b": ["Effacer ", ["field"]],
   "7933b7e2039e7160": "Variables",
   "105ecbbcd01f2146": "Clés d’API, URL de base et autres paramètres CLI propres à chaque instance.",
+  "38dac586848d462c": "NOM_VARIABLE",
   "0cb6a967590dccb3": ["Nom de la variable d’environnement ", ["number"]],
   "8b7c490563b1d818": ["Supprimer la variable d’environnement ", ["name"]],
   "cf7fe486f775ae12": ["Marquer la variable d’environnement ", ["name"], " comme sensible"],
@@ -19177,7 +19210,10 @@
   "25692f9f3c0e85da": "Valeur par défaut du registre",
   "961b28144c57c466": "Jamais",
   "03061f8b23d9e122": "Compte Google",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Clé d’API Gemini",
+  "33cf868120557622": "Plateforme d’agents (Vertex AI)",
+  "a1dd2ca7b02c0f85": "Registre ACP",
   "100e50358fc96dc1": "Commande locale",
   "f5b1b8a844c0bd76": "URL du point de terminaison",
   "6714322d2cc16303": "URL de base du point de terminaison API, par exemple https://api.deepseek.com.",
@@ -19472,9 +19508,15 @@
   "d061e6b349414114": "Filtrer les modèles découverts",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Retirer ", ["model"]],
+  "e61925c0ee814428": "L’URL de base doit commencer par http:// ou https://.",
+  "04c29989f419bd6f": "Supprimez le nom d’utilisateur et le mot de passe de l’URL de base.",
+  "2eb18b6d4e841718": "Supprimez la chaîne de requête et le fragment de l’URL de base.",
+  "cdcb1302c4687b8a": "Saisissez une URL http(s) absolue valide, par exemple https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Impossible de récupérer les modèles depuis ce point de connexion. Vérifiez l'URL et la clé API, puis réessayez.",
   "80633a530a58de82": "L'URL du point de connexion est invalide. Utilisez une URL http(s) absolue sans identifiants intégrés ni chaîne de requête.",
   "a999a5ffb776900e": "Cette URL de point de connexion ne correspond pas à l'origine liée à la clé API enregistrée de l'instance, la clé enregistrée n'a donc pas été envoyée. Saisissez la clé API de la nouvelle adresse et récupérez à nouveau les modèles.",
+  "29b9bac21293c105": "Enregistrez d’abord cette instance, puis récupérez les modèles. Le serveur ne peut résoudre une référence de secret enregistrée que sur une instance existante.",
+  "f735e1ce90f769e6": "La référence de secret enregistrée n’a pas pu être résolue. Vérifiez le fournisseur de secrets sur cet environnement ou saisissez une clé API ci-dessus.",
   "a17ddb25b18932e1": "Aucune clé API n'est disponible pour ce point de connexion. Saisissez une clé API et récupérez à nouveau les modèles.",
   "8ebeafb6c605eb0d": "Le point de connexion a rejeté la clé API (HTTP 401). Vérifiez la clé et réessayez.",
   "4ed61221a1ac6813": "Le point de connexion a refusé cette clé API (HTTP 403). Vérifiez ses autorisations.",
@@ -19493,6 +19535,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Saisissez d’abord une URL de base pour récupérer les modèles.",
   "8f8048437dda737a": [
     "Point de connexion :",
     " ",
@@ -21386,6 +21429,7 @@
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
+  "fe11fea98ad79ced": "La vérification de conformité a échoué.",
   "c8fcc52cf1be7056": ["Échec de la création de workflows (C11) : ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],

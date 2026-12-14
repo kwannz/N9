@@ -4,7 +4,7 @@
 import type { EnvironmentId, RoomReplyPolicy, ThreadId } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -25,6 +25,24 @@ import { roomCommandFailure } from "./roomCommandResult";
 
 const DEFAULT_HANDOFF_LIMIT = 8;
 
+interface CreateRoomFormState {
+  readonly name: string;
+  readonly hostThreadId: ThreadId | null;
+  readonly replyPolicy: RoomReplyPolicy;
+  readonly handoffLimit: string;
+  readonly submitting: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_FORM: CreateRoomFormState = {
+  name: "",
+  hostThreadId: null,
+  replyPolicy: "mentions",
+  handoffLimit: String(DEFAULT_HANDOFF_LIMIT),
+  submitting: false,
+  error: null,
+};
+
 export function CreateRoomDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
@@ -35,12 +53,34 @@ export function CreateRoomDialog(props: {
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const [name, setName] = useState("");
-  const [hostThreadId, setHostThreadId] = useState<ThreadId | null>(null);
-  const [replyPolicy, setReplyPolicy] = useState<RoomReplyPolicy>("mentions");
-  const [handoffLimit, setHandoffLimit] = useState(String(DEFAULT_HANDOFF_LIMIT));
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}`;
+  const [storedForm, setStoredForm] = useState<{
+    readonly scope: string;
+    readonly form: CreateRoomFormState;
+  }>(() => ({ scope: scopeKey, form: EMPTY_FORM }));
+  const form = storedForm.scope === scopeKey ? storedForm.form : EMPTY_FORM;
+  const updateForm = (patch: Partial<CreateRoomFormState>) => {
+    setStoredForm((current) => {
+      const base = current.scope === scopeKey ? current.form : EMPTY_FORM;
+      return { scope: scopeKey, form: { ...base, ...patch } };
+    });
+  };
+  const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
+  const activeScopeRef = useRef(scopeKey);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- ignores async command results after unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const { name, hostThreadId, replyPolicy, handoffLimit, submitting, error } = form;
 
   const projectTitles = new Map(snapshot?.projects.map((project) => [project.id, project.title]));
   const threads = (snapshot?.threads ?? [])
@@ -51,10 +91,16 @@ export function CreateRoomDialog(props: {
   const valid =
     name.trim().length > 0 && host !== null && Number.isFinite(limit) && limit >= 0 && !submitting;
 
+  const resetAndClose = () => {
+    if (submitting) return;
+    resetForm();
+    props.onOpenChange(false);
+  };
+
   const submit = async () => {
     if (!valid || host === null) return;
-    setSubmitting(true);
-    setError(null);
+    const submitScope = scopeKey;
+    updateForm({ submitting: true, error: null });
     const result = await create({
       environmentId: props.environmentId,
       input: {
@@ -65,21 +111,29 @@ export function CreateRoomDialog(props: {
         handoffLimit: limit,
       },
     });
-    setSubmitting(false);
+    if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      setError(failure);
+      updateForm({ submitting: false, error: failure });
       return;
     }
     if (result._tag === "Success") {
-      setName("");
-      setHostThreadId(null);
+      resetForm();
       props.onCreated(result.value.room.id);
+      return;
     }
+    updateForm({ submitting: false });
   };
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open && submitting) return;
+        if (!open) resetForm();
+        props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="sm:max-w-lg">
         <form
           onSubmit={(event) => {
@@ -105,7 +159,8 @@ export function CreateRoomDialog(props: {
               </span>
               <Input
                 value={name}
-                onChange={(event) => setName(event.currentTarget.value)}
+                disabled={submitting}
+                onChange={(event) => updateForm({ name: event.currentTarget.value })}
                 placeholder={gt`release room`}
                 autoFocus
               />
@@ -116,8 +171,11 @@ export function CreateRoomDialog(props: {
               </span>
               <Select
                 value={hostThreadId}
+                disabled={submitting}
                 onValueChange={(value) =>
-                  setHostThreadId(typeof value === "string" ? (value as ThreadId) : null)
+                  updateForm({
+                    hostThreadId: typeof value === "string" ? (value as ThreadId) : null,
+                  })
                 }
               >
                 <SelectTrigger aria-label={gt`Host thread`}>
@@ -146,7 +204,10 @@ export function CreateRoomDialog(props: {
               </span>
               <Select
                 value={replyPolicy}
-                onValueChange={(value) => setReplyPolicy(value === "all" ? "all" : "mentions")}
+                disabled={submitting}
+                onValueChange={(value) =>
+                  updateForm({ replyPolicy: value === "all" ? "all" : "mentions" })
+                }
               >
                 <SelectTrigger aria-label={gt`Who replies`}>
                   <SelectValue>
@@ -174,8 +235,9 @@ export function CreateRoomDialog(props: {
               <Input
                 type="number"
                 min={0}
+                disabled={submitting}
                 value={handoffLimit}
-                onChange={(event) => setHandoffLimit(event.currentTarget.value)}
+                onChange={(event) => updateForm({ handoffLimit: event.currentTarget.value })}
                 aria-label={gt`Handoff limit`}
               />
               <span className="text-xs text-muted-foreground">
@@ -189,7 +251,7 @@ export function CreateRoomDialog(props: {
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
+            <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={!valid || !canCreate}>

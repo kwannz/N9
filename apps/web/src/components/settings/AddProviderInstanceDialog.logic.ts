@@ -161,6 +161,35 @@ export function filterAddProviderDriverOptions<
   );
 }
 
+/** 当前选中驱动失效时自动落到首个策略允许的驱动，无可用项时返回 null。 */
+export function resolveAddProviderDriverSelection<
+  Option extends {
+    readonly driverKind: ProviderDriverKind;
+    readonly featured?: boolean | undefined;
+  },
+>(
+  options: ReadonlyArray<Option>,
+  managedPolicy: ManagedPolicySummary | undefined,
+  currentDriver: ProviderDriverKind | null | undefined,
+): ProviderDriverKind | null {
+  const allowed = filterAddProviderDriverOptions(options, managedPolicy);
+  if (
+    currentDriver !== null &&
+    currentDriver !== undefined &&
+    isManagedDriverAllowed(managedPolicy, currentDriver) &&
+    (currentDriver === ACP_REGISTRY_DRIVER_KIND ||
+      allowed.some((option) => option.driverKind === currentDriver))
+  ) {
+    return currentDriver;
+  }
+  const featured = allowed.find((option) => option.featured !== false);
+  if (featured !== undefined) return featured.driverKind;
+  if (allowed.length > 0) return allowed[0]!.driverKind;
+  return isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND)
+    ? ACP_REGISTRY_DRIVER_KIND
+    : null;
+}
+
 /** 新建 t4 实例时若 Labs 开关尚未开启，随创建一并打开。 */
 export function shouldEnableT4HarnessOnCreate(
   driver: ProviderDriverKind,

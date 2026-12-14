@@ -323,7 +323,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
         </>
       )}
-      {roomsLabsEnabled ? (
+      {!isOnUtilityPage && roomsLabsEnabled ? (
         <SidebarUtilityItem icon={<BotIcon />} label={gt`T4 Bots`} onClick={handleT4BotsClick} />
       ) : null}
       <SidebarThreadUndoNotice />

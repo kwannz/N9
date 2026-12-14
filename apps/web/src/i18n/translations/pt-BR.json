@@ -10829,6 +10829,7 @@
   "3237699bd13dd4bb": "Parar subagente",
   "492a438bf9dbd45d": "Este chat paralelo foi excluído.",
   "255a537ab23ddd2d": "Esta thread não está mais disponível.",
+  "e78fbaab8f5608c8": "Carregando thread…",
   "40e1974e273b1144": ["Skill ", ["label"]],
   "0b63f56d3b1ca80b": "Não há descrição disponível para esta skill.",
   "274e087f814611a7": "Ver instruções",
@@ -16175,6 +16176,7 @@
   "373b2d596e0d6651": "Um bot se torna membro da sala por meio de uma thread no projeto desta sala.",
   "4eb9f15722252eaf": "Bot",
   "aecc7973e360ec49": "Novo bot…",
+  "8e537622505ef7e5": "Carregando bots…",
   "4680a96e5d3cd716": "Letras, dígitos, sublinhados ou hífens, e único nesta máquina.",
   "675af42834a10ce8": "Persona",
   "aea35dbc8aa1be92": "Limite do modo de execução",
@@ -16196,8 +16198,8 @@
   "cce49a6819116ac9": "Editar nota",
   "ff24654e84731e74": "Proposta pelo bot",
   "171cb53d132a1c5e": "Adicionado por uma pessoa",
-  "ff90c856077e57e3": "Carregando notas…",
   "ee372e40cf31837b": "Não foi possível carregar as notas. A edição fica desativada até que carreguem.",
+  "ff90c856077e57e3": "Carregando notas…",
   "0fe5811407f794ec": "Ainda não há notas.",
   "4e3fc0fd5484575f": "Adicionar nota",
   "d79e2fad28fc7cd7": "Conexão somente leitura: as notas não podem ser alteradas aqui.",
@@ -16241,6 +16243,7 @@
   "a7fb2da6ddae4530": "Rotate session",
   "7f83cb8ec80c8375": "Carregando persona…",
   "cf5f01cfd3308e33": "Não foi possível carregar a persona.",
+  "e0a2c00e064e5287": "Este bot não está mais disponível.",
   "a54d679601f2fe56": "Conexão somente leitura: a persona não pode ser alterada aqui.",
   "94a436b8f5449c7a": "Resumo contínuo",
   "8e9659b8f8934367": "Rebuilding…",
@@ -16287,6 +16290,31 @@
   "0aa34a7bc9811b45": "Não foi possível carregar as notas fixadas. Adicionar fica desativado até que carreguem.",
   "8d2e38a7d3719cf5": "Ainda não há notas fixadas.",
   "111a44209dc6e701": "Remover",
+  "dd21e1f18dfcc2a6": [
+    "O texto do pin é limitado a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bytes (atualmente ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "e86d819e3d7f297a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " bytes"
+  ],
   "113ba0909ca4c919": "O quadro de fixadas está cheio. Remova uma primeiro.",
   "9f20632581a1de90": "Fixar",
   "bb2eceefd20d0422": "Conexão somente leitura: as fixadas não podem ser alteradas aqui.",
@@ -16333,8 +16361,11 @@
   "5253b2ebd6c9e64b": "Ainda não há salas dos T4 Bots.",
   "b64caa335fca6053": "menções",
   "c0850b88b708db27": "todos",
-  "09ded482ac36c5c2": "Escolha uma sala dos T4 Bots",
+  "bf6e7a16e3fbe5ed": "Conecte um ambiente em Configurações para usar o T4 Bots.",
+  "1a0f197b9d4d59c3": "Essa sala do T4 Bots não está disponível.",
+  "a5806282c21a75e9": "Escolha outra sala na lista ou crie uma nova.",
   "72075313a5d94711": "Ou crie uma e convide os T4 Bots para trabalhar em conjunto.",
+  "09ded482ac36c5c2": "Escolha uma sala dos T4 Bots",
   "e3c12bab85257cc2": "A requisição da sala falhou.",
   "8ea93270a64cab1d": "Pesquisar no conteúdo do projeto…",
   "3a69e037cacc240b": ["Pesquisar no conteúdo dos arquivos de ", ["project"]],
@@ -16527,6 +16558,7 @@
   "2769938afa6ea521": "O ID da instância precisa ter até 64 caracteres.",
   "26be4b5c77d7d068": "O ID da instância precisa começar com uma letra e usar só letras, dígitos, '-' ou '_'.",
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
+  "bdd4f321d5e8a584": "Falha ao atualizar as configurações.",
   "37a6cad342cedf01": "https://api.example.com/v1",
   "e2308f51e089a1a7": "Opcional",
   "b32fc56bbecf4451": ["Workspace do ", ["provider"]],
@@ -16535,7 +16567,6 @@
   "41f5ded3b43327ed": "Comando ACP local",
   "f2c54a3cbb70d886": "ACP local",
   "b845e7c4b60b98a0": "Não foi possível ativar o T4 Harness",
-  "bdd4f321d5e8a584": "Falha ao atualizar as configurações.",
   "4d4bae0235d33bf5": "Não foi possível adicionar a instância do provedor",
   "6b2748dff14da0f2": "Instância do provedor adicionada",
   "2d287723ff1c491a": ["A instância '", ["instanceId"], "' do ", ["provider"], " foi adicionada."],
@@ -16567,6 +16598,7 @@
     },
     "."
   ],
+  "2d280873410b1917": "Nenhum driver de provedor está disponível neste ambiente. Peça a um administrador para permitir um provedor.",
   "ad7e13b5449c0e58": "Conectar uma conta do ChatGPT",
   "87885e38700e366f": "Ou escolha no ACP Registry",
   "2b69552f9e747c4e": "Pesquisar no registro",
@@ -18928,6 +18960,7 @@
   "e02e5f476042e71b": ["Limpar ", ["field"]],
   "7933b7e2039e7160": "Variáveis",
   "105ecbbcd01f2146": "Chaves de API, URLs base e outras configurações de CLI por instância.",
+  "38dac586848d462c": "NOME_VARIAVEL",
   "0cb6a967590dccb3": ["Nome da variável de ambiente ", ["number"]],
   "8b7c490563b1d818": ["Remover a variável de ambiente ", ["name"]],
   "cf7fe486f775ae12": ["Marcar a variável de ambiente ", ["name"], " como sensível"],
@@ -19113,7 +19146,10 @@
   "25692f9f3c0e85da": "Padrão do registro",
   "961b28144c57c466": "Nunca",
   "03061f8b23d9e122": "Conta Google",
+  "fd8865272ef4e715": "Gemini Enterprise",
   "acb057fb20f6832a": "Chave de API do Gemini",
+  "33cf868120557622": "Plataforma de agentes (Vertex AI)",
+  "a1dd2ca7b02c0f85": "Registro ACP",
   "100e50358fc96dc1": "Comando local",
   "f5b1b8a844c0bd76": "URL do endpoint",
   "6714322d2cc16303": "URL base do endpoint da API, por exemplo https://api.deepseek.com.",
@@ -19396,9 +19432,15 @@
   "d061e6b349414114": "Filtrar modelos descobertos",
   "4f71be31e455661c": "model-id-1, model-id-2",
   "77dbdb1f4b8a0e94": ["Remover ", ["model"]],
+  "e61925c0ee814428": "O URL base deve começar com http:// ou https://.",
+  "04c29989f419bd6f": "Remova o nome de usuário e a senha do URL base.",
+  "2eb18b6d4e841718": "Remova a string de consulta e o fragmento do URL base.",
+  "cdcb1302c4687b8a": "Insira um URL http(s) absoluto válido, por exemplo https://api.example.com/v1.",
   "4ea2f3ae3f3bc5a3": "Não foi possível buscar modelos deste endpoint. Verifique a URL e a chave de API e tente novamente.",
   "80633a530a58de82": "A URL do endpoint é inválida. Use uma URL http(s) absoluta sem credenciais incorporadas nem string de consulta.",
   "a999a5ffb776900e": "Esta URL de endpoint não corresponde à origem vinculada à chave de API salva da instância, então a chave salva não foi enviada. Informe a chave de API do novo endereço e busque os modelos novamente.",
+  "29b9bac21293c105": "Salve esta instância primeiro e depois busque os modelos. O servidor só consegue resolver uma referência de segredo salva em uma instância existente.",
+  "f735e1ce90f769e6": "Não foi possível resolver a referência de segredo salva. Verifique o provedor de segredos neste ambiente ou insira uma chave de API acima.",
   "a17ddb25b18932e1": "Nenhuma chave de API está disponível para este endpoint. Informe uma chave de API e busque os modelos novamente.",
   "8ebeafb6c605eb0d": "O endpoint rejeitou a chave de API (HTTP 401). Verifique a chave e tente novamente.",
   "4ed61221a1ac6813": "O endpoint recusou esta chave de API (HTTP 403). Verifique as permissões.",
@@ -19417,6 +19459,7 @@
       "v": "v"
     }
   ],
+  "d333ae22edb952d3": "Insira primeiro um URL base para buscar modelos.",
   "8f8048437dda737a": [
     "Endpoint:",
     " ",
@@ -21307,6 +21350,7 @@
   "a899361f5deb3476": "Quaisquer arquivos locais",
   "8c92f29a2b29adb5": "Alterações sem commit",
   "deb572d6e83f3818": "Arquivos rastreados editados",
+  "fe11fea98ad79ced": "A verificação de conformidade falhou.",
   "c8fcc52cf1be7056": ["Falha na criação de workflows (C11): ", ["reason"]],
   "f46dcc8436dbf772": [
     ["probes"],

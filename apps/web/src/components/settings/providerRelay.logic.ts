@@ -152,6 +152,43 @@ const dedupeEnvironmentVariables = (
   return unique;
 };
 
+export type CliRelayBaseUrlError =
+  | "invalid_url"
+  | "unsupported_protocol"
+  | "embedded_credentials"
+  | "query_or_hash";
+
+/** 校验 CLI 中转 Base URL：空串表示清除回退；非空必须是干净的 http(s) 绝对地址。 */
+export function cliRelayBaseUrlError(value: string): CliRelayBaseUrlError | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (/\s/u.test(trimmed)) return "invalid_url";
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return "invalid_url";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "unsupported_protocol";
+  if (url.username.length > 0 || url.password.length > 0) return "embedded_credentials";
+  if (trimmed.includes("?") || trimmed.includes("#")) return "query_or_hash";
+  if (url.hostname.length === 0) return "invalid_url";
+  return null;
+}
+
+export type RelayMissingCredentialGuidance =
+  | "save_instance_first"
+  | "secret_reference_unresolved"
+  | "missing_credentials";
+
+export function relayMissingCredentialGuidance(input: {
+  readonly hasInstance: boolean;
+  readonly usesSecretReference: boolean;
+}): RelayMissingCredentialGuidance {
+  if (!input.usesSecretReference) return "missing_credentials";
+  return input.hasInstance ? "secret_reference_unresolved" : "save_instance_first";
+}
+
 export interface CliRelaySettings {
   /** 未配置时为空串；已保存的值去掉首尾空白。 */
   readonly baseUrl: string;
