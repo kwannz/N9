@@ -1,3 +1,4 @@
+import { AuthSessionId } from "@t4tools/contracts";
 import type {
   AuthClientMetadata,
   AuthClientMetadataDeviceType,
@@ -18,6 +19,8 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
 const SESSION_COOKIE_NAME = "t4_session";
+
+export const OPEN_ACCESS_SESSION_ID = AuthSessionId.make("open-access-session");
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
 export function resolveSessionCookieName(input: {

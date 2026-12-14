@@ -16,7 +16,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { DEFAULT_SIGNAL_EXPORT } from "@t4tools/shared/observability";
 import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
 
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ServerLogger from "./serverLogger.ts";
@@ -174,17 +173,13 @@ describe("ServerLoggerLive", () => {
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 
-    it.effect("prints the pairing URL and opens the browser on the server's own URL", () =>
+    it.effect("logs the ready URL and opens the browser on the server's own URL", () =>
       Effect.gen(function* () {
         const launched: Array<string> = [];
         yield* openStartupBrowser.pipe(
           Effect.provide(
             Layer.mergeAll(
               layerConfig({ host: "localhost", port: 3773 }),
-              Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-                issueStartupPairingUrl: (baseUrl) =>
-                  Effect.succeed(`${baseUrl}/pair#token=${pairingToken}`),
-              }),
               Layer.mock(ExternalLauncher.ExternalLauncher)({
                 launchBrowser: (target) => Effect.sync(() => void launched.push(target)),
               }),
@@ -192,12 +187,12 @@ describe("ServerLoggerLive", () => {
           ),
         );
 
-        // Another OS account can read a launcher's command line, so the token stays off it.
         assert.deepStrictEqual(launched, ["http://localhost:3773"]);
         const printed = (yield* TestConsole.logLines).map((line) =>
           Array.isArray(line) ? line.join(" ") : String(line),
         );
-        assert.isTrue(printed.some((line) => line.includes(`pairingUrl: ${pairingUrl}`)));
+        assert.isTrue(printed.some((line) => line.includes("T4 web interface ready.")));
+        assert.isFalse(printed.some((line) => line.includes("pairingUrl:")));
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 

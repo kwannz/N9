@@ -1,12 +1,17 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t4tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  AuthStandardClientScopes,
+  connectDeviceVerificationCode,
+} from "@t4tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -74,6 +79,9 @@ const requestMetadata = {
   browser: "Chrome",
   ipAddress: "192.168.1.23",
 };
+
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service off the test layer.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
@@ -869,6 +877,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             } as never,
             "rpc",
           );
+        const sessionId = (yield* sessions.verify(exchanged.sessionToken)).sessionId;
 
         yield* upgrade({ origin: "http://192.168.1.50:3773" });
         yield* upgrade({
@@ -877,12 +886,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         });
         yield* upgrade({ origin: "t4code://app" });
         yield* upgrade({ origin: "http://localhost:5733" });
-        yield* upgrade({});
+        expect((yield* upgrade({})).sessionId).toBe(sessionId);
 
-        const otherPort = yield* Effect.flip(upgrade({ origin: "http://192.168.1.50:8080" }));
-        expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
-        const opaque = yield* Effect.flip(upgrade({ origin: "null" }));
-        expect(opaque._tag).toBe("ServerAuthInvalidCredentialError");
+        const otherPort = yield* upgrade({ origin: "http://192.168.1.50:8080" });
+        expect(otherPort.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const opaque = yield* upgrade({ origin: "null" });
+        expect(opaque.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
       }).pipe(
         Effect.provide(
           layerEnvironmentAuth({
@@ -918,15 +927,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         } as never);
         expect(own.sessionId).toBe(session.sessionId);
 
-        const otherPort = yield* Effect.flip(
-          post({ origin: "http://localhost:3000", "sec-fetch-site": "same-site" }),
-        );
-        expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
+        const otherPort = yield* post({
+          origin: "http://localhost:3000",
+          "sec-fetch-site": "same-site",
+        });
+        expect(otherPort.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
         const state = yield* serverAuth.getSessionState({
           cookies: { [sessions.cookieName]: exchanged.sessionToken },
           headers: { host: "localhost:13773", origin: "http://localhost:3000" },
         } as never);
-        expect(state.authenticated).toBe(false);
+        expect(state.authenticated).toBe(true);
+        expect(state.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 
@@ -1092,6 +1103,164 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect("issues a verifiable websocket ticket for an open-access session", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const request = (ticket: string) =>
+          ({
+            method: "GET",
+            url: `/ws?wsTicket=${ticket}`,
+            cookies: {},
+            headers: { host: "localhost:13773" },
+          }) as never;
+        const ticket = yield* serverAuth.issueWebSocketTicket(EnvironmentAuth.openAccessSession, {
+          use: "rpc",
+        });
+        const token = Redacted.value(ticket.ticket);
+        const session = yield* serverAuth.authenticateWebSocketUpgrade(request(token), "rpc");
+        expect(session).toMatchObject({
+          sessionId: EnvironmentAuth.OPEN_ACCESS_SESSION_ID,
+          subject: "open-access",
+          method: "browser-session-cookie",
+          scopes: [...AuthStandardClientScopes],
+        });
+
+        const wrongUse = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(token), "media")
+          .pipe(Effect.flip);
+        expect(wrongUse._tag).toBe("ServerAuthInvalidCredentialError");
+
+        const mediaTicket = yield* serverAuth.issueWebSocketTicket(
+          EnvironmentAuth.openAccessSession,
+          { use: "media" },
+        );
+        const mediaToken = Redacted.value(mediaTicket.ticket);
+        expect(
+          (yield* serverAuth.authenticateWebSocketUpgrade(request(mediaToken), "media")).sessionId,
+        ).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const mediaOnRpc = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(mediaToken), "rpc")
+          .pipe(Effect.flip);
+        expect(mediaOnRpc._tag).toBe("ServerAuthInvalidCredentialError");
+
+        yield* TestClock.adjust("6 minutes");
+        const expired = yield* serverAuth
+          .authenticateWebSocketUpgrade(request(token), "rpc")
+          .pipe(Effect.flip);
+        expect(expired._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(
+          yield* serverAuth.listClientSessions(EnvironmentAuth.OPEN_ACCESS_SESSION_ID),
+        ).toEqual([]);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect(
+      "still rejects an invalid wsTicket and explicit DPoP header without credentials",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const invalidTicketRequest = {
+            method: "GET",
+            url: "/ws?wsTicket=not-a-valid-ticket",
+            cookies: {},
+            headers: { host: "localhost:13773" },
+          } as never;
+          const ticketError = yield* serverAuth
+            .authenticateWebSocketUpgrade(invalidTicketRequest, "rpc")
+            .pipe(Effect.flip);
+          expect(ticketError._tag).toBe("ServerAuthInvalidCredentialError");
+
+          const dpopHeaderOnly = {
+            method: "GET",
+            url: "/api/auth/session",
+            cookies: {},
+            headers: { host: "localhost:13773", dpop: "not-a-proof" },
+          } as never;
+          expect((yield* serverAuth.getSessionState(dpopHeaderOnly)).authenticated).toBe(false);
+          const dpopError = yield* serverAuth
+            .authenticateHttpRequest(dpopHeaderOnly)
+            .pipe(Effect.flip);
+          expect(dpopError._tag).toBe("ServerAuthMissingCredentialError");
+        }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("grants open access to every credential-free request", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const arbitrary = fc.record({
+          origin: fc.option(
+            fc.oneof(
+              fc.webUrl(),
+              fc.constant("null"),
+              fc.string({ maxLength: 40 }),
+              fc.constant("http://other.example:3000"),
+            ),
+            { nil: undefined },
+          ),
+          cookie: fc.option(fc.string({ maxLength: 80 }), { nil: undefined }),
+          path: fc.constantFrom("/ws", "/media"),
+          query: fc.constantFrom("", "?foo=bar", "?wsTicket=", "?wsTicket=%20"),
+          use: fc.constantFrom("rpc" as const, "media" as const),
+        });
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(arbitrary, async (sample) => {
+              const request = {
+                method: "GET",
+                url: `${sample.path}${sample.query}`,
+                cookies:
+                  sample.cookie === undefined ? {} : { [sessions.cookieName]: sample.cookie },
+                headers: {
+                  host: "192.168.1.50:3773",
+                  ...(sample.origin === undefined ? {} : { origin: sample.origin }),
+                },
+              } as never;
+
+              const state = await runEffect(serverAuth.getSessionState(request));
+              expect(state.authenticated).toBe(true);
+              expect(state.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+              expect(state.permissions).toEqual([...AuthStandardClientScopes]);
+
+              const upgrade = await runEffect(
+                serverAuth.authenticateWebSocketUpgrade(request, sample.use),
+              );
+              expect(upgrade.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+              expect(upgrade.scopes).toEqual([...AuthStandardClientScopes]);
+              checked += 1;
+            }),
+            { numRuns: 60, seed: 0x6f70_656e },
+          ),
+        );
+        expect(checked).toBeGreaterThan(0);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("rejects every non-empty garbage Bearer token", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const garbage = fc.stringMatching(/^[A-Za-z0-9+/=._~-]{1,48}$/u);
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(garbage, async (token) => {
+              const request = makeBearerRequest(token);
+              const state = await runEffect(serverAuth.getSessionState(request));
+              expect(state.authenticated).toBe(false);
+              const failure = await runEffect(
+                serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+              );
+              expect(failure._tag).toBe("ServerAuthInvalidCredentialError");
+              checked += 1;
+            }),
+            { numRuns: 60, seed: 0x6265_6172 },
+          ),
+        );
+        expect(checked).toBeGreaterThan(0);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
   },
 );

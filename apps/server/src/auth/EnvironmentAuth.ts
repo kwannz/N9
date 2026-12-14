@@ -59,6 +59,9 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { OPEN_ACCESS_SESSION_ID } from "./utils.ts";
+
+export { OPEN_ACCESS_SESSION_ID } from "./utils.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -121,6 +124,13 @@ export interface AuthenticatedSession {
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
 }
+
+export const openAccessSession: AuthenticatedSession = {
+  sessionId: OPEN_ACCESS_SESSION_ID,
+  subject: "open-access",
+  method: "browser-session-cookie",
+  scopes: AuthStandardClientScopes,
+};
 
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
@@ -920,18 +930,24 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
     const dpopToken = parseDpopToken(request);
     const credential = resolveRequestCredential(request);
+    const hasExplicitAuthHeader =
+      request.headers.authorization !== undefined || request.headers.dpop !== undefined;
     if (!credential?.token) {
-      return Effect.fail(new ServerAuthMissingCredentialError({}));
+      return hasExplicitAuthHeader
+        ? Effect.fail(new ServerAuthMissingCredentialError({}))
+        : Effect.succeed(openAccessSession);
     }
     if (
       isBrowserCookieCredential(credential.source) &&
       !isBrowserOriginAllowed(request, trustedBrowserOrigins)
     ) {
-      return Effect.fail(
-        new ServerAuthInvalidCredentialError({
-          diagnostic: "Browser sessions are only accepted from the app's own origin.",
-        }),
-      );
+      return hasExplicitAuthHeader
+        ? Effect.fail(
+            new ServerAuthInvalidCredentialError({
+              diagnostic: "Browser sessions are only accepted from the app's own origin.",
+            }),
+          )
+        : Effect.succeed(openAccessSession);
     }
     return authenticateToken(credential.token).pipe(
       Effect.flatMap((session) => {
@@ -964,6 +980,9 @@ export const make = Effect.gen(function* () {
         }
         return Effect.succeed(session);
       }),
+      Effect.catchIf(isServerAuthCredentialError, (error) =>
+        hasExplicitAuthHeader ? Effect.fail(error) : Effect.succeed(openAccessSession),
+      ),
     );
   };
 

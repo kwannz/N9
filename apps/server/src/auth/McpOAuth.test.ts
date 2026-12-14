@@ -331,10 +331,18 @@ it.effect("registers loopback and https clients and never redirects for an unver
       const details = yield* handler(
         postJson("/oauth/mcp/approval", authorizeParams(clientId)),
       ).pipe(Effect.flatMap(json<Record<string, unknown>>));
-      expect(details).toEqual({
+      expect(details).toMatchObject({
         clientName: "Claude Code",
         redirectHost: "localhost:51234",
         environmentHost: "box.example.ts.net",
+        csrfToken: expect.any(String),
+        oneClickAccess: [
+          "read-only",
+          "approval-required",
+          "auto-accept-edits",
+          "auto",
+          "full-access",
+        ],
       });
 
       const forgedDetails = yield* handler(

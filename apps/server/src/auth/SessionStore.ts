@@ -39,6 +39,7 @@ import {
 import {
   base64UrlDecodeUtf8,
   base64UrlEncode,
+  OPEN_ACCESS_SESSION_ID,
   resolveLegacySessionCookieName,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -647,64 +648,68 @@ const make = Effect.gen(function* () {
   });
 
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
-    Ref.modify(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      const wasDisconnected = !next.has(sessionId);
-      next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-      return [wasDisconnected, next] as const;
-    }).pipe(
-      Effect.flatMap((wasDisconnected) =>
-        wasDisconnected
-          ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
-                  sessionId,
-                  lastConnectedAt,
-                }),
-              ),
-            )
-          : Effect.void,
-      ),
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logError("Failed to publish connected-session auth update.").pipe(
-          Effect.annotateLogs({
-            sessionId,
-            cause,
-          }),
-        ),
-      ),
-      Effect.withSpan("SessionStore.markConnected"),
-    );
+    sessionId === OPEN_ACCESS_SESSION_ID
+      ? Effect.void
+      : Ref.modify(connectedSessionsRef, (current) => {
+          const next = new Map(current);
+          const wasDisconnected = !next.has(sessionId);
+          next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
+          return [wasDisconnected, next] as const;
+        }).pipe(
+          Effect.flatMap((wasDisconnected) =>
+            wasDisconnected
+              ? DateTime.now.pipe(
+                  Effect.flatMap((lastConnectedAt) =>
+                    authSessions.setLastConnectedAt({
+                      sessionId,
+                      lastConnectedAt,
+                    }),
+                  ),
+                )
+              : Effect.void,
+          ),
+          Effect.flatMap(() => loadActiveSession(sessionId)),
+          Effect.flatMap((session) =>
+            Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logError("Failed to publish connected-session auth update.").pipe(
+              Effect.annotateLogs({
+                sessionId,
+                cause,
+              }),
+            ),
+          ),
+          Effect.withSpan("SessionStore.markConnected"),
+        );
 
   const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
-    Ref.update(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      const remaining = (next.get(sessionId) ?? 0) - 1;
-      if (remaining > 0) {
-        next.set(sessionId, remaining);
-      } else {
-        next.delete(sessionId);
-      }
-      return next;
-    }).pipe(
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logError("Failed to publish disconnected-session auth update.").pipe(
-          Effect.annotateLogs({
-            sessionId,
-            cause,
-          }),
-        ),
-      ),
-      Effect.withSpan("SessionStore.markDisconnected"),
-    );
+    sessionId === OPEN_ACCESS_SESSION_ID
+      ? Effect.void
+      : Ref.update(connectedSessionsRef, (current) => {
+          const next = new Map(current);
+          const remaining = (next.get(sessionId) ?? 0) - 1;
+          if (remaining > 0) {
+            next.set(sessionId, remaining);
+          } else {
+            next.delete(sessionId);
+          }
+          return next;
+        }).pipe(
+          Effect.flatMap(() => loadActiveSession(sessionId)),
+          Effect.flatMap((session) =>
+            Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logError("Failed to publish disconnected-session auth update.").pipe(
+              Effect.annotateLogs({
+                sessionId,
+                cause,
+              }),
+            ),
+          ),
+          Effect.withSpan("SessionStore.markDisconnected"),
+        );
 
   const encodeClaims = Schema.encodeEffect(Schema.fromJsonString(SessionClaims));
   const signClaims = Effect.fnUntraced(function* (claims: SessionClaims) {
@@ -1115,6 +1120,20 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (claims.sid === OPEN_ACCESS_SESSION_ID) {
+      return {
+        sessionId: OPEN_ACCESS_SESSION_ID,
+        token,
+        method: "browser-session-cookie",
+        client: createDefaultClientMetadata(),
+        expiresAt: expiresAt.value,
+        subject: "open-access",
+        scopes: AuthStandardClientScopes,
+        ...(claims.aud ? { audience: claims.aud } : {}),
+        ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+      } satisfies VerifiedWebSocketTicket;
+    }
+
     const row = yield* authSessions
       .getById({ sessionId: claims.sid })
       .pipe(
@@ -1258,6 +1277,7 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     proofKeyThumbprint?: string,
   ) {
+    if (sessionId === OPEN_ACCESS_SESSION_ID) return yield* Effect.never;
     return yield* Effect.scoped(
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.

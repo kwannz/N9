@@ -151,6 +151,15 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(environmentBSession.status).toBe(200);
           expect(await environmentBSession.json()).toMatchObject({ authenticated: true });
 
+          const openAccessTicket = await environmentA.handler(
+            new Request("http://127.0.0.1/api/auth/websocket-ticket", { method: "POST" }),
+            requestContext,
+          );
+          expect(openAccessTicket.status).toBe(200);
+          expect(await openAccessTicket.json()).toMatchObject({
+            ticket: expect.any(String),
+          });
+
           const pairingResponse = await environmentA.handler(
             postJson(
               "/api/auth/pairing-token",
