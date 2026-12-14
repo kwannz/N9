@@ -6,6 +6,7 @@ import {
   connectDeviceVerificationCode,
 } from "@t4tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,11 @@ const requestMetadata = {
 
 // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service off the test layer.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+const runEffectWithClock =
+  (clock: Clock.Clock) =>
+  <A, E>(effect: Effect.Effect<A, E>) =>
+    // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service with the test clock.
+    Effect.runPromise(Effect.provideService(effect, Clock.Clock, clock));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
@@ -888,10 +894,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* upgrade({ origin: "http://localhost:5733" });
         expect((yield* upgrade({})).sessionId).toBe(sessionId);
 
-        const otherPort = yield* upgrade({ origin: "http://192.168.1.50:8080" });
-        expect(otherPort.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
-        const opaque = yield* upgrade({ origin: "null" });
-        expect(opaque.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const otherPort = yield* Effect.flip(upgrade({ origin: "http://192.168.1.50:8080" }));
+        expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
+        const opaque = yield* Effect.flip(upgrade({ origin: "null" }));
+        expect(opaque._tag).toBe("ServerAuthInvalidCredentialError");
       }).pipe(
         Effect.provide(
           layerEnvironmentAuth({
@@ -927,17 +933,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         } as never);
         expect(own.sessionId).toBe(session.sessionId);
 
-        const otherPort = yield* post({
-          origin: "http://localhost:3000",
-          "sec-fetch-site": "same-site",
-        });
-        expect(otherPort.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const otherPort = yield* Effect.flip(
+          post({
+            origin: "http://localhost:3000",
+            "sec-fetch-site": "same-site",
+          }),
+        );
+        expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
         const state = yield* serverAuth.getSessionState({
           cookies: { [sessions.cookieName]: exchanged.sessionToken },
           headers: { host: "localhost:13773", origin: "http://localhost:3000" },
         } as never);
-        expect(state.authenticated).toBe(true);
-        expect(state.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        expect(state.authenticated).toBe(false);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 
@@ -1186,57 +1193,704 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 
-    it.effect("grants open access to every credential-free request", () =>
+    const loopbackHostnameArb = fc.constantFrom(
+      "localhost",
+      "LOCALHOST",
+      "127.0.0.1",
+      "127.42.0.9",
+      "[::1]",
+    );
+    const portArb = fc.option(fc.integer({ min: 1024, max: 65_535 }), { nil: undefined });
+    const loopbackHostArb = fc.oneof(
+      fc.record({ hostname: loopbackHostnameArb, port: portArb }).map(({ hostname, port }) => ({
+        host: port === undefined ? hostname : `${hostname}:${port}`,
+        origin: `http://${hostname}${port === undefined ? "" : `:${port}`}`,
+      })),
+      fc.constant({ host: "::1", origin: undefined }),
+    );
+    const nonLoopbackHostArb = fc.oneof(
+      fc
+        .tuple(
+          fc.constantFrom(192, 10),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 1, max: 65_535 }),
+        )
+        .map(([first, second, third, port]) => ({
+          host: `${first}.${second}.${third}.23:${port}`,
+          origin: `http://${first}.${second}.${third}.23:${port}`,
+        })),
+      fc
+        .tuple(
+          fc.constantFrom("box.example.ts.net", "t3code.dev", "app.t4.codes", "203.0.113.7"),
+          fc.integer({ min: 1, max: 65_535 }),
+        )
+        .map(([hostname, port]) => ({
+          host: `${hostname}:${port}`,
+          origin: `http://${hostname}:${port}`,
+        })),
+    );
+    const maliciousOriginArb = fc.oneof(
+      fc.constant("null"),
+      fc.constant("http://localhost:1"),
+      fc.constant("http://127.0.0.1:1"),
+      fc.constant("http://192.168.1.50:8080"),
+      fc
+        .stringMatching(/^[a-z0-9-]{1,20}$/u)
+        .filter((label) => label !== "localhost")
+        .map((label) => `https://${label}.evil.example`),
+    );
+    const proxyHeaderArb = fc.oneof(
+      fc.record({ "cf-ray": fc.stringMatching(/^[a-f0-9]{1,16}-SJC$/u) }),
+      fc.record({ "x-forwarded-for": fc.stringMatching(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u) }),
+      fc.record({ forwarded: fc.constant("for=203.0.113.7;proto=https") }),
+      fc.record({ "x-real-ip": fc.constant("203.0.113.7") }),
+      fc.record({ "cf-connecting-ip": fc.constant("198.51.100.23") }),
+    );
+    const nonLoopbackPeerIpArb = fc
+      .tuple(
+        fc.oneof(
+          fc
+            .tuple(
+              fc.constantFrom(192, 10),
+              fc.integer({ min: 0, max: 255 }),
+              fc.integer({ min: 0, max: 255 }),
+              fc.integer({ min: 1, max: 254 }),
+            )
+            .map(([first, second, third, fourth]) => `${first}.${second}.${third}.${fourth}`),
+          fc.constantFrom("203.0.113.7", "198.51.100.23"),
+        ),
+        fc.boolean(),
+      )
+      .map(([ip, mapped]) => (mapped ? `::ffff:${ip}` : ip));
+
+    it.effect("grants open access to every same-origin loopback credential-free request", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessions = yield* SessionStore.SessionStore;
-        const arbitrary = fc.record({
-          origin: fc.option(
-            fc.oneof(
-              fc.webUrl(),
-              fc.constant("null"),
-              fc.string({ maxLength: 40 }),
-              fc.constant("http://other.example:3000"),
-            ),
-            { nil: undefined },
-          ),
-          cookie: fc.option(fc.string({ maxLength: 80 }), { nil: undefined }),
-          path: fc.constantFrom("/ws", "/media"),
-          query: fc.constantFrom("", "?foo=bar", "?wsTicket=", "?wsTicket=%20"),
-          use: fc.constantFrom("rpc" as const, "media" as const),
-        });
+        const hostArb = loopbackHostArb;
+        const useArb = fc.constantFrom("rpc" as const, "media" as const);
         let checked = 0;
         yield* Effect.promise(() =>
           fc.assert(
-            fc.asyncProperty(arbitrary, async (sample) => {
-              const request = {
-                method: "GET",
-                url: `${sample.path}${sample.query}`,
-                cookies:
-                  sample.cookie === undefined ? {} : { [sessions.cookieName]: sample.cookie },
-                headers: {
-                  host: "192.168.1.50:3773",
-                  ...(sample.origin === undefined ? {} : { origin: sample.origin }),
-                },
-              } as never;
+            fc.asyncProperty(
+              hostArb,
+              useArb,
+              fc.option(fc.constant(true), { nil: undefined }),
+              async (host, use, withOrigin) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: {},
+                  headers: {
+                    host: host.host,
+                    ...(withOrigin && host.origin !== undefined ? { origin: host.origin } : {}),
+                  },
+                };
+                const request = requestBase as never;
 
-              const state = await runEffect(serverAuth.getSessionState(request));
-              expect(state.authenticated).toBe(true);
-              expect(state.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
-              expect(state.permissions).toEqual([...AuthStandardClientScopes]);
+                const state = await runEffect(serverAuth.getSessionState(request));
+                expect(state.authenticated).toBe(true);
+                expect(state.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                expect(state.permissions).toEqual([...AuthStandardClientScopes]);
 
-              const upgrade = await runEffect(
-                serverAuth.authenticateWebSocketUpgrade(request, sample.use),
-              );
-              expect(upgrade.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
-              expect(upgrade.scopes).toEqual([...AuthStandardClientScopes]);
-              checked += 1;
-            }),
-            { numRuns: 60, seed: 0x6f70_656e },
+                const httpSession = await runEffect(serverAuth.authenticateHttpRequest(request));
+                expect(httpSession.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                expect(httpSession.scopes).toEqual([...AuthStandardClientScopes]);
+
+                const upgrade = await runEffect(
+                  serverAuth.authenticateWebSocketUpgrade(
+                    { ...requestBase, url: "/ws" } as never,
+                    use,
+                  ),
+                );
+                expect(upgrade.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                expect(upgrade.scopes).toEqual([...AuthStandardClientScopes]);
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x6c6f_6f70 },
           ),
         );
-        expect(checked).toBeGreaterThan(0);
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects non-loopback TCP peers even with a forged loopback or missing Host", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sourceArb = fc.oneof(
+          fc.record({ socket: fc.record({ remoteAddress: nonLoopbackPeerIpArb }) }),
+          fc.record({ remoteAddress: nonLoopbackPeerIpArb }),
+        );
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              sourceArb,
+              loopbackHostArb,
+              fc.boolean(),
+              fc.constantFrom("rpc" as const, "media" as const),
+              async (source, host, withHost, use) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: {},
+                  headers: withHost
+                    ? {
+                        host: host.host,
+                        ...(host.origin === undefined ? {} : { origin: host.origin }),
+                      }
+                    : {},
+                  source,
+                };
+                const request = requestBase as never;
+
+                expect((await runEffect(serverAuth.getSessionState(request))).authenticated).toBe(
+                  false,
+                );
+                const failure = await runEffect(
+                  serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                );
+                expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+                const upgradeFailure = await runEffect(
+                  serverAuth
+                    .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, use)
+                    .pipe(Effect.flip),
+                );
+                expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x7065_6572 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects non-loopback peer addresses with a forged loopback Host", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const samples = [
+          {
+            source: { socket: { remoteAddress: "192.168.1.99" } },
+            headers: { host: "127.0.0.1:5733" },
+          },
+          {
+            source: { remoteAddress: "10.0.0.7" },
+            headers: { host: "localhost:5733", origin: "http://localhost:5733" },
+          },
+          {
+            source: { socket: { remoteAddress: "::ffff:192.168.1.99" } },
+            headers: { host: "127.0.0.1:5733" },
+          },
+          { source: { remoteAddress: "::ffff:10.0.0.7" }, headers: {} },
+        ];
+        for (const sample of samples) {
+          const request = {
+            method: "GET",
+            url: "/api/auth/session",
+            cookies: {},
+            ...sample,
+          } as never;
+          expect((yield* serverAuth.getSessionState(request)).authenticated).toBe(false);
+          const failure = yield* serverAuth.authenticateHttpRequest(request).pipe(Effect.flip);
+          expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+          const upgradeFailure = yield* serverAuth
+            .authenticateWebSocketUpgrade({ ...sample, url: "/ws", cookies: {} } as never, "rpc")
+            .pipe(Effect.flip);
+          expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects missing Host under remote-reachable policy", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const directRequest = {
+          method: "GET",
+          url: "/api/auth/session",
+          cookies: {},
+          headers: {},
+        } as never;
+        const directFailure = yield* serverAuth
+          .authenticateHttpRequest(directRequest)
+          .pipe(Effect.flip);
+        expect(directFailure._tag).toBe("ServerAuthMissingCredentialError");
+
+        const peerArb = fc.constantFrom("127.0.0.1", "::ffff:127.0.0.1", "::1");
+        const sourceArb = fc.oneof(
+          fc.constant(undefined),
+          fc.record({ socket: fc.record({ remoteAddress: peerArb }) }),
+          fc.record({ remoteAddress: peerArb }),
+        );
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              sourceArb,
+              fc.constantFrom("rpc" as const, "media" as const),
+              async (source, use) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: {},
+                  headers: {},
+                  ...(source === undefined ? {} : { source }),
+                };
+                const request = requestBase as never;
+                expect((await runEffect(serverAuth.getSessionState(request))).authenticated).toBe(
+                  false,
+                );
+                const failure = await runEffect(
+                  serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                );
+                expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+                const upgradeFailure = await runEffect(
+                  serverAuth
+                    .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, use)
+                    .pipe(Effect.flip),
+                );
+                expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x7265_6d6f },
+          ),
+        );
+        expect(checked).toBe(250);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("rejects non-Request loopback approval sources with a non-loopback Host", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const directRequest = {
+          method: "POST",
+          url: "/oauth/mcp/approval",
+          originalUrl: "http://127.0.0.1/oauth/mcp/approval",
+          cookies: {},
+          headers: { host: "box.example.ts.net" },
+          source: {},
+        } as never;
+        const directFailure = yield* serverAuth
+          .authenticateHttpRequest(directRequest)
+          .pipe(Effect.flip);
+        expect(directFailure._tag).toBe("ServerAuthMissingCredentialError");
+
+        const sourceArb = fc.oneof(
+          fc.constant({}),
+          fc.record({ socket: fc.record({}) }),
+          fc.record({ socket: fc.record({ remoteAddress: fc.constant("127.0.0.1") }) }),
+          fc.record({ remoteAddress: fc.constant("::ffff:127.0.0.1") }),
+        );
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              nonLoopbackHostArb,
+              sourceArb,
+              fc.constantFrom("GET" as const, "POST" as const),
+              async (host, source, method) => {
+                const requestBase = {
+                  method,
+                  url: "/oauth/mcp/approval",
+                  originalUrl: "http://127.0.0.1/oauth/mcp/approval",
+                  cookies: {},
+                  headers: { host: host.host },
+                  source,
+                };
+                const request = requestBase as never;
+                expect((await runEffect(serverAuth.getSessionState(request))).authenticated).toBe(
+                  false,
+                );
+                const failure = await runEffect(
+                  serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                );
+                expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x6170_7072 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("grants open access to IPv4-mapped loopback TCP peers", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const loopbackPeerArb = fc.constantFrom(
+          "::ffff:127.0.0.1",
+          "::FFFF:127.0.0.1",
+          "127.0.0.1",
+          "::1",
+        );
+        const sourceArb = fc.oneof(
+          fc.record({ socket: fc.record({ remoteAddress: loopbackPeerArb }) }),
+          fc.record({ remoteAddress: loopbackPeerArb }),
+        );
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              loopbackHostArb,
+              sourceArb,
+              fc.constantFrom("rpc" as const, "media" as const),
+              async (host, source, use) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: {},
+                  headers: {
+                    host: host.host,
+                    ...(host.origin === undefined ? {} : { origin: host.origin }),
+                  },
+                  source,
+                };
+                const request = requestBase as never;
+                const session = await runEffect(serverAuth.authenticateHttpRequest(request));
+                expect(session.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                const upgrade = await runEffect(
+                  serverAuth.authenticateWebSocketUpgrade(
+                    { ...requestBase, url: "/ws" } as never,
+                    use,
+                  ),
+                );
+                expect(upgrade.sessionId).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x6d61_7070 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("accepts ::ffff:127.0.0.1 loopback peers and rejects new proxy headers", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const loopbackBase = {
+          method: "GET",
+          url: "/api/auth/session",
+          cookies: {},
+          headers: { host: "127.0.0.1:5733", origin: "http://127.0.0.1:5733" },
+          source: { socket: { remoteAddress: "::ffff:127.0.0.1" } },
+        };
+        const loopbackRequest = loopbackBase as never;
+        expect((yield* serverAuth.authenticateHttpRequest(loopbackRequest)).sessionId).toBe(
+          EnvironmentAuth.OPEN_ACCESS_SESSION_ID,
+        );
+        const loopbackViaSource = {
+          ...loopbackBase,
+          source: { remoteAddress: "::ffff:127.0.0.1" },
+        } as never;
+        expect((yield* serverAuth.authenticateHttpRequest(loopbackViaSource)).sessionId).toBe(
+          EnvironmentAuth.OPEN_ACCESS_SESSION_ID,
+        );
+
+        for (const header of ["x-real-ip", "cf-connecting-ip"] as const) {
+          const requestBase = {
+            method: "GET",
+            url: "/api/auth/session",
+            cookies: {},
+            headers: { host: "127.0.0.1:5733", [header]: "203.0.113.7" },
+          };
+          const request = requestBase as never;
+          const failure = yield* serverAuth.authenticateHttpRequest(request).pipe(Effect.flip);
+          expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+          const upgradeFailure = yield* serverAuth
+            .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, "rpc")
+            .pipe(Effect.flip);
+          expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects every malicious cross-origin request for HTTP and socket upgrades", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairing = yield* serverAuth.issuePairingCredential({
+          scopes: ["orchestration:read"],
+        });
+        const exchanged = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              loopbackHostArb,
+              maliciousOriginArb,
+              fc.boolean(),
+              async (host, origin, withCookie) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: withCookie ? { [sessions.cookieName]: exchanged.sessionToken } : {},
+                  headers: { host: host.host, origin },
+                };
+                const request = requestBase as never;
+
+                const state = await runEffect(serverAuth.getSessionState(request));
+                expect(state.authenticated).toBe(false);
+                const failure = await runEffect(
+                  serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                );
+                expect(failure._tag).toBe("ServerAuthInvalidCredentialError");
+                const upgradeFailure = await runEffect(
+                  serverAuth
+                    .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, "rpc")
+                    .pipe(Effect.flip),
+                );
+                expect(upgradeFailure._tag).toBe("ServerAuthInvalidCredentialError");
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x6f72_6967 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects open access for every non-loopback Host", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(nonLoopbackHostArb, fc.boolean(), async (host, withOrigin) => {
+              const requestBase = {
+                method: "GET",
+                url: "/api/auth/session",
+                cookies: {},
+                headers: {
+                  host: host.host,
+                  ...(withOrigin ? { origin: host.origin } : {}),
+                },
+              };
+              const request = requestBase as never;
+
+              const state = await runEffect(serverAuth.getSessionState(request));
+              expect(state.authenticated).toBe(false);
+              const failure = await runEffect(
+                serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+              );
+              expect([
+                "ServerAuthMissingCredentialError",
+                "ServerAuthInvalidCredentialError",
+              ]).toContain(failure._tag);
+              const upgradeFailure = await runEffect(
+                serverAuth
+                  .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, "rpc")
+                  .pipe(Effect.flip),
+              );
+              expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+              checked += 1;
+            }),
+            { numRuns: 250, seed: 0x686f_7374 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects open access when a proxy or tunnel header is present", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(loopbackHostArb, proxyHeaderArb, async (host, proxyHeaders) => {
+              const requestBase = {
+                method: "GET",
+                url: "/api/auth/session",
+                cookies: {},
+                headers: { host: host.host, ...proxyHeaders },
+              };
+              const request = requestBase as never;
+
+              const state = await runEffect(serverAuth.getSessionState(request));
+              expect(state.authenticated).toBe(false);
+              const failure = await runEffect(
+                serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+              );
+              expect(failure._tag).toBe("ServerAuthMissingCredentialError");
+              const upgradeFailure = await runEffect(
+                serverAuth
+                  .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, "rpc")
+                  .pipe(Effect.flip),
+              );
+              expect(upgradeFailure._tag).toBe("ServerAuthMissingCredentialError");
+              checked += 1;
+            }),
+            { numRuns: 250, seed: 0x7072_6f78 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("rejects every revoked local cookie without falling back to open access", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairing = yield* serverAuth.issuePairingCredential();
+        const exchanged = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        const verified = yield* sessions.verify(exchanged.sessionToken);
+        yield* serverAuth.revokeSession(verified.sessionId);
+        const clock = yield* Clock.Clock;
+        const runWithClock = runEffectWithClock(clock);
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              loopbackHostArb,
+              fc.constantFrom("rpc" as const, "media" as const),
+              async (host, use) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: { [sessions.cookieName]: exchanged.sessionToken },
+                  headers: {
+                    host: host.host,
+                    ...(host.origin === undefined ? {} : { origin: host.origin }),
+                  },
+                };
+                const request = requestBase as never;
+
+                const state = await runWithClock(serverAuth.getSessionState(request));
+                expect(state.authenticated).toBe(false);
+                const failure = await runWithClock(
+                  serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
+                );
+                expect(failure).toMatchObject({
+                  _tag: "ServerAuthInvalidCredentialError",
+                  credentialFailureReason: "session_revoked",
+                });
+                const upgradeFailure = await runWithClock(
+                  serverAuth
+                    .authenticateWebSocketUpgrade({ ...requestBase, url: "/ws" } as never, use)
+                    .pipe(Effect.flip),
+                );
+                expect(upgradeFailure).toMatchObject({
+                  _tag: "ServerAuthInvalidCredentialError",
+                  credentialFailureReason: "session_revoked",
+                });
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x7265_766f },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("falls back to local open access only for an expired local cookie", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairing = yield* serverAuth.issuePairingCredential();
+        const exchanged = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        yield* TestClock.adjust("31 days");
+        const localBase = {
+          method: "GET",
+          url: "/api/auth/session",
+          cookies: { [sessions.cookieName]: exchanged.sessionToken },
+          headers: { host: "localhost:13773", origin: "http://localhost:13773" },
+        };
+        const localRequest = localBase as never;
+        expect((yield* serverAuth.authenticateHttpRequest(localRequest)).sessionId).toBe(
+          EnvironmentAuth.OPEN_ACCESS_SESSION_ID,
+        );
+        expect(
+          (yield* serverAuth.authenticateWebSocketUpgrade(
+            { ...localBase, url: "/ws" } as never,
+            "rpc",
+          )).sessionId,
+        ).toBe(EnvironmentAuth.OPEN_ACCESS_SESSION_ID);
+        const remoteRequest = {
+          ...localBase,
+          headers: { host: "192.168.1.50:13773", origin: "http://192.168.1.50:13773" },
+        } as never;
+        const remoteFailure = yield* serverAuth
+          .authenticateHttpRequest(remoteRequest)
+          .pipe(Effect.flip);
+        expect(remoteFailure).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          credentialFailureReason: "session_expired",
+        });
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("preserves a narrow cookie session's scopes on HTTP and socket upgrades", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairing = yield* serverAuth.issuePairingCredential({
+          scopes: ["orchestration:read"],
+        });
+        const exchanged = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        const sessionId = (yield* sessions.verify(exchanged.sessionToken)).sessionId;
+        const clock = yield* Clock.Clock;
+        const runWithClock = runEffectWithClock(clock);
+        let checked = 0;
+        yield* Effect.promise(() =>
+          fc.assert(
+            fc.asyncProperty(
+              loopbackHostArb,
+              fc.constantFrom("rpc" as const, "media" as const),
+              async (host, use) => {
+                const requestBase = {
+                  method: "GET",
+                  url: "/api/auth/session",
+                  cookies: { [sessions.cookieName]: exchanged.sessionToken },
+                  headers: {
+                    host: host.host,
+                    ...(host.origin === undefined ? {} : { origin: host.origin }),
+                  },
+                };
+                const request = requestBase as never;
+
+                const state = await runWithClock(serverAuth.getSessionState(request));
+                expect(state.authenticated).toBe(true);
+                expect(state.sessionId).toBe(sessionId);
+                expect(state.permissions).toEqual(["orchestration:read"]);
+
+                const httpSession = await runWithClock(serverAuth.authenticateHttpRequest(request));
+                expect(httpSession.sessionId).toBe(sessionId);
+                expect(httpSession.scopes).toEqual(["orchestration:read"]);
+                const upgrade = await runWithClock(
+                  serverAuth.authenticateWebSocketUpgrade(
+                    { ...requestBase, url: "/ws" } as never,
+                    use,
+                  ),
+                );
+                expect(upgrade.sessionId).toBe(sessionId);
+                expect(upgrade.scopes).toEqual(["orchestration:read"]);
+                checked += 1;
+              },
+            ),
+            { numRuns: 250, seed: 0x6e61_7272 },
+          ),
+        );
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 
     it.effect("rejects every non-empty garbage Bearer token", () =>
@@ -1254,13 +1908,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 serverAuth.authenticateHttpRequest(request).pipe(Effect.flip),
               );
               expect(failure._tag).toBe("ServerAuthInvalidCredentialError");
+              const upgradeFailure = await runEffect(
+                serverAuth
+                  .authenticateWebSocketUpgrade({ ...request, url: "/ws" } as never, "rpc")
+                  .pipe(Effect.flip),
+              );
+              expect(upgradeFailure._tag).toBe("ServerAuthInvalidCredentialError");
               checked += 1;
             }),
-            { numRuns: 60, seed: 0x6265_6172 },
+            { numRuns: 250, seed: 0x6265_6172 },
           ),
         );
-        expect(checked).toBeGreaterThan(0);
-      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+        expect(checked).toBe(250);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
   },
 );
