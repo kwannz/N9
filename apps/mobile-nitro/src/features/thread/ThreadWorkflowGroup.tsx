@@ -4,6 +4,12 @@
  * 不变量：审批卡只在协调者等许可时订阅详情；一次点击只提交一次；不跑循环动画。
  */
 import { useAtomValue } from "@effect/atom-react";
+import {
+  approvalButtonsFor,
+  isAwaitingWorkflowApproval,
+  shouldUseWorkflowStopUndo,
+  splitApprovalPhases,
+} from "@t4tools/client-runtime/dynamic-workflow-card";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
 import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
@@ -45,12 +51,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { TREE_TEXT_INSET, TreeCard, TreeRow, type TreeRowProps } from "../../ui/TreeRow.tsx";
 import { showAlert } from "../../ui/uikit.ts";
-import {
-  approvalButtonsFor,
-  isAwaitingWorkflowApproval,
-  shouldUseWorkflowStopUndo,
-  splitApprovalPhases,
-} from "./dynamicWorkflowCard.logic.ts";
 import {
   MetaElapsed,
   MetaSeparator,

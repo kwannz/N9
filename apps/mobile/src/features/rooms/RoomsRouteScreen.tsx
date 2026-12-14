@@ -41,7 +41,6 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { RoomContextReadOnly } from "./RoomContextReadOnly";
 import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms";
 import {
-  ROOM_TIMELINE_RENDER_LIMIT,
   handoffFoldSummary,
   handoffLines,
   mergeRoomTimeline,
@@ -76,16 +75,6 @@ function queryUpdatedAt<E>(result: AsyncResult.AsyncResult<RoomTimeline, E>): nu
   if (result._tag === "Failure") return Option.getOrNull(result.previousSuccess)?.timestamp ?? 0;
   return 0;
 }
-
-/**
- * One cursor page landing on the window the room already shows. The merge runs even for an empty
- * page: that is the server saying its transient cards (paused notice, waiting proposals) are gone.
- */
-const applyRoomTimelineIncrement = (
-  base: ReadonlyArray<RoomTimelineItem>,
-  delta: ReadonlyArray<RoomTimelineItem>,
-): ReadonlyArray<RoomTimelineItem> =>
-  mergeRoomTimelineIncrement(base, delta, ROOM_TIMELINE_RENDER_LIMIT);
 
 export function RoomsRouteScreen() {
   const { environments, isReady } = useEnvironments();
@@ -359,6 +348,8 @@ function RoomTimelineScreen(props: {
           return;
         }
         if (latestCommittedRef.current.roomId !== requestRoomId) {
+          // 窗口已经换成另一个房间：这一页属于用户已经离开的那间。
+          pendingIncrement.current = false;
           incrementInFlight.current = false;
           return;
         }
@@ -370,7 +361,7 @@ function RoomTimelineScreen(props: {
           return;
         }
         const delta = result.value;
-        const nextItems = applyRoomTimelineIncrement(latestCommittedRef.current.items, delta.items);
+        const nextItems = mergeRoomTimelineIncrement(latestCommittedRef.current.items, delta.items);
         // 尾随补拉的下一轮读这个游标与基线，所以 ref 先于渲染前进。
         latestCommittedRef.current = {
           roomId: requestRoomId,

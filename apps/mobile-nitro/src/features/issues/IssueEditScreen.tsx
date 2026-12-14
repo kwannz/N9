@@ -1,5 +1,17 @@
+/**
+ * 职责：Nitro 端本地 issue 的 title / body / blockedBy 单字段编辑页：草稿、blocker 芯片与保存。
+ * 边界：只调 issues.update；写权限由 useIssueAccess 门控，纯逻辑来自 `@t4tools/shared/issueDependencies`.
+ * 核心不变量：保存补丁只带被编辑的字段，改 blockedBy 绝不覆写 body；未改动或非法输入不可保存。
+ */
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import {
+  blockerKeysOf,
+  buildIssueFieldUpdatePatch,
+  normalizeBlockerKeys,
+  parseBlockerKeyText,
+  toggleBlockerKey,
+} from "@t4tools/shared/issueDependencies";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -16,12 +28,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
-import {
-  blockerKeysOf,
-  normalizeBlockerKeys,
-  parseBlockerKeyText,
-  toggleBlockerKey,
-} from "./issueDependencies.logic.ts";
 
 // Module-level, so the field is focused when it mounts and not again on each render.
 function focusOnMount(input: TextInputRef | null) {
@@ -77,7 +83,10 @@ export function IssueEditScreen() {
         issues.update,
         {
           ...target,
-          input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+          input: {
+            ...target.input,
+            ...buildIssueFieldUpdatePatch(params.field, value, params.issueKey),
+          },
         },
         { reportFailure: false },
       ),

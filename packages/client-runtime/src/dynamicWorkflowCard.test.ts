@@ -3,7 +3,7 @@
  * 边界：只测纯函数；不挂载组件、不连环境，文案以英文种子断言。
  * 核心不变量：visible 是原列表前缀且与 hiddenCount 守恒；无权限或未展示时按钮不可点；计数恒非负。
  */
-import type { RuntimeSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
+import type { RuntimeSubagentStatus } from "./state/subagentRuntime.ts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -15,7 +15,7 @@ import {
   isAwaitingWorkflowApproval,
   shouldUseWorkflowStopUndo,
   splitApprovalPhases,
-} from "./dynamicWorkflowCard.logic";
+} from "./dynamicWorkflowCard.ts";
 
 const phase = (title: string) => ({ title });
 

@@ -11,6 +11,7 @@ import {
   type WorkflowListTab,
   type WorkflowRunNode,
 } from "@t4tools/client-runtime/workflows";
+import { formatInterrogateSummary } from "@t4tools/client-runtime/dynamic-workflow-card";
 import type { EnvironmentId, WorkflowRunsSnapshot } from "@t4tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -35,7 +36,6 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { formatInterrogateSummary } from "../thread/dynamicWorkflowCard.logic.ts";
 import {
   timeAgo,
   WorkflowChip,

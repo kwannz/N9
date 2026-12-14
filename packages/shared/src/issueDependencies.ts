@@ -1,7 +1,8 @@
 /**
- * 职责：Nitro 端本地 issue 新建与依赖编辑的纯逻辑：可建目标筛选、blocker key 规范化、候选与去环。
+ * 职责：本地 issue 新建与依赖编辑的纯逻辑：可建目标筛选、blocker key 规范化、候选与单字段补丁。
  * 边界：只处理契约值与字符串；不发请求、不读时钟、不依赖 React 或渲染层。
- * 核心不变量：blocker 去自环、去空白、大小写无关去重且保持首次出现顺序；候选只含同作用域其它 issue。
+ * 核心不变量：blocker 去自环、去空白、大小写无关去重且保持首次出现顺序；候选只含同作用域其它 issue；
+ *             单字段补丁只带被编辑的那个字段，改 blockedBy 绝不动 body 或 title。
  */
 import type { IssueBlocker } from "@t4tools/contracts";
 
@@ -105,6 +106,28 @@ export function blockerCandidates(input: {
     });
   }
   return candidates;
+}
+
+/**
+ * 编辑页一次只写一个字段：`title` 去首尾空白，`blockedBy` 解析成 key 列表，`body` 原样保留
+ * （markdown 的前导空格有意义）。返回对象只含这一个键，别的字段交给调用方已有的输入。
+ */
+export function buildIssueFieldUpdatePatch(
+  field: "title" | "body" | "blockedBy",
+  value: string,
+  selfKey: string,
+):
+  | { readonly title: string }
+  | { readonly body: string }
+  | { readonly blockedBy: ReadonlyArray<string> } {
+  switch (field) {
+    case "title":
+      return { title: value.trim() };
+    case "blockedBy":
+      return { blockedBy: parseBlockerKeyText(value, selfKey) };
+    case "body":
+      return { body: value };
+  }
 }
 
 export interface LocalCreateEnvironment {

@@ -4,6 +4,12 @@
  * 不变量：审批卡只在协调者等许可时订阅详情；一次点击只提交一次；不跑循环动画。
  */
 import { useAtomValue } from "@effect/atom-react";
+import {
+  approvalButtonsFor,
+  isAwaitingWorkflowApproval,
+  shouldUseWorkflowStopUndo,
+  splitApprovalPhases,
+} from "@t4tools/client-runtime/dynamic-workflow-card";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
 import {
@@ -55,12 +61,6 @@ import { dynamicWorkflowEnvironment } from "../../state/dynamicWorkflows";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  approvalButtonsFor,
-  isAwaitingWorkflowApproval,
-  shouldUseWorkflowStopUndo,
-  splitApprovalPhases,
-} from "./dynamicWorkflowCard.logic";
 import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {

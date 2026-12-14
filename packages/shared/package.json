@@ -364,6 +364,10 @@
       "types": "./src/coyoteUndo.ts",
       "import": "./src/coyoteUndo.ts"
     },
+    "./issueDependencies": {
+      "types": "./src/issueDependencies.ts",
+      "import": "./src/issueDependencies.ts"
+    },
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"

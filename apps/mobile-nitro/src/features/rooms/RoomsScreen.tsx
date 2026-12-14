@@ -42,7 +42,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { RoomContextReadOnly } from "./RoomContextReadOnly.tsx";
 import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms.ts";
 import {
-  ROOM_TIMELINE_RENDER_LIMIT,
   handoffFoldSummary,
   handoffLines,
   mergeRoomTimeline,
@@ -77,16 +76,6 @@ function queryUpdatedAt<E>(result: AsyncResult.AsyncResult<RoomTimeline, E>): nu
   if (result._tag === "Failure") return Option.getOrNull(result.previousSuccess)?.timestamp ?? 0;
   return 0;
 }
-
-/**
- * One cursor page landing on the window the room already shows. The merge runs even for an empty
- * page: that is the server saying its transient cards (paused notice, waiting proposals) are gone.
- */
-const applyRoomTimelineIncrement = (
-  base: ReadonlyArray<RoomTimelineItem>,
-  delta: ReadonlyArray<RoomTimelineItem>,
-): ReadonlyArray<RoomTimelineItem> =>
-  mergeRoomTimelineIncrement(base, delta, ROOM_TIMELINE_RENDER_LIMIT);
 
 interface RoomsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -272,7 +261,8 @@ function RoomTimelineScreen(props: {
   const roomId = props.summary.room.id;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [draft, setDraft] = useState("");
-  const [composer, setComposer] = useState({ key: 0, text: "" });
+  // 输入框是非受控的：改 key 才会用新的草稿重新挂载。
+  const [composerKey, setComposerKey] = useState(0);
   const [sending, setSending] = useState(false);
   const [pendingMessages, setPendingMessages] = useState<ReadonlyArray<RoomOptimisticMessage>>([]);
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
@@ -379,6 +369,8 @@ function RoomTimelineScreen(props: {
           return;
         }
         if (latestCommittedRef.current.roomId !== requestRoomId) {
+          // 窗口已经换成另一个房间：这一页属于用户已经离开的那间。
+          pendingIncrement.current = false;
           incrementInFlight.current = false;
           return;
         }
@@ -390,7 +382,7 @@ function RoomTimelineScreen(props: {
           return;
         }
         const delta = result.value;
-        const nextItems = applyRoomTimelineIncrement(latestCommittedRef.current.items, delta.items);
+        const nextItems = mergeRoomTimelineIncrement(latestCommittedRef.current.items, delta.items);
         // 尾随补拉的下一轮读这个游标与基线，所以 ref 先于渲染前进。
         latestCommittedRef.current = {
           roomId: requestRoomId,
@@ -439,7 +431,7 @@ function RoomTimelineScreen(props: {
     setError(null);
     // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
     setDraft("");
-    setComposer((current) => ({ key: current.key + 1, text: "" }));
+    setComposerKey((current) => current + 1);
     setPendingMessages((current) => [
       ...current,
       {
@@ -457,9 +449,9 @@ function RoomTimelineScreen(props: {
     setSending(false);
     if (result._tag === "Failure") {
       setPendingMessages((current) => current.filter((entry) => entry.commandId !== commandId));
-      const restored = restoreFailedRoomDraft(draft, text);
-      setDraft(restored);
-      setComposer((current) => ({ key: current.key + 1, text: restored }));
+      // 函数式回填：在游期间新敲的字接在后面，不拿发送前那一份草稿覆盖。
+      setDraft((current) => restoreFailedRoomDraft(current, text));
+      setComposerKey((current) => current + 1);
       report(result);
       return;
     }
@@ -722,8 +714,8 @@ function RoomTimelineScreen(props: {
       )}
       <View layout={{ gap: 8 }}>
         <TextInput
-          key={composer.key}
-          defaultValue={composer.text}
+          key={composerKey}
+          defaultValue={draft}
           placeholder={
             canOperate
               ? m(msg("Message the room. @ a member to wake it."))

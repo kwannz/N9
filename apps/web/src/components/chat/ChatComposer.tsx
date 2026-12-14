@@ -1307,9 +1307,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
-    return currentOptions.some((option) => option.slug === selectedModelForPicker)
-      ? selectedModelForPicker
-      : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
+    // T4 Harness threads carry `t4-harness/<slug>` while the option row holds the bare slug.
+    const matched = currentOptions.find(
+      (option) =>
+        option.slug === selectedModelForPicker || option.aliases?.includes(selectedModelForPicker),
+    );
+    return (
+      matched?.slug ??
+      normalizeModelSlug(selectedModelForPicker, selectedProvider) ??
+      selectedModelForPicker
+    );
   })();
 
   const [composerCursor, setComposerCursor] = useState(() => {
