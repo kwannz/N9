@@ -14,13 +14,15 @@ export const ProviderRelayDiscoveryProtocol = Schema.Literals([
 ]);
 export type ProviderRelayDiscoveryProtocol = typeof ProviderRelayDiscoveryProtocol.Type;
 
+export const PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH = 4096;
+
 /** 额外的请求头；认证头由服务端按协议组装，调用方不能覆盖。 */
 export const ProviderRelayDiscoveryHeaders = Schema.Record(Schema.String, Schema.String);
 export type ProviderRelayDiscoveryHeaders = typeof ProviderRelayDiscoveryHeaders.Type;
 
 export const DiscoverProviderModelsInput = Schema.Struct({
   protocol: ProviderRelayDiscoveryProtocol,
-  baseUrl: TrimmedNonEmptyString,
+  baseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH)),
   /** 显式密钥优先；为空时从 `instanceId` 指向的实例读取已存凭证。 */
   apiKey: Schema.optionalKey(TrimmedString),
   instanceId: Schema.optionalKey(ProviderInstanceId),

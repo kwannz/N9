@@ -3,6 +3,7 @@
 // 不变量：origin 不一致时零 fetch；错误 message 永不出现密钥原文；归一化幂等；结果有序去重。
 
 import {
+  PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
@@ -50,6 +51,15 @@ function makeFetch(handler: FetchHandler, recorded: Array<RecordedRequest> = [])
     return Promise.resolve(handler(request));
   };
 }
+
+const fakeLookup = (
+  addresses: ReadonlyArray<{ readonly address: string; readonly family: number }>,
+  recorded?: Array<{ readonly hostname: string; readonly options: unknown }>,
+): DiscoverProviderModelsOptions["lookup"] =>
+  ((hostname: string, options: unknown) => {
+    recorded?.push({ hostname, options });
+    return Promise.resolve(addresses);
+  }) as unknown as DiscoverProviderModelsOptions["lookup"];
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -355,6 +365,67 @@ describe("relay models endpoint normalization", () => {
         resolved,
       );
     }
+    const anthropicGateway = `${gateway}/anthropic`;
+    const expectedAnthropic = {
+      normalizedBaseUrl: anthropicGateway,
+      endpointUrl: `${anthropicGateway}/v1/models`,
+    };
+    for (const suffix of ["", "/", "/v1", "/v1/", "/v1/models", "/v1/messages", "/models"]) {
+      const resolved = resolveRelayModelsEndpoint(`${anthropicGateway}${suffix}`, "anthropic");
+      assert.deepEqual(resolved, expectedAnthropic, suffix);
+      assert.deepEqual(
+        resolveRelayModelsEndpoint(resolved!.normalizedBaseUrl, "anthropic"),
+        resolved,
+        `idempotent ${suffix}`,
+      );
+      assert.deepEqual(
+        resolveRelayModelsEndpoint(resolved!.endpointUrl, "anthropic"),
+        resolved,
+        `endpoint idempotent ${suffix}`,
+      );
+    }
+  });
+
+  it("∀ Cloudflare AI Gateway paths: anthropic provider segment adds /v1 while custom keeps its shape", () => {
+    const segment = fc.stringMatching(/^[a-z][a-z0-9-]{1,15}$/u);
+    fc.assert(
+      fc.property(segment, segment, (account, gateway) => {
+        const base = `https://gateway.ai.cloudflare.com/v1/${account}/${gateway}`;
+        const expectedAnthropic = {
+          normalizedBaseUrl: `${base}/anthropic`,
+          endpointUrl: `${base}/anthropic/v1/models`,
+        };
+        for (const suffix of ["", "/", "/v1", "/v1/", "/v1/models", "/v1/messages", "/models"]) {
+          const resolved = resolveRelayModelsEndpoint(`${base}/anthropic${suffix}`, "anthropic");
+          assert.deepEqual(resolved, expectedAnthropic, `${base}/anthropic${suffix}`);
+          assert.deepEqual(
+            resolveRelayModelsEndpoint(resolved!.normalizedBaseUrl, "anthropic"),
+            resolved,
+          );
+          assert.deepEqual(
+            resolveRelayModelsEndpoint(resolved!.endpointUrl, "anthropic"),
+            resolved,
+          );
+        }
+        const expectedCustom = {
+          normalizedBaseUrl: `${base}/custom`,
+          endpointUrl: `${base}/custom/models`,
+        };
+        for (const suffix of ["", "/models", "/messages", "/responses", "/v1"]) {
+          const resolved = resolveRelayModelsEndpoint(`${base}/custom${suffix}`, "anthropic");
+          assert.deepEqual(resolved, expectedCustom, `${base}/custom${suffix}`);
+          assert.deepEqual(
+            resolveRelayModelsEndpoint(resolved!.normalizedBaseUrl, "anthropic"),
+            resolved,
+          );
+          assert.deepEqual(
+            resolveRelayModelsEndpoint(resolved!.endpointUrl, "anthropic"),
+            resolved,
+          );
+        }
+      }),
+      { numRuns: 250 },
+    );
   });
 
   it("blocks cloud metadata hosts and IPs while keeping loopback model servers", () => {
@@ -365,6 +436,13 @@ describe("relay models endpoint normalization", () => {
       "http://[fd00:ec2::254]/v1",
       "http://[::ffff:169.254.169.254]/v1",
       "http://[::ffff:a9fe:a9fe]/v1",
+      "http://[::ffff:0:a9fe:a9fe]/v1",
+      "http://[::ffff:0:169.254.169.254]/v1",
+      "http://[64:ff9b::a9fe:a9fe]/v1",
+      "http://[64:ff9b::169.254.169.254]/v1",
+      "http://[64:ff9b:1::a9fe:a9fe]/v1",
+      "http://[2002:a9fe:a9fe::1]/v1",
+      "http://[::a9fe:a9fe]/v1",
       "http://metadata.google.internal/computeMetadata/v1",
       "http://metadata.google.internal./computeMetadata/v1",
       "https://100.100.100.200/latest/meta-data",
@@ -377,6 +455,8 @@ describe("relay models endpoint normalization", () => {
       "http://127.0.0.1:11434/v1",
       "http://localhost:11434/v1",
       "http://[::1]:11434/v1",
+      "http://[::ffff:7f00:1]:11434/v1",
+      "http://[::ffff:127.0.0.1]:11434/v1",
     ]) {
       assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
     }
@@ -1054,6 +1134,150 @@ describe("relay model discovery requests", () => {
     }),
   );
 
+  it.effect("rejects hostnames resolving to metadata addresses without fetching", () =>
+    Effect.gen(function* () {
+      const recorded: Array<RecordedRequest> = [];
+      const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const lookup = fakeLookup(
+        [
+          { address: "93.184.216.34", family: 4 },
+          { address: "::ffff:169.254.169.254", family: 6 },
+        ],
+        lookupCalls,
+      );
+      const error = yield* runFlip(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://relay.example.test/v1",
+          apiKey: "sk-dns-meta",
+        },
+        { fetch, lookup },
+      );
+      expect(error.reason).toBe("invalid_url");
+      expect(recorded).toHaveLength(0);
+      expect(lookupCalls).toEqual([
+        { hostname: "relay.example.test", options: { all: true, verbatim: true } },
+      ]);
+    }),
+  );
+
+  it.effect("fetches only after every DNS address is public, and skips DNS for IP literals", () =>
+    Effect.gen(function* () {
+      const recorded: Array<RecordedRequest> = [];
+      const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const lookup = fakeLookup(
+        [
+          { address: "93.184.216.34", family: 4 },
+          { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+        ],
+        lookupCalls,
+      );
+      const result = yield* run(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://relay.example.test/v1",
+          apiKey: "sk-dns-public",
+        },
+        { fetch, lookup },
+      );
+      expect(result.models.map((model) => model.id)).toEqual(["m1"]);
+      expect(recorded).toHaveLength(1);
+      expect(lookupCalls).toEqual([
+        { hostname: "relay.example.test", options: { all: true, verbatim: true } },
+      ]);
+
+      const ipRecorded: Array<RecordedRequest> = [];
+      const ipLookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+      const ipFetch = makeFetch(() => jsonResponse(modelsBody(["m2"])), ipRecorded);
+      const ipLookup = fakeLookup([{ address: "169.254.169.254", family: 4 }], ipLookupCalls);
+      const ipResult = yield* run(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://93.184.216.34/v1",
+          apiKey: "sk-ip-literal",
+        },
+        { fetch: ipFetch, lookup: ipLookup },
+      );
+      expect(ipResult.models.map((model) => model.id)).toEqual(["m2"]);
+      expect(ipLookupCalls).toHaveLength(0);
+    }),
+  );
+
+  it.effect("keeps injected test fetch working without DNS lookup", () =>
+    Effect.gen(function* () {
+      const recorded: Array<RecordedRequest> = [];
+      const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+      const result = yield* run(
+        {
+          protocol: "openai-chat",
+          baseUrl: "https://relay.example.test/v1",
+          apiKey: "sk-test-fetch",
+        },
+        { fetch },
+      );
+      expect(result.models.map((model) => model.id)).toEqual(["m1"]);
+      expect(recorded).toHaveLength(1);
+    }),
+  );
+
+  it("∀ hostnames resolving to a metadata address: rejected without fetching", async () => {
+    const hostname = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}\.example\.test$/u);
+    const metadataAddress = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => `169.254.${c}.${d}`),
+      fc.constant("100.100.100.200"),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.constantFrom("mapped", "nat64", "compatible"),
+        )
+        .map(([c, d, kind]) => {
+          const high = (0xa9fe).toString(16);
+          const low = ((c << 8) | d).toString(16);
+          return kind === "mapped"
+            ? `::ffff:${high}:${low}`
+            : kind === "nat64"
+              ? `64:ff9b::${high}:${low}`
+              : `::${high}:${low}`;
+        }),
+    );
+    await fc.assert(
+      fc.asyncProperty(hostname, metadataAddress, async (resolvedHostname, address) => {
+        const recorded: Array<RecordedRequest> = [];
+        const lookupCalls: Array<{ readonly hostname: string; readonly options: unknown }> = [];
+        const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
+        const lookup = fakeLookup(
+          [
+            { address: "93.184.216.34", family: 4 },
+            { address, family: address.includes(":") ? 6 : 4 },
+          ],
+          lookupCalls,
+        );
+        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        const error = await Effect.runPromise(
+          runFlip(
+            {
+              protocol: "openai-chat",
+              baseUrl: `https://${resolvedHostname}/v1`,
+              apiKey: "sk-dns-property",
+            },
+            { fetch, lookup },
+          ),
+        );
+        assert.equal(error.reason, "invalid_url");
+        assert.equal(recorded.length, 0);
+        assert.equal(lookupCalls.length, 1);
+        assert.equal(lookupCalls[0]!.hostname, resolvedHostname);
+        assert.deepEqual(lookupCalls[0]!.options, { all: true, verbatim: true });
+      }),
+      { numRuns: 250 },
+    );
+  });
+
   it.effect("times out after 10 seconds and aborts the request", () =>
     Effect.gen(function* () {
       let aborted = false;
@@ -1331,8 +1555,56 @@ describe("relay model discovery responses", () => {
       fc.property(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), (c, d) => {
         expect(resolveRelayModelsEndpoint(`http://169.254.${c}.${d}/v1`)).toBeUndefined();
       }),
-      { numRuns: 200 },
+      { numRuns: 250 },
     );
+  });
+
+  it("∀ embedded IPv6 metadata variants: NAT64, 6to4, SIIT and IPv4-compatible are rejected", () => {
+    const blockedIpv4 = fc.oneof(
+      fc
+        .tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }))
+        .map(([c, d]) => [169, 254, c, d] as const),
+      fc.constant([100, 100, 100, 200] as const),
+    );
+    fc.assert(
+      fc.property(blockedIpv4, (octets) => {
+        const [a, b, c, d] = octets;
+        const high = ((a << 8) | b).toString(16);
+        const low = ((c << 8) | d).toString(16);
+        const hosts = [
+          `::ffff:${high}:${low}`,
+          `::ffff:0:${high}:${low}`,
+          `64:ff9b::${high}:${low}`,
+          `64:ff9b:1::${high}:${low}`,
+          `2002:${high}:${low}::1`,
+          `::${high}:${low}`,
+        ];
+        for (const host of hosts) {
+          const url = `http://[${host}]/v1`;
+          expect(resolveRelayModelsEndpoint(url, "openai-chat"), url).toBeUndefined();
+          expect(resolveRelayModelsEndpoint(url, "anthropic"), url).toBeUndefined();
+        }
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ URLs above the length limit: rejected immediately even with repeated suffixes", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH + 1, max: 16_384 }),
+        (length) => {
+          const url = `https://host${`/v1`.repeat(Math.ceil(length / 3))}`;
+          assert.isAbove(url.length, PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH);
+          expect(resolveRelayModelsEndpoint(url, "openai-chat")).toBeUndefined();
+          expect(resolveRelayModelsEndpoint(url, "anthropic")).toBeUndefined();
+        },
+      ),
+      { numRuns: 250 },
+    );
+    const huge = `https://host${`/v1/models`.repeat(100_000)}`;
+    assert.isAbove(huge.length, PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH);
+    expect(resolveRelayModelsEndpoint(huge, "anthropic")).toBeUndefined();
   });
 
   it("∀ duplicated catalogs: ids stay unique and in first-seen order", () => {
