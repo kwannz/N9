@@ -1,6 +1,6 @@
 // 职责：房间输入框：发送人类发言，并在 @ 后只列出房间里的 bot 成员与 @everyone。
 // 边界：只调用 rooms.postMessage；点名解析与投递由服务端负责，客户端不做本地路由。
-// 不变量：点发送即乐观上屏并清空输入；RPC 失败时回滚乐观消息、恢复草稿并显示原因；同一时刻至多一个发送请求。
+// 不变量：点发送即乐观上屏并清空输入；RPC 失败时回滚乐观消息、恢复草稿并显示原因；成功时通知回收本地乐观消息；同一时刻至多一个发送请求。
 import type { EnvironmentId, RoomId, RoomMember } from "@t4tools/contracts";
 import { T, useGT } from "gt-react";
 import { useRef, useState, type KeyboardEvent } from "react";
@@ -27,6 +27,7 @@ export function RoomComposer(props: {
   /** 点击发送时先本地乐观上屏；返回的本地 id 用于失败回滚。 */
   readonly onPostStart: (text: string) => string;
   readonly onPostFailed: (localId: string) => void;
+  readonly onPostSettled: (localId: string) => void | Promise<void>;
 }) {
   const gt = useGT();
   const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
@@ -79,7 +80,9 @@ export function RoomComposer(props: {
       props.onPostFailed(localId);
       setDraft(text);
       setError(failure);
+      return;
     }
+    void props.onPostSettled(localId);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

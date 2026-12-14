@@ -52,11 +52,13 @@ import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
+  failOptimisticRoomMessage,
   mergeRoomOptimisticMessages,
   mergeRoomTimeline,
   reclaimDeliveredOptimisticMessages,
   roomCoyoteTarget,
   roomTimelineTailKey,
+  settleOptimisticRoomMessage,
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
@@ -223,6 +225,9 @@ export function RoomView(props: {
         state: delta.state,
         fetchedAt: Date.now(),
       });
+      setOptimisticPosts((current) =>
+        reclaimDeliveredOptimisticMessages(current, nextItems, requestRoomId),
+      );
       // `rooms.get` backs the fallback room/member view and the context panel's summary refresh.
       if (delta.items.length > 0) refreshSummary();
       if (!pendingIncrement.current) {
@@ -389,12 +394,24 @@ export function RoomView(props: {
     pinnedToBottom.current = true;
     return localId;
   };
-  const failPost = (localId: string) =>
+  const failPost = (localId: string) => {
     setOptimisticPosts((current) =>
-      reclaimDeliveredOptimisticMessages(current, items, props.roomId).filter(
-        (post) => post.localId !== localId,
-      ),
+      failOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
     );
+  };
+  const settlePost = async (localId: string) => {
+    setOptimisticPosts((current) =>
+      settleOptimisticRoomMessage(current, localId, latestItemsRef.current.items, props.roomId),
+    );
+    const incremented = await refreshFromCursor();
+    if (!incremented) {
+      refreshTimeline();
+      refreshSummary();
+    }
+    setOptimisticPosts((current) =>
+      reclaimDeliveredOptimisticMessages(current, latestItemsRef.current.items, props.roomId),
+    );
+  };
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -591,6 +608,7 @@ export function RoomView(props: {
             canPost={canOperate}
             onPostStart={startPost}
             onPostFailed={failPost}
+            onPostSettled={settlePost}
           />
         </div>
         {contextOpen ? (
@@ -606,7 +624,7 @@ export function RoomView(props: {
                 <RoomContextPanel
                   environmentId={props.environmentId}
                   roomId={props.roomId}
-                  members={members}
+                  members={visibleMembers}
                   items={items}
                   canEdit={canOperate}
                   compact
@@ -620,7 +638,7 @@ export function RoomView(props: {
             <RoomContextPanel
               environmentId={props.environmentId}
               roomId={props.roomId}
-              members={members}
+              members={visibleMembers}
               items={items}
               canEdit={canOperate}
               onClose={() => setContextOpen(false)}
