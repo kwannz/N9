@@ -623,6 +623,8 @@ describe("relay model set algebra", () => {
     expect(toggleDiscoveredRelayModel([" a ", "b", "", " a "], " a ")).toStrictEqual(["b"]);
     expect(toggleDiscoveredRelayModel([], " gpt-4o ")).toStrictEqual(["gpt-4o"]);
     expect(toggleDiscoveredRelayModel(["gpt-4o"], "   ")).toStrictEqual(["gpt-4o"]);
+    expect(toggleDiscoveredRelayModel(["4-", "A"], "4-")).toStrictEqual(["A"]);
+    expect(toggleDiscoveredRelayModel(["A"], "4-")).toStrictEqual(["A", "4-"]);
 
     fc.assert(
       fc.property(
@@ -633,9 +635,12 @@ describe("relay model set algebra", () => {
           const expected = selected.includes(modelId)
             ? selected.filter((id) => id !== modelId)
             : [...selected, modelId];
+          const expectedRoundTrip = selected.includes(modelId)
+            ? [...selected.filter((id) => id !== modelId), modelId]
+            : selected;
 
           expect(toggled).toStrictEqual(expected);
-          expect(toggleDiscoveredRelayModel(toggled, modelId)).toStrictEqual(selected);
+          expect(toggleDiscoveredRelayModel(toggled, modelId)).toStrictEqual(expectedRoundTrip);
         },
       ),
       { numRuns: 250 },
