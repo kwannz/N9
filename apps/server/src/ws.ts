@@ -2309,8 +2309,8 @@ export const layerWsRpc = (
           const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
           const target = resolveProcessClassifierTarget(settings, shell?.modelSelection);
           const t4Classifier = makeProcessClassifier(settings, preferred, true);
-          if (t4Classifier !== undefined) return t4Classifier;
-          if (target === undefined) return null;
+          if (target?.source !== "requirements" && t4Classifier !== undefined) return t4Classifier;
+          if (target === undefined) return t4Classifier ?? null;
           const targetInstanceId = ProviderInstanceId.make(target.instanceId);
           const classifyText = <A, E>(
             effect: Effect.Effect<A, E>,
@@ -2381,7 +2381,7 @@ export const layerWsRpc = (
             Effect.orElseSucceed(() => undefined),
             Effect.catchDefect(() => Effect.undefined),
           );
-          if (instance === undefined) return null;
+          if (instance === undefined) return t4Classifier ?? null;
           const snapshot = yield* Effect.suspend(() => instance.snapshot.getSnapshot).pipe(
             Effect.orElseSucceed(() => null),
             Effect.catchDefect(() => Effect.succeed(null)),
@@ -2394,7 +2394,7 @@ export const layerWsRpc = (
             snapshot.status === "error" ||
             !isProviderTextGenerationCapable(snapshot)
           ) {
-            return null;
+            return t4Classifier ?? null;
           }
           const projectShell =
             shell === null

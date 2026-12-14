@@ -83,6 +83,7 @@ import {
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t4tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -5534,6 +5535,261 @@ it.effect(
         'Put only the chosen process word in the "transcription" field.',
       );
       expect(providerRequests[0]?.prompt).toContain("Route this task:");
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "auto-route prefers requirementsModelSelection over T4 Harness roleModels and falls back when it is unavailable",
+  () =>
+    Effect.gen(function* () {
+      const harnessModel = "harness-model";
+      const harnessId = ProviderInstanceId.make("harness");
+      const generatorId = ProviderInstanceId.make("requirements-generator");
+      const unavailableId = ProviderInstanceId.make("requirements-unavailable");
+      const threadId = ThreadId.make("thread-auto-route-requirements");
+      const worktreePath = "/workspace/demo";
+      const harnessConfig = {
+        enabled: true,
+        baseUrl: "https://api.deepseek.com",
+        protocol: "openai-chat",
+        apiKey: "secret-key",
+        customModels: [harnessModel],
+      };
+      const providerSnapshot = (
+        instanceId: ProviderInstanceId,
+        authenticated: boolean,
+      ): ServerProvider => ({
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: authenticated ? "authenticated" : "unauthenticated" },
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "requirements-model",
+            name: "Requirements Model",
+            isCustom: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        supportsTextGeneration: true,
+      });
+      const fetchBodies: Array<Record<string, unknown>> = [];
+      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+        fetchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({
+          choices: [{ message: { content: "refactoring" } }],
+          usage: { total_tokens: 4 },
+        });
+      });
+      vi.stubGlobal("fetch", upstream);
+      yield* Effect.gen(function* () {
+        const makeClient = Effect.fn("test.autoRouteRequirementsClient")(function* (input: {
+          readonly requirementsModelSelection: {
+            readonly instanceId: ProviderInstanceId;
+            readonly model: string;
+          };
+          readonly starts: Array<{
+            readonly workflow: string;
+            readonly idempotencyKey: string;
+          }>;
+          readonly textGenerators: Layer.Layer<TextGenerators.TextGenerators>;
+          readonly providerInstances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry>;
+        }) {
+          const services = Layer.mergeAll(
+            layerUnusedConfigRpcServices,
+            Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/unused",
+            }),
+            Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+            Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+              latestApplicationSequence: Effect.succeed(7),
+            }),
+            Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+              enqueueCommand: (effect) => effect,
+            }),
+            Layer.mock(Workflows.Workflows)({
+              start: (workflow, _payload, options) => {
+                input.starts.push({ workflow, idempotencyKey: options.idempotencyKey });
+                return Effect.succeed({ runId: "run-routed" });
+              },
+              started: () => Effect.succeed(false),
+              about: () => Effect.succeed({ runs: [], questions: [] }),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              hasReceipt: () => Effect.succeed(false),
+              getThreadShell: (id) =>
+                Effect.succeed({
+                  id,
+                  projectId: "project-1",
+                  runtimeMode: "approval-required",
+                  branch: "thread-branch",
+                  worktreePath,
+                  modelSelection: { instanceId: "codex", model: "gpt-5" },
+                } as never),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getShell: () => Effect.succeedNone,
+            }),
+            ServerSettings.layerTest({
+              workflowsEnabled: true,
+              processModeDefault: true,
+              roleModels: `judgment and prose: ${harnessModel}`,
+              requirementsModelSelection: input.requirementsModelSelection,
+              providerInstances: {
+                [harnessId]: {
+                  driver: T4_HARNESS_DRIVER_KIND,
+                  enabled: true,
+                  config: harnessConfig,
+                },
+                [generatorId]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  enabled: true,
+                  config: {},
+                },
+                [unavailableId]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+            input.textGenerators,
+            input.providerInstances,
+          );
+          return yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+            Effect.provide(
+              layerWsRpc(
+                {
+                  sessionId: AuthSessionId.make("auto-route-requirements-test"),
+                  subject: "auto-route-requirements-test",
+                  method: "browser-session-cookie",
+                  scopes: [AuthOrchestrationOperateScope],
+                },
+                {},
+                yield* ServerBrowser.ServerBrowser,
+                () => Effect.void,
+                { secretReferences: true },
+              ).pipe(
+                Layer.provide(services),
+                Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+              ),
+            ),
+          );
+        });
+
+        const command = (commandId: CommandId) => ({
+          type: "message.dispatch" as const,
+          commandId,
+          threadId,
+          messageId: MessageId.make("message-auto-route-requirements"),
+          text: "Fix the checkout loop",
+          attachments: [],
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          dispatchMode: { type: "start_immediately" as const },
+        });
+
+        const requirementsStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
+        const generatorRequests: Array<{
+          operation: string;
+          modelSelection: { instanceId: ProviderInstanceId; model: string };
+        }> = [];
+        const requirementsClient = yield* makeClient({
+          requirementsModelSelection: { instanceId: generatorId, model: "generator-model" },
+          starts: requirementsStarts,
+          textGenerators: Layer.mock(TextGenerators.TextGenerators)({
+            runner: (id) =>
+              Effect.succeed(
+                id === generatorId
+                  ? (((request: {
+                      readonly operation: string;
+                      readonly modelSelection: {
+                        readonly instanceId: ProviderInstanceId;
+                        readonly model: string;
+                      };
+                    }) => {
+                      generatorRequests.push({
+                        operation: request.operation,
+                        modelSelection: request.modelSelection,
+                      });
+                      return Effect.succeed({ transcription: "bug-fix" });
+                    }) as never)
+                  : undefined,
+              ),
+          }),
+          providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            getInstance: () => Effect.undefined,
+          }),
+        });
+
+        assert.deepEqual(
+          yield* requirementsClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
+            command(CommandId.make("command-auto-route-requirements")),
+          ),
+          { sequence: 7 },
+        );
+        expect(requirementsStarts.map((entry) => entry.workflow)).toEqual(["process-bug-fix"]);
+        expect(generatorRequests).toEqual([
+          {
+            operation: "generateTranscriptionPostProcessing",
+            modelSelection: { instanceId: generatorId, model: "generator-model" },
+          },
+        ]);
+        expect(fetchBodies).toHaveLength(0);
+
+        const fallbackStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
+        const providerCalls: Array<unknown> = [];
+        const fallbackClient = yield* makeClient({
+          requirementsModelSelection: { instanceId: unavailableId, model: "unavailable-model" },
+          starts: fallbackStarts,
+          textGenerators: Layer.mock(TextGenerators.TextGenerators)({
+            runner: () => Effect.undefined,
+          }),
+          providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            getInstance: (id) =>
+              Effect.succeed(
+                id === unavailableId
+                  ? ({
+                      instanceId: unavailableId,
+                      driverKind: ProviderDriverKind.make("codex"),
+                      snapshot: {
+                        getSnapshot: Effect.succeed(providerSnapshot(unavailableId, false)),
+                      },
+                      textGeneration: {
+                        generateTranscriptionPostProcessing: (input: unknown) => {
+                          providerCalls.push(input);
+                          return Effect.succeed({ transcription: "feature" });
+                        },
+                      },
+                    } as unknown as ProviderInstance)
+                  : undefined,
+              ),
+          }),
+        });
+        assert.deepEqual(
+          yield* fallbackClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
+            command(CommandId.make("command-auto-route-requirements-fallback")),
+          ),
+          { sequence: 7 },
+        );
+        expect(fallbackStarts.map((entry) => entry.workflow)).toEqual(["process-refactoring"]);
+        expect(providerCalls).toHaveLength(0);
+        expect(fetchBodies).toHaveLength(1);
+        expect(fetchBodies[0]).toMatchObject({ model: harnessModel, max_tokens: 16 });
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
