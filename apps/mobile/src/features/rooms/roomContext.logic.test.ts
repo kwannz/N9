@@ -204,6 +204,53 @@ describe("parseRoomSummary", () => {
       }),
     );
   });
+
+  it("strips real server thread suffixes from labels and keeps threads, authors and pointers", () => {
+    const threaded = [
+      "<summary_questions>",
+      "- unanswered question to blue by red (thread thread:red) at room:q1:",
+      '<room-data-1111111111111111 author="red" kind="question">',
+      "why?",
+      "</room-data-1111111111111111>",
+      "</summary_questions>",
+      "<summary_members>",
+      "- red waits for blue's answer (thread thread:red) at room:q1:",
+      '<room-data-2222222222222222 author="red" kind="work">',
+      "why?",
+      "</room-data-2222222222222222>",
+      "- red owes an answer to blue (thread thread:red) at room:q2:",
+      '<room-data-3333333333333333 author="blue" kind="work">',
+      "how?",
+      "</room-data-3333333333333333>",
+      "- blue received a handoff from red (thread thread:red) at room:t1:",
+      '<room-data-4444444444444444 author="red" kind="work">',
+      "review",
+      "</room-data-4444444444444444>",
+      "</summary_members>",
+    ].join("\n");
+    const parsed = parseRoomSummary(threaded);
+    expect(parsed.units.questions[0]).toMatchObject({
+      label: "unanswered question to blue by red at room:q1",
+      threadId: "thread:red",
+      pointer: "room:q1",
+      author: "red",
+    });
+    expect(parsed.units.members.map((unit) => unit.label)).toEqual([
+      "red waits for blue's answer at room:q1",
+      "red owes an answer to blue at room:q2",
+      "blue received a handoff from red at room:t1",
+    ]);
+    expect(parsed.units.members.map((unit) => unit.threadId)).toEqual([
+      "thread:red",
+      "thread:red",
+      "thread:red",
+    ]);
+    expect(parsed.units.members.map((unit) => unit.pointer)).toEqual([
+      "room:q1",
+      "room:q2",
+      "room:t1",
+    ]);
+  });
 });
 
 describe("filterSummaryUnits", () => {
@@ -317,6 +364,7 @@ describe("filterSummaryUnits", () => {
           const members = [host, red].map((candidate) => ({
             memberId: candidate.memberId,
             name: candidate.name,
+            threadId: candidate.threadId,
           }));
           const ledger: RoomWorkLedger = {
             items: liveIds.map((workId) => ({
@@ -335,6 +383,100 @@ describe("filterSummaryUnits", () => {
           }
         },
       ),
+    );
+  });
+
+  it("keeps a threaded question whose renamed author thread remains in the room", () => {
+    const text = [
+      "<summary_questions>",
+      "- unanswered question to blue by red (thread thread:red-rotated) at room:q1:",
+      '<room-data-1111111111111111 author="red" kind="question">',
+      "why?",
+      "</room-data-1111111111111111>",
+      "</summary_questions>",
+    ].join("\n");
+    const renamed = { ...red, name: "crimson", threadId: ThreadId.make("thread:red-rotated") };
+    const ledger: RoomWorkLedger = {
+      items: [
+        {
+          kind: "owe_answer",
+          memberId: RoomMemberId.make("bot:blue"),
+          counterpartMemberId: RoomMemberId.make("bot:red"),
+          workId: "room:q1",
+          summary: "why?",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const parsed = parseRoomSummary(text);
+    expect(parsed.units.questions[0]).toMatchObject({
+      label: "unanswered question to blue by red at room:q1",
+      threadId: "thread:red-rotated",
+      pointer: "room:q1",
+    });
+    const filtered = filterSummaryUnits({ parsed, members: [host, renamed, blue], ledger });
+    expect(filtered.units.questions).toHaveLength(1);
+    expect(filtered.units.questions[0]!.label).toBe(
+      "unanswered question to blue by red at room:q1",
+    );
+  });
+
+  it("∀ threaded work units: parse strips suffixes and filtering keeps only live members", () => {
+    fc.assert(
+      fc.property(
+        fc.uuid(),
+        fc.constantFrom("owe_answer", "await_answer", "received_handoff"),
+        fc.boolean(),
+        (suffix, kind, counterpartPresent) => {
+          const workId = `room:${suffix}`;
+          const threadId = `thread:${suffix}`;
+          const ownerId = kind === "received_handoff" ? "bot:blue" : "bot:red";
+          const counterpartId = kind === "received_handoff" ? "bot:red" : "bot:blue";
+          const title =
+            kind === "owe_answer"
+              ? "red owes an answer to blue"
+              : kind === "await_answer"
+                ? "red waits for blue's answer"
+                : "blue received a handoff from red";
+          const envelopeAuthor =
+            kind === "owe_answer" ? "blue" : kind === "await_answer" ? "red" : "red";
+          const parsed = parseRoomSummary(
+            [
+              "<summary_members>",
+              `- ${title} (thread ${threadId}) at ${workId}:`,
+              `<room-data-aaaaaaaaaaaaaaaa author="${envelopeAuthor}" kind="work">`,
+              "body",
+              "</room-data-aaaaaaaaaaaaaaaa>",
+              "</summary_members>",
+            ].join("\n"),
+          );
+          expect(parsed.units.members[0]).toMatchObject({
+            label: `${title} at ${workId}`,
+            threadId,
+            pointer: workId,
+          });
+          const renamedRed = { ...red, name: "crimson" };
+          const renamedBlue = { ...blue, name: "azure" };
+          const members = [host, renamedRed, renamedBlue].filter(
+            (candidate) => counterpartPresent || candidate.memberId !== counterpartId,
+          );
+          const ledger: RoomWorkLedger = {
+            items: [
+              {
+                kind,
+                memberId: RoomMemberId.make(ownerId),
+                counterpartMemberId: RoomMemberId.make(counterpartId),
+                workId,
+                summary: "body",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+          };
+          const filtered = filterSummaryUnits({ parsed, members, ledger });
+          expect(filtered.units.members).toHaveLength(counterpartPresent ? 1 : 0);
+        },
+      ),
+      { numRuns: 250 },
     );
   });
 });
@@ -471,6 +613,57 @@ describe("groupWorkLedger", () => {
         expect(groups.length).toBeLessThanOrEqual(3);
         expect(ids.length).toBeGreaterThanOrEqual(0);
       }),
+    );
+  });
+
+  it("∀ member order and ledger mix: groups stay ordered and merge all kinds into flat items", () => {
+    const pool = [
+      host,
+      red,
+      blue,
+      member({ memberId: "bot:ghost", kind: "bot", threadId: "thread:ghost", name: "ghost" }),
+    ];
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom("human:host", "bot:red", "bot:blue"), { maxLength: 3 }),
+        fc.array(
+          fc.record({
+            kind: fc.constantFrom("owe_answer", "await_answer", "received_handoff"),
+            memberId: fc.constantFrom("human:host", "bot:red", "bot:blue", "bot:ghost"),
+            counterpartMemberId: fc.constantFrom("human:host", "bot:red", "bot:blue", "bot:ghost"),
+            workId: fc.stringMatching(/^room:[a-z0-9]{1,6}$/u),
+            summary: fc.string({ maxLength: 20 }),
+            createdAt: fc.constantFrom("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"),
+          }),
+          { maxLength: 10 },
+        ),
+        (currentMemberIds, rawItems) => {
+          const members = currentMemberIds.map((id) =>
+            pool.find((candidate) => candidate.memberId === id)!,
+          );
+          const ledger: RoomWorkLedger = {
+            items: rawItems.map((item) => ({
+              ...item,
+              memberId: RoomMemberId.make(item.memberId),
+              counterpartMemberId: RoomMemberId.make(item.counterpartMemberId),
+            })),
+          };
+          const groups = groupWorkLedger(ledger, members);
+          const expected = members.flatMap((entry) => {
+            const owned = ledger.items.filter((item) => item.memberId === entry.memberId);
+            const items = [
+              ...owned.filter((item) => item.kind === "owe_answer"),
+              ...owned.filter((item) => item.kind === "await_answer"),
+              ...owned.filter((item) => item.kind === "received_handoff"),
+            ];
+            return items.length === 0
+              ? []
+              : [{ memberId: entry.memberId, name: entry.name, items }];
+          });
+          expect(groups).toEqual(expected);
+        },
+      ),
+      { numRuns: 250 },
     );
   });
 });

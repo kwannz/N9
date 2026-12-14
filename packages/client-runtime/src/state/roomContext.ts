@@ -37,7 +37,7 @@ const SUMMARY_OPEN = /^<room_summary covered="(\d+)"(?: last="([^"]*)")?>$/u;
 const OMITTED = /^<omitted>(\d+) summary items omitted<\/omitted>$/u;
 const ENVELOPE_OPEN = /^<room-data-([a-f0-9]{16,64})\b([^>]*)>$/u;
 const ENVELOPE_AUTHOR = /\bauthor="([^"]*)"/u;
-const THREAD_SUFFIX = / \(thread ([^()\s]+)\)(?=[\s:,]|$)/u;
+const THREAD_SUFFIX = / \(thread ([^()\s]+)\)(?=[\s:,;]|$)/u;
 const UNIT_START = "- ";
 /** The server escapes only these openers, so only these are restored for display. */
 const ESCAPED_ROOM_TAG =
@@ -90,6 +90,16 @@ function threadFromLabel(label: string): string | null {
   return THREAD_SUFFIX.exec(label)?.[1] ?? null;
 }
 
+function stripThreadSuffixes(label: string): string {
+  let result = label;
+  let next = result.replace(THREAD_SUFFIX, "");
+  while (next !== result) {
+    result = next;
+    next = result.replace(THREAD_SUFFIX, "");
+  }
+  return result.trim();
+}
+
 /**
  * Unwraps one data envelope: the first line names the tag and the last must close the same tag.
  * Anything else is ordinary body text, so a forged opener cannot swallow the rest of a section.
@@ -117,14 +127,16 @@ function parseUnit(
   return (lines) => {
     const header = unescapeContextText(lines[0]!.slice(UNIT_START.length).replace(/:$/u, ""));
     const envelope = readEnvelope(lines.slice(1));
+    const threadId = threadFromLabel(header);
+    const label = stripThreadSuffixes(header);
     return {
       id: `${section}:${sectionIndex}`,
       section,
-      label: header,
+      label,
       body: envelope === null ? unescapeEnvelopeBody(lines.slice(1).join("\n")) : envelope.body,
-      author: envelope?.author ?? authorFromLabel(header),
-      pointer: pointerFromLabel(header),
-      threadId: threadFromLabel(header),
+      author: envelope?.author ?? authorFromLabel(label),
+      pointer: pointerFromLabel(label),
+      threadId,
     };
   };
 }
@@ -284,23 +296,44 @@ export function filterSummaryUnits(input: {
   readonly ledger: RoomWorkLedger;
 }): ParsedRoomSummary {
   const memberNames = new Set(input.members.map((member) => member.name));
+  const memberIds = new Set<string>(input.members.map((member) => member.memberId));
   const memberThreads = new Set<string>(input.members.map((member) => member.threadId));
   const liveWorkIds = new Set(input.ledger.items.map((item) => item.workId));
+  const ledgerItemsByWorkId = new Map<string, RoomWorkItem[]>();
+  for (const item of input.ledger.items) {
+    const existing = ledgerItemsByWorkId.get(item.workId);
+    if (existing === undefined) ledgerItemsByWorkId.set(item.workId, [item]);
+    else existing.push(item);
+  }
   const keep = (section: SummarySection, unit: SummaryUnit): boolean => {
     if (section !== "questions" && section !== "members") return true;
     // P65-a05: the pointer's own thread still names a member after a rename; a member who left
     // takes their thread out of the room, so the unit still goes.
-    const authorByThread =
-      unit.threadId !== null && memberThreads.has(unit.threadId) && section === "questions";
-    if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
+    const authorByThread = unit.threadId !== null && memberThreads.has(unit.threadId);
     if (section === "members") {
+      if (unit.pointer !== null) {
+        if (!liveWorkIds.has(unit.pointer)) return false;
+        // Renamed members keep their work when the live ledger still names two current members.
+        const items = ledgerItemsByWorkId.get(unit.pointer) ?? [];
+        return items.some(
+          (item) => memberIds.has(item.memberId) && memberIds.has(item.counterpartMemberId),
+        );
+      }
+      if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
       // A handoff to a current member from someone who left names a member who cannot answer.
       const counterpart = WORK_COUNTERPART.exec(unit.label)?.[1]?.trim();
-      if (counterpart !== undefined && !memberNames.has(counterpart)) return false;
-    } else {
-      const target = QUESTION_TARGET.exec(unit.label)?.[1]?.trim();
-      if (target !== undefined && !memberNames.has(target)) return false;
+      if (
+        counterpart !== undefined &&
+        !memberNames.has(counterpart) &&
+        !(unit.author === counterpart && authorByThread)
+      ) {
+        return false;
+      }
+      return true;
     }
+    if (unit.author !== null && !memberNames.has(unit.author) && !authorByThread) return false;
+    const target = QUESTION_TARGET.exec(unit.label)?.[1]?.trim();
+    if (target !== undefined && !memberNames.has(target)) return false;
     if (unit.pointer !== null && !liveWorkIds.has(unit.pointer)) return false;
     return true;
   };
@@ -414,7 +447,7 @@ export function parseOmittedSummaryPointers(text: string): ReadonlyArray<string>
     if (match === null) continue;
     const raw = match[1]!.replace(OPTIONAL_FETCH_SUFFIX, "");
     for (const part of raw.split(",")) {
-      const pointer = part.trim();
+      const pointer = stripThreadSuffixes(unescapeContextText(part));
       if (pointer.length > 0 && !pointers.includes(pointer)) pointers.push(pointer);
     }
   }
