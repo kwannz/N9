@@ -222,13 +222,20 @@ const partitionRoomOptimisticMessages = (
   const windowFull = items.length >= ROOM_SERVER_MESSAGE_WINDOW;
   const rolledOut = (message: OptimisticRoomMessage): boolean => {
     if (message.utteranceNumber !== undefined) {
-      if (minUtteranceNumber !== Infinity && minUtteranceNumber > message.utteranceNumber) {
-        return true;
+      if (minUtteranceNumber !== Infinity) {
+        if (minUtteranceNumber > message.utteranceNumber) return true;
+        return (
+          message.afterOrder !== undefined &&
+          Number.isFinite(message.afterOrder) &&
+          minItemOrder > message.afterOrder
+        );
       }
+      // 窗口内全无人类发言（Bot/notice/proposal）时按最旧条目序号判断是否滚出。
       return (
-        message.afterOrder !== undefined &&
-        Number.isFinite(message.afterOrder) &&
-        minItemOrder > message.afterOrder
+        minItemOrder !== Infinity &&
+        (message.afterOrder === undefined ||
+          !Number.isFinite(message.afterOrder) ||
+          minItemOrder > message.afterOrder)
       );
     }
     if (message.afterOrder === undefined || !Number.isFinite(message.afterOrder)) return true;

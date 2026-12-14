@@ -1574,4 +1574,116 @@ describe("reclaimDeliveredOptimisticMessages", () => {
       { numRuns: 250 },
     );
   });
+
+  it("∀ 无人类发言的满 200 条窗口回收空房首条 settled，保护未滚出老数据且在途/不足 200 条不误收", () => {
+    const botMessage = (order: number, index: number): RoomTimelineItem => ({
+      type: "message",
+      order,
+      eventSequence: order,
+      messageId: MessageId.make(`room:bot-window-${index}`),
+      threadId: red.threadId,
+      role: "user",
+      author: { kind: "bot", botId: BotId.make("bot:red"), name: red.name },
+      text: `bot ${order}-${index}`,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 199, max: 202 }),
+        fc.integer({ min: 1, max: 1_000 }),
+        fc.boolean(),
+        fc.constantFrom("ok", "ship it", "测试"),
+        (totalItems, minOrder, includeTransients, text) => {
+          const transientCount = includeTransients ? 2 : 0;
+          const botCount = totalItems - transientCount;
+          const items: RoomTimelineItem[] = Array.from({ length: botCount }, (_, index) =>
+            botMessage(minOrder + index, index),
+          );
+          if (includeTransients) {
+            items.push(notice(minOrder + botCount));
+            items.push(
+              proposal({
+                deliveryId: "delivery:bot-window",
+                target: red.memberId,
+                order: minOrder + botCount + 1,
+              }),
+            );
+          }
+          expect(items).toHaveLength(totalItems);
+
+          const settled = settleOptimisticRoomMessage(
+            [optimistic({ localId: "first", text, afterOrder: -Infinity })],
+            "first",
+            [],
+            roomId,
+            1,
+          );
+          const firstPost = settled[0]!;
+          expect(firstPost).toMatchObject({ settled: true, utteranceNumber: 1 });
+          const inFlightPost = optimistic({
+            localId: "in-flight",
+            text: `in-flight ${text}`,
+            afterOrder: -Infinity,
+          });
+          const guardedPost = settleOptimisticRoomMessage(
+            [
+              optimistic({
+                localId: "guarded",
+                text: `guarded ${text}`,
+                afterOrder: minOrder,
+              }),
+            ],
+            "guarded",
+            [],
+            roomId,
+            2,
+          )[0]!;
+          expect(guardedPost).toMatchObject({ settled: true, utteranceNumber: 2 });
+
+          const optimisticPosts = [firstPost, inFlightPost, guardedPost];
+          const reclaimed = reclaimDeliveredOptimisticMessages(optimisticPosts, items, roomId);
+          if (totalItems >= 200) {
+            expect(reclaimed).toEqual([inFlightPost, guardedPost]);
+            expect(reclaimed[0]).toBe(inFlightPost);
+            expect(reclaimed[1]).toBe(guardedPost);
+            const merged = mergeRoomOptimisticMessages(items, optimisticPosts, roomId);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" && item.messageId === MessageId.make("optimistic:first"),
+              ),
+            ).toBe(false);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:in-flight"),
+              ),
+            ).toBe(true);
+            expect(
+              merged.some(
+                (item) =>
+                  item.type === "message" &&
+                  item.messageId === MessageId.make("optimistic:guarded"),
+              ),
+            ).toBe(true);
+          } else {
+            expect(reclaimed).toBe(optimisticPosts);
+            const merged = mergeRoomOptimisticMessages(items, optimisticPosts, roomId);
+            for (const localId of ["first", "in-flight", "guarded"]) {
+              expect(
+                merged.some(
+                  (item) =>
+                    item.type === "message" &&
+                    item.messageId === MessageId.make(`optimistic:${localId}`),
+                ),
+              ).toBe(true);
+            }
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
 });
