@@ -5,7 +5,9 @@
 import {
   MessageId,
   ThreadId,
+  type RoomId,
   type RoomMember,
+  type RoomMemberId,
   type RoomMessageAuthor,
   type RoomTellHandoff,
   type RoomTimelineItem,
@@ -122,11 +124,35 @@ export function roomTimelineTailKey(items: ReadonlyArray<RoomTimelineItem>): str
 
 /** One human utterance that only exists locally until the server timeline carries it. */
 export interface OptimisticRoomMessage {
+  readonly roomId: RoomId;
   readonly localId: string;
   readonly threadId: string;
   readonly author: RoomMessageAuthor;
   readonly text: string;
   readonly createdAt: string;
+}
+
+export type RoomCoyoteAction =
+  | {
+      readonly kind: "removeMember";
+      readonly roomId: RoomId;
+      readonly memberId: RoomMemberId;
+      readonly name: string;
+    }
+  | { readonly kind: "stop"; readonly roomId: RoomId };
+
+export type RoomCoyoteTarget =
+  | {
+      readonly kind: "removeMember";
+      readonly roomId: RoomId;
+      readonly memberId: RoomMemberId;
+    }
+  | { readonly kind: "stop"; readonly roomId: RoomId };
+
+export function roomCoyoteTarget(action: RoomCoyoteAction): RoomCoyoteTarget {
+  return action.kind === "removeMember"
+    ? { kind: action.kind, roomId: action.roomId, memberId: action.memberId }
+    : { kind: action.kind, roomId: action.roomId };
 }
 
 const OPTIMISTIC_MESSAGE_PREFIX = "optimistic:";
@@ -142,9 +168,12 @@ const optimisticMessageId = (localId: string): MessageId =>
 export function mergeRoomOptimisticMessages(
   items: ReadonlyArray<RoomTimelineItem>,
   optimistic: ReadonlyArray<OptimisticRoomMessage>,
+  roomId: RoomId,
   limit = ROOM_TIMELINE_RENDER_LIMIT,
 ): ReadonlyArray<RoomTimelineItem> {
   if (optimistic.length === 0) return items;
+  const scoped = optimistic.filter((message) => message.roomId === roomId);
+  if (scoped.length === 0) return items;
   const delivered = (message: OptimisticRoomMessage): boolean =>
     items.some(
       (item) =>
@@ -154,7 +183,7 @@ export function mergeRoomOptimisticMessages(
         item.author.name === message.author.name &&
         item.text === message.text,
     );
-  const pending = optimistic.filter((message) => !delivered(message));
+  const pending = scoped.filter((message) => !delivered(message));
   if (pending.length === 0) return items;
   // The cursor is the persisted message sequence; orders may include synthetic proposal numbers.
   let maxOrder = roomTimelineAfterSequence(items) ?? 0;
