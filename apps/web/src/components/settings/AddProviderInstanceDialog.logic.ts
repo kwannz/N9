@@ -26,6 +26,11 @@ const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
 const PRESET_DISPLAY_NAMES: ReadonlySet<string> = new Set(
   RELAY_STATION_PRESETS.map((preset) => preset.displayName),
 );
+const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
+  RELAY_STATION_PRESETS.flatMap((preset) =>
+    preset.defaultBaseUrl !== null ? [preset.defaultBaseUrl] : [],
+  ),
+);
 
 const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
 const IDENTITY_STEP_LABEL = msg({ context: "wizard step" })`Identity`;
@@ -162,7 +167,7 @@ export function shouldEnableT4HarnessOnCreate(
   return driver === T4_HARNESS_DRIVER_KIND && t4HarnessEnabled !== true;
 }
 
-/** 把中转站预设写入 t4 配置草稿，保留其他字段并清理无意义的空地址。 */
+/** 把中转站预设写入 t4 配置草稿，保留其他字段并清理无意义空地址或旧预设官方地址。 */
 export function applyRelayStationPreset(
   existingConfig: Readonly<Record<string, unknown>> | undefined,
   preset: RelayStationPreset,
@@ -174,7 +179,10 @@ export function applyRelayStationPreset(
   };
   if (preset.defaultBaseUrl !== null) {
     next.baseUrl = preset.defaultBaseUrl;
-  } else if (typeof next.baseUrl === "string" && next.baseUrl.trim().length === 0) {
+  } else if (
+    typeof next.baseUrl === "string" &&
+    (next.baseUrl.trim().length === 0 || PRESET_DEFAULT_BASE_URLS.has(next.baseUrl.trim()))
+  ) {
     delete next.baseUrl;
   }
   return next;

@@ -119,6 +119,12 @@ describe("shouldEnableT4HarnessOnCreate", () => {
   });
 });
 
+const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
+  RELAY_STATION_PRESETS.flatMap((preset) =>
+    preset.defaultBaseUrl === null ? [] : [preset.defaultBaseUrl],
+  ),
+);
+
 describe("RELAY_STATION_PRESETS application", () => {
   it("sets pi, protocol and endpoint while preserving unrelated config fields", () => {
     for (const preset of RELAY_STATION_PRESETS) {
@@ -143,13 +149,31 @@ describe("RELAY_STATION_PRESETS application", () => {
     }
   });
 
-  it("normalizes any preset/config combination idempotently and drops only blank non-default base URLs", () => {
+  it("clears a previous preset official endpoint when switching to a custom preset", () => {
+    const presetWithEndpoint = RELAY_STATION_PRESETS.find(
+      (preset) => preset.defaultBaseUrl !== null,
+    );
+    const customPreset = RELAY_STATION_PRESETS.find((preset) => preset.defaultBaseUrl === null);
+    expect(presetWithEndpoint?.defaultBaseUrl).toBeDefined();
+    expect(customPreset).toBeDefined();
+    const officialUrl = presetWithEndpoint?.defaultBaseUrl ?? "";
+
+    const next = applyRelayStationPreset({ baseUrl: ` ${officialUrl} ` }, customPreset!);
+    expect(Object.hasOwn(next, "baseUrl")).toBe(false);
+  });
+
+  it("normalizes any preset/config combination idempotently and drops blank or old preset base URLs", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...RELAY_STATION_PRESETS),
         fc.dictionary(
           fc.constantFrom("baseUrl", "apiKey", "customModels", "protocol", "binaryPath"),
-          fc.oneof(fc.string(), fc.boolean(), fc.constant(null)),
+          fc.oneof(
+            fc.string(),
+            fc.constantFrom(...RELAY_STATION_PRESETS.map((preset) => preset.defaultBaseUrl)),
+            fc.boolean(),
+            fc.constant(null),
+          ),
         ),
         (preset, existing) => {
           const next = applyRelayStationPreset(existing, preset);
@@ -158,7 +182,11 @@ describe("RELAY_STATION_PRESETS application", () => {
           expect(next.protocol).toBe(preset.protocol);
           if (preset.defaultBaseUrl !== null) {
             expect(next.baseUrl).toBe(preset.defaultBaseUrl);
-          } else if (typeof existing.baseUrl === "string" && existing.baseUrl.trim().length === 0) {
+          } else if (
+            typeof existing.baseUrl === "string" &&
+            (existing.baseUrl.trim().length === 0 ||
+              PRESET_DEFAULT_BASE_URLS.has(existing.baseUrl.trim()))
+          ) {
             expect(Object.hasOwn(next, "baseUrl")).toBe(false);
           } else if (Object.hasOwn(existing, "baseUrl")) {
             expect(next.baseUrl).toBe(existing.baseUrl);
@@ -167,6 +195,37 @@ describe("RELAY_STATION_PRESETS application", () => {
             if (Object.hasOwn(existing, key)) expect(next[key]).toEqual(existing[key]);
           }
           expect(applyRelayStationPreset(next, preset)).toEqual(next);
+        },
+      ),
+    );
+  });
+
+  it("never leaks a previous preset endpoint and keeps user custom URLs across preset switches", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        fc.stringMatching(/^https:\/\/custom-[a-z0-9]{1,12}\.example\.com\/v1$/),
+        (firstPreset, secondPreset, customUrl) => {
+          const switched = applyRelayStationPreset(
+            applyRelayStationPreset({}, firstPreset),
+            secondPreset,
+          );
+
+          expect(switched.binaryPath).toBe("pi");
+          expect(switched.protocol).toBe(secondPreset.protocol);
+          if (secondPreset.defaultBaseUrl !== null) {
+            expect(switched.baseUrl).toBe(secondPreset.defaultBaseUrl);
+          } else {
+            expect(Object.hasOwn(switched, "baseUrl")).toBe(false);
+          }
+
+          const withCustomUrl = applyRelayStationPreset({ baseUrl: customUrl }, secondPreset);
+          if (secondPreset.defaultBaseUrl !== null) {
+            expect(withCustomUrl.baseUrl).toBe(secondPreset.defaultBaseUrl);
+          } else {
+            expect(withCustomUrl.baseUrl).toBe(customUrl);
+          }
         },
       ),
     );
