@@ -9,12 +9,14 @@ import {
   DiscoverProviderModelsError,
   type DiscoveredRelayModel,
   isSecretReference,
+  PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ProviderRelayDiscoveryProtocol,
   type SecretReference,
   type ServerSettings,
 } from "@t4tools/contracts";
+import * as NodeDnsPromises from "node:dns/promises";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -38,7 +40,8 @@ const KNOWN_ENDPOINT_SUFFIXES = [
   "/responses",
 ] as const;
 const VERSION_SEGMENT_IN_PATH = /(?:^|\/)v\d+[a-z]*\d*(?=\/|$)/iu;
-const TRAILING_SLASHES = /\/+$/u;
+const CLOUDFLARE_GATEWAY_HOSTNAME = "gateway.ai.cloudflare.com";
+const CLOUDFLARE_GATEWAY_ANTHROPIC_PATH = /^\/v1\/[^/]+\/[^/]+\/anthropic$/iu;
 
 /** 认证头由协议装配；自定义头不能顶替或叠加它们。 */
 const RESERVED_HEADERS = new Set([
@@ -66,18 +69,32 @@ export interface RelayModelsEndpoint {
   readonly endpointUrl: string;
 }
 
-const stripTrailingSlashes = (pathname: string): string => {
-  const stripped = pathname.replace(TRAILING_SLASHES, "");
-  return stripped.length === 0 ? "/" : stripped;
-};
-
-const stripKnownEndpointSuffix = (pathname: string): string | undefined => {
-  const lower = pathname.toLowerCase();
-  for (const suffix of KNOWN_ENDPOINT_SUFFIXES) {
-    if (!lower.endsWith(suffix)) continue;
-    return stripTrailingSlashes(pathname.slice(0, pathname.length - suffix.length));
+const normalizeEndpointPathname = (pathname: string, stripAnthropicVersion: boolean): string => {
+  let end = pathname.length;
+  const trimTrailingSlashes = () => {
+    while (end > 0 && pathname.charCodeAt(end - 1) === 47) end -= 1;
+  };
+  trimTrailingSlashes();
+  if (end === 0) return "/";
+  for (;;) {
+    let strippedSuffix = false;
+    for (const suffix of KNOWN_ENDPOINT_SUFFIXES) {
+      if (end < suffix.length) continue;
+      if (pathname.slice(end - suffix.length, end).toLowerCase() !== suffix) continue;
+      end -= suffix.length;
+      trimTrailingSlashes();
+      strippedSuffix = true;
+      break;
+    }
+    if (strippedSuffix) continue;
+    if (stripAnthropicVersion && end >= 3 && pathname.slice(end - 3, end).toLowerCase() === "/v1") {
+      end -= 3;
+      if (end === 0) return "/";
+      continue;
+    }
+    break;
   }
-  return undefined;
+  return end === 0 ? "/" : pathname.slice(0, end);
 };
 
 const parseIpv4 = (host: string): readonly [number, number, number, number] | undefined => {
@@ -98,27 +115,103 @@ const isBlockedMetadataIpv4 = (octets: readonly [number, number, number, number]
   (octets[0] === 169 && octets[1] === 254) ||
   (octets[0] === 100 && octets[1] === 100 && octets[2] === 100 && octets[3] === 200);
 
-const ipv4FromMappedIpv6 = (host: string): string | undefined => {
-  const dotted = /^(?:::ffff:|0*:ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(host);
-  if (dotted !== null) return dotted[1];
-  const hex = /^(?:::ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host);
-  if (hex === null) return undefined;
-  const high = Number.parseInt(hex[1]!, 16);
-  const low = Number.parseInt(hex[2]!, 16);
-  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+const ipv4FromHextets = (high: number, low: number): string =>
+  `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+
+const parseIpv6Hextets = (host: string): ReadonlyArray<number> | undefined => {
+  if (!host.includes(":")) return undefined;
+  const zoneIndex = host.indexOf("%");
+  let normalized = zoneIndex === -1 ? host : host.slice(0, zoneIndex);
+  const lastColon = normalized.lastIndexOf(":");
+  const tail = normalized.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const ipv4 = parseIpv4(tail);
+    if (ipv4 === undefined) return undefined;
+    const high = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const low = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+  const parsePart = (part: string): ReadonlyArray<number> | undefined => {
+    if (part.length === 0) return [];
+    const hextets: Array<number> = [];
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/iu.test(group)) return undefined;
+      hextets.push(Number.parseInt(group, 16));
+    }
+    return hextets;
+  };
+  const compressed = normalized.split("::");
+  if (compressed.length > 2) return undefined;
+  if (compressed.length === 2) {
+    const head = parsePart(compressed[0]!);
+    const tailHextets = parsePart(compressed[1]!);
+    if (head === undefined || tailHextets === undefined) return undefined;
+    if (head.length + tailHextets.length >= 8) return undefined;
+    const zeros = new Array<number>(8 - head.length - tailHextets.length).fill(0);
+    return [...head, ...zeros, ...tailHextets];
+  }
+  const hextets = parsePart(normalized);
+  return hextets !== undefined && hextets.length === 8 ? hextets : undefined;
+};
+
+const ipv4FromEmbeddedIpv6 = (host: string): string | undefined => {
+  const hextets = parseIpv6Hextets(host);
+  if (hextets === undefined) return undefined;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets as readonly [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (
+    h0 === 0x0064 &&
+    h1 === 0xff9b &&
+    ((h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) || h2 === 1)
+  ) {
+    return ipv4FromHextets(h6, h7);
+  }
+  if (h0 === 0x2002) return ipv4FromHextets(h1, h2);
+  if (
+    h0 === 0 &&
+    h1 === 0 &&
+    h2 === 0 &&
+    h3 === 0 &&
+    h4 === 0 &&
+    h5 === 0 &&
+    !(h6 === 0 && (h7 === 0 || h7 === 1))
+  ) {
+    return ipv4FromHextets(h6, h7);
+  }
+  return undefined;
+};
+
+const unbracketHostname = (rawHostname: string): string => {
+  const lower = rawHostname.trim().toLowerCase();
+  return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
 };
 
 const isBlockedMetadataHost = (rawHostname: string): boolean => {
-  const lower = rawHostname.trim().toLowerCase();
-  const bracketed = lower.startsWith("[") && lower.endsWith("]");
-  const host = bracketed ? lower.slice(1, -1) : lower;
-  const withoutTrailingDots = host.replace(/\.+$/u, "");
+  const withoutTrailingDots = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   if (withoutTrailingDots === "metadata.google.internal") return true;
   if (withoutTrailingDots === "fd00:ec2::254") return true;
-  const ipv4 = bracketed ? ipv4FromMappedIpv6(host) : withoutTrailingDots;
-  if (ipv4 === undefined) return false;
+  const ipv4 = ipv4FromEmbeddedIpv6(withoutTrailingDots) ?? withoutTrailingDots;
   const octets = parseIpv4(ipv4);
   return octets !== undefined && isBlockedMetadataIpv4(octets);
+};
+
+const isIpLiteralHostname = (rawHostname: string): boolean => {
+  const host = unbracketHostname(rawHostname).replace(/\.+$/u, "");
+  return parseIpv4(host) !== undefined || parseIpv6Hextets(host) !== undefined;
 };
 
 /**
@@ -131,7 +224,9 @@ export function resolveRelayModelsEndpoint(
   protocol: ProviderRelayDiscoveryProtocol = "openai-chat",
 ): RelayModelsEndpoint | undefined {
   const trimmed = baseUrl.trim();
-  if (trimmed.length === 0) return undefined;
+  if (trimmed.length === 0 || trimmed.length > PROVIDER_RELAY_DISCOVERY_MAX_URL_LENGTH) {
+    return undefined;
+  }
   let url: URL;
   try {
     url = new URL(trimmed);
@@ -145,26 +240,19 @@ export function resolveRelayModelsEndpoint(
   // 查询串不是端点身份的一部分：允许它会让同一个端点多出无穷种写法。
   if (url.search.length > 0) return undefined;
 
-  let pathname = stripTrailingSlashes(url.pathname);
   const stripAnthropicVersion = protocol === "anthropic";
-  // 反复剥到不动点：既兼容粘贴来的完整端点地址，也保证剥完后的地址再次归一化不变。
-  for (;;) {
-    const withoutSuffix = stripKnownEndpointSuffix(pathname);
-    if (withoutSuffix !== undefined) {
-      pathname = withoutSuffix;
-      continue;
-    }
-    if (stripAnthropicVersion && /\/v1$/iu.test(pathname)) {
-      const stripped = pathname.slice(0, pathname.length - 3);
-      pathname = stripped.length === 0 ? "/" : stripped;
-      continue;
-    }
-    break;
-  }
-  // 路径里已有版本段（包括 Cloudflare AI Gateway 的 `/v1/<acct>/<gw>/openai`）时不再追加 `/v1`。
-  const basePath = VERSION_SEGMENT_IN_PATH.test(pathname)
-    ? pathname
-    : `${pathname === "/" ? "" : pathname}/v1`;
+  // 单次线性扫描剥到不动点：既兼容粘贴来的完整端点地址，也保证剥完后的地址再次归一化不变。
+  const pathname = normalizeEndpointPathname(url.pathname, stripAnthropicVersion);
+  const cloudflareGatewayAnthropic =
+    stripAnthropicVersion &&
+    url.hostname.toLowerCase() === CLOUDFLARE_GATEWAY_HOSTNAME &&
+    CLOUDFLARE_GATEWAY_ANTHROPIC_PATH.test(pathname);
+  // 路径里已有版本段（包括 Cloudflare AI Gateway 的 `/v1/<acct>/<gw>/openai`）时不再追加 `/v1`；
+  // CF Gateway 的 `/anthropic` 是提供商段，仍需补上 Anthropic 自身的 `/v1`。
+  const basePath =
+    VERSION_SEGMENT_IN_PATH.test(pathname) && !cloudflareGatewayAnthropic
+      ? pathname
+      : `${pathname === "/" ? "" : pathname}/v1`;
   const origin = url.origin;
   const normalizedPath = stripAnthropicVersion ? pathname : basePath;
   return {
@@ -417,6 +505,7 @@ export function relayDiscoveryRequestHeaders(input: {
 export interface DiscoverProviderModelsOptions {
   readonly fetch?: typeof globalThis.fetch | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly lookup?: typeof import("node:dns/promises").lookup | undefined;
 }
 
 /**
@@ -436,6 +525,7 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
   }
 
   const fetchFn = options.fetch ?? globalThis.fetch;
+  const lookupFn = options.lookup ?? NodeDnsPromises.lookup;
   const timeoutMs = options.timeoutMs ?? RELAY_MODEL_DISCOVERY_TIMEOUT_MS;
   const endpointOrigin = originOf(endpoint.endpointUrl);
 
@@ -575,7 +665,31 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
     return yield* readLoop.pipe(Effect.onInterrupt(() => cancelReader()));
   });
 
+  const endpointHostname = new URL(endpoint.endpointUrl).hostname;
+  const shouldResolveHostname =
+    (options.lookup !== undefined || options.fetch === undefined) &&
+    !isIpLiteralHostname(endpointHostname);
+
   const attempt = Effect.gen(function* () {
+    if (shouldResolveHostname) {
+      const resolvedAddresses = yield* Effect.tryPromise({
+        try: () => lookupFn(endpointHostname, { all: true, verbatim: true }),
+        catch: (cause) =>
+          failure(
+            "network_error",
+            `Model discovery DNS lookup failed: ${causeDescription(cause)}`,
+            {
+              secret: apiKey,
+            },
+          ),
+      });
+      if (resolvedAddresses.some((entry) => isBlockedMetadataHost(entry.address))) {
+        return yield* failure(
+          "invalid_url",
+          "The endpoint hostname resolves to a blocked metadata address.",
+        );
+      }
+    }
     let response = yield* performRequest(
       relayDiscoveryRequestHeaders({
         protocol: input.protocol,

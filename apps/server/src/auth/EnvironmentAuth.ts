@@ -948,27 +948,6 @@ function isLoopbackApprovalWebRequest(
   }
 }
 
-function isLegacyLinkProofWebRequest(
-  request: HttpServerRequest.HttpServerRequest,
-  policy: ServerAuthPolicy,
-): boolean {
-  if (
-    policy !== "remote-reachable" ||
-    typeof Request === "undefined" ||
-    !(request.source instanceof Request) ||
-    request.headers.host !== undefined
-  ) {
-    return false;
-  }
-  const originalUrl = request.originalUrl;
-  if (typeof originalUrl !== "string" || !/^https?:\/\//i.test(originalUrl)) return false;
-  try {
-    return new URL(originalUrl).pathname === "/api/connect/link-proof";
-  } catch {
-    return false;
-  }
-}
-
 const isRevokedSessionFailure = (error: ServerAuthInvalidCredentialError): boolean => {
   if (error.credentialFailureReason === "session_revoked") return true;
   if (error.diagnostic?.toLowerCase().includes("revoked")) return true;
@@ -1074,8 +1053,7 @@ export const make = Effect.gen(function* () {
       if (hasExplicitAuthHeader) {
         return Effect.fail(new ServerAuthMissingCredentialError({}));
       }
-      return isLocalOpenAccessEligible(request, trustedBrowserOrigins, descriptor.policy) ||
-        isLegacyLinkProofWebRequest(request, descriptor.policy)
+      return isLocalOpenAccessEligible(request, trustedBrowserOrigins, descriptor.policy)
         ? Effect.succeed(openAccessSession)
         : Effect.fail(new ServerAuthMissingCredentialError({}));
     }

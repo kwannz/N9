@@ -298,10 +298,28 @@ describe("link proof over a non-loopback transport", () => {
     }),
   );
 
+  it.effect("rejects credential-free requests over a non-loopback transport", () =>
+    Effect.gen(function* () {
+      const { post } = yield* linkProofClient;
+      const response = yield* post(
+        "/api/connect/link-proof",
+        proofRequest,
+        { host: "0.0.0.0" },
+        NON_LOOPBACK_ORIGIN,
+      );
+      expect(response.status).toBe(401);
+    }),
+  );
+
   it.effect("requires relay configuration permission for credential-free open access", () =>
     Effect.gen(function* () {
       const { post } = yield* linkProofClient;
-      const response = yield* post("/api/connect/link-proof", proofRequest);
+      const response = yield* post(
+        "/api/connect/link-proof",
+        proofRequest,
+        { host: "127.0.0.1:3773" },
+        "http://127.0.0.1:3773",
+      );
       expect(response.status).toBe(403);
       expect(yield* responseJson(response)).toMatchObject({
         code: "insufficient_scope",
