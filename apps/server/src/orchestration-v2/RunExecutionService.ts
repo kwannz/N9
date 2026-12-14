@@ -839,15 +839,133 @@ export const planAppContextDelivery = (input: {
   };
 };
 
-const withInlineAppContext = (
-  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
-  inlineText: string | undefined,
-): ProviderAdapter.ProviderAdapterV2TurnMessage => {
-  if (inlineText === undefined) return message;
+export const RESUME_PROMPT = "Continue where you left off.";
+
+const isCompactMessage = (message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean =>
+  message.attachments.length === 0 && message.text.trim().toLowerCase() === "/compact";
+
+const isSlashCommand = (message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean =>
+  message.attachments.length === 0 && message.text.trim().startsWith("/");
+
+export interface TurnMessageInlining {
+  readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  readonly inlineContextLength?: number | undefined;
+}
+
+/** Inlines escaped appContext ahead of the turn text and records the context prefix length. */
+export const inlineTurnMessage = (input: {
+  readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  readonly resume: boolean;
+  readonly inlineText: string;
+}): TurnMessageInlining => {
+  const requestText =
+    input.resume && input.message.text === "" ? RESUME_PROMPT : input.message.text;
+  const text =
+    input.message.text === "" && !input.resume
+      ? input.inlineText
+      : `${input.inlineText}\n\nUser message:\n${requestText}`;
   return {
-    ...message,
-    text: message.text === "" ? inlineText : `${inlineText}\n\nUser message:\n${message.text}`,
+    message: { ...input.message, text },
+    inlineContextLength: text.length - input.message.text.length,
   };
+};
+
+export interface RootTurnMessagePlan extends TurnMessageInlining {
+  readonly compact: boolean;
+  readonly slashCommand: boolean;
+  readonly inlineApplied: boolean;
+}
+
+/** Slash commands and compaction keep the original message untouched; other turns inline context. */
+export const planRootTurnMessage = (input: {
+  readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  readonly resume: boolean;
+  readonly inlineText?: string | undefined;
+}): RootTurnMessagePlan => {
+  const compact = isCompactMessage(input.message);
+  const slashCommand = isSlashCommand(input.message);
+  const inlineText = compact || slashCommand ? undefined : input.inlineText;
+  if (inlineText === undefined) {
+    return {
+      message: input.message,
+      compact,
+      slashCommand,
+      inlineApplied: false,
+    };
+  }
+  const inlined = inlineTurnMessage({
+    message: input.message,
+    resume: input.resume,
+    inlineText,
+  });
+  return {
+    ...inlined,
+    compact,
+    slashCommand,
+    inlineApplied: true,
+  };
+};
+
+export type RootTurnDispatch = "resume" | "compact" | "start";
+
+/** Resumes natively only without prompt-inlining; prompted resume uses the regular start pipeline. */
+export const rootTurnDispatch = (input: {
+  readonly resume: boolean;
+  readonly inlineText?: string | undefined;
+  readonly compact: boolean;
+}): RootTurnDispatch => {
+  if (input.resume) return input.inlineText === undefined ? "resume" : "start";
+  return input.compact ? "compact" : "start";
+};
+
+export const runRootTurn = (input: {
+  readonly session: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly messageId: ProviderAdapter.ProviderAdapterV2TurnMessage["messageId"];
+  readonly dispatch: RootTurnDispatch;
+  readonly resumeUnsupported: () => ProviderAdapter.ProviderAdapterV2Error;
+  readonly compactUnsupported: () => ProviderAdapter.ProviderAdapterV2Error;
+  readonly recoverLostNativeSession?: (
+    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    error: ProviderAdapter.ProviderAdapterV2Error,
+  ) => Effect.Effect<
+    OrchestrationV2ProviderThread | undefined,
+    ProviderAdapter.ProviderAdapterV2Error
+  >;
+  readonly onRecovered?: (providerThread: OrchestrationV2ProviderThread) => Effect.Effect<void>;
+}): Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> => {
+  if (input.dispatch === "resume") {
+    const { message: _message, ...resumeInput } = input.turnInput;
+    const resume = input.session.resumeTurn;
+    return resume === undefined
+      ? Effect.fail(input.resumeUnsupported())
+      : resume({ ...resumeInput, messageId: input.messageId });
+  }
+  if (input.dispatch === "compact") {
+    const compact = input.session.compactThread;
+    return compact === undefined
+      ? Effect.fail(input.compactUnsupported())
+      : compact(input.turnInput);
+  }
+  return input.session
+    .startTurn(input.turnInput)
+    .pipe(
+      Effect.catch((error) =>
+        input.recoverLostNativeSession === undefined
+          ? Effect.fail(error)
+          : input
+              .recoverLostNativeSession(input.turnInput, error)
+              .pipe(
+                Effect.flatMap((recovered) =>
+                  recovered === undefined
+                    ? Effect.fail(error)
+                    : input.onRecovered === undefined
+                      ? Effect.void
+                      : input.onRecovered(recovered),
+                ),
+              ),
+      ),
+    );
 };
 
 export class RunExecutionServiceV2 extends Context.Service<
@@ -2467,6 +2585,11 @@ export const layer: Layer.Layer<
           workflowAppContext: input.workflowAppContext,
           roomAppContext: input.roomAppContext,
         });
+        const messagePlan = planRootTurnMessage({
+          message: input.message,
+          resume: input.resume === true,
+          inlineText: delivery.inlineText,
+        });
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2484,7 +2607,10 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: withInlineAppContext(input.message, delivery.inlineText),
+          message: messagePlan.message,
+          ...(messagePlan.inlineContextLength === undefined
+            ? {}
+            : { inlineContextLength: messagePlan.inlineContextLength }),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(delivery.appContext === undefined ? {} : { appContext: delivery.appContext }),
@@ -2503,61 +2629,42 @@ export const layer: Layer.Layer<
           return;
         }
 
-        const compact =
-          input.message.attachments.length === 0 &&
-          input.message.text.trim().toLowerCase() === "/compact";
-        const { message: _message, ...resumeInput } = turnInput;
-        const startTurn =
-          input.resume === true
-            ? delivery.inlineText !== undefined
-              ? input.session.startTurn({ ...turnInput, resume: true })
-              : (input.session.resumeTurn?.({
-                  ...resumeInput,
-                  messageId: input.message.messageId,
-                }) ??
-                Effect.fail(
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: input.session.driver,
-                    threadId: input.run.threadId,
-                    providerThreadId: input.providerThread.id,
-                    runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                      driver: input.session.driver,
-                      providerThreadId: input.providerThread.id,
-                    }),
-                  }),
-                ))
-            : compact
-              ? (input.session.compactThread?.(turnInput) ??
-                Effect.fail(
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: input.session.driver,
-                    threadId: input.run.threadId,
-                    providerThreadId: input.providerThread.id,
-                    runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
-                      driver: input.session.driver,
-                      providerThreadId: input.providerThread.id,
-                    }),
-                  }),
-                ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
-                              ),
-                            ),
-                    ),
-                  );
+        const startTurn = runRootTurn({
+          session: input.session,
+          turnInput,
+          messageId: input.message.messageId,
+          dispatch: rootTurnDispatch({
+            resume: input.resume === true,
+            inlineText: delivery.inlineText,
+            compact: messagePlan.compact,
+          }),
+          resumeUnsupported: () =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: input.session.driver,
+              threadId: input.run.threadId,
+              providerThreadId: input.providerThread.id,
+              runId: input.run.id,
+              cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+                driver: input.session.driver,
+                providerThreadId: input.providerThread.id,
+              }),
+            }),
+          compactUnsupported: () =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: input.session.driver,
+              threadId: input.run.threadId,
+              providerThreadId: input.providerThread.id,
+              runId: input.run.id,
+              cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                driver: input.session.driver,
+                providerThreadId: input.providerThread.id,
+              }),
+            }),
+          ...(input.recoverLostNativeSession === undefined
+            ? {}
+            : { recoverLostNativeSession: input.recoverLostNativeSession }),
+          onRecovered: (recovered) => Ref.set(latestProviderThread, recovered),
+        });
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
