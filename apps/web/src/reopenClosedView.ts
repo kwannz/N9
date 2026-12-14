@@ -163,6 +163,9 @@ export async function reopenClosedView(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "t4-bots":
+      panels.open(ref, "t4-bots");
+      break;
     case "workflow-run":
       return false;
     default:

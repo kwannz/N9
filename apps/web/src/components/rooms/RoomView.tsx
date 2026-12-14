@@ -9,6 +9,7 @@ import type {
   RoomMemberId,
   RoomTimeline,
   RoomTimelineItem,
+  ScopedThreadRef,
   ThreadId,
 } from "@t4tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -34,6 +35,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -91,6 +93,8 @@ export function RoomView(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly onAddMember: () => void;
+  readonly compact?: boolean;
+  readonly hostPanelRef?: ScopedThreadRef;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -322,11 +326,16 @@ export function RoomView(props: {
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
-  const openThread = (threadId: string) =>
+  const openThread = (threadId: string) => {
+    if (props.hostPanelRef !== undefined) {
+      useRightPanelStore.getState().openThread(props.hostPanelRef, threadId as ThreadId);
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: threadId as ThreadId },
     });
+  };
   const jumpToMessage = (messageId: string) => {
     const element = scrollRef.current?.querySelector(`[data-room-message-id="${messageId}"]`);
     if (element === null || element === undefined) return;
@@ -377,9 +386,23 @@ export function RoomView(props: {
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3">
+      <div
+        className={
+          props.compact
+            ? "flex flex-col gap-1.5 border-b border-border/60 px-3 py-2"
+            : "flex flex-col gap-2 border-b border-border/60 px-4 py-3"
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="min-w-0 flex-1 truncate font-semibold text-lg">{room.name}</h1>
+          <h1
+            className={
+              props.compact
+                ? "min-w-0 flex-1 truncate font-semibold text-sm"
+                : "min-w-0 flex-1 truncate font-semibold text-lg"
+            }
+          >
+            {room.name}
+          </h1>
           <Button
             size="compact"
             variant={contextOpen ? "secondary" : "outline"}
@@ -438,7 +461,10 @@ export function RoomView(props: {
             {stopPending ? <T>Stopping…</T> : state.paused ? <T>Stopped</T> : <T>Active</T>}
           </span>
         </div>
-        <ul aria-label={gt`Room members`} className="flex flex-wrap gap-1.5">
+        <ul
+          aria-label={gt`Room members`}
+          className={props.compact ? "flex flex-wrap gap-1" : "flex flex-wrap gap-1.5"}
+        >
           {visibleMembers.map((member) => (
             <li key={member.memberId}>
               <MemberChip
@@ -479,7 +505,11 @@ export function RoomView(props: {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div
             ref={scrollRef}
-            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
+            className={
+              props.compact
+                ? "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2"
+                : "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
+            }
             onScroll={(event) => {
               const element = event.currentTarget;
               pinnedToBottom.current =
@@ -541,16 +571,40 @@ export function RoomView(props: {
           />
         </div>
         {contextOpen ? (
-          <RoomContextPanel
-            environmentId={props.environmentId}
-            roomId={props.roomId}
-            members={members}
-            items={items}
-            canEdit={canOperate}
-            onClose={() => setContextOpen(false)}
-            onJumpToTimeline={jumpToMessage}
-            onOpenThread={openThread}
-          />
+          props.compact ? (
+            <div
+              className="absolute inset-0 z-20 flex justify-end bg-background/40"
+              onClick={() => setContextOpen(false)}
+            >
+              <div
+                className="flex h-full min-w-0 max-w-[92%] shadow-2xl"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <RoomContextPanel
+                  environmentId={props.environmentId}
+                  roomId={props.roomId}
+                  members={members}
+                  items={items}
+                  canEdit={canOperate}
+                  compact
+                  onClose={() => setContextOpen(false)}
+                  onJumpToTimeline={jumpToMessage}
+                  onOpenThread={openThread}
+                />
+              </div>
+            </div>
+          ) : (
+            <RoomContextPanel
+              environmentId={props.environmentId}
+              roomId={props.roomId}
+              members={members}
+              items={items}
+              canEdit={canOperate}
+              onClose={() => setContextOpen(false)}
+              onJumpToTimeline={jumpToMessage}
+              onOpenThread={openThread}
+            />
+          )
         ) : null}
       </div>
     </div>
@@ -567,35 +621,42 @@ function MemberChip(props: {
   const gt = useGT();
   return (
     <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
-      {props.member.kind === "bot" ? (
-        <BotIcon className="size-3 shrink-0" aria-hidden />
-      ) : (
-        <UserIcon className="size-3 shrink-0" aria-hidden />
-      )}
-      <span className="truncate font-medium">{props.member.name}</span>
-      {props.threadState === null ? null : (
-        <span
-          role="img"
-          className={[
-            "size-1.5 shrink-0 rounded-full",
-            props.threadState.needsAttention
-              ? "bg-warning"
-              : props.threadState.active
-                ? "bg-info"
-                : "bg-muted-foreground/40",
-          ].join(" ")}
-          aria-label={
-            props.threadState.needsAttention
-              ? gt`Needs attention`
-              : props.threadState.active
-                ? gt`Working now`
-                : gt`Idle`
-          }
-        />
-      )}
-      {props.threadTitle === null ? null : (
-        <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
-      )}
+      <button
+        type="button"
+        className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
+        aria-label={gt`Open member thread`}
+        onClick={props.onOpenThread}
+      >
+        {props.member.kind === "bot" ? (
+          <BotIcon className="size-3 shrink-0" aria-hidden />
+        ) : (
+          <UserIcon className="size-3 shrink-0" aria-hidden />
+        )}
+        <span className="truncate font-medium">{props.member.name}</span>
+        {props.threadState === null ? null : (
+          <span
+            role="img"
+            className={[
+              "size-1.5 shrink-0 rounded-full",
+              props.threadState.needsAttention
+                ? "bg-warning"
+                : props.threadState.active
+                  ? "bg-info"
+                  : "bg-muted-foreground/40",
+            ].join(" ")}
+            aria-label={
+              props.threadState.needsAttention
+                ? gt`Needs attention`
+                : props.threadState.active
+                  ? gt`Working now`
+                  : gt`Idle`
+            }
+          />
+        )}
+        {props.threadTitle === null ? null : (
+          <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
+        )}
+      </button>
       <button
         type="button"
         className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"

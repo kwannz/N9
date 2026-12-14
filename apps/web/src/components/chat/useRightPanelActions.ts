@@ -195,6 +195,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
+  const addT4BotsSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().open(activeThreadRef, "t4-bots");
+  };
+  const addT4BotsSurfaceStable = useStableCallback(addT4BotsSurface);
+  const toggleT4BotsSideChat = () => {
+    if (!activeThreadRef) return;
+    const store = useRightPanelStore.getState();
+    if (rightPanelOpen && activeRightPanelSurface?.kind === "t4-bots") {
+      store.setMaximized(activeThreadRef, false);
+      store.close(activeThreadRef);
+      return;
+    }
+    store.open(activeThreadRef, "t4-bots");
+  };
+  const toggleT4BotsSideChatStable = useStableCallback(toggleT4BotsSideChat);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -387,6 +403,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addT4BotsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -400,6 +417,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
+    toggleT4BotsSideChatStable,
     toggleThreadPanelStable,
   };
 }

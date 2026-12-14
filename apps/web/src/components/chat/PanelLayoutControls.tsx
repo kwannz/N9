@@ -1,4 +1,5 @@
 import {
+  MessagesSquare,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -26,6 +27,11 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  showT4BotsControl?: boolean;
+  t4BotsOpen?: boolean;
+  t4BotsBadgeCount?: number;
+  t4BotsStatus?: "approval" | "running" | null;
+  onToggleT4Bots?: () => void;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -46,6 +52,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  showT4BotsControl = false,
+  t4BotsOpen = false,
+  t4BotsBadgeCount = 0,
+  t4BotsStatus = null,
+  onToggleT4Bots,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -100,6 +111,42 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {showT4BotsControl && onToggleT4Bots ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" data-t4-bots-toggle-wrapper />}
+          label={
+            t4BotsBadgeCount > 0
+              ? gt`Toggle T4 Bots side chat (${{ count: t4BotsBadgeCount }} active)`
+              : gt`Toggle T4 Bots side chat`
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
+            pressed={t4BotsOpen}
+            onPressedChange={onToggleT4Bots}
+            aria-label={gt`Toggle T4 Bots side chat`}
+            data-t4-bots-toggle
+            variant="ghost"
+            size="sm"
+          >
+            <MessagesSquare className="size-4" />
+            {t4BotsBadgeCount > 0 ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-medium text-3xs tabular-nums",
+                  t4BotsStatus === "approval"
+                    ? "bg-warning text-warning-foreground"
+                    : "bg-info text-info-foreground",
+                )}
+              >
+                {t4BotsBadgeCount > 99 ? "99+" : t4BotsBadgeCount}
+              </span>
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}

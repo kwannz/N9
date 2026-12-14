@@ -992,4 +992,39 @@ describe("rightPanelStore", () => {
       "file:src/next.ts",
     ]);
   });
+
+  it("opens, activates, closes and restores the singleton T4 Bots surface", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.open(refA, "t4-bots");
+    let state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("t4-bots");
+    expect(state.surfaces).toEqual([
+      { id: "files", kind: "files" },
+      { id: "t4-bots", kind: "t4-bots" },
+    ]);
+
+    store.activateSurface(refA, "files");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("files");
+    store.activateSurface(refA, "t4-bots");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("t4-bots");
+    store.open(refA, "t4-bots");
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.filter((surface) => surface.id === "t4-bots")).toHaveLength(1);
+
+    await reloadRightPanelStore();
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toContainEqual({ id: "t4-bots", kind: "t4-bots" });
+    expect(state.activeSurfaceId).toBe("t4-bots");
+
+    store.closeSurface(refA, "t4-bots");
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["files"]);
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.some((entry) => entry.kind === "panel-tab" && entry.surface.kind === "t4-bots"),
+    ).toBe(true);
+  });
 });

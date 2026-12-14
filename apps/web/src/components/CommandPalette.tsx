@@ -1811,6 +1811,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread != null && roomsLabsEnabled) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-t4-bots-side-chat",
+      searchTerms: ["t4 bots", "bots", "side chat", "sidechat", "room", "rooms", "group chat"],
+      title: gt`Open T4 Bots side chat`,
+      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "t4-bots");
+      },
+    });
+  }
+
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     const hasSubagents =
@@ -2068,8 +2082,8 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:rooms",
-      searchTerms: ["rooms", "room", "bots", "group chat", "collaboration", "handoff"],
-      title: gt`Open rooms`,
+      searchTerms: ["t4 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
+      title: gt`T4 Bots`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/rooms" });
