@@ -117,16 +117,18 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("pi").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Pi coding agent binary that runs this endpoint.",
+        title: "Pi binary path",
+        description:
+          "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
         providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
       }),
     ),
     baseUrl: T4HarnessBaseUrl.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Endpoint URL",
-        description: "Base URL of the API endpoint, for example https://api.deepseek.com.",
+        title: "Relay endpoint URL",
+        description:
+          "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
         providerSettingsForm: {
           placeholder: "https://api.example.com/v1",
           clearWhenEmpty: "omit",
@@ -137,7 +139,8 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("openai-chat")),
       Schema.annotateKey({
         title: "Protocol",
-        description: "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
+        description:
+          "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
         providerSettingsForm: {
           control: "select",
           options: T4_HARNESS_SELECTABLE_PROTOCOLS.map((protocol) => ({
@@ -151,9 +154,9 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
       secretSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "API key",
+        title: "Relay API key",
         description:
-          "Stored separately on the host and sent only to the endpoint URL it was saved for.",
+          "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
         providerSettingsForm: {
           control: "password",
           placeholder: "Optional",
@@ -167,7 +170,7 @@ export const T4HarnessSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "baseUrl", "protocol", "apiKey"],
+    order: ["protocol", "baseUrl", "apiKey", "binaryPath"],
   },
 );
 export type T4HarnessSettings = typeof T4HarnessSettings.Type;

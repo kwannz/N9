@@ -42,6 +42,7 @@ import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
 import { runT4HarnessInstanceConformance } from "./provider/t4HarnessConformance.ts";
 import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
+import { discoverProviderModels } from "./provider/relayModelDiscovery.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
@@ -3799,6 +3800,10 @@ export const layerWsRpc = (
               { discard: true },
             ),
           });
+        }),
+        // 模型发现会把实例已存的密钥发给端点，因此只在 origin 与已存 Base URL 一致时才发出请求。
+        [WS_METHODS.providerDiscoverModels]: Effect.fnUntraced(function* (input) {
+          return yield* discoverProviderModels(input);
         }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),

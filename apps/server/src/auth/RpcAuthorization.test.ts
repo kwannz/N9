@@ -63,6 +63,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("keeps model discovery, which sends the instance's stored key, behind provider management", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.providerDiscoverModels)).toBe(
+      AuthProvidersManageScope,
+    );
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

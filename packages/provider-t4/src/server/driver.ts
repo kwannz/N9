@@ -4,6 +4,7 @@
 // agentDir；快照不含密钥字面量；C11 未通过的模型不暴露 Ultracode 开关。
 import {
   type ModelSelection,
+  type ProviderInstanceEnvironment,
   type ServerProvider,
   type ServerProviderModel,
   TextGenerationError,
@@ -21,7 +22,10 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
 } from "@t4tools/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t4tools/provider-core/server/instanceEnvironment";
 import { makeManagedServerProvider } from "@t4tools/provider-core/server/managedProvider";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -362,6 +366,31 @@ function mapSettings(settings: T4HarnessSettings): PiSettings {
 
 export type T4HarnessDriverEnv = PiAdapterV2DriverEnv;
 
+/**
+ * 进程环境：实例覆盖合并进宿主环境后，补上供应商安装脚本写入的目录，再钉死 T4 自己的路径。
+ * 服务器由非登录 shell 启动时 PATH 里没有 `~/.local/bin`，默认 `binaryPath: "pi"` 就找不到 Pi。
+ */
+export const t4HarnessProcessEnvironment = Effect.fn("T4HarnessDriver.processEnvironment")(
+  function* (input: {
+    readonly environment: ProviderInstanceEnvironment | undefined;
+    readonly hostEnvironment: NodeJS.ProcessEnv;
+    readonly appContextDir: string;
+    readonly tempDir: string;
+  }) {
+    const merged = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(input.environment, input.hostEnvironment),
+    );
+    const environment: NodeJS.ProcessEnv = { ...merged };
+    // T4 owns these paths; an instance environment must not redirect them.
+    environment.T4_HARNESS_APP_CONTEXT_DIR = input.appContextDir;
+    // Pi 内置工具把超长输出写到 os.tmpdir()；把子进程临时目录钉在 T4 状态目录内。
+    environment.TMPDIR = input.tempDir;
+    environment.TMP = input.tempDir;
+    environment.TEMP = input.tempDir;
+    return environment;
+  },
+);
+
 export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -443,15 +472,12 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           }),
       ),
     );
-    const processEnvironment = {
-      ...(yield* mergeProviderInstanceEnvironment(environment, hostEnvironment)),
-      // T4 owns these paths; an instance environment must not redirect them.
-      T4_HARNESS_APP_CONTEXT_DIR: appContextDir,
-      // Pi 内置工具把超长输出写到 os.tmpdir()；把子进程临时目录钉在 T4 状态目录内。
-      TMPDIR: tempDir,
-      TMP: tempDir,
-      TEMP: tempDir,
-    };
+    const processEnvironment = yield* t4HarnessProcessEnvironment({
+      environment,
+      hostEnvironment,
+      appContextDir,
+      tempDir,
+    });
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,

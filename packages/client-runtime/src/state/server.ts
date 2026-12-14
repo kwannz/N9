@@ -2141,6 +2141,11 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.instanceId, input.model, input.probes ?? "all"]),
       },
     }),
+    // Probing an endpoint's /models; the same endpoint form asks once per edit.
+    discoverProviderModels: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:discover-models",
+      tag: WS_METHODS.providerDiscoverModels,
+    }),
     // Short-lived so opening a mode picker shows a setting changed a moment ago.
     providerRuntimeModeLimits: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:provider-runtime-mode-limits",
