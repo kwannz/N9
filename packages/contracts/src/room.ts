@@ -50,6 +50,12 @@ export const RoomBot = Schema.Struct({
   runtimeModeLimit: RuntimeMode,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
+  /** Folder slug under the T4 bots root, when this bot is backed by files on disk. */
+  sourceDir: Schema.optional(TrimmedNonEmptyString),
+  /** Agent name from bot.json, when known. */
+  agentHint: Schema.optional(TrimmedNonEmptyString),
+  /** Avatar hint from bot.json, when known. */
+  avatar: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomBot = typeof RoomBot.Type;
 
@@ -485,7 +491,9 @@ export type RoomCreateInput = typeof RoomCreateInput.Type;
 export const RoomAddMemberInput = Schema.Struct({
   roomId: RoomId,
   botId: BotId,
-  threadId: ThreadId,
+  /** Omit to let the server create a fresh member thread in the room's project. */
+  threadId: Schema.optional(ThreadId),
+  modelSelection: Schema.optional(ModelSelection),
 });
 export type RoomAddMemberInput = typeof RoomAddMemberInput.Type;
 

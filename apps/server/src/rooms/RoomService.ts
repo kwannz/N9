@@ -84,6 +84,15 @@ import { projectRoomTimeline, tailRoomTimeline, type RoomTimelineRow } from "./r
 import { deriveWorkLedger } from "./workLedger.ts";
 import { appendBotNote, deleteBotNote, normalizeBotNoteText, readBotNotes } from "./botNotes.ts";
 import {
+  createT4BotFilesOnDisk,
+  createT4BotFileSyncState,
+  resolveDefaultT4BotsRootDir,
+  syncT4BotsFromDisk,
+  updateT4BotFilesOnDisk,
+  withT4BotMetadata,
+  writeT4BotMemoryFile,
+} from "./t4BotFiles.ts";
+import {
   readMemberSessionCounters,
   recordDelivery,
   recordRotation,
@@ -117,7 +126,7 @@ import {
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
 const handoffDecode = Schema.decodeUnknownOption(RoomTellHandoff);
 
-const BOT_NAME = /^[A-Za-z0-9_-]{1,40}$/u;
+const BOT_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 /** `@everyone` addresses the room; a bot with this name could never be addressed individually. */
 const RESERVED_BOT_NAMES = new Set(["everyone"]);
 const DEFAULT_TIMELINE_LIMIT = 200;
@@ -367,12 +376,14 @@ const handoffText = (handoff: RoomTellHandoff): string =>
     ...(handoff.pin === undefined ? [] : [`Pin: ${handoff.pin}`]),
   ].join("\n");
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServiceOptions) {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<string>();
   const serviceScope = yield* Effect.scope;
+  const botsRootDir = options.botsRootDir;
+  const t4Files = createT4BotFileSyncState();
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
   const countTellCorrection = (key: string): number => {
@@ -439,21 +450,51 @@ const make = Effect.gen(function* () {
   const provideSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     effect.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
+  const syncBotsFromDisk = Effect.fn("RoomService.syncT4BotsFromDisk")(function* () {
+    if (botsRootDir === null) return;
+    const now = yield* nowIso;
+    yield* provideSql(syncT4BotsFromDisk({ botsRootDir, state: t4Files, now })).pipe(
+      Effect.mapError(toRoomError("sync T4 bots from disk")),
+    );
+  });
+
+  const syncBotNotesToDisk = Effect.fn("RoomService.syncBotNotesToDisk")(function* (botId: BotId) {
+    if (botsRootDir === null) return;
+    const metadata = t4Files.metadata.get(botId);
+    if (metadata === undefined) return;
+    const notes = yield* sql<{ readonly text: string }>`
+      SELECT text FROM bot_notes WHERE bot_id = ${botId}
+      ORDER BY created_at, rowid
+    `.pipe(Effect.mapError(toRoomError("read bot notes for disk sync")));
+    yield* Effect.sync(() => {
+      writeT4BotMemoryFile({
+        botsRootDir,
+        state: t4Files,
+        sourceDir: metadata.sourceDir,
+        notesNewestFirst: notes.toReversed().map((note) => note.text),
+      });
+    });
+  });
+
   const readBotRow = (botId: string) =>
     sql<BotRow>`SELECT * FROM bots WHERE bot_id = ${botId}`.pipe(
       Effect.mapError(toRoomError("read a bot")),
       Effect.map((rows) => rows[0]),
     );
 
-  const botOfRow = (row: BotRow): RoomBot => ({
-    id: BotId.make(row.bot_id),
-    name: row.name,
-    persona: row.persona,
-    defaultModel: decodeModelSelection(row.default_model_json),
-    runtimeModeLimit: row.runtime_mode_limit as RuntimeMode,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  });
+  const botOfRow = (row: BotRow): RoomBot =>
+    withT4BotMetadata(
+      {
+        id: BotId.make(row.bot_id),
+        name: row.name,
+        persona: row.persona,
+        defaultModel: decodeModelSelection(row.default_model_json),
+        runtimeModeLimit: row.runtime_mode_limit as RuntimeMode,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      },
+      t4Files,
+    );
 
   const loadBot = Effect.fn("RoomService.loadBot")(function* (botId: BotId) {
     const row = yield* readBotRow(botId);
@@ -1537,9 +1578,14 @@ const make = Effect.gen(function* () {
   });
 
   const listBots = () =>
-    sql<BotRow>`SELECT * FROM bots ORDER BY name_key`.pipe(
-      Effect.mapError(toRoomError("list bots")),
-      Effect.map((rows) => ({ bots: rows.map(botOfRow) })),
+    lockBots(
+      Effect.gen(function* () {
+        yield* syncBotsFromDisk();
+        const rows = yield* sql<BotRow>`SELECT * FROM bots ORDER BY name_key`.pipe(
+          Effect.mapError(toRoomError("list bots")),
+        );
+        return { bots: rows.map(botOfRow) };
+      }),
     );
 
   const createBot = (input: RoomCreateBotInput) =>
@@ -1549,7 +1595,7 @@ const make = Effect.gen(function* () {
         if (!BOT_NAME.test(name)) {
           return yield* fail(
             "invalid_request",
-            "Bot names use letters, digits, underscores or dashes, up to 40 characters.",
+            "Bot names use Unicode letters, numbers, underscores or dashes, up to 40 characters.",
           );
         }
         if (RESERVED_BOT_NAMES.has(name.toLowerCase())) {
@@ -1574,15 +1620,30 @@ const make = Effect.gen(function* () {
             ${json(input.defaultModel)}, ${input.runtimeModeLimit}, ${now}, ${now}
           )
         `.pipe(Effect.mapError(toRoomError("create a bot")));
-        return {
-          id: botId,
-          name,
-          persona: input.persona,
-          defaultModel: input.defaultModel,
-          runtimeModeLimit: input.runtimeModeLimit,
-          createdAt: now,
-          updatedAt: now,
-        } satisfies RoomBot;
+        if (botsRootDir !== null) {
+          yield* Effect.sync(() => {
+            createT4BotFilesOnDisk({
+              botsRootDir,
+              state: t4Files,
+              botId,
+              name,
+              persona: input.persona,
+              defaultModel: input.defaultModel,
+            });
+          });
+        }
+        return withT4BotMetadata(
+          {
+            id: botId,
+            name,
+            persona: input.persona,
+            defaultModel: input.defaultModel,
+            runtimeModeLimit: input.runtimeModeLimit,
+            createdAt: now,
+            updatedAt: now,
+          } satisfies RoomBot,
+          t4Files,
+        );
       }),
     );
 
@@ -1594,7 +1655,7 @@ const make = Effect.gen(function* () {
         if (!BOT_NAME.test(name)) {
           return yield* fail(
             "invalid_request",
-            "Bot names use letters, digits, underscores or dashes, up to 40 characters.",
+            "Bot names use Unicode letters, numbers, underscores or dashes, up to 40 characters.",
           );
         }
         if (RESERVED_BOT_NAMES.has(name.toLowerCase())) {
@@ -1625,14 +1686,36 @@ const make = Effect.gen(function* () {
             updated_at = ${now}
           WHERE bot_id = ${input.botId}
         `.pipe(Effect.mapError(toRoomError("update a bot")));
-        return {
-          ...current,
-          name,
-          persona,
-          defaultModel,
-          runtimeModeLimit,
-          updatedAt: now,
-        } satisfies RoomBot;
+        if (botsRootDir !== null) {
+          const metadata = t4Files.metadata.get(input.botId);
+          if (metadata !== undefined) {
+            yield* Effect.sync(() => {
+              updateT4BotFilesOnDisk({
+                botsRootDir,
+                state: t4Files,
+                sourceDir: metadata.sourceDir,
+                botId: input.botId,
+                name,
+                persona,
+                nameChanged: name !== current.name,
+                personaChanged: input.persona !== undefined && persona !== current.persona,
+                ...(metadata.agentHint === undefined ? {} : { agentHint: metadata.agentHint }),
+                ...(metadata.avatar === undefined ? {} : { avatar: metadata.avatar }),
+              });
+            });
+          }
+        }
+        return withT4BotMetadata(
+          {
+            ...current,
+            name,
+            persona,
+            defaultModel,
+            runtimeModeLimit,
+            updatedAt: now,
+          } satisfies RoomBot,
+          t4Files,
+        );
       }),
     );
 
@@ -1695,32 +1778,75 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         const bot = yield* loadBot(input.botId);
-        const shell = yield* threadShell(input.threadId);
-        if (shell === null || shell.projectId !== loaded.room.projectId) {
-          return yield* fail("not_found", "A bot member's thread must live in the room's project.");
-        }
-        if (shell.deletedAt !== null) {
-          return yield* fail("invalid_request", "That member thread is deleted.");
-        }
-        const host = loaded.members.find((member) => member.kind === "human");
-        const hostShell = host === undefined ? null : yield* threadShell(host.threadId);
-        if (hostShell !== null && isModeAbove(shell.runtimeMode, hostShell.runtimeMode)) {
-          return yield* fail(
-            "mode_ceiling",
-            "The member thread runs in a broader mode than the room's host thread. Lower its mode first.",
-          );
-        }
         const memberId = RoomMemberId.make(`bot:${bot.id}`);
         if (loaded.members.some((member) => member.memberId === memberId)) {
           return yield* fail("conflict", `${bot.name} is already in this room.`);
         }
-        if (loaded.members.some((member) => member.threadId === input.threadId)) {
+        if (
+          input.threadId !== undefined &&
+          loaded.members.some((member) => member.threadId === input.threadId)
+        ) {
           return yield* fail("conflict", "That thread already belongs to another member.");
         }
         const now = yield* nowIso;
+        let threadId: ThreadId;
+        if (input.threadId === undefined) {
+          const host = loaded.members.find((member) => member.kind === "human");
+          if (host === undefined) {
+            return yield* fail("not_found", "The room's host thread was not found.");
+          }
+          const hostShell = yield* threadShell(host.threadId);
+          if (hostShell === null) {
+            return yield* fail("not_found", "The room's host thread was not found.");
+          }
+          const runtimeMode = isModeAbove(bot.runtimeModeLimit, hostShell.runtimeMode)
+            ? hostShell.runtimeMode
+            : bot.runtimeModeLimit;
+          const modelSelection = input.modelSelection ?? bot.defaultModel;
+          const newThreadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
+          const commandId = CommandId.make(`room-member:${yield* random.uuidV4()}`);
+          yield* threads
+            .dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "server",
+              commandId,
+              threadId: newThreadId,
+              projectId: loaded.room.projectId,
+              title: `${bot.name} · ${loaded.room.name}`,
+              titleRenamed: true,
+              modelSelection,
+              runtimeMode,
+              interactionMode: "default",
+              branch: hostShell.branch ?? null,
+              worktreePath: hostShell.worktreePath ?? null,
+            })
+            .pipe(Effect.mapError(toRoomError("create a member thread")));
+          threadId = newThreadId;
+        } else {
+          const shell = yield* threadShell(input.threadId);
+          if (shell === null || shell.projectId !== loaded.room.projectId) {
+            return yield* fail(
+              "not_found",
+              "A bot member's thread must live in the room's project.",
+            );
+          }
+          if (shell.deletedAt !== null) {
+            return yield* fail("invalid_request", "That member thread is deleted.");
+          }
+          const host = loaded.members.find((member) => member.kind === "human");
+          const hostShell = host === undefined ? null : yield* threadShell(host.threadId);
+          if (hostShell !== null && isModeAbove(shell.runtimeMode, hostShell.runtimeMode)) {
+            return yield* fail(
+              "mode_ceiling",
+              "The member thread runs in a broader mode than the room's host thread. Lower its mode first.",
+            );
+          }
+          threadId = input.threadId;
+        }
         yield* sql`
           INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
-          VALUES (${input.roomId}, ${memberId}, 'bot', ${bot.id}, ${input.threadId}, ${bot.name}, ${now})
+          VALUES (${input.roomId}, ${memberId}, 'bot', ${bot.id}, ${threadId}, ${bot.name}, ${now})
         `.pipe(Effect.mapError(toRoomError("add a room member")));
         return yield* getRoom(input.roomId);
       }),
@@ -2108,6 +2234,7 @@ const make = Effect.gen(function* () {
     if (appended.note.text === "") {
       return yield* fail("invalid_request", "A bot note needs some text.");
     }
+    yield* syncBotNotesToDisk(input.botId);
     return appended.note;
   });
 
@@ -2122,7 +2249,7 @@ const make = Effect.gen(function* () {
   }) {
     const text = normalizeBotNoteText(input.text);
     if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
-    return yield* sql
+    const updated = yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<BotNoteRow>`
@@ -2165,10 +2292,20 @@ const make = Effect.gen(function* () {
               }),
         ),
       );
+    yield* syncBotNotesToDisk(input.botId);
+    return updated;
   });
 
-  const removeBotNote = (input: { readonly botId: BotId; readonly noteId: string }) =>
-    provideSql(deleteBotNote(input)).pipe(Effect.mapError(toRoomError("delete a bot note")));
+  const removeBotNote = Effect.fn("RoomService.removeBotNote")(function* (input: {
+    readonly botId: BotId;
+    readonly noteId: string;
+  }) {
+    const removed = yield* provideSql(deleteBotNote(input)).pipe(
+      Effect.mapError(toRoomError("delete a bot note")),
+    );
+    if (removed) yield* syncBotNotesToDisk(input.botId);
+    return removed;
+  });
 
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
@@ -2377,6 +2514,7 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.fn("RoomService.start")(function* () {
+    yield* lockBots(syncBotsFromDisk());
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
@@ -2485,4 +2623,26 @@ const isModeAbove = (mode: RuntimeMode, ceiling: RuntimeMode): boolean => {
   return rank[mode] > rank[ceiling];
 };
 
-export const layer = Layer.effect(RoomService, make);
+interface ResolvedRoomServiceOptions {
+  readonly botsRootDir: string | null;
+}
+
+export interface RoomServiceOptions {
+  readonly botsRootDir?: string | null;
+}
+
+const resolveBotsRootDir = (value: string | null | undefined): string | null => {
+  if (value === null) return null;
+  if (value === undefined) return resolveDefaultT4BotsRootDir();
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+};
+
+/** @public */
+export const makeWithOptions = (options: RoomServiceOptions = {}) =>
+  make({ botsRootDir: resolveBotsRootDir(options.botsRootDir) });
+
+export const layerWithOptions = (options: RoomServiceOptions = {}) =>
+  Layer.effect(RoomService, makeWithOptions(options));
+
+export const layer = layerWithOptions();

@@ -104,8 +104,8 @@ export const roomDeliveryId = (
 ): MessageId =>
   `room:${fnv1aHex(`${roomId}\u0000${sourceKey}\u0000${targetMemberId}`)}` as MessageId;
 
-// 邮箱主文里的 @ 不是点名：只有行首/空白/标点之后的 @ 才算。
-const MENTION = /(?<![A-Za-z0-9])@([^\s@]+)/gu;
+// 邮箱主文里的 @ 不是点名：只有行首、空白、标点或 Unicode 名称字符之后的 @ 才算。
+const MENTION = /(?<![A-Za-z0-9._+-])@([^\s@]+)/gu;
 const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》]+$/u;
 
 export interface RoomMentions {

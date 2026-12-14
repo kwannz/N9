@@ -2,6 +2,7 @@
 // 边界：只测纯状态机，不碰数据库、线程或编排；成员与线程用内存里的最小视图代替。
 // 不变量：状态经过 JSON 往返后行为不变，因此重启不会重置计数或丢掉待投队列。
 import { assert, describe, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import {
   BotId,
   MessageId,
@@ -801,6 +802,38 @@ describe("room routing delivery-time fixes", () => {
       const over = ask(state, 200);
       assert.strictEqual(over.refusal, "limit");
       assert.isTrue(over.state.paused);
+    }),
+  );
+});
+
+describe("room mention Unicode and email routing", () => {
+  it.effect("property: Chinese names match without a space while email addresses never do", () =>
+    Effect.sync(() => {
+      const names = ["规划师", "多并行开发者", "规划者与监督者", "发布就绪", "leon"] as const;
+      fc.assert(
+        fc.property(
+          fc.constantFrom(...names),
+          fc.constantFrom("", " ", "请", "麻烦", "请看。", "hello ", "\n"),
+          (name, prefix) => {
+            const parsed = parseRoomMentions(`${prefix}@${name} 看下`, [{ name }]);
+            assert.deepStrictEqual(parsed, { everyone: false, names: [name.toLowerCase()] });
+          },
+        ),
+      );
+      fc.assert(
+        fc.property(
+          fc.stringMatching(/^[A-Za-z0-9._+-]+$/u),
+          fc.stringMatching(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/u),
+          (local, domain) => {
+            const parsed = parseRoomMentions(`mail ${local}@${domain}`, [
+              { name: "leon" },
+              { name: local },
+              { name: domain },
+            ]);
+            assert.deepStrictEqual(parsed, { everyone: false, names: [] });
+          },
+        ),
+      );
     }),
   );
 });

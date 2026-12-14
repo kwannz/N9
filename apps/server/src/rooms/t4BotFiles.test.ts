@@ -1,0 +1,493 @@
+// 职责：验证 T4 Bot 文件夹与 SQLite 的双向同步、原子写回、路径防穿越、名称归一化与唯一冲突处理。
+// 边界：全部使用临时 SQLite 与临时 botsRootDir；不读写仓库真实 t4-bots，不启动 provider 或真实编排。
+// 核心不变量：恶意 slug 永远解析不到 root 之外；磁盘与 UI 的 SOUL.md/MEMORY.md 往返一致；其它历史文件原封不动。
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories and SQLite files on the Node filesystem.
+import { assert, describe, it } from "@effect/vitest";
+import { BotId, ProviderInstanceId, type ModelSelection } from "@t4tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as fc from "fast-check";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { readBotNotes } from "./botNotes.ts";
+import * as RoomService from "./RoomService.ts";
+import {
+  T4_BOT_MEMORY_HEADER,
+  createT4BotFileSyncState,
+  formatT4BotMemory,
+  isSafeBotSlug,
+  normalizeT4BotName,
+  parseT4BotMemory,
+  resolveBotDirectory,
+  syncT4BotsFromDisk,
+} from "./t4BotFiles.ts";
+
+const model = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-sonnet-4-5",
+} as const satisfies ModelSelection;
+
+const tempDir = (prefix: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
+
+const writeText = (path: string, content: string) => {
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  NodeFS.writeFileSync(path, content, "utf8");
+};
+
+const setMtime = (path: string, iso: string) => {
+  const seconds = DateTime.toEpochMillis(DateTime.makeUnsafe(iso)) / 1000;
+  NodeFS.utimesSync(path, seconds, seconds);
+};
+
+const writeSampleBotDir = (
+  botsRoot: string,
+  slug: string,
+  input: {
+    readonly id: string;
+    readonly name: string;
+    readonly agent: string;
+    readonly avatar: string;
+    readonly soul: string;
+    readonly memory: string;
+  },
+) => {
+  const directory = NodePath.join(botsRoot, slug);
+  writeText(
+    NodePath.join(directory, "bot.json"),
+    `${JSON.stringify(
+      { id: input.id, name: input.name, agent: input.agent, avatar: input.avatar, members: [] },
+      null,
+      2,
+    )}\n`,
+  );
+  writeText(NodePath.join(directory, "SOUL.md"), input.soul);
+  writeText(NodePath.join(directory, "MEMORY.md"), input.memory);
+  writeText(NodePath.join(directory, "AGENTS.md"), "keep agents untouched\n");
+  writeText(NodePath.join(directory, "memory", "journal", "note.md"), "keep memory untouched\n");
+  return directory;
+};
+
+const sampleMemory = (fact: string) => `${T4_BOT_MEMORY_HEADER}- ${fact}\n`;
+
+describe("t4 bot file path safety", () => {
+  it.effect("property: arbitrary strings resolve only when they are safe direct child slugs", () =>
+    Effect.sync(() => {
+      const root = "/tmp/t4-bots-root";
+      const resolvedRoot = NodePath.resolve(root);
+      fc.assert(
+        fc.property(fc.string(), (slug) => {
+          const resolved = resolveBotDirectory(root, slug);
+          if (isSafeBotSlug(slug)) {
+            assert.isNotNull(resolved);
+            assert.strictEqual(NodePath.dirname(resolved!), resolvedRoot);
+          } else {
+            assert.isNull(resolved);
+          }
+        }),
+      );
+    }),
+  );
+
+  it.effect("property: traversal, separators, percent escapes and leading dots are rejected", () =>
+    Effect.sync(() => {
+      const root = "/tmp/t4-bots-root";
+      const malicious = [
+        "",
+        ".",
+        "..",
+        "../../etc",
+        "../escape",
+        "a/b",
+        "a\\b",
+        "%2e%2e",
+        "a%2fb",
+        ".hidden",
+        ".claude",
+        "..secret",
+        "with space",
+        " nul\0byte",
+      ];
+      for (const slug of malicious) {
+        assert.isFalse(isSafeBotSlug(slug), slug);
+        assert.isNull(resolveBotDirectory(root, slug), slug);
+      }
+      fc.assert(
+        fc.property(
+          fc.string({ minLength: 1, maxLength: 16 }),
+          fc.string({ minLength: 1, maxLength: 16 }),
+          (left, right) => {
+            const attempts = [
+              `../${left}`,
+              `${left}/../${right}`,
+              `${left}/${right}`,
+              `${left}\\${right}`,
+              `.${left}`,
+              `%2e%2e${left}`,
+              `%2f${left}`,
+            ];
+            for (const slug of attempts) {
+              assert.isNull(resolveBotDirectory(root, slug), slug);
+            }
+          },
+        ),
+      );
+    }),
+  );
+
+  it.effect("parses and formats MEMORY.md without losing plain lines", () =>
+    Effect.sync(() => {
+      const memory = `${T4_BOT_MEMORY_HEADER}- newest fact\nplain fact\n\n# Memory\n`;
+      assert.deepStrictEqual(parseT4BotMemory(memory), ["newest fact", "plain fact"]);
+      assert.strictEqual(
+        formatT4BotMemory(["newest fact", "plain fact"]),
+        `${T4_BOT_MEMORY_HEADER}- newest fact\n- plain fact\n`,
+      );
+      assert.strictEqual(normalizeT4BotName("  Bug   调查  "), "Bug_调查");
+    }),
+  );
+});
+
+describe("t4 bot disk to SQLite sync", () => {
+  it.effect("imports bot.json, SOUL.md and MEMORY.md and syncs newer disk edits", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-sync-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      const sample = writeSampleBotDir(botsRoot, "bug-investigation", {
+        id: "disk-uuid-1",
+        name: "Bug 调查",
+        agent: "antigravity",
+        avatar: "mascot:H1",
+        soul: "# Bug 调查\ninitial soul\n",
+        memory: `${T4_BOT_MEMORY_HEADER}- first fact\nplain second fact\n`,
+      });
+      const database = NodeSqliteClient.layer({
+        filename: NodePath.join(work, "statev2.sqlite"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const state = createT4BotFileSyncState();
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-01T00:00:00.000Z",
+        });
+        const rows = yield* sql<{
+          readonly bot_id: string;
+          readonly name: string;
+          readonly persona: string;
+          readonly default_model_json: string;
+          readonly runtime_mode_limit: string;
+        }>`SELECT bot_id, name, persona, default_model_json, runtime_mode_limit FROM bots`;
+        assert.lengthOf(rows, 1);
+        assert.strictEqual(rows[0]!.bot_id, "bot:t4:disk-uuid-1");
+        assert.strictEqual(rows[0]!.name, "Bug_调查");
+        assert.strictEqual(rows[0]!.persona, "# Bug 调查\ninitial soul\n");
+        assert.strictEqual(
+          rows[0]!.default_model_json,
+          JSON.stringify({
+            instanceId: "antigravity",
+            model: "gemini-2.5-pro",
+          }),
+        );
+        assert.strictEqual(rows[0]!.runtime_mode_limit, "full-access");
+        const metadata = state.metadata.get(BotId.make("bot:t4:disk-uuid-1"));
+        assert.deepStrictEqual(metadata, {
+          sourceDir: "bug-investigation",
+          agentHint: "antigravity",
+          avatar: "mascot:H1",
+        });
+        const notes = yield* readBotNotes({ botId: BotId.make("bot:t4:disk-uuid-1") });
+        assert.deepStrictEqual(
+          notes.map((note) => note.text),
+          ["plain second fact", "first fact"],
+        );
+
+        writeText(NodePath.join(sample, "SOUL.md"), "# Bug 调查\nexternal soul edit\n");
+        writeText(
+          NodePath.join(sample, "MEMORY.md"),
+          `${T4_BOT_MEMORY_HEADER}- external newest fact\n- first fact\nplain second fact\n`,
+        );
+        setMtime(NodePath.join(sample, "SOUL.md"), "2026-01-03T00:00:00.000Z");
+        setMtime(NodePath.join(sample, "MEMORY.md"), "2026-01-03T00:00:00.000Z");
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-04T00:00:00.000Z",
+        });
+        const [updated] = yield* sql<{ readonly persona: string }>`
+          SELECT persona FROM bots WHERE bot_id = 'bot:t4:disk-uuid-1'
+        `;
+        assert.strictEqual(updated?.persona, "# Bug 调查\nexternal soul edit\n");
+        const updatedNotes = yield* readBotNotes({ botId: BotId.make("bot:t4:disk-uuid-1") });
+        assert.deepStrictEqual(
+          updatedNotes.map((note) => note.text),
+          ["plain second fact", "first fact", "external newest fact"],
+        );
+
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-05T00:00:00.000Z",
+        });
+        const stableNotes = yield* readBotNotes({ botId: BotId.make("bot:t4:disk-uuid-1") });
+        assert.lengthOf(stableNotes, 3);
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(sample, "AGENTS.md"), "utf8"),
+          "keep agents untouched\n",
+        );
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(sample, "memory", "journal", "note.md"), "utf8"),
+          "keep memory untouched\n",
+        );
+      }).pipe(Effect.provide(database));
+      NodeFS.rmSync(work, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("adopts an existing same-name bot and suffixes duplicate disk names", () =>
+    Effect.gen(function* () {
+      const work = tempDir("t4-bot-conflict-");
+      const botsRoot = NodePath.join(work, "t4-bots");
+      writeSampleBotDir(botsRoot, "bug-dir", {
+        id: "disk-uuid-2",
+        name: "Bug 调查",
+        agent: "codex",
+        avatar: "mascot:H2",
+        soul: "disk soul\n",
+        memory: sampleMemory("adopted fact"),
+      });
+      writeSampleBotDir(botsRoot, "dup-a", {
+        id: "dup-a-id",
+        name: "Dup Name",
+        agent: "pi",
+        avatar: "mascot:A1",
+        soul: "dup a\n",
+        memory: sampleMemory("a fact"),
+      });
+      writeSampleBotDir(botsRoot, "dup-b", {
+        id: "dup-b-id",
+        name: "Dup Name",
+        agent: "pi",
+        avatar: "mascot:A2",
+        soul: "dup b\n",
+        memory: sampleMemory("b fact"),
+      });
+      const database = NodeSqliteClient.layer({
+        filename: NodePath.join(work, "statev2.sqlite"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, created_at, updated_at
+          ) VALUES (
+            'bot:manual', 'Bug_调查', 'bug_调查', 'old persona',
+            '{"instanceId":"t4","model":"deepseek-chat"}', 'full-access',
+            '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'
+          )
+        `;
+        const state = createT4BotFileSyncState();
+        yield* syncT4BotsFromDisk({
+          botsRootDir: botsRoot,
+          state,
+          now: "2026-01-01T00:00:00.000Z",
+        });
+        const rows = yield* sql<{
+          readonly bot_id: string;
+          readonly name: string;
+          readonly persona: string;
+        }>`SELECT bot_id, name, persona FROM bots ORDER BY name_key`;
+        assert.deepStrictEqual(
+          rows.map((row) => [row.bot_id, row.name]),
+          [
+            ["bot:manual", "Bug_调查"],
+            ["bot:t4:dup-a-id", "Dup_Name"],
+            ["bot:t4:dup-b-id", "Dup_Name_2"],
+          ],
+        );
+        assert.strictEqual(rows[0]!.persona, "disk soul\n");
+        const metadata = state.metadata.get(BotId.make("bot:manual"));
+        assert.strictEqual(metadata?.sourceDir, "bug-dir");
+        const notes = yield* readBotNotes({ botId: BotId.make("bot:manual") });
+        assert.deepStrictEqual(
+          notes.map((note) => note.text),
+          ["adopted fact"],
+        );
+      }).pipe(Effect.provide(database));
+      NodeFS.rmSync(work, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("t4 bot UI and disk writeback", () => {
+  it.effect(
+    "round-trips persona and notes with SOUL.md and MEMORY.md while leaving other files untouched",
+    () =>
+      Effect.gen(function* () {
+        const work = tempDir("t4-bot-ui-");
+        const botsRoot = NodePath.join(work, "t4-bots");
+        const sample = writeSampleBotDir(botsRoot, "bug-investigation", {
+          id: "disk-uuid-3",
+          name: "Bug 调查",
+          agent: "antigravity",
+          avatar: "mascot:H1",
+          soul: "initial soul\n",
+          memory: `${T4_BOT_MEMORY_HEADER}- existing fact\n`,
+        });
+        const agentsBefore = NodeFS.readFileSync(NodePath.join(sample, "AGENTS.md"), "utf8");
+        const memoryNoteBefore = NodeFS.readFileSync(
+          NodePath.join(sample, "memory", "journal", "note.md"),
+          "utf8",
+        );
+        const database = NodeSqliteClient.layer({
+          filename: NodePath.join(work, "statev2.sqlite"),
+        });
+        const secureRandom = Layer.succeed(
+          SecureRandom.SecureRandom,
+          SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
+        );
+        const threads = Layer.succeed(
+          ThreadManagementService.ThreadManagementService,
+          {} as ThreadManagementService.ThreadManagementService["Service"],
+        );
+        const roomLayer = RoomService.layerWithOptions({ botsRootDir: botsRoot }).pipe(
+          Layer.provide(database),
+          Layer.provide(secureRandom),
+          Layer.provide(threads),
+        );
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const rooms = yield* RoomService.RoomService;
+          const listed = yield* rooms.listBots();
+          assert.lengthOf(listed.bots, 1);
+          const bot = listed.bots[0]!;
+          assert.strictEqual(bot.name, "Bug_调查");
+          assert.strictEqual(bot.sourceDir, "bug-investigation");
+          assert.strictEqual(bot.agentHint, "antigravity");
+          assert.strictEqual(bot.avatar, "mascot:H1");
+
+          const updatedPersona = yield* rooms.updateBot({
+            botId: bot.id,
+            persona: "# 新人格\n由 UI 修改\n",
+          });
+          assert.strictEqual(updatedPersona.persona, "# 新人格\n由 UI 修改\n");
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(sample, "SOUL.md"), "utf8"),
+            "# 新人格\n由 UI 修改\n",
+          );
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(sample, "AGENTS.md"), "utf8"),
+            agentsBefore,
+          );
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(sample, "memory", "journal", "note.md"), "utf8"),
+            memoryNoteBefore,
+          );
+
+          const note = yield* rooms.addBotNote({
+            botId: bot.id,
+            text: "UI 记事一",
+            source: "person",
+          });
+          let memoryText = NodeFS.readFileSync(NodePath.join(sample, "MEMORY.md"), "utf8");
+          assert.isTrue(memoryText.startsWith(T4_BOT_MEMORY_HEADER));
+          assert.include(memoryText, "- UI 记事一\n");
+          assert.include(memoryText, "- existing fact\n");
+          assert.isBelow(memoryText.indexOf("- UI 记事一"), memoryText.indexOf("- existing fact"));
+
+          yield* rooms.updateBotNote({
+            botId: bot.id,
+            noteId: note.noteId,
+            text: "UI 记事二",
+          });
+          memoryText = NodeFS.readFileSync(NodePath.join(sample, "MEMORY.md"), "utf8");
+          assert.include(memoryText, "- UI 记事二\n");
+          assert.notInclude(memoryText, "- UI 记事一\n");
+
+          yield* rooms.removeBotNote({ botId: bot.id, noteId: note.noteId });
+          memoryText = NodeFS.readFileSync(NodePath.join(sample, "MEMORY.md"), "utf8");
+          assert.notInclude(memoryText, "- UI 记事二\n");
+          assert.include(memoryText, "- existing fact\n");
+
+          const renamed = yield* rooms.updateBot({ botId: bot.id, name: "Bug_调查_改" });
+          assert.strictEqual(renamed.name, "Bug_调查_改");
+          const botJson = JSON.parse(
+            NodeFS.readFileSync(NodePath.join(sample, "bot.json"), "utf8"),
+          ) as Record<string, unknown>;
+          assert.strictEqual(botJson.name, "Bug_调查_改");
+          assert.strictEqual(botJson.id, "disk-uuid-3");
+          assert.strictEqual(botJson.agent, "antigravity");
+          assert.strictEqual(botJson.avatar, "mascot:H1");
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(sample, "AGENTS.md"), "utf8"),
+            agentsBefore,
+          );
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(sample, "memory", "journal", "note.md"), "utf8"),
+            memoryNoteBefore,
+          );
+
+          writeText(NodePath.join(sample, "SOUL.md"), "external soul\n");
+          writeText(
+            NodePath.join(sample, "MEMORY.md"),
+            `${T4_BOT_MEMORY_HEADER}- external fact\n- existing fact\n`,
+          );
+          setMtime(NodePath.join(sample, "SOUL.md"), "2099-01-01T00:00:00.000Z");
+          setMtime(NodePath.join(sample, "MEMORY.md"), "2099-01-01T00:00:00.000Z");
+          const synced = yield* rooms.listBots();
+          const syncedBot = synced.bots.find((candidate) => candidate.id === bot.id);
+          assert.strictEqual(syncedBot?.persona, "external soul\n");
+          const notes = yield* rooms.listBotNotes(bot.id);
+          assert.include(
+            notes.map((entry) => entry.text),
+            "external fact",
+          );
+          assert.lengthOf(
+            notes.filter((entry) => entry.text === "existing fact"),
+            1,
+          );
+
+          // A pre-existing folder with the desired slug forces createBot to pick a unique slug.
+          writeText(NodePath.join(botsRoot, "red", "keep.txt"), "existing dir\n");
+          const created = yield* rooms.createBot({
+            name: "red",
+            persona: "# Red\n",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          assert.strictEqual(created.sourceDir, "red-2");
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(botsRoot, "red", "keep.txt"), "utf8"),
+            "existing dir\n",
+          );
+          const createdDir = NodePath.join(botsRoot, "red-2");
+          assert.isTrue(NodeFS.existsSync(NodePath.join(createdDir, "bot.json")));
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(createdDir, "SOUL.md"), "utf8"),
+            "# Red\n",
+          );
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(createdDir, "MEMORY.md"), "utf8"),
+            T4_BOT_MEMORY_HEADER,
+          );
+          const createdJson = JSON.parse(
+            NodeFS.readFileSync(NodePath.join(createdDir, "bot.json"), "utf8"),
+          ) as Record<string, unknown>;
+          assert.strictEqual(createdJson.id, created.id);
+          assert.strictEqual(createdJson.name, "red");
+          assert.strictEqual(createdJson.agent, "claude");
+        }).pipe(Effect.provide(Layer.merge(database, roomLayer)));
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }),
+  );
+});
