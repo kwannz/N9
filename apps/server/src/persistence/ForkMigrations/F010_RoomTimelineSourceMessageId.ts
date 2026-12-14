@@ -22,8 +22,12 @@ export default Effect.gen(function* () {
     SET source_message_id = (
       SELECT json_extract(record.value, '$.payload.sourceMessageId')
       FROM orchestration_v2_projection_messages m,
-           json_each(m.payload_json, '$.context.records') AS record
+           json_each(
+             CASE WHEN json_valid(m.payload_json) THEN m.payload_json ELSE '[]' END,
+             '$.context.records'
+           ) AS record
       WHERE m.message_id = room_timeline_messages.message_id
+        AND json_valid(m.payload_json)
         AND json_extract(record.value, '$.kind') = 't4-room'
         AND json_extract(record.value, '$.payload.sourceMessageId') IS NOT NULL
       LIMIT 1
@@ -45,6 +49,7 @@ export default Effect.gen(function* () {
     AFTER INSERT ON orchestration_events
     WHEN NEW.application_event_version = 2
       AND NEW.event_type = 'message.updated'
+      AND json_valid(NEW.payload_json)
       AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.thread_id = NEW.stream_id)
     BEGIN
       INSERT OR IGNORE INTO room_timeline_run_owners (thread_id, run_id, room_id, created_at)

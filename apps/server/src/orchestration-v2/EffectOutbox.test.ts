@@ -210,6 +210,33 @@ it.effect("firstSteer uses the partial messageId index and ignores malformed JSO
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 
+it.effect("pruneSettled ignores malformed recovery run payloads", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* nowIso;
+    const threadId = ThreadId.make("thread:prune-corrupt");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_thread_id, status,
+        requested_at, completed_at, payload_json
+      ) VALUES (
+        'run:prune-corrupt', ${threadId}, 1, 'codex', NULL, 'queued', ${now}, NULL, '{broken'
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        attempt_count, available_at, lease_owner, created_at, updated_at, completed_at
+      ) VALUES (
+        'effect:prune-corrupt', 'command:prune-corrupt', ${threadId}, 'provider-runtime.continue',
+        '{}', 'succeeded', 0, ${now}, NULL, ${now}, ${now}, '2020-01-01T00:00:00.000Z'
+      )
+    `;
+    assert.isAtLeast(yield* outbox.pruneSettled, 0);
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
 it.effect("enqueue deduplicates by effect id and claim respects lease ownership", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;

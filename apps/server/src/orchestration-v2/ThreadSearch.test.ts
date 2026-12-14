@@ -865,6 +865,12 @@ it.layer(layerTest)("ThreadSearch hot-path indexes", (it) => {
           }),
         );
       assert.sameMembers([...result], [first, second, third]);
+      const messageHits = yield* search.search({ query: "recent valid note", limit: 10 });
+      assert.isTrue(
+        messageHits.matches.some((match) => match.threadId === first && match.source === "user"),
+      );
+      const ranked = yield* search.searchThreads({ query: "Kestrel nest", limit: 20 });
+      assert.isTrue(ranked.matches.some((match) => match.threadId === first));
       const explain = (statement: readonly [string, ReadonlyArray<unknown>]) =>
         sql
           .unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement[0]}`, statement[1])

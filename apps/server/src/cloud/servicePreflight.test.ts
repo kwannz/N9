@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { forkMigrationManifest } from "../persistence/ForkMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
@@ -91,6 +92,69 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insertPreview.run(55, "RemoveRedundantProjectionIndexes");
       previewDb.close();
       expect(preflight(preview).status).toBe("ready");
+
+      const makeForkDatabase = (name: string, rows: ReadonlyArray<readonly [number, string]>) => {
+        const pathname = path.join(path.dirname(databasePath), `${name}.sqlite`);
+        const forkDb = new NodeSqlite.DatabaseSync(pathname);
+        forkDb.exec(
+          "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+        );
+        const insertMain = forkDb.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+        for (const [id, migrationName] of migrationManifest) insertMain.run(id, migrationName);
+        forkDb.exec(
+          "CREATE TABLE fork_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+        );
+        const insertFork = forkDb.prepare("INSERT INTO fork_sql_migrations VALUES (?, ?)");
+        for (const [id, migrationName] of rows) insertFork.run(id, migrationName);
+        forkDb.close();
+        return pathname;
+      };
+      const forkFuture = preflight(
+        makeForkDatabase("fork-future", [
+          [1, "F001_ForkLedgerBaseline"],
+          [11, "F011_FromNightly"],
+        ]),
+      );
+      expect(forkFuture.status).toBe("blocked");
+      expect(forkFuture.status === "blocked" ? forkFuture.reason : "").toContain(
+        "11_F011_FromNightly",
+      );
+      const forkHole = preflight(
+        makeForkDatabase("fork-hole", [
+          [1, "F001_ForkLedgerBaseline"],
+          [2, "F002_LocalIssues"],
+          [3, "F003_Rooms"],
+          [4, "F004_RoomContext"],
+          [6, "F006_RoomSummaryPins"],
+          [10, "F010_RoomTimelineSourceMessageId"],
+        ]),
+      );
+      expect(forkHole.status).toBe("blocked");
+      expect(forkHole.status === "blocked" ? forkHole.reason : "").toContain(
+        "5_F005_DynamicWorkflows",
+      );
+      const forkMaxRenamed = preflight(
+        makeForkDatabase(
+          "fork-max-renamed",
+          forkMigrationManifest.map(([id, name]) =>
+            id === forkMigrationManifest.at(-1)![0]
+              ? ([id, "F010_OldRenamed"] as const)
+              : ([id, name] as const),
+          ),
+        ),
+      );
+      expect(forkMaxRenamed.status).toBe("blocked");
+      expect(forkMaxRenamed.status === "blocked" ? forkMaxRenamed.reason : "").toContain(
+        "10_F010_RoomTimelineSourceMessageId",
+      );
+      expect(
+        preflight(
+          makeForkDatabase("fork-pending", [
+            [1, "F001_ForkLedgerBaseline"],
+            [2, "F002_LocalIssues"],
+          ]),
+        ).status,
+      ).toBe("ready");
 
       const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");

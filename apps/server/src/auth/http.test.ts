@@ -106,6 +106,8 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(devResponse.status).toBe(200);
+          expect(devResponse.headers.get("cache-control")).toBe("no-store");
+          expect(devResponse.headers.get("vary")).toBe("Cookie, Authorization, DPoP");
           const retiredScopeResponse = await environmentA.handler(
             new Request("http://127.0.0.1/oauth/token", {
               method: "POST",
@@ -149,6 +151,8 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(environmentBSession.status).toBe(200);
+          expect(environmentBSession.headers.get("cache-control")).toBe("no-store");
+          expect(environmentBSession.headers.get("vary")).toBe("Cookie, Authorization, DPoP");
           expect(await environmentBSession.json()).toMatchObject({ authenticated: true });
 
           const openAccessTicket = await environmentA.handler(
@@ -169,6 +173,8 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(pairingResponse.status).toBe(200);
+          expect(pairingResponse.headers.get("cache-control")).toBe("no-store");
+          expect(pairingResponse.headers.get("vary")).toBe("Cookie, Authorization, DPoP");
           // Only a session with a proof key can bind a code to it.
           const unboundKeyResponse = await environmentA.handler(
             postJson(

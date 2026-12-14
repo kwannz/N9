@@ -396,7 +396,8 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            (CASE WHEN json_valid(messages.payload_json)
+              THEN json_extract(messages.payload_json, '$.text') END) AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -412,7 +413,8 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            (CASE WHEN json_valid(messages.payload_json)
+              THEN json_extract(messages.payload_json, '$.text') END) AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
           INNER JOIN orchestration_v2_projection_messages AS messages
@@ -450,8 +452,10 @@ export const messageHitsQuery = (
                   AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
                   AND items.run_id = runs.run_id
                   AND (
-                    json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
-                    OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
+                    (CASE WHEN json_valid(items.payload_json)
+                      THEN json_extract(items.payload_json, '$.inputIntent') END) IS NOT 'queued_turn'
+                    OR (CASE WHEN json_valid(runs.payload_json)
+                      THEN json_extract(runs.payload_json, '$.startedAt') END) IS NOT NULL
                   )
               )
             )
@@ -608,15 +612,21 @@ export const make = Effect.gen(function* () {
     execute: ({ threadIds }) => sql`
       SELECT
         threads.thread_id AS "threadId",
-        json_extract(threads.payload_json, '$.opens') AS opens,
-        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+        (CASE WHEN json_valid(threads.payload_json)
+          THEN json_extract(threads.payload_json, '$.opens') END) AS opens,
+        (CASE WHEN json_valid(threads.payload_json)
+          THEN json_extract(threads.payload_json, '$.createdAt') END) AS "createdAt",
         ${latestUserMessageAt(sql)} AS "latestUserMessageAt",
         ${hasAnyUserRoleMessage(sql)} AS "hasAnyUserRoleMessage",
-        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-        json_extract(threads.payload_json, '$.settledOverride') AS "settledOverride",
-        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt"
+        (CASE WHEN json_valid(threads.payload_json)
+          THEN json_extract(threads.payload_json, '$.createdBy') END) AS "createdBy",
+        (CASE WHEN json_valid(threads.payload_json)
+          THEN json_extract(threads.payload_json, '$.settledOverride') END) AS "settledOverride",
+        (CASE WHEN json_valid(threads.payload_json)
+          THEN json_extract(threads.payload_json, '$.pinnedAt') END) AS "pinnedAt"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+        AND json_valid(threads.payload_json)
     `,
   });
 
@@ -644,6 +654,7 @@ export const make = Effect.gen(function* () {
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
+        AND json_valid(threads.payload_json)
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
     `,

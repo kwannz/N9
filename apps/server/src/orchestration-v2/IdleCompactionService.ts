@@ -143,20 +143,19 @@ export const make = Effect.gen(function* () {
         // The next scheduled run would miss the cache, so compact while it is warm.
         const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+        if (!compactNow && nowMs < window.startMs) {
+          yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
+          continue;
+        }
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
         // reports the run again with its checkpoint. A failed capture writes no run update, so
         // re-arm a retry instead of dropping the schedule.
         if (
-          compactNow &&
           !latestRun?.checkpointId &&
           (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
         ) {
           yield* scheduleCheckpointCaptureRetry(threadId, run);
           return;
-        }
-        if (!compactNow && nowMs < window.startMs) {
-          yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
-          continue;
         }
         yield* orchestrator.dispatch({
           type: "message.dispatch",

@@ -442,4 +442,50 @@ layer("OrchestrationEventStore", (it) => {
         );
       }),
   );
+
+  it.effect("round-trips compaction provenance and token counts through the event store", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const afterSequence = yield* store.latestApplicationSequence;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:compaction-roundtrip");
+      const event = {
+        id: EventId.make("event:compaction-roundtrip"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:compaction-roundtrip"),
+          type: "compaction",
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: "Context compacted",
+          driver: ProviderDriverKind.make("codex"),
+          summary: "Kept decisions.",
+          source: "model",
+          summarySource: "deterministic",
+          beforeTokenCount: 50_000,
+          afterTokenCount: 8_000,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* store.appendAgentEvents({ events: [event] });
+      const replayed = yield* store
+        .readAgentEvents({ threadId, afterSequence })
+        .pipe(Stream.runCollect);
+      assert.deepEqual(
+        Array.from(replayed, (entry) => entry.event),
+        [event],
+      );
+    }),
+  );
 });

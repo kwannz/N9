@@ -47,6 +47,7 @@ import { requestUrl } from "../requestUrl.ts";
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
   pragma: "no-cache",
+  vary: "Cookie, Authorization, DPoP",
 } as const;
 
 const appendCredentialResponseHeaders = HttpEffect.appendPreResponseHandler((_request, response) =>
@@ -322,8 +323,8 @@ export const layer = HttpApiBuilder.group(
                 credential.token,
                 result.expiresAt,
               );
-              yield* appendCredentialResponseHeaders;
             }
+            yield* appendCredentialResponseHeaders;
             return result;
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
@@ -512,6 +513,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.auth.pairingCredential")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* appendCredentialResponseHeaders;
             const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
             const delegatedScopes = args.payload.access
               ? mcpClientScopes(args.payload.access)

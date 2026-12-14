@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
@@ -332,6 +333,12 @@ interface StartFixture {
     readonly original: {
       readonly text: string;
       readonly source?: TurnItemSource | undefined;
+      readonly context?: OrchestrationV2ConversationMessage["context"];
+      readonly createdAt?: DateTime.Utc | undefined;
+      readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"];
+      readonly creationSource?: OrchestrationV2ConversationMessage["creationSource"];
+      readonly scheduledTaskId?: ScheduledTaskId | undefined;
+      readonly senderThreadId?: ThreadId | undefined;
     };
   };
   readonly currentSteers?: ReadonlyArray<SteerSpec> | undefined;
@@ -339,6 +346,13 @@ interface StartFixture {
   readonly contextHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined;
   readonly turnCalls?: Array<ProviderAdapter.ProviderAdapterV2TurnInput> | undefined;
   readonly resumeCalls?: Array<ProviderAdapter.ProviderAdapterV2ResumeTurnInput> | undefined;
+  readonly priorProviderUsage?:
+    | {
+        readonly usedTokens: number;
+        readonly maxTokens?: number;
+        readonly autoCompactThreshold?: number;
+      }
+    | undefined;
   readonly backgroundCompaction?:
     | (PreparedBackgroundCompaction & {
         readonly owner: Pick<
@@ -444,18 +458,40 @@ const makeProjection = (
     (fixture.ultracode === true ? [{ id: "ultracode", value: true }] : undefined);
   const resume = fixture.resume;
   const failedPreviousTurn = fixture.failedPreviousTurn === true;
-  const hasPriorRun = resume !== undefined || failedPreviousTurn;
+  const hasPriorRun =
+    resume !== undefined || failedPreviousTurn || fixture.priorProviderUsage !== undefined;
   const triggerId = "message:trigger";
   const originalId = "message:original";
   const messages: Array<OrchestrationV2ConversationMessage> = [];
   if (resume !== undefined || failedPreviousTurn) {
+    const original = message({
+      id: originalId,
+      runId: RunId.make("run:prior"),
+      text: resume?.original.text ?? "prior",
+      source: resume?.original.source,
+    });
     messages.push(
-      message({
-        id: originalId,
-        runId: RunId.make("run:prior"),
-        text: resume?.original.text ?? "prior",
-        source: resume?.original.source,
-      }),
+      resume === undefined
+        ? original
+        : {
+            ...original,
+            ...(resume.original.context === undefined ? {} : { context: resume.original.context }),
+            ...(resume.original.createdAt === undefined
+              ? {}
+              : { createdAt: resume.original.createdAt, updatedAt: resume.original.createdAt }),
+            ...(resume.original.createdBy === undefined
+              ? {}
+              : { createdBy: resume.original.createdBy }),
+            ...(resume.original.creationSource === undefined
+              ? {}
+              : { creationSource: resume.original.creationSource }),
+            ...(resume.original.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: resume.original.scheduledTaskId }),
+            ...(resume.original.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: resume.original.senderThreadId }),
+          },
     );
   }
   messages.push(
@@ -480,13 +516,13 @@ const makeProjection = (
         });
   const priorRun =
     resumePriorRun ??
-    (failedPreviousTurn
+    (failedPreviousTurn || fixture.priorProviderUsage !== undefined
       ? {
           ...projectedRun({
             id: "run:prior",
             ordinal: 1,
             messageId: originalId,
-            status: "failed",
+            status: fixture.priorProviderUsage === undefined ? "failed" : "completed",
             instanceId,
             options,
           }),
@@ -534,15 +570,40 @@ const makeProjection = (
       },
     ],
     providerThreads: [providerThread(instanceId, "native-thread")],
-    providerTurns: failedPreviousTurn
-      ? ([
-          {
-            runAttemptId: RunAttemptId.make("attempt:prior"),
-            ordinal: 1,
-            status: "interrupted",
-          },
-        ] as never[])
-      : [],
+    providerTurns:
+      fixture.priorProviderUsage !== undefined
+        ? ([
+            {
+              id: ProviderTurnId.make("provider-turn:prior"),
+              providerThreadId,
+              nodeId: rootNodeId,
+              runAttemptId: RunAttemptId.make("attempt:prior"),
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              tokenUsage: {
+                usedTokens: fixture.priorProviderUsage.usedTokens,
+                ...(fixture.priorProviderUsage.maxTokens === undefined
+                  ? {}
+                  : { maxTokens: fixture.priorProviderUsage.maxTokens }),
+                ...(fixture.priorProviderUsage.autoCompactThreshold === undefined
+                  ? {}
+                  : { autoCompactThreshold: fixture.priorProviderUsage.autoCompactThreshold }),
+                updatedAt: DateTime.formatIso(now),
+              },
+            },
+          ] as never[])
+        : failedPreviousTurn
+          ? ([
+              {
+                runAttemptId: RunAttemptId.make("attempt:prior"),
+                ordinal: 1,
+                status: "interrupted",
+              },
+            ] as never[])
+          : [],
     runtimeRequests: [],
     messages,
     plans: [],
@@ -1009,6 +1070,81 @@ describe("provider turn start workflow context", () => {
     }),
   );
 
+  it.effect("resumes an unsent room message with its stored delivery metadata", () =>
+    runStart(
+      {
+        resume: {
+          original: {
+            text: "please continue the room task",
+            createdAt: DateTime.makeUnsafe("2026-08-31T23:00:00.000Z"),
+            createdBy: "agent",
+            creationSource: "server",
+            scheduledTaskId: ScheduledTaskId.make("task:resume-room"),
+            senderThreadId: ThreadId.make("thread:room-sender"),
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  contextId: "room-context-block",
+                  label: "room",
+                  kind: "t4-room-context",
+                  payload: {
+                    roomId: "room:resume",
+                    text: "resume room context body",
+                    fixedBytes: 10,
+                    incrementalBytes: 25,
+                    identityText: "",
+                    blockHash: "bbbbbbbbbbbbbbbb",
+                  },
+                } as never,
+              ],
+            },
+          },
+        },
+        trigger: {
+          text: "",
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: "room-context-block",
+                label: "room",
+                kind: "t4-room-context",
+                payload: {
+                  roomId: "room:resume",
+                  text: "trigger room context must not win",
+                  fixedBytes: 10,
+                  incrementalBytes: 30,
+                  identityText: "",
+                  blockHash: "cccccccccccccccc",
+                },
+              } as never,
+            ],
+          },
+        },
+        turnCalls: [],
+      },
+      ({ captured }) =>
+        Effect.gen(function* () {
+          const input = (yield* Ref.get(captured)).at(-1);
+          assert.isDefined(input);
+          assert.equal(input!.message.createdBy, "agent");
+          assert.equal(input!.message.creationSource, "server");
+          assert.equal(input!.message.scheduledTaskId, ScheduledTaskId.make("task:resume-room"));
+          assert.equal(input!.message.senderThreadId, ThreadId.make("thread:room-sender"));
+          assert.include(input!.message.text, "thread:room-sender");
+          assert.equal(input!.roomAppContext?.[0]?.updatedAt, "2026-08-31T23:00:00.000Z");
+          assert.include(input!.roomAppContext?.[0]?.text ?? "", "resume room context body");
+          assert.notInclude(
+            input!.roomAppContext?.[0]?.text ?? "",
+            "trigger room context must not win",
+          );
+        }),
+    ),
+  );
+
   it.effect("injects the workflows-off notice for a human Ultracode turn only", () =>
     Effect.gen(function* () {
       yield* runStart(
@@ -1283,12 +1419,19 @@ describe("ProviderTurnStartService background compaction projection", () => {
           cutPoint: "cut",
           summary: "## Goal\nKeep it.\n## Next steps\nShip.",
           summarySource: "model",
+          tokensAtCut: 50_000,
+          afterTokenCount: 8_000,
         } as unknown as ProviderAdapter.ProviderAdapterV2PreparedCompaction,
         owner: {},
       };
       const fixture: StartFixture = {
         driver: "codex",
         trigger: { text: "/compact" },
+        priorProviderUsage: {
+          usedTokens: 60_000,
+          maxTokens: 200_000,
+          autoCompactThreshold: 100_000,
+        },
         backgroundCompaction,
       };
       const captured = yield* Ref.make<
@@ -1309,10 +1452,17 @@ describe("ProviderTurnStartService background compaction projection", () => {
       expect(compactions[0]?.summary).toBe("## Goal\nKeep it.\n## Next steps\nShip.");
       expect(compactions[0]?.driver).toBe("codex");
       const provenance = compactions[0] as
-        | { readonly source?: string; readonly summarySource?: string }
+        | {
+            readonly source?: string;
+            readonly summarySource?: string;
+            readonly beforeTokenCount?: number;
+            readonly afterTokenCount?: number;
+          }
         | undefined;
       expect(provenance?.source).toBe("model");
       expect(provenance?.summarySource).toBe("model");
+      expect(provenance?.beforeTokenCount).toBe(50_000);
+      expect(provenance?.afterTokenCount).toBe(8_000);
     }),
   );
 });

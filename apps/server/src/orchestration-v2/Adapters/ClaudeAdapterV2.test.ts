@@ -4444,6 +4444,61 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("delivers unseen app context with Claude's resume prompt and marks it offered", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        freshQueueOnReopen: true,
+        close: (queue) => Queue.shutdown(queue),
+      });
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: DateTime.makeUnsafe(0),
+        attemptId: RunAttemptId.make("native-resume-app-context"),
+        text: "Initial task",
+        attachments: [],
+        providerTurnOrdinal: 1,
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      const { message, ...turn } = input;
+      yield* harness.runtime.resumeTurn!({
+        ...turn,
+        providerThread: harness.providerThread,
+        providerTurnOrdinal: 2,
+        messageId: message.messageId,
+        appContext: [
+          {
+            key: "mcp_app_item-1",
+            text: "Resume context note",
+            updatedAt: "2026-11-23T14:02:17.000Z",
+          },
+        ],
+      });
+      assert.deepEqual(harness.offeredMessages.at(-1)?.message.content, [
+        {
+          type: "text",
+          text: '<external_mcp_app_item-1 updated_at="2026-11-23T14:02:17.000Z">Resume context note</external_mcp_app_item-1>',
+        },
+        { type: "text", text: "Continue from where you left off." },
+      ]);
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000552",
+          result: "Resumed.",
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const updated = harness.events.findLast((event) => event.type === "provider_thread.updated");
+      assert.isDefined(
+        updated?.type === "provider_thread.updated"
+          ? updated.providerThread.nativeMetadata?.claudeDeliveredAppContext?.["mcp_app_item-1"]
+          : undefined,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes the session a /clear selected after the Claude process is replaced", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({

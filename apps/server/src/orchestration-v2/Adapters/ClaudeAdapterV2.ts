@@ -15850,15 +15850,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               promptUuid === null
                 ? null
                 : turnInput.resume
-                  ? {
-                      type: "user" as const,
-                      message: {
-                        role: "user" as const,
-                        content: [{ type: "text" as const, text: CLAUDE_RESUME_PROMPT }],
-                      },
-                      parent_tool_use_id: null,
-                      uuid: promptUuid,
-                    }
+                  ? (() => {
+                      const resumeMessage: SDKUserMessage = {
+                        type: "user",
+                        message: {
+                          role: "user",
+                          content: [{ type: "text", text: CLAUDE_RESUME_PROMPT }],
+                        },
+                        parent_tool_use_id: null,
+                        uuid: promptUuid,
+                      };
+                      const withContext = withClaudeAppContext(
+                        resumeMessage,
+                        unseenClaudeAppContext(appContext, delivered),
+                        pdfReservation,
+                      );
+                      appContextSent = withContext !== resumeMessage;
+                      return withContext;
+                    })()
                   : yield* makeClaudeUserMessageWithAttachments({
                       text: promptText,
                       // Mentions in inline handoff history are history, not this turn's skill.
