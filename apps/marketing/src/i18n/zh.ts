@@ -25,7 +25,7 @@ export const zh: Messages = {
     description: "N9：面向编程智能体的开源控制中心。",
     heroTitle: ["开源的", "编程智能体", "控制中心。"],
     heroSub:
-      "在同一个界面里调度 Claude Code、Codex、Antigravity、OpenCode、Grok Build 和 Muse Code。用你自己的订阅。整个项目都可以 fork。",
+      "在同一个界面里调度 Claude Code、Codex、Antigravity、OpenCode、Grok Build 和 Muse Code。用你自己的订阅，或登录 NOEXP。整个项目都可以 fork。",
     downloadForMac: "下载 macOS 版",
     downloadForWindows: "下载 Windows 版",
     downloadForLinux: "下载 Linux 版",
@@ -38,12 +38,13 @@ export const zh: Messages = {
     endorsementsSub: "有些人甚至发推夸了它。",
     endorsementsLabel: "开发者评价",
     readPost: "在 X 上阅读 {handle} 的帖子",
-    harnessTitle: "自带订阅",
+    harnessTitle: "自带订阅，或用 NOEXP",
     harnessBody:
-      "N9 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。我们负责调度，你的套餐还是你的。",
+      "用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。没有订阅？在 N9 里登录 NOEXP，它会帮你配好 Claude Code、Codex 和 N9 Harness。",
+    noexpCta: "在 ai.noexp.net 为 NOEXP 充值",
     googleSignIn: "Google 登录",
     harnessPoints: [
-      "不转售密钥，不设额度上限。",
+      "用你的套餐，或预付费的 NOEXP 余额。",
       "线程进行中也能切换模型。",
       "每周都有新的智能体接入。",
     ],
@@ -84,7 +85,7 @@ export const zh: Messages = {
       },
       {
         title: "登录任意一个智能体",
-        body: "N9 驱动的是你电脑上已经装好的智能体。随便登录一个就行。",
+        body: "N9 驱动的是你电脑上已经装好的智能体。随便登录一个就行，或者在 Settings → Providers 里登录 NOEXP。",
         code: "claude auth login",
       },
       {
@@ -137,7 +138,7 @@ export const zh: Messages = {
           },
           {
             q: "N9 收费吗？",
-            a: "不收费。你照常向自己的智能体或模型服务商付费。N9 不卖 token，也不卖订阅。",
+            a: "N9 本身免费。你可以继续向自己的智能体或模型服务商付费，也可以在 ai.noexp.net 给预付费的 NOEXP 账号充值。",
           },
           {
             q: "为什么不直接用智能体自带的应用？",
@@ -148,6 +149,10 @@ export const zh: Messages = {
       {
         title: "智能体与账号",
         items: [
+          {
+            q: "NOEXP 是什么？",
+            a: "N9 推荐的模型获取方式：位于 ai.noexp.net 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness。充值、退款和隐私以 ai.noexp.net/legal 上 NOEXP 的条款为准。",
+          },
           {
             q: "能用我的 Claude Code 或 Codex 订阅吗？",
             a: "能。用智能体自己的 CLI 登录（例如 `claude auth login` 或 `codex login`），N9 会自动识别。",

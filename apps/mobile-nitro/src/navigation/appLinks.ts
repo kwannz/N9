@@ -129,6 +129,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   voice: { name: "Voice" },
   microphone: { name: "Voice" },
   "provider-accounts": { name: "Providers" },
+  "global-instructions": { name: "GlobalInstructions" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
   "source-control": { name: "ServerSettings", page: "source-control" },

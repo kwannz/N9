@@ -9,7 +9,8 @@ import {
 } from "@t4tools/contracts";
 
 import { readCodexSetupMode } from "../components/settings/CodexSetupSection.logic";
-import { isBrokenVersion, turnedOnInstance, welcomeAgentState } from "./welcomePage.logic";
+import { turnedOnInstance } from "@t4tools/client-runtime/state/local-agents";
+import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 

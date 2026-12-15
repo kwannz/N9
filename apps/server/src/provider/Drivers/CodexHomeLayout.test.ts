@@ -77,6 +77,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
 
           yield* fileSystem.makeDirectory(path.join(sharedHome, "sessions"));
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          // Settings edits the shared global AGENTS.md; shadow homes must read it through a link.
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "global rules\n");
           yield* writeTextFile(
             path.join(sharedHome, "models_cache.json"),
             '{"models":["shared"]}\n',
@@ -118,6 +120,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
 
           expect(sessionsTarget).toBe(path.join(sharedHome, "sessions"));
           expect(configTarget).toBe(path.join(sharedHome, "config.toml"));
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "AGENTS.md"))).toBe(
+            path.join(sharedHome, "AGENTS.md"),
+          );
           expect(mcpOauthLocksTarget).toBe(path.join(sharedHome, "mcp-oauth-locks"));
           expect(modelsCacheExists).toBe(false);
           expect(authLinkResult._tag).toBe("Failure");

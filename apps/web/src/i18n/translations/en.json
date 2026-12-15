@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Found on this machine",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
@@ -2866,6 +2865,7 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
+  "c3bc8d5317a3c1e0": "This host did not prove the identity in its pairing link. Pair this device again.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2904,6 +2904,7 @@
     ["host"],
     ", a different machine. Add it as its own environment instead."
   ],
+  "1d6f9bffcbc4e512": "The pairing link's encryption key is invalid.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11147,6 +11148,8 @@
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Hide",
+  "74f2a3cac928b01b": "Show all",
   "46a1f59b084a6fbe": "Starting",
   "9d5919ee08628e3e": "Running",
   "e5a415ec6e6134ad": "Queued",
@@ -13248,7 +13251,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Anyone",
-  "74f2a3cac928b01b": "Show all",
   "012b7628608bc604": "No matching projects.",
   "af7eb4f9c7f0f575": "Filters",
   "08247dd39b0c85ff": "Assignee",
@@ -13625,7 +13627,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Import projects and their threads",
-  "acb2dde56f6e0bf1": "Hide",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -16451,7 +16452,7 @@
   "f1b3d0634ec035cb": "Label (optional)",
   "b35256ca61016104": "Add source",
   "52814dd6f7d0a15c": "Add hub",
-  "2f0c483a5aea8b35": "Artwork",
+  "da1ac8d9c68c5b53": "Sky cycle",
   "e1ade8e1d15f6e0d": "Nightly artwork",
   "e37677a15b1dc4dc": "Dev artwork",
   "83e9890e28774019": "Version pill",
@@ -16463,8 +16464,7 @@
   "355a2fee28a2a337": "Bars",
   "9d870d19f23c6721": "Only built-in themes show artwork, so this theme shows the version pill.",
   "054c67007b708d88": "Only built-in themes show artwork.",
-  "ad0aa38ee9fe8b32": "Choose how Dev and Nightly environments are identified.",
-  "ae855c2abea26b43": "Show Dev or Nightly artwork in the sidebar header.",
+  "d613cb3e2d4a1d95": "Cycle through four skies or choose a fixed sidebar background.",
   "a995ac8a302b6845": "Colors & themes",
   "ae718f151c87307e": "Interface",
   "409e93ab18470e6c": "Adjust the contrast of colors and borders across the interface.",
@@ -19033,6 +19033,7 @@
   "8c1ea46356f640a8": "Decrease provider health check interval",
   "a36126c542953a4f": "Provider health check interval in seconds",
   "0992fd545f355637": "Increase provider health check interval",
+  "9310c94d4a58fd6b": ["Found on ", ["environment"]],
   "dafdcff7a36c60ef": "Grok Build account",
   "5c1087e4c251fd0e": "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
   "8692642720160391": ["Reset ", ["provider"], " provider settings to default"],
@@ -23794,5 +23795,45 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "1f76606ed27766d7": "Wrong email, username or password.",
+  "fb3468decf8a4b39": "Wrong two-factor code.",
+  "11742c616f963f9b": "Couldn't reach NOEXP. Check the network and try again.",
+  "38bbddbdbd7a39b0": "NOEXP sign-in failed. Try again later.",
+  "b20d09660cfdbf7b": "NOEXP account",
+  "91951636ab827f65": "Sign out of NOEXP",
+  "d3d336a0a60b574d": "Email or username",
+  "642f3fd237325219": "Two-factor code",
+  "557ead7700d4205f": "Signing in…",
+  "b062a5237e934c1b": "No usable groups on this account.",
+  "17f935ecaf2199ed": [
+    ["group"],
+    " · ",
+    ["count"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "model",
+        "other": "models"
+      }
+    ]
+  ],
+  "474990fcb52d4df5": "Connect an environment to edit its global instructions.",
+  "3c33833c27d9122b": "Global instructions",
+  "724aacc37adf53f9": "Read by Codex and N9 Harness in every project on this machine.",
+  "681dec3ebb03ab1b": "Read by Claude Code and N9 Harness in every project on this machine.",
+  "3abb9fac70bec31e": "This file changed on disk after it was loaded. Reload to get the latest version; your edits stay in the editor.",
+  "12bb5e5df6ff6774": "This file is over the 256 KiB limit.",
+  "0fb7cc1373cc88e8": "Couldn't save this file. Try again.",
+  "5b3f1410ceab849d": [["file"], " contents"],
+  "eede4af7d8584936": "Instructions every agent session on this machine follows.",
+  "e44a4f22d129096e": "Reading global instructions…",
+  "1300470fe6c85ed3": "Couldn't read global instructions",
+  "bfef801e294d53d2": "This connection can't manage providers on the selected environment, so these files are read-only.",
+  "f1c2b5efcc7cc7e7": "Unsaved changes",
+  "d26da4459fd13513": "Not created yet",
+  "6db9d84e612c31c1": "Revert",
+  "761dc39f638ee51b": "AGENTS.md CLAUDE.md global rules memory system prompt user instructions codex claude code harness home"
 }

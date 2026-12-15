@@ -104,6 +104,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "voice";
     case "Providers":
       return "providers";
+    case "GlobalInstructions":
+      return "global-instructions";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -375,6 +377,19 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`auth`,
           ],
           open: openPage("Providers"),
+        },
+        {
+          id: "global-instructions",
+          icon: "doc.text",
+          title: m(msg("Global instructions")),
+          disabled: noServer,
+          terms: [
+            "AGENTS.md",
+            "CLAUDE.md",
+            msg({ context: "settings search keyword" })`global rules`,
+            msg({ context: "settings search keyword" })`system prompt`,
+          ],
+          open: openPage("GlobalInstructions"),
         },
         {
           id: "threads",

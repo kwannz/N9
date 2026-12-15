@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Hittades på den här datorn",
   "58340a699c9ec941": "Sidochatt",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
@@ -2907,6 +2906,7 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
+  "c3bc8d5317a3c1e0": "Värden kunde inte styrka identiteten i parkopplingslänken. Parkoppla enheten igen.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2945,6 +2945,7 @@
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
+  "1d6f9bffcbc4e512": "Parkopplingslänkens krypteringsnyckel är ogiltig.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11255,6 +11256,8 @@
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Dölj",
+  "74f2a3cac928b01b": "Visa alla",
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
   "e5a415ec6e6134ad": "I kö",
@@ -13381,7 +13384,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Vem som helst",
-  "74f2a3cac928b01b": "Visa alla",
   "012b7628608bc604": "Inga matchande projekt.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Tilldelad",
@@ -13762,7 +13764,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importera projekt och deras trådar",
-  "acb2dde56f6e0bf1": "Dölj",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -16557,7 +16558,7 @@
   "f1b3d0634ec035cb": "Etikett (valfritt)",
   "b35256ca61016104": "Lägg till källa",
   "52814dd6f7d0a15c": "Lägg till hubb",
-  "2f0c483a5aea8b35": "Grafik",
+  "da1ac8d9c68c5b53": "Växlande himmel",
   "e1ade8e1d15f6e0d": "Nightly-grafik",
   "e37677a15b1dc4dc": "Dev-grafik",
   "83e9890e28774019": "Versionsetikett",
@@ -16569,8 +16570,7 @@
   "355a2fee28a2a337": "Staplar",
   "9d870d19f23c6721": "Bara inbyggda teman visar grafik, så det här temat visar versionsetiketten.",
   "054c67007b708d88": "Bara inbyggda teman visar grafik.",
-  "ad0aa38ee9fe8b32": "Välj hur Dev- och Nightly-miljöer identifieras.",
-  "ae855c2abea26b43": "Visa Dev- eller Nightly-grafik i sidofältets sidhuvud.",
+  "d613cb3e2d4a1d95": "Växla mellan fyra himlar eller välj en fast bakgrund för sidofältet.",
   "a995ac8a302b6845": "Färger och teman",
   "ae718f151c87307e": "Gränssnitt",
   "409e93ab18470e6c": "Justera kontrasten för färger och kantlinjer i hela gränssnittet.",
@@ -19144,6 +19144,7 @@
   "8c1ea46356f640a8": "Minska intervall för leverantörens hälsokontroll",
   "a36126c542953a4f": "Intervall för leverantörens hälsokontroll i sekunder",
   "0992fd545f355637": "Öka intervall för leverantörens hälsokontroll",
+  "9310c94d4a58fd6b": ["Hittades på ", ["environment"]],
   "dafdcff7a36c60ef": "Grok Build-konto",
   "5c1087e4c251fd0e": "Använder CURSOR_API_KEY. Ta bort den från leverantörens miljö för att logga in via webbläsaren.",
   "8692642720160391": ["Återställ leverantörsinställningar för ", ["provider"], " till standard"],
@@ -23928,5 +23929,43 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "1f76606ed27766d7": "Fel e-post, användarnamn eller lösenord.",
+  "fb3468decf8a4b39": "Fel tvåfaktorskod.",
+  "11742c616f963f9b": "Kunde inte nå NOEXP. Kontrollera nätverket och försök igen.",
+  "38bbddbdbd7a39b0": "Inloggningen till NOEXP misslyckades. Försök igen senare.",
+  "b20d09660cfdbf7b": "NOEXP-konto",
+  "91951636ab827f65": "Logga ut från NOEXP",
+  "d3d336a0a60b574d": "E-post eller användarnamn",
+  "642f3fd237325219": "Tvåfaktorskod",
+  "557ead7700d4205f": "Loggar in…",
+  "b062a5237e934c1b": "Det här kontot har inga användbara grupper.",
+  "17f935ecaf2199ed": [
+    ["group"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modell"],
+        "other": [["count"], " modeller"]
+      }
+    ]
+  ],
+  "474990fcb52d4df5": "Anslut en miljö för att redigera dess globala instruktioner.",
+  "3c33833c27d9122b": "Globala instruktioner",
+  "724aacc37adf53f9": "Läses av Codex och N9 Harness i alla projekt på den här datorn.",
+  "681dec3ebb03ab1b": "Läses av Claude Code och N9 Harness i alla projekt på den här datorn.",
+  "3abb9fac70bec31e": "Filen ändrades på disken efter att den lästes in. Läs in igen för att hämta den senaste versionen; dina ändringar finns kvar i redigeraren.",
+  "12bb5e5df6ff6774": "Filen är större än gränsen på 256 KiB.",
+  "0fb7cc1373cc88e8": "Det gick inte att spara filen. Försök igen.",
+  "5b3f1410ceab849d": ["Innehåll i ", ["file"]],
+  "eede4af7d8584936": "Instruktioner som varje agentsession på den här datorn följer.",
+  "e44a4f22d129096e": "Läser globala instruktioner…",
+  "1300470fe6c85ed3": "Det gick inte att läsa globala instruktioner",
+  "bfef801e294d53d2": "Den här anslutningen kan inte hantera leverantörer i den valda miljön, så filerna är skrivskyddade.",
+  "f1c2b5efcc7cc7e7": "Osparade ändringar",
+  "d26da4459fd13513": "Inte skapad än",
+  "6db9d84e612c31c1": "Återställ",
+  "761dc39f638ee51b": "AGENTS.md CLAUDE.md globala regler minne systemprompt användarinstruktioner codex claude code harness home"
 }

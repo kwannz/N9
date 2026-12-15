@@ -333,6 +333,7 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  GlobalInstructions: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

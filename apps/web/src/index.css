@@ -2965,3 +2965,87 @@ code {
     }
   }
 }
+
+/* 每景 12 秒，末尾 3 秒交叠。底层晨曦始终不透明，避免循环接缝。 */
+.n9-sidebar-sky {
+  --sky-offset: 0s;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 70% 38%, #fff1b8 6px, #ffe09575 7px, transparent 25px),
+    linear-gradient(112deg, #292445 12%, #614375 49%, #ee907f 83%, #ffce94);
+
+  & > div,
+  & > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  & > div {
+    animation: n9-next-sky 48s ease-in-out infinite;
+    animation-delay: var(--sky-offset);
+  }
+  & > svg {
+    animation: n9-drift 19s ease-in-out infinite alternate;
+  }
+  & .n9-day {
+    background:
+      radial-gradient(circle at 79% 24%, #fff7ce 7px, #fff3b682 8px, transparent 26px),
+      linear-gradient(112deg, #093453 12%, #0d618b 50%, #40b5df 82%, #a1dbed);
+  }
+  & .n9-dusk {
+    animation-delay: calc(var(--sky-offset) - 36s);
+    background:
+      radial-gradient(circle at 84% 40%, #ffd087 7px, #ffad6366 8px, transparent 25px),
+      linear-gradient(112deg, #311e42 12%, #78335c 52%, #e46b4f 84%, #ffa86b);
+  }
+  & .n9-night {
+    animation-name: n9-nightfall;
+    background:
+      radial-gradient(circle at calc(80% + 3px) 22%, #282658 6px, transparent 6.5px),
+      radial-gradient(circle at 80% 25%, #e6eaff 7px, #999df555 8px, transparent 21px),
+      radial-gradient(circle at 13px 9px, #ffffffaa 0.7px, transparent 1px) 0 0 / 67px 31px,
+      radial-gradient(circle at 32px 14px, #ffffff80 0.6px, transparent 1px) 0 0 / 43px 23px,
+      linear-gradient(115deg, #07182f, #232152 65%, #573e85);
+  }
+}
+:root[data-n9-sky="day"] .n9-sidebar-sky {
+  --sky-offset: -12s;
+}
+:root[data-n9-sky="dusk"] .n9-sidebar-sky {
+  --sky-offset: -24s;
+}
+:root[data-n9-sky="night"] .n9-sidebar-sky {
+  --sky-offset: -36s;
+}
+
+@keyframes n9-next-sky {
+  0%,
+  18.75%,
+  56.25%,
+  100% {
+    opacity: 0;
+  }
+  25%,
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes n9-nightfall {
+  0%,
+  68.75%,
+  100% {
+    opacity: 0;
+  }
+  75%,
+  93.75% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .n9-sidebar-sky > div,
+  .n9-sidebar-sky > svg {
+    animation-play-state: paused;
+  }
+}

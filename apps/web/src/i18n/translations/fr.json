@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Trouvé sur cette machine",
   "58340a699c9ec941": "Discussion annexe",
   "ee478f4526b4ca8f": "Fil",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
@@ -2915,6 +2914,7 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
+  "c3bc8d5317a3c1e0": "Cet hôte n’a pas pu prouver l’identité indiquée dans son lien d’association. Associez à nouveau cet appareil.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2953,6 +2953,7 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
+  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’association est invalide.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11367,6 +11368,8 @@
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Masquer",
+  "74f2a3cac928b01b": "Tout afficher",
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
@@ -13507,7 +13510,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "N’importe qui",
-  "74f2a3cac928b01b": "Tout afficher",
   "012b7628608bc604": "Aucun projet correspondant.",
   "af7eb4f9c7f0f575": "Filtres",
   "08247dd39b0c85ff": "Assigné",
@@ -13899,7 +13901,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importer les projets et leurs fils",
-  "acb2dde56f6e0bf1": "Masquer",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -16711,7 +16712,7 @@
   "f1b3d0634ec035cb": "Libellé (facultatif)",
   "b35256ca61016104": "Ajouter une source",
   "52814dd6f7d0a15c": "Ajouter le hub",
-  "2f0c483a5aea8b35": "Illustration",
+  "da1ac8d9c68c5b53": "Ciel changeant",
   "e1ade8e1d15f6e0d": "Illustration Nightly",
   "e37677a15b1dc4dc": "Illustration Dev",
   "83e9890e28774019": "Pastille de version",
@@ -16723,8 +16724,7 @@
   "355a2fee28a2a337": "Barres",
   "9d870d19f23c6721": "Seuls les thèmes intégrés affichent une illustration ; ce thème affiche donc la pastille de version.",
   "054c67007b708d88": "Seuls les thèmes intégrés affichent une illustration.",
-  "ad0aa38ee9fe8b32": "Choisissez comment les environnements Dev et Nightly sont identifiés.",
-  "ae855c2abea26b43": "Afficher l’illustration Dev ou Nightly dans l’en-tête de la barre latérale.",
+  "d613cb3e2d4a1d95": "Faites défiler quatre ciels ou choisissez un arrière-plan fixe pour la barre latérale.",
   "a995ac8a302b6845": "Couleurs et thèmes",
   "ae718f151c87307e": "Interface",
   "409e93ab18470e6c": "Ajustez le contraste des couleurs et des bordures dans toute l’interface.",
@@ -19332,6 +19332,7 @@
   "8c1ea46356f640a8": "Diminuer l’intervalle de vérification de l’état des fournisseurs",
   "a36126c542953a4f": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "0992fd545f355637": "Augmenter l’intervalle de vérification de l’état des fournisseurs",
+  "9310c94d4a58fd6b": ["Trouvé sur ", ["environment"]],
   "dafdcff7a36c60ef": "Compte Grok Build",
   "5c1087e4c251fd0e": "Utilise CURSOR_API_KEY. Retirez-la de l’environnement de ce fournisseur pour vous connecter via le navigateur.",
   "8692642720160391": [
@@ -24183,5 +24184,43 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "1f76606ed27766d7": "E-mail, nom d’utilisateur ou mot de passe incorrect.",
+  "fb3468decf8a4b39": "Code à deux facteurs incorrect.",
+  "11742c616f963f9b": "Impossible de joindre NOEXP. Vérifiez le réseau et réessayez.",
+  "38bbddbdbd7a39b0": "Échec de la connexion à NOEXP. Réessayez plus tard.",
+  "b20d09660cfdbf7b": "Compte NOEXP",
+  "91951636ab827f65": "Se déconnecter de NOEXP",
+  "d3d336a0a60b574d": "E-mail ou nom d’utilisateur",
+  "642f3fd237325219": "Code à deux facteurs",
+  "557ead7700d4205f": "Connexion…",
+  "b062a5237e934c1b": "Aucun groupe utilisable sur ce compte.",
+  "17f935ecaf2199ed": [
+    ["group"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modèle"],
+        "other": [["count"], " modèles"]
+      }
+    ]
+  ],
+  "474990fcb52d4df5": "Connectez un environnement pour modifier ses instructions globales.",
+  "3c33833c27d9122b": "Instructions globales",
+  "724aacc37adf53f9": "Lu par Codex et N9 Harness dans chaque projet de cette machine.",
+  "681dec3ebb03ab1b": "Lu par Claude Code et N9 Harness dans chaque projet de cette machine.",
+  "3abb9fac70bec31e": "Ce fichier a changé sur le disque après son chargement. Rechargez pour obtenir la dernière version ; vos modifications restent dans l’éditeur.",
+  "12bb5e5df6ff6774": "Ce fichier dépasse la limite de 256 Kio.",
+  "0fb7cc1373cc88e8": "Impossible d’enregistrer ce fichier. Réessayez.",
+  "5b3f1410ceab849d": ["Contenu de ", ["file"]],
+  "eede4af7d8584936": "Instructions suivies par chaque session d’agent sur cette machine.",
+  "e44a4f22d129096e": "Lecture des instructions globales…",
+  "1300470fe6c85ed3": "Impossible de lire les instructions globales",
+  "bfef801e294d53d2": "Cette connexion ne peut pas gérer les fournisseurs de l’environnement sélectionné : ces fichiers sont en lecture seule.",
+  "f1c2b5efcc7cc7e7": "Modifications non enregistrées",
+  "d26da4459fd13513": "Pas encore créé",
+  "6db9d84e612c31c1": "Rétablir",
+  "761dc39f638ee51b": "AGENTS.md CLAUDE.md règles globales mémoire prompt système instructions utilisateur codex claude code harness home"
 }

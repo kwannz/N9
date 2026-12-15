@@ -1,7 +1,8 @@
 // oxlint-disable t4code/no-global-process-runtime -- pure path helpers run in Node/Pi and fold Windows/macOS paths.
 // 职责：加载分层指令与路径门控规则，递归展开 @path，并守住 I6 的真实路径边界。
 // 边界：文件读写通过 InstructionReader 注入；本模块只做路径、包含关系与确定性排序。
-// 不变量：只读取 realPath 落在工作区根或用户指令根内的文件；循环只访问一次，深度上限 4 跳；
+// 不变量：项目入口及其引用只读取 realPath 落在工作区根或用户指令根内的文件；全局入口（用户自写）
+// 及其工作区外的引用不受根约束；同一真实路径只渲染一次，深度上限 4 跳；
 // Windows/macOS 路径保留 UNC/盘符语义且比较大小写不敏感。
 
 export interface InstructionReader {
@@ -24,11 +25,20 @@ export interface InstructionDiagnostic {
   readonly detail?: string;
 }
 
+/** global = 用户级（~/.codex、~/.claude）指令；project = 工作区指令。 */
+export type InstructionScope = "global" | "project";
+
+export interface InstructionEntry {
+  readonly path: string;
+  readonly scope: InstructionScope;
+}
+
 export interface InstructionSection {
   readonly path: string;
   readonly realPath: string;
   readonly content: string;
   readonly depth: number;
+  readonly scope?: InstructionScope;
 }
 
 export interface LoadedInstructions {
@@ -128,7 +138,10 @@ function dirnamePath(value: string): string {
   return DRIVE_PREFIX.test(head) ? `${head}/` : head;
 }
 
-function joinPath(base: string, reference: string): string {
+function joinPath(base: string, reference: string, homeDir?: string): string {
+  if (homeDir !== undefined && (reference === "~" || reference.startsWith("~/"))) {
+    return normalizePath(`${homeDir}/${reference.slice(1)}`);
+  }
   return isAbsolutePath(reference)
     ? normalizePath(reference)
     : normalizePath(`${base}/${reference}`);
@@ -192,16 +205,19 @@ const isAllowed = (allowed: readonly string[], realPath: string): boolean =>
 
 export interface LoadInstructionOptions {
   readonly maxDepth?: number;
+  /** 提供时 `@~/x` 解析到该目录下。 */
+  readonly homeDir?: string;
 }
 
 /**
  * 递归加载入口指令与它们的 @path 引用。访问顺序固定为前序、按提及顺序，
- * 同一真实文件最多读取一次。
+ * 同一真实文件最多读取一次。字符串入口不带 scope；全局入口的子树在工作区外免根检查，
+ * 一旦进入工作区就恢复项目规则，仓库内容不能借全局入口读工作区外文件。
  */
 export async function loadInstructionTree(
   reader: InstructionReader,
   roots: InstructionRoots,
-  entryPaths: readonly string[],
+  entryPaths: readonly (string | InstructionEntry)[],
   options: LoadInstructionOptions = {},
 ): Promise<LoadedInstructions> {
   const maxDepth = options.maxDepth ?? MAX_INSTRUCTION_DEPTH;
@@ -216,7 +232,12 @@ export async function loadInstructionTree(
   const visited = new Set<string>();
   const stack = new Set<string>();
 
-  const visit = async (requestedPath: string, depth: number): Promise<void> => {
+  const workspaceRoot = resolvedRoots.workspaceRoot;
+  const visit = async (
+    requestedPath: string,
+    depth: number,
+    scope: InstructionScope | undefined,
+  ): Promise<void> => {
     if (depth > maxDepth) {
       diagnostics.push({ path: requestedPath, code: "depth-exceeded" });
       return;
@@ -228,7 +249,16 @@ export async function loadInstructionTree(
       diagnostics.push({ path: requestedPath, code: "missing" });
       return;
     }
-    if (!isAllowed(resolvedRoots.allowed, realPath)) {
+    // Repo paths reached from a global import must not inherit its trust: neither the file
+    // (realPath) nor a repo-controlled symlink (requestedPath) may escape the root.
+    const ownScope =
+      scope === "global" &&
+      (isPathInside(workspaceRoot, realPath) ||
+        isPathInside(workspaceRoot, normalizePath(requestedPath)) ||
+        isPathInside(normalizePath(roots.workspaceRoot), normalizePath(requestedPath)))
+        ? "project"
+        : scope;
+    if (ownScope !== "global" && !isAllowed(resolvedRoots.allowed, realPath)) {
       diagnostics.push({ path: requestedPath, code: "outside-root", detail: realPath });
       return;
     }
@@ -247,17 +277,24 @@ export async function loadInstructionTree(
       return;
     }
     stack.add(realPath);
-    sections.push({ path: requestedPath, realPath, content, depth });
+    sections.push({
+      path: requestedPath,
+      realPath,
+      content,
+      depth,
+      ...(ownScope === undefined ? {} : { scope: ownScope }),
+    });
 
     const base = dirnamePath(realPath);
     for (const mention of parseAtPaths(content)) {
-      await visit(joinPath(base, mention), depth + 1);
+      await visit(joinPath(base, mention, options.homeDir), depth + 1, ownScope);
     }
     stack.delete(realPath);
   };
 
-  for (const entryPath of entryPaths) {
-    await visit(entryPath, 0);
+  for (const entry of entryPaths) {
+    if (typeof entry === "string") await visit(entry, 0, undefined);
+    else await visit(entry.path, 0, entry.scope);
   }
   return { sections, diagnostics };
 }
@@ -449,15 +486,14 @@ const neutralizeClosingTags = (value: string, tags: readonly string[]): string =
     return text.replace(pattern, (match) => `&lt;${match.slice(1, -1)}&gt;`);
   }, value);
 
-/** 分层指令块的确定性渲染；顺序即加载顺序。 */
+/** 分层指令块的确定性渲染；顺序即加载顺序，scope 标明用户全局还是项目指令。 */
 export function renderInstructionSections(sections: readonly InstructionSection[]): string {
   return sections
     .map(
       (section) =>
-        `<instructions path="${escapeAttribute(section.path)}">\n${neutralizeClosingTags(
-          section.content.trim(),
-          ["instructions"],
-        )}\n</instructions>`,
+        `<instructions path="${escapeAttribute(section.path)}"${
+          section.scope === undefined ? "" : ` scope="${section.scope}"`
+        }>\n${neutralizeClosingTags(section.content.trim(), ["instructions"])}\n</instructions>`,
     )
     .join("\n\n");
 }

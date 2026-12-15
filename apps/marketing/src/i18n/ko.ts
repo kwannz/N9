@@ -25,7 +25,7 @@ export const ko: Messages = {
     description: "N9. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
     heroTitle: ["코딩 에이전트를 위한", "오픈 소스", "컨트롤 플레인."],
     heroSub:
-      "Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 한 화면에서 오케스트레이션하세요. 구독은 쓰던 그대로. 통째로 포크하세요.",
+      "Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 한 화면에서 오케스트레이션하세요. 쓰던 구독 그대로, 또는 NOEXP에 로그인. 통째로 포크하세요.",
     downloadForMac: "macOS용 다운로드",
     downloadForWindows: "Windows용 다운로드",
     downloadForLinux: "Linux용 다운로드",
@@ -38,12 +38,13 @@ export const ko: Messages = {
     endorsementsSub: "몇몇은 트윗까지 했습니다.",
     endorsementsLabel: "개발자 추천",
     readPost: "X에서 {handle}님의 게시물 읽기",
-    harnessTitle: "쓰던 구독 그대로",
+    harnessTitle: "쓰던 구독, 또는 NOEXP",
     harnessBody:
-      "N9는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
+      "이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 구독이 없다면 N9 안에서 NOEXP에 로그인하세요. Claude Code, Codex, N9 Harness를 알아서 설정합니다.",
+    noexpCta: "ai.noexp.net에서 NOEXP 충전",
     googleSignIn: "Google 로그인",
     harnessPoints: [
-      "키 재판매 없음. 사용량 한도 없음.",
+      "쓰던 요금제, 또는 선불 NOEXP 크레딧.",
       "스레드 도중 모델 전환.",
       "매주 새 에이전트 추가.",
     ],
@@ -86,7 +87,7 @@ export const ko: Messages = {
       },
       {
         title: "에이전트 하나에 로그인",
-        body: "N9는 이미 내 컴퓨터에 있는 에이전트를 구동합니다. 그중 하나에 한 번만 로그인하세요.",
+        body: "N9는 이미 내 컴퓨터에 있는 에이전트를 구동합니다. 그중 하나에 한 번만 로그인하거나, Settings → Providers에서 NOEXP에 로그인하세요.",
         code: "claude auth login",
       },
       {
@@ -140,7 +141,7 @@ export const ko: Messages = {
           },
           {
             q: "N9는 얼마인가요?",
-            a: "무료입니다. 비용은 지금처럼 에이전트나 모델 프로바이더에 내면 됩니다. N9는 토큰도 구독도 판매하지 않습니다.",
+            a: "N9 자체는 무료입니다. 지금처럼 에이전트나 모델 프로바이더에 비용을 내거나, ai.noexp.net에서 선불 NOEXP 계정을 충전하세요.",
           },
           {
             q: "에이전트 자체 앱 대신 N9를 쓰는 이유는?",
@@ -151,6 +152,10 @@ export const ko: Messages = {
       {
         title: "에이전트와 계정",
         items: [
+          {
+            q: "NOEXP가 무엇인가요?",
+            a: "N9에서 모델을 쓰는 권장 방법으로, ai.noexp.net의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex, N9 Harness를 설정합니다. 충전, 환불, 개인정보는 ai.noexp.net/legal의 NOEXP 약관을 따릅니다.",
+          },
           {
             q: "Claude Code나 Codex 구독을 쓸 수 있나요?",
             a: "네. 에이전트 자체 CLI로 로그인하면(예: `claude auth login` 또는 `codex login`) N9가 자동으로 인식합니다.",

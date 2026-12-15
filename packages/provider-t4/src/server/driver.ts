@@ -576,6 +576,8 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
         mapSettings,
         agentDir,
         extensions: harnessExtensions,
+        // The todo harness extension gives the model todo_write; the adapter projects it.
+        capabilities: { planning: { emitsTodoList: true } },
       },
     }).pipe(
       Effect.mapError(

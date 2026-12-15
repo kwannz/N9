@@ -11,6 +11,7 @@ import {
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
@@ -48,6 +49,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t4tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t4tools/provider-core/server/mcpToolPresentation";
+import {
+  hasTodoList,
+  todoListPlanStatus,
+  todoListSteps,
+} from "@t4tools/provider-core/server/todoList";
 import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
@@ -737,6 +743,9 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       const openTools = new Map<string, ActivePiTurn>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
+      // todo_write calls keep one plan each; a newer call supersedes the thread's previous list.
+      const todoPlanIds = new Map<string, OrchestrationV2PlanArtifact["id"]>();
+      const latestTodoPlanByThread = new Map<string, OrchestrationV2PlanArtifact>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -1550,6 +1559,93 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           });
         });
 
+      // Mirrors Claude's TodoWrite projection so the composer shows the same task list.
+      const emitTodoListPlan = Effect.fnUntraced(function* (
+        turn: ActivePiTurn,
+        toolCallId: string,
+        args: unknown,
+      ) {
+        const { threadId, runId, rootNodeId } = turn.turnInput;
+        const updatedAt = yield* DateTime.now;
+        const projectionNativeItemId = `todo_list:${toolCallId}`;
+        const planId =
+          todoPlanIds.get(toolCallId) ??
+          (yield* idAllocator.allocate.plan({ threadId, runId, driver }).pipe(Effect.orDie));
+        todoPlanIds.set(toolCallId, planId);
+        const nodeId = idAllocator.derive.nodeFromProviderItem({
+          driver,
+          nativeItemId: projectionNativeItemId,
+        });
+        const nativeItemRef = providerRef(driver, toolCallId);
+        const steps = todoListSteps(args);
+        const plan: OrchestrationV2PlanArtifact = {
+          id: planId,
+          threadId,
+          runId,
+          nodeId,
+          kind: "todo_list",
+          status: todoListPlanStatus(steps),
+          steps,
+        };
+        const previousPlan = latestTodoPlanByThread.get(threadId);
+        if (previousPlan !== undefined && previousPlan.id !== plan.id) {
+          yield* emit({
+            type: "plan.updated",
+            driver,
+            plan: { ...previousPlan, status: "superseded" },
+          });
+        }
+        yield* emit({
+          type: "node.updated",
+          driver,
+          node: {
+            id: nodeId,
+            threadId,
+            runId,
+            parentNodeId: rootNodeId,
+            rootNodeId,
+            kind: "todo_list",
+            status: "completed",
+            countsForRun: false,
+            providerThreadId: turn.turnInput.providerThread.id,
+            providerTurnId: turn.providerTurn.id,
+            nativeItemRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: updatedAt,
+            completedAt: updatedAt,
+          },
+        });
+        yield* emit({ type: "plan.updated", driver, plan });
+        yield* emit({
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver,
+              nativeItemId: projectionNativeItemId,
+            }),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: turn.turnInput.providerThread.id,
+            providerTurnId: turn.providerTurn.id,
+            nativeItemRef,
+            parentItemId: null,
+            ordinal: itemOrdinal(turn, projectionNativeItemId),
+            status: "completed",
+            title: null,
+            startedAt: updatedAt,
+            completedAt: updatedAt,
+            updatedAt,
+            type: "todo_list",
+            planId,
+            steps: plan.steps,
+          },
+        });
+        latestTodoPlanByThread.set(threadId, plan);
+      });
+
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
@@ -1573,6 +1669,14 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           turn.toolArgs.set(toolCallId, event["args"]);
         }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
+        if (options.capabilities.planning.emitsTodoList && toolName === "todo_write") {
+          // Pi sends the arguments with the start; a later phase reprojects only if it carries them.
+          // Malformed args (no todos array) must not replace the visible list with an empty one.
+          if (hasTodoList(args) && (phase === "start" || event["args"] !== undefined)) {
+            yield* emitTodoListPlan(turn, toolCallId, args);
+          }
+          if (phase === "end") todoPlanIds.delete(toolCallId);
+        }
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);

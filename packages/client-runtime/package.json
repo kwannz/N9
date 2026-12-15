@@ -573,6 +573,10 @@
       "types": "./src/state/threadRepositories.ts",
       "default": "./src/state/threadRepositories.ts"
     },
+    "./state/local-agents": {
+      "types": "./src/state/localAgents.ts",
+      "default": "./src/state/localAgents.ts"
+    },
     "./state/thread-execution": {
       "types": "./src/state/threadExecution.ts",
       "default": "./src/state/threadExecution.ts"

@@ -60,3 +60,10 @@ export const NPM_PACKAGE_URL = SITE.channels.npmPackage
   ? `https://www.npmjs.com/package/${SITE.channels.npmPackage}`
   : undefined;
 export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_URL);
+
+export const NOEXP_URL = "https://ai.noexp.net";
+export const NOEXP_LEGAL = {
+  terms: `${NOEXP_URL}/legal/terms.html`,
+  privacy: `${NOEXP_URL}/legal/privacy.html`,
+  refunds: `${NOEXP_URL}/legal/refunds.html`,
+} as const;

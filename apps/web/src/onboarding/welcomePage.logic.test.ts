@@ -1,4 +1,10 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import {
+  isNoexpInstanceId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { groupWelcomeAgents } from "./welcomePage.logic";
@@ -75,5 +81,82 @@ describe("groupWelcomeAgents", () => {
     expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
+  });
+
+  it("lists NOEXP instances in their own group, never as first-class or local agents", () => {
+    const named = (id: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
+      provider(id, {
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make(driver),
+        ...overrides,
+      });
+    const groups = groupWelcomeAgents(
+      [
+        // Without a default Claude instance, a NOEXP one must not stand in for it.
+        named("noexp-claude-7", "claudeAgent"),
+        named("codex", "codex"),
+        named("noexp-codex-7", "codex", { enabled: false, status: "disabled" }),
+      ],
+      undefined,
+      nameOf,
+      allowAll,
+    );
+
+    expect(groups.noexp.map((entry) => entry.instanceId)).toEqual(["noexp-claude-7"]);
+    expect(groups.firstClass.map((entry) => entry.instanceId)).toEqual(["codex"]);
+    expect([...groups.found, ...groups.available]).toEqual([]);
+    expect(groups.readyCount).toBe(2);
+  });
+
+  it("∀ provider lists: NOEXP instances leave every other group exactly as without them", () => {
+    const entry = fc
+      .record({
+        noexp: fc.boolean(),
+        driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "t4Harness", "pi"),
+        suffix: fc.nat({ max: 5 }),
+        state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),
+      })
+      .map(({ noexp, driver, suffix, state }) => {
+        const id = noexp
+          ? `noexp-${driver}-${suffix}`
+          : suffix === 0
+            ? driver
+            : `${driver}-${suffix}`;
+        const overrides: Partial<ServerProvider> =
+          state === "disabled"
+            ? { enabled: false, status: "disabled" }
+            : state === "signIn"
+              ? { auth: { status: "unauthenticated" }, status: "error" }
+              : state === "install"
+                ? { installed: false, status: "error", auth: { status: "unknown" } }
+                : state === "checking"
+                  ? { installed: false, status: "warning", auth: { status: "unknown" } }
+                  : {};
+        return provider(id, {
+          instanceId: ProviderInstanceId.make(id),
+          driver: ProviderDriverKind.make(driver),
+          ...overrides,
+        });
+      });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(entry, { selector: (item) => item.instanceId, maxLength: 12 }),
+        (providers) => {
+          const local = providers.filter((item) => !isNoexpInstanceId(item.instanceId));
+          const noexpInput = providers.filter((item) => isNoexpInstanceId(item.instanceId));
+          const all = groupWelcomeAgents(providers, undefined, nameOf, allowAll);
+          const base = groupWelcomeAgents(local, undefined, nameOf, allowAll);
+
+          expect(all.firstClass).toEqual(base.firstClass);
+          expect(all.found).toEqual(base.found);
+          expect(all.available).toEqual(base.available);
+          expect(all.noexp).toEqual(noexpInput.filter((item) => item.enabled));
+          expect(all.readyCount).toBe(
+            base.readyCount +
+              noexpInput.filter((item) => item.enabled && item.status === "ready").length,
+          );
+        },
+      ),
+    );
   });
 });

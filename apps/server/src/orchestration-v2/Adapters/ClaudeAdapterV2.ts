@@ -222,6 +222,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t4tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
+import { todoListPlanStatus, todoListSteps } from "@t4tools/provider-core/server/todoList";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
@@ -6608,37 +6609,6 @@ function claudeSdkUserInputAnswers(
   );
 }
 
-function claudeTodoSteps(input: unknown): ReadonlyArray<OrchestrationV2PlanStep> {
-  const value =
-    typeof input === "object" && input !== null && Reflect.get(input, "type") === "record"
-      ? Reflect.get(input, "value")
-      : input;
-  const todos =
-    typeof value === "object" && value !== null ? Reflect.get(value, "todos") : undefined;
-  if (!Array.isArray(todos)) return [];
-  return todos.flatMap((todo, index) => {
-    if (typeof todo !== "object" || todo === null) return [];
-    const text =
-      typeof Reflect.get(todo, "content") === "string"
-        ? String(Reflect.get(todo, "content")).trim()
-        : "";
-    if (text.length === 0) return [];
-    const nativeStatus = Reflect.get(todo, "status");
-    return [
-      {
-        id: `todo-${index}`,
-        text,
-        status:
-          nativeStatus === "completed"
-            ? "completed"
-            : nativeStatus === "in_progress"
-              ? "running"
-              : "pending",
-      },
-    ];
-  });
-}
-
 type ClaudeTaskList = ReadonlyMap<string, Omit<OrchestrationV2PlanStep, "id">>;
 
 function claudeTaskField(value: unknown, key: string): unknown {
@@ -10233,9 +10203,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
           const ordinal = yield* resolveItemOrdinal(input.context, projectionNativeItemId);
           const steps = [...(input.steps ?? [])];
-          const todoStatus = steps.every((step) => step.status === "completed")
-            ? "completed"
-            : "active";
+          const todoStatus = todoListPlanStatus(steps);
           const plan: OrchestrationV2PlanArtifact =
             input.kind === "todo_list"
               ? {
@@ -13863,7 +13831,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 context,
                 nativeItemId: toolUse.id,
                 kind: "todo_list",
-                steps: claudeTodoSteps(nativeToolInput),
+                steps: todoListSteps(nativeToolInput),
               }).pipe(Effect.orDie);
             }
             yield* ensureToolCallStarted({

@@ -2592,6 +2592,26 @@ export function createServerEnvironmentAtoms<R, E>(
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.providerId}`,
       },
     }),
+    noexpLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-login",
+      tag: WS_METHODS.serverNoexpLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    noexpLogout: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-logout",
+      tag: WS_METHODS.serverNoexpLogout,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** The machine's global AGENTS.md and CLAUDE.md; refetched on each visit so an edit starts fresh. */
+    globalInstructions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:global-instructions",
+      tag: WS_METHODS.serverGetGlobalInstructions,
+      idleTtlMs: 0,
+    }),
+    writeGlobalInstructions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:global-instructions:write",
+      tag: WS_METHODS.serverWriteGlobalInstructions,
+    }),
     logoutAcpRegistry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:logout",
       tag: WS_METHODS.serverLogoutAcpRegistry,

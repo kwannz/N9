@@ -27,9 +27,10 @@ const mergeProviderModels = (
   ];
 };
 
+// Clients default new threads to the first healthy driver here, so Claude Code leads.
 const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
-  "codex",
   "claudeAgent",
+  "codex",
   "cursor",
   "opencode",
   "antigravity",

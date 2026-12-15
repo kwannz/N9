@@ -182,6 +182,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsGlobalInstructions: [
+    "AGENTS.md",
+    "CLAUDE.md",
+    msg({ context: "settings search keyword" })`global rules`,
+    msg({ context: "settings search keyword" })`system prompt`,
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,

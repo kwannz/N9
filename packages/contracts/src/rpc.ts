@@ -248,6 +248,19 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
+  NoexpLoginError,
+  NoexpLoginInput,
+  NoexpLoginResult,
+  NoexpLogoutResult,
+  NoexpStatusResult,
+} from "./noexp.ts";
+import {
+  GlobalInstructionsError,
+  GlobalInstructionsFile,
+  GlobalInstructionsResult,
+  GlobalInstructionsWriteInput,
+} from "./globalInstructions.ts";
+import {
   DiscoverProviderModelsError,
   DiscoverProviderModelsInput,
   DiscoverProviderModelsResult,
@@ -730,6 +743,11 @@ export const WS_METHODS = {
   serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
+  serverNoexpLogin: "server.noexpLogin",
+  serverNoexpLogout: "server.noexpLogout",
+  serverNoexpStatus: "server.noexpStatus",
+  serverGetGlobalInstructions: "server.getGlobalInstructions",
+  serverWriteGlobalInstructions: "server.writeGlobalInstructions",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
@@ -1371,6 +1389,36 @@ const WsServerLogoutAcpRegistryRpc = Rpc.make(WS_METHODS.serverLogoutAcpRegistry
   payload: AcpRegistryLogoutInput,
   success: AcpRegistryLogoutResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpLoginRpc = Rpc.make(WS_METHODS.serverNoexpLogin, {
+  payload: NoexpLoginInput,
+  success: NoexpLoginResult,
+  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpLogoutRpc = Rpc.make(WS_METHODS.serverNoexpLogout, {
+  payload: Schema.Struct({}),
+  success: NoexpLogoutResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpStatusRpc = Rpc.make(WS_METHODS.serverNoexpStatus, {
+  payload: Schema.Struct({}),
+  success: NoexpStatusResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetGlobalInstructionsRpc = Rpc.make(WS_METHODS.serverGetGlobalInstructions, {
+  payload: Schema.Struct({}),
+  success: GlobalInstructionsResult,
+  error: Schema.Union([GlobalInstructionsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerWriteGlobalInstructionsRpc = Rpc.make(WS_METHODS.serverWriteGlobalInstructions, {
+  payload: GlobalInstructionsWriteInput,
+  success: GlobalInstructionsFile,
+  error: Schema.Union([GlobalInstructionsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetTraceDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetTraceDiagnostics, {
@@ -3283,6 +3331,11 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
+  WsServerNoexpLoginRpc,
+  WsServerNoexpLogoutRpc,
+  WsServerNoexpStatusRpc,
+  WsServerGetGlobalInstructionsRpc,
+  WsServerWriteGlobalInstructionsRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,

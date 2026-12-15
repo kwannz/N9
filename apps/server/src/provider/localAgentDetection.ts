@@ -4,7 +4,10 @@ import {
   type DetectLocalAgentsResult,
   type ManagedPolicySummary,
 } from "@t4tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t4tools/provider-core/server/instanceEnvironment";
 import { resolveCommandPath } from "@t4tools/shared/shell";
 import * as Effect from "effect/Effect";
 
@@ -18,7 +21,10 @@ export const detectLocalAgents = Effect.fn("LocalAgentDetection.detect")(functio
   policy: ManagedPolicySummary | undefined,
   baseEnv?: NodeJS.ProcessEnv,
 ) {
-  const env = yield* mergeProviderInstanceEnvironment(undefined, baseEnv);
+  // Drivers append the vendor install folders too, so a CLI they can launch is also found here.
+  const env = yield* withVendorCliInstallPath(
+    yield* mergeProviderInstanceEnvironment(undefined, baseEnv),
+  );
   const allowed = LOCAL_AGENT_CATALOG.filter(
     (entry) =>
       ManagedProviders.disallowedDriverReason(policy, ProviderDriverKind.make(entry.driver)) ===

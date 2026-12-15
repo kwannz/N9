@@ -1,5 +1,6 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { NOEXP_LEGAL } from "../lib/site";
 
 const documents = [
   {
@@ -20,6 +21,24 @@ const documents = [
     description: "Our security practices, responsible disclosure process, and shared responsibilities.",
     href: "/security-policy",
   },
+  {
+    number: "04",
+    title: "NOEXP Terms of Service",
+    description: "The terms for NOEXP, the prepaid model gateway you can sign in to inside N9.",
+    href: NOEXP_LEGAL.terms,
+  },
+  {
+    number: "05",
+    title: "NOEXP Privacy Policy",
+    description: "How NOEXP handles your account and the requests sent through its gateway.",
+    href: NOEXP_LEGAL.privacy,
+  },
+  {
+    number: "06",
+    title: "NOEXP Refund Policy",
+    description: "When and how NOEXP top-ups can be refunded.",
+    href: NOEXP_LEGAL.refunds,
+  },
 ] as const;
 ---
 
@@ -37,7 +56,11 @@ const documents = [
 
     <nav class="document-list" aria-label="Legal documents">
       {documents.map((document) => (
-        <a href={document.href} class="document-card">
+        <a
+          href={document.href}
+          class="document-card"
+          {...(document.href.startsWith("https://") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        >
           <span class="document-number">{document.number}</span>
           <span class="document-copy">
             <strong>{document.title}</strong>

@@ -17,6 +17,7 @@ export const HARNESS_ENTRIES: ReadonlyArray<readonly [name: string, entry: strin
   ["t4-harness-compaction.mjs", "packages/provider-t4/src/extension/compaction.ts"],
   ["t4-harness-context.mjs", "packages/provider-t4/src/extension/contextEntry.ts"],
   ["t4-harness-permissions.mjs", "packages/provider-t4/src/extension/permissions.ts"],
+  ["t4-harness-todo.mjs", "packages/provider-t4/src/extension/todo.ts"],
 ];
 const HARNESS_OUTPUT = NodePath.join(
   ROOT,

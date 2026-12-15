@@ -15,16 +15,25 @@ it.layer(NodeServices.layer)("detectLocalAgents", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t4-local-agents-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-local-agents-home-" });
+      // `agy` sits only in a vendor install folder, which drivers search even when PATH omits it.
+      yield* fs.makeDirectory(path.join(home, ".local", "bin"), { recursive: true });
+      yield* fs.writeFileString(path.join(home, ".local", "bin", "agy"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(home, ".local", "bin", "agy"), 0o755);
       for (const command of ["claude", "gemini"]) {
         yield* fs.writeFileString(path.join(bin, command), "#!/bin/sh\n");
         yield* fs.chmod(path.join(bin, command), 0o755);
       }
       const env = { PATH: bin };
       const detect = (policy: Parameters<typeof detectLocalAgents>[0]) =>
-        detectLocalAgents(policy, env).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+        detectLocalAgents(policy, env).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
 
       expect((yield* detect(undefined)).agents).toEqual([
         { command: "claude", path: path.join(bin, "claude") },
+        { command: "agy", path: path.join(home, ".local", "bin", "agy") },
         { command: "gemini", path: path.join(bin, "gemini") },
       ]);
       const onlyClaude = yield* detect({

@@ -51,13 +51,40 @@ export function useSidebarStageBackdropVariant(
   return resolveSidebarStageBackdropVariant(useEnvironmentStageLabel(), mode);
 }
 
-export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function SidebarStageBackdrop({
+  variant,
+}: {
+  variant: SidebarStageBackdropVariant | "cycle";
+}) {
   return (
     <div
       aria-hidden
       className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
     >
-      <StageBackdropArt variant={variant} />
+      {variant === "cycle" ? (
+        <div className="n9-sidebar-sky">
+          <div className="n9-day" />
+          <div className="n9-dusk" />
+          <div className="n9-night" />
+          <svg
+            viewBox="0 0 320 80"
+            preserveAspectRatio="none"
+            className="text-white"
+            fill="currentColor"
+          >
+            <path
+              opacity=".17"
+              d="M0 46Q20 31 41 47Q66 39 83 54Q120 42 144 58Q161 46 184 48Q197 27 225 39Q246 25 261 33Q288 14 320 28V80H0Z"
+            />
+            <path
+              opacity=".24"
+              d="M0 54Q22 43 40 58Q62 48 87 62Q138 53 160 63Q175 48 200 54Q212 40 237 47Q256 32 272 40Q293 25 320 38V80H0Z"
+            />
+          </svg>
+        </div>
+      ) : (
+        <StageBackdropArt variant={variant} />
+      )}
     </div>
   );
 }

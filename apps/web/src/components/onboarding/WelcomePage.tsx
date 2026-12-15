@@ -1,4 +1,5 @@
 import { useAuth } from "@clerk/react";
+import { turnedOnInstance } from "@t4tools/client-runtime/state/local-agents";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
@@ -68,7 +69,6 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
-  turnedOnInstance,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -102,6 +102,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
+import { NoexpAccountCard } from "../settings/NoexpAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -509,7 +510,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, firstClass, found, available } =
+  const { serverConfig, checking, readyCount, noexp, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -531,7 +532,13 @@ function AgentsSection({
 
   // Opened once the finished checks find nothing, since adding an agent is then the task. A first
   // status can be wrong, so this waits for the checks, and a later check never closes it.
-  if (moreOpen === null && !checking && found.length === 0 && firstClass.length === 0) {
+  if (
+    moreOpen === null &&
+    !checking &&
+    noexp.length === 0 &&
+    found.length === 0 &&
+    firstClass.length === 0
+  ) {
     setMoreOpen(true);
   }
   const showMore = moreOpen ?? false;
@@ -737,7 +744,44 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
+        {/* NOEXP leads: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
+        <WelcomeSection title="NOEXP">
+          <div className="space-y-2 py-1">
+            <p className="text-sm text-foreground">
+              <T>Sign in to NOEXP to start chatting right away.</T>{" "}
+              <a
+                href="https://ai.noexp.net"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                <T>Create a NOEXP account</T>
+              </a>
+            </p>
+            {canManageProviders ? (
+              <NoexpAccountCard
+                environmentId={environmentId}
+                onConfigured={() => void refreshProviders({ environmentId, input: {} })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {gt`This connection cannot manage agents.`}
+              </p>
+            )}
+            {noexp.map((provider) => (
+              <AgentRow
+                key={provider.instanceId}
+                provider={provider}
+                state={stateOf(provider)}
+                action={settingsAction(provider, gt`Details`)}
+              />
+            ))}
+          </div>
+        </WelcomeSection>
         <WelcomeSection title={gt`Agents`}>
+          <p className="text-sm leading-10 text-muted-foreground">
+            <T>Or use agents already on this computer</T>
+          </p>
           {firstClass.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}

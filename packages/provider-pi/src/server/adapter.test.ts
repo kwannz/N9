@@ -2620,6 +2620,105 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("projects todo_write calls to a todo_list plan when the flavor emits todo lists", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makePiAdapterV2({
+        instanceId: PI_INSTANCE_ID,
+        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        environment: {},
+        injection: { capabilities: { planning: { emitsTodoList: true } } },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(emitted, event)),
+        Effect.forkScoped,
+      );
+      const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(emitted);
+            if (predicate(event)) return event;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+
+      const takeTodoProjection = Effect.fnUntraced(function* () {
+        const plan = yield* takeEvent(
+          (event) => event.type === "plan.updated" && event.plan.status !== "superseded",
+        );
+        const item = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "todo_list",
+        );
+        const tool = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+        );
+        if (
+          plan.type !== "plan.updated" ||
+          plan.plan.kind !== "todo_list" ||
+          item.type !== "turn_item.updated" ||
+          item.turnItem.type !== "todo_list" ||
+          tool.type !== "turn_item.updated"
+        )
+          return yield* Effect.die("Expected a todo_list projection and its tool item");
+        return { plan: plan.plan, item: item.turnItem, tool: tool.turnItem };
+      });
+
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "call_todo_1",
+        toolName: "todo_write",
+        args: {
+          todos: [
+            { content: "Read the adapter", status: "completed" },
+            { content: "Write the test", status: "in_progress" },
+            { content: "Run checks", status: "pending" },
+          ],
+        },
+      });
+      const first = yield* takeTodoProjection();
+      assert.equal(first.plan.status, "active");
+      assert.deepEqual(first.plan.steps, [
+        { id: "todo-0", text: "Read the adapter", status: "completed" },
+        { id: "todo-1", text: "Write the test", status: "running" },
+        { id: "todo-2", text: "Run checks", status: "pending" },
+      ]);
+      assert.equal(first.item.planId, first.plan.id);
+      assert.deepEqual(first.item.steps, first.plan.steps);
+      assert.equal(first.tool.nativeItemRef?.nativeId, "call_todo_1");
+
+      // A later call replaces the list: the earlier plan is superseded, the new one completes.
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "call_todo_2",
+        toolName: "todo_write",
+        args: { todos: [{ content: "Run checks", status: "completed" }] },
+      });
+      const superseded = yield* takeEvent((event) => event.type === "plan.updated");
+      assert.isTrue(
+        superseded.type === "plan.updated" &&
+          superseded.plan.id === first.plan.id &&
+          superseded.plan.status === "superseded",
+      );
+      const second = yield* takeTodoProjection();
+      assert.notEqual(second.plan.id, first.plan.id);
+      assert.equal(second.plan.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("settles nested tool calls that finish after their turn settles", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

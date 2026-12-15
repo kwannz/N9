@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Encontrado en este equipo",
   "58340a699c9ec941": "Chat lateral",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
@@ -2902,6 +2901,7 @@
   "1a0b465bc6ae14a6": [["host"], " no respondió en ninguna de las rutas guardadas."],
   "f5ab5f07f6647836": ["El perfil de conexión ", ["connectionId"], " no está disponible."],
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
+  "c3bc8d5317a3c1e0": "Este servidor no pudo acreditar la identidad del enlace de vinculación. Vuelve a vincular este dispositivo.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2940,6 +2940,7 @@
     ["host"],
     ", otra máquina. Añádela como un entorno propio."
   ],
+  "1d6f9bffcbc4e512": "La clave de cifrado del enlace de vinculación no es válida.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Conéctate a este entorno antes de emparejar directamente.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11290,6 +11291,8 @@
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Ocultar",
+  "74f2a3cac928b01b": "Mostrar todo",
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
@@ -13427,7 +13430,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Cualquiera",
-  "74f2a3cac928b01b": "Mostrar todo",
   "012b7628608bc604": "No hay proyectos que coincidan.",
   "af7eb4f9c7f0f575": "Filtros",
   "08247dd39b0c85ff": "Asignado",
@@ -13819,7 +13821,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importar proyectos y sus hilos",
-  "acb2dde56f6e0bf1": "Ocultar",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -16639,7 +16640,7 @@
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
   "b35256ca61016104": "Añadir origen",
   "52814dd6f7d0a15c": "Añadir hub",
-  "2f0c483a5aea8b35": "Ilustración",
+  "da1ac8d9c68c5b53": "Ciclo del cielo",
   "e1ade8e1d15f6e0d": "Ilustración de Nightly",
   "e37677a15b1dc4dc": "Ilustración de Dev",
   "83e9890e28774019": "Etiqueta de versión",
@@ -16651,8 +16652,7 @@
   "355a2fee28a2a337": "Barras",
   "9d870d19f23c6721": "Solo los temas integrados muestran ilustración, así que este tema muestra la etiqueta de versión.",
   "054c67007b708d88": "Solo los temas integrados muestran ilustración.",
-  "ad0aa38ee9fe8b32": "Elige cómo se identifican los entornos Dev y Nightly.",
-  "ae855c2abea26b43": "Muestra la ilustración de Dev o Nightly en la cabecera de la barra lateral.",
+  "d613cb3e2d4a1d95": "Alterna entre cuatro cielos o elige un fondo fijo para la barra lateral.",
   "a995ac8a302b6845": "Colores y temas",
   "ae718f151c87307e": "Interfaz",
   "409e93ab18470e6c": "Ajusta el contraste de los colores y los bordes en toda la interfaz.",
@@ -19247,6 +19247,7 @@
   "8c1ea46356f640a8": "Reducir el intervalo de comprobación de estado de proveedores",
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "0992fd545f355637": "Aumentar el intervalo de comprobación de estado de proveedores",
+  "9310c94d4a58fd6b": ["Encontrado en ", ["environment"]],
   "dafdcff7a36c60ef": "Cuenta de Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Quítala del entorno de este proveedor para iniciar sesión en el navegador.",
   "8692642720160391": [
@@ -24084,5 +24085,43 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "1f76606ed27766d7": "Correo, nombre de usuario o contraseña incorrectos.",
+  "fb3468decf8a4b39": "Código de dos factores incorrecto.",
+  "11742c616f963f9b": "No se pudo conectar con NOEXP. Revisa la red e inténtalo de nuevo.",
+  "38bbddbdbd7a39b0": "Error al iniciar sesión en NOEXP. Inténtalo más tarde.",
+  "b20d09660cfdbf7b": "Cuenta de NOEXP",
+  "91951636ab827f65": "Cerrar sesión de NOEXP",
+  "d3d336a0a60b574d": "Correo o nombre de usuario",
+  "642f3fd237325219": "Código de dos factores",
+  "557ead7700d4205f": "Iniciando sesión…",
+  "b062a5237e934c1b": "Esta cuenta no tiene grupos disponibles.",
+  "17f935ecaf2199ed": [
+    ["group"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modelo"],
+        "other": [["count"], " modelos"]
+      }
+    ]
+  ],
+  "474990fcb52d4df5": "Conecta un entorno para editar sus instrucciones globales.",
+  "3c33833c27d9122b": "Instrucciones globales",
+  "724aacc37adf53f9": "Lo leen Codex y N9 Harness en todos los proyectos de esta máquina.",
+  "681dec3ebb03ab1b": "Lo leen Claude Code y N9 Harness en todos los proyectos de esta máquina.",
+  "3abb9fac70bec31e": "Este archivo cambió en el disco después de cargarse. Recarga para obtener la versión más reciente; tus cambios se quedan en el editor.",
+  "12bb5e5df6ff6774": "Este archivo supera el límite de 256 KiB.",
+  "0fb7cc1373cc88e8": "No se pudo guardar este archivo. Inténtalo de nuevo.",
+  "5b3f1410ceab849d": ["Contenido de ", ["file"]],
+  "eede4af7d8584936": "Instrucciones que sigue cada sesión de agente en esta máquina.",
+  "e44a4f22d129096e": "Leyendo instrucciones globales…",
+  "1300470fe6c85ed3": "No se pudieron leer las instrucciones globales",
+  "bfef801e294d53d2": "Esta conexión no puede administrar los proveedores del entorno seleccionado, así que estos archivos son de solo lectura.",
+  "f1c2b5efcc7cc7e7": "Cambios sin guardar",
+  "d26da4459fd13513": "Aún no creado",
+  "6db9d84e612c31c1": "Revertir",
+  "761dc39f638ee51b": "AGENTS.md CLAUDE.md reglas globales memoria prompt del sistema instrucciones de usuario codex claude code harness home"
 }

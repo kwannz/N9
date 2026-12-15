@@ -7,6 +7,7 @@ import {
   ANDROID_PLAY_STORE_URL,
   GITHUB_REPOSITORY_URL,
   IOS_APP_STORE_URL,
+  NOEXP_URL,
   SITE,
 } from "../../lib/site";
 import { RELEASES_URL } from "../../lib/releases";
@@ -288,6 +289,7 @@ const mobileEndorsementRows = [
         {t.harnessPoints.map((point) => (
           <div class="harness-footer-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg> {point}</div>
         ))}
+        <a class="harness-footer-item harness-noexp" href={NOEXP_URL} target="_blank" rel="noopener noreferrer">{t.noexpCta} <span aria-hidden="true">&#8599;</span></a>
       </div>
     </div>
   </section>
@@ -902,6 +904,8 @@ const mobileEndorsementRows = [
     color: var(--fg-muted);
   }
   .harness-footer-item svg { color: var(--ok); }
+  .harness-noexp { color: var(--fg); text-decoration: none; }
+  .harness-noexp:hover { text-decoration: underline; }
 
   .sec-endorsements {
     overflow: hidden;
