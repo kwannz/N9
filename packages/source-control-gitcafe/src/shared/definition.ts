@@ -2,7 +2,7 @@ import {
   makeProviderSettingsSchema,
   SettingsSecretValue,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -16,7 +16,7 @@ import {
   parseIssuePath,
   projectChangeRequestHost,
   repositoryUrlFromPagePath,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 /** GitCafe has no self-hosted installs: production and staging are its only hosts. */

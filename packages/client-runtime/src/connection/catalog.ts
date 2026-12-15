@@ -1,4 +1,4 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t4tools/contracts";
+import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -30,7 +30,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      */
     network: Schema.optionalKey(Schema.Literal("tailscale")),
     /**
-     * Paired with a code minted over T4 Connect. The session is the host's own, but this device
+     * Paired with a code minted over N9 Connect. The session is the host's own, but this device
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t4-connect")),

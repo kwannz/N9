@@ -1,6 +1,6 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { unofferedIssueFilters } from "@t4tools/client-runtime/issue-list";
-import { foldSearchText } from "@t4tools/shared/path";
+import { unofferedIssueFilters } from "@n9tools/client-runtime/issue-list";
+import { foldSearchText } from "@n9tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

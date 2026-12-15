@@ -1,4 +1,4 @@
-import type { EnvironmentCloudLinkStateResult } from "@t4tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { cloudChangeReplacesLink } from "./t4ConnectState";

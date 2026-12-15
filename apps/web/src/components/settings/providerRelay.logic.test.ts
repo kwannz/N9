@@ -7,7 +7,7 @@ import {
   type DiscoveredRelayModel,
   type ModelCapabilities,
   type ProviderInstanceEnvironmentVariable,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

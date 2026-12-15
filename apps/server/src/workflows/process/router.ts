@@ -128,7 +128,7 @@ export type ProcessAdmission =
 
 /**
  * 准入拦截：只有明确为 C 档的模型被拒绝。没有画像（tier 缺失）的模型与
- * 非 T4 Harness provider 不受拦截；C 档仍可普通对话，但不能启动流程。
+ * 非 N9 Harness provider 不受拦截；C 档仍可普通对话，但不能启动流程。
  */
 export const admitProcessModel = (tier: ProcessModeTier | undefined): ProcessAdmission => {
   if (tier !== "C") return { admitted: true };

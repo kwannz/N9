@@ -2,11 +2,11 @@ import {
   connectLoopbackRedirectUri,
   CONNECT_OAUTH_SCOPES,
   DEFAULT_HOSTED_APP_URL,
-} from "@t4tools/shared/connectAuth";
-import { clerkFrontendApiUrlFromPublishableKey } from "@t4tools/shared/relayAuth";
-import { isRelayTracingEnabled } from "@t4tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { normalizeSecureRelayUrl } from "@t4tools/shared/relayUrl";
+} from "@n9tools/shared/connectAuth";
+import { clerkFrontendApiUrlFromPublishableKey } from "@n9tools/shared/relayAuth";
+import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -120,7 +120,7 @@ export const hostedAppUrlConfig = makePublicValueConfig(
 const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t4.codes";
 
 /**
- * Where agent sign-ins on the T4 Connect address are approved. A nightly build defaults to the
+ * Where agent sign-ins on the N9 Connect address are approved. A nightly build defaults to the
  * nightly hosted app, which ships the same approval page; app.t4.codes serves stable.
  */
 export const agentApprovalAppUrlConfig = makePublicValueConfig(
@@ -220,5 +220,5 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-// Personal build: T4 Connect needs T4-hosted relay and identity, which this build never uses.
+// Personal build: N9 Connect needs N9-hosted relay and identity, which this build never uses.
 export const hasCloudPublicConfig = T4_HOSTED_SERVICES_ENABLED;

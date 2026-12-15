@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
@@ -6,12 +6,12 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -171,7 +171,7 @@ function hasOneClickUpdateProviderCandidate(
     return false;
   }
 
-  // A null command is an installer T4 runs itself, such as a managed runtime.
+  // A null command is an installer N9 runs itself, such as a managed runtime.
   const updateCommands = new Set<string | null>();
   for (const provider of driverProviders) {
     if (!isProviderUpdateCandidate(provider)) {

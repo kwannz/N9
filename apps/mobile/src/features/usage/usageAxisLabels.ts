@@ -1,4 +1,4 @@
-import { formatDayShort, formatHourShort } from "@t4tools/shared/usageFormat";
+import { formatDayShort, formatHourShort } from "@n9tools/shared/usageFormat";
 
 import { DEFAULT_LOCALE } from "../../i18n/locales";
 

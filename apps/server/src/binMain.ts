@@ -56,7 +56,7 @@ export async function runCliCommand() {
   } else if (command === "__cursor-sdk-worker") {
     const [NodeServices, { runCursorSdkWorker }] = await Promise.all([
       import("@effect/platform-node/NodeServices"),
-      import("@t4tools/provider-cursor/server/worker"),
+      import("@n9tools/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
   } else {

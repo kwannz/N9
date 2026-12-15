@@ -1,6 +1,6 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@t4tools/contracts";
-import { createOrchestrationEnvironmentAtoms } from "@t4tools/client-runtime/state/orchestration";
-import { createEnvironmentRpcCommand } from "@t4tools/client-runtime/state/runtime";
+import { ORCHESTRATION_V2_WS_METHODS } from "@n9tools/contracts";
+import { createOrchestrationEnvironmentAtoms } from "@n9tools/client-runtime/state/orchestration";
+import { createEnvironmentRpcCommand } from "@n9tools/client-runtime/state/runtime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell } from "./shell";

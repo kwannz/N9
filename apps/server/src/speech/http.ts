@@ -1,5 +1,5 @@
-import { SpeechSynthesisError } from "@t4tools/contracts";
-import { decodeSpeechPcmRequest } from "@t4tools/shared/speech";
+import { SpeechSynthesisError } from "@n9tools/contracts";
+import { decodeSpeechPcmRequest } from "@n9tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -12,7 +12,7 @@ import {
   EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
   TextGenerationError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

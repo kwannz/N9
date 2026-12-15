@@ -6,10 +6,10 @@ import {
   AuthMcpAuthorizationRequest,
   isRuntimeModeAbove,
   parseMcpApprovalCode,
-} from "@t4tools/contracts";
-import { managedRuntimeModeCeilingMessage } from "@t4tools/client-runtime/contract-labels";
+} from "@n9tools/contracts";
+import { managedRuntimeModeCeilingMessage } from "@n9tools/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { isLoopbackHost } from "@t4tools/shared/preview";
+import { isLoopbackHost } from "@n9tools/shared/preview";
 import { EyeIcon, type LucideIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -260,7 +260,7 @@ export function McpConsent({
     pending === null &&
     access !== null &&
     resolveApprovalDecision({ code: pairingCode, access, details }) !== null;
-  // A code from "Use T4 in another app" names its level, so the page does not ask again.
+  // A code from "Use N9 in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
 

@@ -3,8 +3,8 @@ import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
   PullRequestReviewGuideStop,
-} from "@t4tools/contracts";
-import { quoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
+} from "@n9tools/contracts";
+import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

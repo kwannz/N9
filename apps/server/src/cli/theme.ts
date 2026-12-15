@@ -8,9 +8,9 @@ import {
   EnvironmentThemeFile,
   EnvironmentThemeId,
   environmentThemeFileHasColors,
-} from "@t4tools/contracts";
-import { fromJsonStringPretty, fromLenientJson } from "@t4tools/shared/schemaJson";
-import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t4tools/shared/themePalettes";
+} from "@n9tools/contracts";
+import { fromJsonStringPretty, fromLenientJson } from "@n9tools/shared/schemaJson";
+import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@n9tools/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -21,8 +21,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
   acquireThemePublishLock,
@@ -180,7 +180,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   {},
 ) {
   override get message(): string {
-    return "Provide a theme id or file, or run `t4 theme clear` to remove the theme.";
+    return "Provide a theme id or file, or run `n9 theme clear` to remove the theme.";
   }
 }
 
@@ -201,7 +201,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
     baseDirIsExplicit: Option.isSome(configuredBaseDir),
   });
   // A dev server with an implicit home keeps its state in `dev`; follow it unless a
-  // `userdata` server is running too, the same order `t4 pair` checks.
+  // `userdata` server is running too, the same order `n9 pair` checks.
   let derivedPaths = userdataPaths;
   if (
     Option.isNone(configuredBaseDir) &&

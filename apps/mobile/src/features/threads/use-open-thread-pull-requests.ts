@@ -1,4 +1,4 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, select } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";

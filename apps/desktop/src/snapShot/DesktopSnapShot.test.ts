@@ -5,7 +5,7 @@ import {
   DesktopPendingSnapShot,
   type ClientSettings,
   type DesktopSnapShotEvent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -490,7 +490,7 @@ const layerTest = (
             platform,
             displayName: "N9 (Dev)",
             stateDir: "/state",
-            linuxDesktopEntryName: "com.t4tools.T4Code.desktop",
+            linuxDesktopEntryName: "com.n9tools.N9.desktop",
             appRoot: "/repo",
             linuxApplicationsDir: "/test-data/applications",
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
@@ -1507,7 +1507,7 @@ it.effect.each([false])(
       platform: "macos",
       id: 42,
       title: "Setup",
-      owner: { name: "T4", processId: 123, path: "/Applications/T4.app" },
+      owner: { name: "N9", processId: 123, path: "/Applications/T4.app" },
       bounds: { x: 0, y: 0, width: 800, height: 600 },
     };
     activeWindowMock.mockReset().mockResolvedValue(active);

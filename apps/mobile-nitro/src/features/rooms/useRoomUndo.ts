@@ -1,16 +1,16 @@
 /**
  * 职责：Nitro 端房间删成员/删置顶/停房的 4s 撤回：先本地隐藏，4s 到点才发一次真 RPC。
- * 边界：只持计时器与三个写命令；状态转移全在 `@t4tools/shared/coyoteUndo` 的通用状态机里。
+ * 边界：只持计时器与三个写命令；状态转移全在 `@n9tools/shared/coyoteUndo` 的通用状态机里。
  * 核心不变量：undo 之后没有任何 RPC；一次 arm 至多提交一次；卸载即撤销计时器。
  */
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { RoomMemberId, type EnvironmentId, type RoomId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { RoomMemberId, type EnvironmentId, type RoomId } from "@n9tools/contracts";
 import {
   advanceCoyoteUndo,
   idleCoyoteUndo,
   type CoyoteUndoState,
-} from "@t4tools/shared/coyoteUndo";
+} from "@n9tools/shared/coyoteUndo";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";

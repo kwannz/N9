@@ -1,13 +1,13 @@
-import { createEnvironmentProjectAtoms } from "@t4tools/client-runtime/state/projects";
-import { createProjectEnvironmentAtoms } from "@t4tools/client-runtime/state/projects";
-import { createEnvironmentRpcQueryAtomFamily } from "@t4tools/client-runtime/state/runtime";
-import { WS_METHODS } from "@t4tools/contracts";
+import { createEnvironmentProjectAtoms } from "@n9tools/client-runtime/state/projects";
+import { createProjectEnvironmentAtoms } from "@n9tools/client-runtime/state/projects";
+import { createEnvironmentRpcQueryAtomFamily } from "@n9tools/client-runtime/state/runtime";
+import { WS_METHODS } from "@n9tools/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } from "./shell";
-import { parseScopedProjectKey } from "@t4tools/client-runtime/environment";
-import { AVAILABLE_CONNECTION_STATE } from "@t4tools/client-runtime/connection";
+import { parseScopedProjectKey } from "@n9tools/client-runtime/environment";
+import { AVAILABLE_CONNECTION_STATE } from "@n9tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { serverEnvironment } from "./server";
 

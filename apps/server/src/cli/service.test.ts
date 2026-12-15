@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -25,8 +25,8 @@ config.resolver = {
   ],
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,
-    "@t4tools/mobile-device-stream": generatedDeviceStreamRoot,
-    "@t4tools/mobile-preview-stream": generatedPreviewStreamRoot,
+    "@n9tools/mobile-device-stream": generatedDeviceStreamRoot,
+    "@n9tools/mobile-preview-stream": generatedPreviewStreamRoot,
   },
 };
 

@@ -1,4 +1,4 @@
-import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
+import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
@@ -9,8 +9,8 @@ import {
   type ServerProviderModel,
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
-} from "@t4tools/contracts";
-import { createModelCapabilities } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -27,27 +27,27 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { parseSessionModeState } from "@t4tools/provider-acp/server/runtimeModel";
-import { acpProviderOptionDescriptors } from "@t4tools/provider-acp/server/sessionConfig";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { parseSessionModeState } from "@n9tools/provider-acp/server/runtimeModel";
+import { acpProviderOptionDescriptors } from "@n9tools/provider-acp/server/sessionConfig";
 import {
   DeferringFailedCheck,
   makeManagedServerProvider,
-} from "@t4tools/provider-core/server/managedProvider";
+} from "@n9tools/provider-core/server/managedProvider";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
-} from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/maintenanceResolver";
 import {
   buildServerProvider,
   isCommandMissingCause,
   type ServerProviderDraft,
-} from "@t4tools/provider-core/server/snapshotProbe";
-import type { ManagedServerProvider } from "@t4tools/provider-core/server/snapshot";
+} from "@n9tools/provider-core/server/snapshotProbe";
+import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import {
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
-} from "@t4tools/provider-core/server/usageLimits";
+} from "@n9tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 

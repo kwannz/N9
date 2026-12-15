@@ -1,8 +1,10 @@
 import * as NodeModule from "node:module";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  APP_LINK_SCHEMES,
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
@@ -13,6 +15,22 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
+  it("treats every N9 and legacy T4 scheme alike", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...APP_LINK_SCHEMES),
+        fc.integer({ min: 0, max: 3 }),
+        fc.constantFrom("threads/env-1/thread-1", "pair?pairingUrl=x", "settings/usage"),
+        (scheme, slashes, path) => {
+          const bare = `${scheme}:${"/".repeat(slashes)}`;
+          expect(shouldHandleAppLink(bare, true)).toBe(false);
+          expect(shouldHandleAppLink(`${scheme}://${path}`, true)).toBe(true);
+          expect(shouldHandleAppLink(`${scheme}://expo-sharing/${path}`, true)).toBe(false);
+        },
+      ),
+    );
+  });
+
   it.each(["t4code://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });

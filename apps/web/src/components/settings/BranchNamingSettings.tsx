@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
-import { BranchNamingMode, DEFAULT_SERVER_SETTINGS } from "@t4tools/contracts";
+import { BranchNamingMode, DEFAULT_SERVER_SETTINGS } from "@n9tools/contracts";
 
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

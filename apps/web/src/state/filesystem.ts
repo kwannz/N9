@@ -1,8 +1,8 @@
 import {
   createFilesystemEnvironmentAtoms,
   resolveFilesystemReadAccess,
-} from "@t4tools/client-runtime/state/filesystem";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/filesystem";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m, type MessageResolver } from "../i18n/messages";

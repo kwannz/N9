@@ -4,14 +4,14 @@ import {
   EditorId,
   EnvironmentAuthorizationError,
   EnvironmentId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   mapAtomCommandResult,
   type AtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import { parseFileUrlHref, splitFilePathPosition } from "@t4tools/shared/fileLinks";
-import { safeDecodeURIComponent } from "@t4tools/shared/markdownLinks";
+} from "@n9tools/client-runtime/state/runtime";
+import { parseFileUrlHref, splitFilePathPosition } from "@n9tools/shared/fileLinks";
+import { safeDecodeURIComponent } from "@n9tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";

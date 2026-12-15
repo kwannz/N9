@@ -33,11 +33,11 @@ import type {
   ProjectSearchContentsInput,
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t4tools/shared/projectFavicon";
-import { scoreSubsequenceMatch } from "@t4tools/shared/searchRanking";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
+import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@n9tools/shared/projectFavicon";
+import { scoreSubsequenceMatch } from "@n9tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";

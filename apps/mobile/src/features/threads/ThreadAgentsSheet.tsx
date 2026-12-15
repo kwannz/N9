@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -7,8 +7,8 @@ import {
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
   type ThreadTurnSubagents,
-} from "@t4tools/client-runtime/state/thread-subagents";
-import type { SubagentWorkflowGroup } from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/thread-subagents";
+import type { SubagentWorkflowGroup } from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
@@ -16,9 +16,9 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";

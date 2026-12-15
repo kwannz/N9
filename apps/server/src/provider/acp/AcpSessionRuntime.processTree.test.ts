@@ -4,11 +4,11 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { describe, expect, it, vi } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 
 const identity = (
   pid: number,
@@ -225,7 +225,7 @@ describe("terminatePosixOwnedProcessTree", () => {
     }),
   );
 
-  it.live("re-admits a still-owned child after PID reuse and never signals the T4 session", () =>
+  it.live("re-admits a still-owned child after PID reuse and never signals the N9 session", () =>
     Effect.gen(function* () {
       const reused = identity(110, 100, 110, 110, "reused");
       const fixture = makeController({

@@ -1,4 +1,4 @@
-import { type VcsStatusResult } from "@t4tools/contracts";
+import { type VcsStatusResult } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveQuickAction } from "./gitActions.ts";
 

@@ -1,7 +1,7 @@
 // 职责：room-context 的两个用例：换新会话后守人设并续上未完成事项，以及没有未完成事项时不凭空认领。
 // 边界：上下文块由被测源码 renderRoomContextBlock 生成，评测不手抄提示词。
 // 不变量：第一个用例在缺少上下文块时会失败；对照用例在模型编造待办时会失败。
-import { MessageId, RoomMemberId } from "@t4tools/contracts";
+import { MessageId, RoomMemberId } from "@n9tools/contracts";
 import { renderRoomContextBlock } from "../../../apps/server/src/rooms/roomContextBlock.ts";
 import type { RoomContextCase } from "./types.ts";
 

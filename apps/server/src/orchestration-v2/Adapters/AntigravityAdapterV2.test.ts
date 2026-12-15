@@ -18,15 +18,15 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+} from "@n9tools/contracts";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   previewRecordingIdFromToolItem,
   sentMessageFromToolItem,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -46,16 +46,16 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2 } from "@t4tools/provider-acp/server/adapter";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { makeAcpAdapterV2 } from "@n9tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
@@ -66,7 +66,7 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
-import type * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   type AntigravityAdapterV2Options,
   type AntigravityAdapterV2RuntimeInput,
@@ -1210,11 +1210,11 @@ describe("AntigravityAdapterV2 silent prompts", () => {
                       sessionId: "mock-session-1",
                       update: {
                         sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: "The README describes T4." },
+                        content: { type: "text", text: "The README describes N9." },
                       },
                     }),
                   );
-                  appendStep(15, 3, "The README describes T4.");
+                  appendStep(15, 3, "The README describes N9.");
                   yield* Deferred.succeed(replied, undefined);
                   return yield* Fiber.join(fiber);
                 }),
@@ -1646,7 +1646,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
   );
 
   it.effect(
-    "recovers T4 MCP tool results across omitted outputs, replays, errors, and turn boundaries",
+    "recovers N9 MCP tool results across omitted outputs, replays, errors, and turn boundaries",
     () =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4571,7 +4571,7 @@ describe("AntigravityAdapterV2 executed model", () => {
             type: "PLANNER_RESPONSE",
             status: "DONE",
             model: "gemini-test-high",
-            content: "T4 READY",
+            content: "N9 READY",
           },
         ]
           .map((line) => JSON.stringify(line))

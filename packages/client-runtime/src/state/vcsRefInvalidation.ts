@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as PartitionedSemaphore from "effect/PartitionedSemaphore";
 import { Atom, type AtomRegistry } from "effect/reactivity";

@@ -1,4 +1,4 @@
-package com.t4tools.nitrotrial
+package com.n9tools.nitrotrial
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -140,9 +140,9 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
 
     val rawLink = rows.firstOrNull()?.deepLink
     val targetUrl = if (rawLink != null && rawLink.startsWith("/") && !rawLink.startsWith("//")) {
-      "t4nitro://${rawLink.removePrefix("/")}"
+      "n9nitro://${rawLink.removePrefix("/")}"
     } else {
-      "t4nitro://"
+      "n9nitro://"
     }
     val openIntent = Intent(context, MainActivity::class.java).apply {
       action = Intent.ACTION_VIEW

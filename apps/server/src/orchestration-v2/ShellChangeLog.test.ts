@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@t4tools/contracts";
+import type { ApplicationStoredEvent } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";

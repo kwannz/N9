@@ -5,7 +5,7 @@ import type {
   ConnectionDegradedLevel,
   ConnectionDiagnosis,
   ConnectionRecoveryAction,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import { msg, T, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 import type { MessageResolver } from "../../i18n/messages";

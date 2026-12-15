@@ -4,7 +4,7 @@ import { m } from "../../i18n/messages";
 import {
   throwIfVoiceTranscriptionAborted,
   type VoiceRecorder,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 
 type Subscription = { remove(): void };
 type RecordingDestination = "local" | "environment";

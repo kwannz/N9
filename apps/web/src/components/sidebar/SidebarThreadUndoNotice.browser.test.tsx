@@ -5,7 +5,7 @@ import "~/index.css";
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
 import { COYOTE_UNDO_GRACE_MS } from "../../hooks/useCoyoteUndo";
 import { act, fakeTimers, render } from "../../../test/render";
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 
 it("shows a 4s transform-only countdown line without disturbing the h-6 row or its fade target", async () => {

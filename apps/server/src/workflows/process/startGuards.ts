@@ -11,14 +11,14 @@ import {
   providerInstanceConfigEnabledFlag,
   type ServerSettings as ServerSettingsData,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   readT4HarnessConformanceReport,
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
-} from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/provider-t4/server";
+import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@n9tools/provider-t4/settings";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -124,7 +124,7 @@ const quietly = <A, E, R>(
 
 /**
  * 评审席位的厂商按模型端点判定（D17），不看驱动类型：同一 DeepSeek 端点上的
- * Pi 与 T4 Harness 席位必须是同一个厂商。已知第一方主机直接映射；其余主机先按
+ * Pi 与 N9 Harness 席位必须是同一个厂商。已知第一方主机直接映射；其余主机先按
  * 模型名，再按归一化主机本身；都认不出返回 unknown，绝不回退驱动名。
  */
 const VENDOR_BY_HOST: Readonly<Record<string, string>> = {

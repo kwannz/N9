@@ -2,8 +2,8 @@
 // 边界：纯函数测试；不渲染 React、不读设置存储。
 // 不变量：hideUltracode 只移除 id 为 ultracode 的描述符，不改变已存的选项值。
 
-import { ProviderDriverKind } from "@t4tools/contracts";
-import type { ServerProviderModel } from "@t4tools/contracts";
+import { ProviderDriverKind } from "@n9tools/contracts";
+import type { ServerProviderModel } from "@n9tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { getTraitsSectionVisibility } from "./TraitsPicker";

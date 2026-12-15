@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { IssueComment, IssueEvent } from "@t4tools/contracts";
+import type { IssueComment, IssueEvent } from "@n9tools/contracts";
 import { mFallback } from "gt-i18n";
 
 import { issueTimeline } from "./issuePresentation.ts";

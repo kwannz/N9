@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   ThreadId,
   type AuthSessionState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -47,12 +47,12 @@ vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({
   environmentCatalog: { sessionGenerationAtom: () => null },
 }));
-vi.mock("@t4tools/client-runtime/state/assets", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t4tools/client-runtime/state/assets")>()),
+vi.mock("@n9tools/client-runtime/state/assets", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@n9tools/client-runtime/state/assets")>()),
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
 }));
-vi.mock("@t4tools/client-runtime/state/runtime", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t4tools/client-runtime/state/runtime")>()),
+vi.mock("@n9tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@n9tools/client-runtime/state/runtime")>()),
   executeAtomQuery: state.executeQuery,
 }));
 vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));

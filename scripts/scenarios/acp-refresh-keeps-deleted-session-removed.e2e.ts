@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

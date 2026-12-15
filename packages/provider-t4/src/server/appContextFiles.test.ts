@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 import { appContextFileName } from "../extension/appContextPath.ts";
 import { appContextFilePath } from "../extension/contextEntry.ts";

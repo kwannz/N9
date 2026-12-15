@@ -1,7 +1,7 @@
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { parsePullRequestAnchor } from "@t4tools/shared/pullRequestAnchor";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t4tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { parsePullRequestAnchor } from "@n9tools/shared/pullRequestAnchor";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
@@ -10,9 +10,9 @@ import { msg } from "gt-react";
 import {
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
-} from "@t4tools/client-runtime/change-request-links";
+} from "@n9tools/client-runtime/change-request-links";
 
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";

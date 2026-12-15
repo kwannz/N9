@@ -1,15 +1,15 @@
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t4tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { limitRecoveryOwnsSnooze } from "@n9tools/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
 import { T, useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";

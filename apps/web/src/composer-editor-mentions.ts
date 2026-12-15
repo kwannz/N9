@@ -1,12 +1,12 @@
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import type { AssistantCitation } from "@t4tools/contracts";
-import { collectAssistantCitations } from "@t4tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
+import type { AssistantCitation } from "@n9tools/contracts";
+import { collectAssistantCitations } from "@n9tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
   type ComposerInlineToken,
-} from "@t4tools/shared/composerInlineTokens";
+} from "@n9tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
 export type ComposerPromptSegment =

@@ -1,4 +1,4 @@
-// 职责：定义 T4 Harness 驱动的共享设置 schema、协议到 Pi API 的映射，以及协议夹具登记。
+// 职责：定义 N9 Harness 驱动的共享设置 schema、协议到 Pi API 的映射，以及协议夹具登记。
 // 边界：浏览器安全，不得引入 Node 模块；服务端 modelsConfig 只读取这里的纯常量。
 // 不变量：协议下拉只列出 fixtures/ 下有真实录制夹具的协议；apiKey 必须标注为 secretSetting；
 // baseUrl 只接受无 userinfo/query/hash 的 http(s) 地址。
@@ -10,13 +10,13 @@ import {
   secretSetting,
   SettingsSecretValue,
   TrimmedString,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
 
-/** The provider id T4 writes into Pi's models.json and prefixes every model slug with. */
+/** The provider id N9 writes into Pi's models.json and prefixes every model slug with. */
 export const T4_HARNESS_PI_PROVIDER_ID = "t4-harness";
 
 export interface T4HarnessProtocol {

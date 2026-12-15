@@ -4,8 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 
-import { layerRemoteHttpClient } from "@t4tools/client-runtime/rpc";
-import { withRelayClientTracing } from "@t4tools/shared/relayTracing";
+import { layerRemoteHttpClient } from "@n9tools/client-runtime/rpc";
+import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
 
 import { setConnectionTracesEnabled } from "./diagnosticsSetting";
 import * as Tracing from "./tracing";

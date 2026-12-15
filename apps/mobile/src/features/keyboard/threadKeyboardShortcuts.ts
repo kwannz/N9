@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@n9tools/contracts";
 
 import type { PendingNewTask } from "../../state/pending-new-tasks-model";
 import type { ThreadListV2ListItem } from "../threads/threadListV2";

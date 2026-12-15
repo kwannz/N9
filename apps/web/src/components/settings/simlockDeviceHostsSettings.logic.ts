@@ -3,7 +3,7 @@ import {
   type EnvironmentId,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig as SimlockDeviceHostConfigType,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-react";

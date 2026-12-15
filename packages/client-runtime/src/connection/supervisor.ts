@@ -1,7 +1,7 @@
-import { WS_METHODS } from "@t4tools/contracts";
+import { WS_METHODS } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { withRelayClientTracing } from "@t4tools/shared/relayTracing";
+import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -350,7 +350,7 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly checkHttpOrigin?: Effect.Effect<void>;
     readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
   }
->()("@t4tools/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
+>()("@n9tools/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
 
 export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   entry: ConnectionCatalogEntry,
@@ -1071,7 +1071,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* Ref.set(preferredRouteId, Option.some(next.routeId));
       return "reset" as const;
     }
-    // Only a session over T4 Connect holds the old account's credential.
+    // Only a session over N9 Connect holds the old account's credential.
     if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
       yield* logManagedRelayAccountChange;
       return "end" as const;

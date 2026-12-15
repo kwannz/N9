@@ -1,9 +1,9 @@
 import {
   configuredSecretSources,
   secretRequestReference,
-} from "@t4tools/client-runtime/secret-request";
-import { hasFeatureFlag } from "@t4tools/client-runtime/state/server";
-import { getCloudSpeechKeys, setCloudSpeechKey } from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/secret-request";
+import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
+import { getCloudSpeechKeys, setCloudSpeechKey } from "@n9tools/client-runtime/voice-input";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -14,7 +14,7 @@ import {
   type CloudSpeechSynthesisProvider,
   type SecretProviderId,
   type SettingsSecretValue,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

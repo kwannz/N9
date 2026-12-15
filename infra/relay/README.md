@@ -1,22 +1,22 @@
-# T4 Connect Relay
+# N9 Connect Relay
 
 > [!NOTE]
-> Sign in to T4 Connect from the app under Settings > Sharing & access.
+> Sign in to N9 Connect from the app under Settings > Sharing & access.
 
-The relay is the hosted control plane for T4 Connect. It helps clients discover and connect to
+The relay is the hosted control plane for N9 Connect. It helps clients discover and connect to
 remote environments, manages the cloud-side records needed for those connections, and delivers
 optional mobile notifications and Live Activities.
 
-The relay is intentionally not in the hot path for normal T4 traffic. After a client connects,
+The relay is intentionally not in the hot path for normal N9 traffic. After a client connects,
 regular API and WebSocket traffic goes directly between that client and the selected environment.
-See the [T4 Connect architecture note](../../docs/internals/06_t4-connect.md) for the larger system
+See the [N9 Connect architecture note](../../docs/internals/06_t4-connect.md) for the larger system
 design.
 
 ## Responsibilities
 
 The relay currently owns:
 
-- Linking T4 environments to a cloud account.
+- Linking N9 environments to a cloud account.
 - Provisioning and tracking managed environment endpoints.
 - Issuing short-lived credentials used to connect clients to linked environments.
 - Listing linked environments and registered mobile devices for an account.
@@ -170,6 +170,6 @@ and hosted web builds.
 
 See:
 
-- [T4 Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
+- [N9 Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
 - [Relay Observability](../../docs/operations/05_relay-observability.md) for deployment tracing and diagnostics.
-- [T4 Connect architecture](../../docs/internals/06_t4-connect.md) for environment linking and trust boundaries.
+- [N9 Connect architecture](../../docs/internals/06_t4-connect.md) for environment linking and trust boundaries.

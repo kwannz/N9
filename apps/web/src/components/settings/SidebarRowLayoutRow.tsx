@@ -33,7 +33,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId } from "@n9tools/contracts";
 
 import * as Schema from "effect/Schema";
 
@@ -56,7 +56,7 @@ import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
   previewThreads,
   seededPreviewRandom,
-} from "@t4tools/client-runtime/thread-row-preview-threads";
+} from "@n9tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";

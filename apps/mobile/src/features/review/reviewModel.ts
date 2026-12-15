@@ -1,9 +1,9 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
-import type { ThreadCheckpointSummary } from "@t4tools/client-runtime/state/thread-checkpoints";
-import { turnChanges, turnHasChanges } from "@t4tools/client-runtime/state/thread-repositories";
-import type { ReviewDiffPreviewSource } from "@t4tools/contracts";
-import { quoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
+import type { ThreadCheckpointSummary } from "@n9tools/client-runtime/state/thread-checkpoints";
+import { turnChanges, turnHasChanges } from "@n9tools/client-runtime/state/thread-repositories";
+import type { ReviewDiffPreviewSource } from "@n9tools/contracts";
+import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";

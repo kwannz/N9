@@ -1,5 +1,5 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t4tools/contracts";
-import { RelayEnvironmentEndpointFailure } from "@t4tools/contracts/relay";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@n9tools/contracts";
+import { RelayEnvironmentEndpointFailure } from "@n9tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -78,7 +78,7 @@ export const ConnectionBlockedReason = Schema.Literals([
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
-/** A part of the path to an environment: this device, T4 Connect, the host's tunnel, or T4 on the host. */
+/** A part of the path to an environment: this device, N9 Connect, the host's tunnel, or N9 on the host. */
 export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
 export type ConnectionHop = typeof ConnectionHop.Type;
 
@@ -101,7 +101,7 @@ export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 /**
  * Where and why a failure happened, when the code that saw it knows. See
  * `presentConnectionDiagnosis`. `via` names the route when the hop alone does
- * not: T4 on the host can fail behind the tunnel or on a direct route.
+ * not: N9 on the host can fail behind the tunnel or on a direct route.
  */
 const ConnectionFailureFields = {
   hop: Schema.optionalKey(ConnectionHop),
@@ -157,7 +157,7 @@ export type PreparedHttpAuthorization =
       readonly _tag: "Dpop";
       readonly accessToken: string;
       readonly expiresAtEpochMs: number;
-      /** Set when the token renews directly with the host instead of through T4 Connect. */
+      /** Set when the token renews directly with the host instead of through N9 Connect. */
       readonly directConnection?: DirectDpopConnection;
     };
 

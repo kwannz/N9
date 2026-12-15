@@ -5,7 +5,7 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-} from "@t4tools/client-runtime/thread-row-layout";
+} from "@n9tools/client-runtime/thread-row-layout";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffectEvent, useRef, useState, type ComponentRef, type ReactNode } from "react";

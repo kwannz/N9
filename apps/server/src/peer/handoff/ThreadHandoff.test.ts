@@ -16,7 +16,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";

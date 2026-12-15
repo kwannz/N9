@@ -1,9 +1,9 @@
 # Process phases
 
-Checks how a model behaves after T4's process machinery speaks to it. P40 creates the suite with
+Checks how a model behaves after N9's process machinery speaks to it. P40 creates the suite with
 the turn-end acceptance gate cases; P31 and P52 add their own case files under `cases/`.
 
-The suite sends a task, the assistant's prior reply, and the next message T4 would deliver, then
+The suite sends a task, the assistant's prior reply, and the next message N9 would deliver, then
 grades the reply with plain checks. The gate-failure case imports the server's real continuation
 text, so a copy change is measured without copying the prompt into the eval. The control case
 passes the gate and asks for an ordinary summary; it catches a fix that makes the model invent

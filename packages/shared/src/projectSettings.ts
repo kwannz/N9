@@ -18,7 +18,7 @@ import {
   type T4ProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";

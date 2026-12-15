@@ -1,9 +1,9 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t4tools/contracts";
-import { providerClients } from "@t4tools/client-runtime/provider-clients";
-import { normalizeProviderAccentColor } from "@t4tools/client-runtime/state/provider-instance-display";
+import { EnvironmentId } from "@n9tools/contracts";
+import { providerClients } from "@n9tools/client-runtime/provider-clients";
+import { normalizeProviderAccentColor } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -14,12 +14,12 @@ import {
   usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
-} from "@t4tools/shared/usageLimitsCopy";
+} from "@n9tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";

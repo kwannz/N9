@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { rankModelPickerSearch } from "@t4tools/client-runtime/model-search";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { resolveUnstartedThreadModelSelection } from "@t4tools/client-runtime/state/unstarted-thread-model";
+import { rankModelPickerSearch } from "@n9tools/client-runtime/model-search";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { resolveUnstartedThreadModelSelection } from "@n9tools/client-runtime/state/unstarted-thread-model";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -11,14 +11,14 @@ import {
   type ProviderOptionDescriptor,
   type RuntimeMode,
   type ThreadId,
-} from "@t4tools/contracts";
-import { getProviderOptionCurrentValue } from "@t4tools/shared/model";
-import { themeColorWithAlpha } from "@t4tools/shared/mobileTheme";
+} from "@n9tools/contracts";
+import { getProviderOptionCurrentValue } from "@n9tools/shared/model";
+import { themeColorWithAlpha } from "@n9tools/shared/mobileTheme";
 import {
   modelFavoriteChanges,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
-} from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/serverSettings";
 import { T4UIKit } from "app-t4uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

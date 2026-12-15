@@ -6,7 +6,7 @@ import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export const PullRequestListSort = Schema.Literals([
   "ready",

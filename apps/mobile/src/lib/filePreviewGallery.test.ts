@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { ComposerContextId, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";
 import { contextImageGallery } from "./contextImageGallery";

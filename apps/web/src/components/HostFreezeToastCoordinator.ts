@@ -1,4 +1,4 @@
-import { hostFreezeNotice } from "@t4tools/client-runtime/connection";
+import { hostFreezeNotice } from "@n9tools/client-runtime/connection";
 import { m } from "../i18n/messages";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";

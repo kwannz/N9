@@ -3,7 +3,7 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type ApprovalTextPart,
   approvalTextParts,
@@ -11,13 +11,13 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
-} from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import type { PendingApproval } from "@t4tools/client-runtime/work-log/thread-feed";
+import type { PendingApproval } from "@n9tools/client-runtime/work-log/thread-feed";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;

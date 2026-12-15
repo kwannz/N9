@@ -7,7 +7,7 @@ import {
   type SpeechSynthesisLevel,
   type SpeechSynthesisTimings,
   type SpeechSynthesisWord,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http";
 import type { PreparedConnection } from "./connection/model.ts";
@@ -30,7 +30,7 @@ import {
   type ReadAloudPosition,
   type ReadAloudWords,
   type SpeakMath,
-} from "@t4tools/shared/read-aloud";
+} from "@n9tools/shared/read-aloud";
 import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
 import { mFallback, msg, type M } from "gt-i18n";
 

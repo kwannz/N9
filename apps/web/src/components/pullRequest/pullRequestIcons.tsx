@@ -8,7 +8,7 @@ import {
   Unlink2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
-import type { PullRequestState } from "@t4tools/contracts";
+import type { PullRequestState } from "@n9tools/contracts";
 import { msg } from "gt-react";
 import type { Unresolved } from "~/i18n/messages";
 

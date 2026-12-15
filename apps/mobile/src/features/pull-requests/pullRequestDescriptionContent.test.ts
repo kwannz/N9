@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { markdownReferenceDefinitions, type MarkdownNode } from "../../lib/markdownDocument";
-import { splitPullRequestBody } from "@t4tools/client-runtime/pull-request-markdown";
+import { splitPullRequestBody } from "@n9tools/client-runtime/pull-request-markdown";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 
 describe("PR attachments", () => {

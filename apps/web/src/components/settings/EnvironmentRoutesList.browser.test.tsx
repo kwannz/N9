@@ -4,8 +4,8 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionRoute,
   mergeLearnedRoutes,
-} from "@t4tools/client-runtime/connection";
-import { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import { EnvironmentId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 

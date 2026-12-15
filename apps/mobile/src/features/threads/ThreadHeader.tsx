@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 

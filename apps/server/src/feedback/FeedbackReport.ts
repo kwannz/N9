@@ -1,5 +1,5 @@
-import { AgentFeedbackKind, AgentFeedbackTrace } from "@t4tools/contracts";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
+import { AgentFeedbackKind, AgentFeedbackTrace } from "@n9tools/contracts";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -226,10 +226,10 @@ export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t4-code-direct` for T4 tools it keeps out of Code Mode.
+// Codex also registers `t4-code-direct` for N9 tools it keeps out of Code Mode.
 const T4_PREFIX = /^(?:mcp[-_]{1,2})?t4[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
-/** The bare name of a registered T4 tool however a provider prefixed it, else undefined. */
+/** The bare name of a registered N9 tool however a provider prefixed it, else undefined. */
 export const resolveT4ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
   const tool = resolveT4McpToolId(name) ?? name.replace(T4_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
@@ -241,7 +241,7 @@ export const resolveT4ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: a T4 tool, a `t4` command, or `general` for anything else. An agent names
+ * The stored subject: an N9 tool, a `t4` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */

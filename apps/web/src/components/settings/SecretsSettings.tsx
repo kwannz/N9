@@ -1,4 +1,4 @@
-import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t4tools/contracts";
+import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@n9tools/contracts";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";

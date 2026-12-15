@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { RuntimeMode } from "@t4tools/contracts";
+import type { RuntimeMode } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { buildNewThreadLink, type LinkedPrompt } from "@t4tools/shared/promptLinks";
+import { buildNewThreadLink, type LinkedPrompt } from "@n9tools/shared/promptLinks";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";

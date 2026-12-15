@@ -33,7 +33,7 @@ import {
   type ServerSettings as ServerSettingsSnapshot,
   OrchestrationV2LinkedSender,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
@@ -66,20 +66,20 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
-import { HTML_RENDER_TOOL_NAME } from "@t4tools/shared/htmlRender";
+import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
 import {
   compactT4McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
-} from "@t4tools/shared/toolOutput";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+} from "@n9tools/shared/toolOutput";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   CODEX_DIRECT_ONLY_T4_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
-} from "@t4tools/provider-core/server/mcpSession";
+} from "@n9tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as RoomHandlers from "./toolkits/rooms/handlers.ts";
 import { RoomToolkit } from "./toolkits/rooms/tools.ts";
@@ -136,7 +136,7 @@ import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { routineSpan } from "@t4tools/shared/observability";
+import { routineSpan } from "@n9tools/shared/observability";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
   requestUrl(request).pipe(
@@ -1820,7 +1820,7 @@ export const layerInProcessMcpServer = McpServer.middleware<{
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
-    name: "T4",
+    name: "N9",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
@@ -1828,7 +1828,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the T4 MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/** Every tool the N9 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -1890,7 +1890,7 @@ const layerToolExposure = Layer.effect(
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**
- * Runs a deferred T4 MCP tool by name for ACP harnesses that freeze their tool list
+ * Runs a deferred N9 MCP tool by name for ACP harnesses that freeze their tool list
  * per turn. Registered directly on `McpServer` so image results pass through intact.
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
@@ -1902,11 +1902,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
-      description: "Invoke any T4 MCP tool by exact name (find schemas with tool_search first).",
+      description: "Invoke any N9 MCP tool by exact name (find schemas with tool_search first).",
       inputSchema: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Exact T4 MCP tool name." },
+          name: { type: "string", description: "Exact N9 MCP tool name." },
           arguments: { type: "object", description: "Arguments object for that tool." },
         },
         required: ["name"],
@@ -1926,7 +1926,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (invocation?.thread === undefined) {
           return Effect.fail(
             new McpSchema.InvalidParams({
-              message: "tool_call requires an active T4 thread session.",
+              message: "tool_call requires an active N9 thread session.",
             }),
           );
         }

@@ -2,7 +2,7 @@ import type { Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { extractMarkdownLinkHrefs } from "@t4tools/shared/markdownLinks";
+import { extractMarkdownLinkHrefs } from "@n9tools/shared/markdownLinks";
 
 import { wordsHast } from "~/markdown/wordsHast";
 import { splitMarkdownBlocks, splitMarkdownBlocksDocument } from "./markdownStreamBlocks";

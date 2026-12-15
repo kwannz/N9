@@ -1,5 +1,5 @@
-import { type ServerLifecycleWelcomePayload } from "@t4tools/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@t4tools/client-runtime/environment";
+import { type ServerLifecycleWelcomePayload } from "@n9tools/contracts";
+import { scopedProjectKey, scopeProjectRef } from "@n9tools/client-runtime/environment";
 import {
   Outlet,
   Link,
@@ -52,7 +52,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
@@ -75,7 +75,7 @@ let hostedPairingPageOpened = false;
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
-    // Guest links open on the owner's tunnel host in a browser with no T4 session, and must
+    // Guest links open on the owner's tunnel host in a browser with no N9 session, and must
     // not trigger pairing or an environment connection.
     if (location.pathname === GUEST_PAGE_PATH) {
       return {

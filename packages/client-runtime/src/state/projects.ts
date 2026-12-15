@@ -5,7 +5,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
-} from "@t4tools/shared/path";
+} from "@n9tools/shared/path";
 
 export { normalizeProjectPathForComparison };
 

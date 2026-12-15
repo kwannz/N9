@@ -9,7 +9,7 @@ import {
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
   ServerConfigIssue,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -35,9 +35,9 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "./config.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import { resolveSymlinkTarget } from "@t4tools/shared/symlink";
-import { fromJsonStringPretty, fromLenientJson } from "@t4tools/shared/schemaJson";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { resolveSymlinkTarget } from "@n9tools/shared/symlink";
+import { fromJsonStringPretty, fromLenientJson } from "@n9tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
   mergeWithDefaultKeybindings,
@@ -45,7 +45,7 @@ import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
   Schema.decodeTo(

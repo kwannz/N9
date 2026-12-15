@@ -1,9 +1,9 @@
-import { formatFilePathForClipboard } from "@t4tools/client-runtime/media-actions";
-import { fileBasename } from "@t4tools/shared/path";
-import type { ThreadId } from "@t4tools/contracts";
+import { formatFilePathForClipboard } from "@n9tools/client-runtime/media-actions";
+import { fileBasename } from "@n9tools/shared/path";
+import type { ThreadId } from "@n9tools/contracts";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import type { MarkdownFileContextMenu } from "../../native/SelectableMarkdownText.types";
-import { hostPreviewMimeTypeFromExtension } from "@t4tools/shared/filePreview";
+import { hostPreviewMimeTypeFromExtension } from "@n9tools/shared/filePreview";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

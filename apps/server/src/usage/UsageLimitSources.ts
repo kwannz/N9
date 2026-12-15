@@ -10,9 +10,9 @@ import {
   settingsSecretLiteral,
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
-} from "@t4tools/contracts";
-import { resolveServerBackgroundActivitySettings } from "@t4tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t4tools/shared/usageLimits";
+} from "@n9tools/contracts";
+import { resolveServerBackgroundActivitySettings } from "@n9tools/shared/backgroundActivitySettings";
+import { hubRoutes } from "@n9tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -27,7 +27,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";

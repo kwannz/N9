@@ -1,11 +1,11 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProcessSignalActions } from "./ProcessSignalActions";
-import { resolveUsageAccess } from "@t4tools/client-runtime/state/usage-access";
+import { resolveUsageAccess } from "@n9tools/client-runtime/state/usage-access";
 import { environmentSession } from "../../state/session";
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { AuthEnvironmentMaintainScope } from "@t4tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@n9tools/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   AlertTriangleIcon,
@@ -18,7 +18,7 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -27,7 +27,7 @@ import type {
   ServerProcessDiagnosticsEntry,
   ServerProcessResourceHistorySummary,
   ServerProcessSignal,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

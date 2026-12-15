@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

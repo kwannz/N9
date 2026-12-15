@@ -1,13 +1,13 @@
 // 职责：在 Worker 内流式解码与索引大文本/CSV 预览，并异步执行大文本 splitMarkdown。
 // 边界：仅处理本地扩展消息与字节扫描；预览协议类型兼容 largeTextProtocol 且不修改该文件。
 // 不变量：普通文本快速跳过连续字节时不得遗漏 BOM、CR/LF、NUL 与超长行检查；markdownChunks 响应需带请求 id。
-import { filePreviewResponseSize } from "@t4tools/client-runtime/file-preview";
-import { createCsvPreviewDetector, parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
-import { splitMarkdown, type SplitMarkdown } from "@t4tools/shared/markdownChunks";
+import { filePreviewResponseSize } from "@n9tools/client-runtime/file-preview";
+import { createCsvPreviewDetector, parseDelimitedPreview } from "@n9tools/shared/delimitedPreview";
+import { splitMarkdown, type SplitMarkdown } from "@n9tools/shared/markdownChunks";
 import {
   createLegacyTextEncodingDetector,
   type LegacyTextEncoding,
-} from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/filePreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,

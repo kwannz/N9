@@ -11,9 +11,9 @@ import {
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t4tools/shared/projectFavicon";
-import { MCP_APP_MAX_HTML_BYTES } from "@t4tools/shared/mcpApp";
+} from "@n9tools/contracts";
+import { PROJECT_FAVICON_FALLBACK_MARKER } from "@n9tools/shared/projectFavicon";
+import { MCP_APP_MAX_HTML_BYTES } from "@n9tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -39,19 +39,19 @@ import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { symlinksSupported } from "@t4tools/shared/testing/symlinks";
-import * as FeatureFlags from "@t4tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
-import * as GitHubDriver from "@t4tools/source-control-github/server/driver";
-import * as TanStackSourceDriver from "@t4tools/source-control-tanstack-source/server/driver";
-import { fakeSourceControlDriverInstance } from "@t4tools/source-control-testing/fakeSourceControlDriver";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
+import * as FeatureFlags from "@n9tools/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
+import * as GitHubDriver from "@n9tools/source-control-github/server/driver";
+import * as TanStackSourceDriver from "@n9tools/source-control-tanstack-source/server/driver";
+import { fakeSourceControlDriverInstance } from "@n9tools/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();

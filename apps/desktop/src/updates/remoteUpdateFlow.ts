@@ -1,4 +1,4 @@
-import type { DesktopUpdateRemoteOutcome, DesktopUpdateState } from "@t4tools/contracts";
+import type { DesktopUpdateRemoteOutcome, DesktopUpdateState } from "@n9tools/contracts";
 
 export type RemoteDesktopUpdateStep =
   | { readonly action: "check" }

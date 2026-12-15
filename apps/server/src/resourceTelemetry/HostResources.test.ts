@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
-import * as AgentScope from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as AgentScope from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -239,7 +239,7 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
 
-  it.effect("reports deduplicated local storage disks sorted with symlinked T4 storage first", () =>
+  it.effect("reports deduplicated local storage disks sorted with symlinked N9 storage first", () =>
     Effect.gen(function* () {
       setup();
       const config = yield* Config.ServerConfig;
@@ -289,7 +289,7 @@ describe("HostResources.layer", () => {
       yield* TestClock.adjust("3 seconds");
       const snapshot = yield* Fiber.join(first);
       expect(snapshot.cpuCount).toBe(8);
-      // Primary T4 paths (2) + optional discovery (1) stay strictly below libuv's 4-worker default.
+      // Primary N9 paths (2) + optional discovery (1) stay strictly below libuv's 4-worker default.
       expect(host.statfsCalls).toBe(3);
       expect(host.realpathCalls + host.statfsCalls).toBeLessThanOrEqual(3);
       yield* TestClock.adjust("6 seconds");
@@ -309,7 +309,7 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("keeps T4 pressure readable while discovery mounts are pending or stalled", () =>
+  it.effect("keeps N9 pressure readable while discovery mounts are pending or stalled", () =>
     Effect.gen(function* () {
       setup();
       host.worktreesDisk = { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 };
@@ -585,13 +585,13 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels(previous), sample)).toEqual(levels(expected));
   });
 
-  it("does not say memory is slowing agents while only a job outside T4 stalls at its own limit", () => {
+  it("does not say memory is slowing agents while only a job outside N9 stalls at its own limit", () => {
     // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
     const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
-  it("does not call the CPU overloaded while only a job outside T4 waits on its own cpu.max", () => {
+  it("does not call the CPU overloaded while only a job outside N9 waits on its own cpu.max", () => {
     // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
     const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
     expect(HostResources.nextPressureLevels(levels({}), capped).cpu).toBe("none");

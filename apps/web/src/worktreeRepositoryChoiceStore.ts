@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

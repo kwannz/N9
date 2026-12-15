@@ -8,7 +8,7 @@ import type {
   DynamicWorkflowApprovalPhase,
   OrchestrationV2Subagent,
   WorkflowInterrogateSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import type { RuntimeSubagentStatus } from "./state/subagentRuntime.ts";

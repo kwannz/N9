@@ -22,8 +22,8 @@ import {
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -57,7 +57,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
 
@@ -279,7 +279,7 @@ describe("merged pull request cleanup", () => {
     expect(storageCleanupPullRequestMerged(pullRequest(), squashed)).toBe(true);
   });
 
-  it("removes a squash-merged fork pull request T4 checked out under its own branch name", () => {
+  it("removes a squash-merged fork pull request N9 checked out under its own branch name", () => {
     expect(
       storageCleanupPullRequestMerged(pullRequest({ headRef: "contributor/fix" }), {
         ...squashed,
@@ -340,7 +340,7 @@ const cleanupFixture = (
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
-    let settings: import("@t4tools/contracts").ServerSettings = {
+    let settings: import("@n9tools/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       storageCleanup,
     };

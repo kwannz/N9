@@ -1,11 +1,11 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceEvent,
   ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";

@@ -11,8 +11,8 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import * as SecureStore from "expo-secure-store";
-import { DpopProof } from "@t4tools/client-runtime/relay";
-import { DpopPublicJwk } from "@t4tools/shared/dpopCommon";
+import { DpopProof } from "@n9tools/client-runtime/relay";
+import { DpopPublicJwk } from "@n9tools/shared/dpopCommon";
 import * as Layer from "effect/Layer";
 
 export class CloudDpopError extends Schema.TaggedError<CloudDpopError>()("CloudDpopError", {

@@ -5,17 +5,17 @@ import {
   ProviderSessionId,
   ThreadId,
   ProviderSetupError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ProviderAuthController } from "../provider/ProviderAuthService.ts";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 const driver = ProviderDriverKind.make("codex");
 const personalId = ProviderInstanceId.make("codex_personal");

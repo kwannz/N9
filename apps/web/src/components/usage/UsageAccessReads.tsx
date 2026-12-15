@@ -1,7 +1,7 @@
-import type { ProviderDriverKind } from "@t4tools/contracts";
+import type { ProviderDriverKind } from "@n9tools/contracts";
 import { T } from "gt-react";
 
-/** What turning on usage access lets T4 read for this agent. Keep in step with its usage reader. */
+/** What turning on usage access lets N9 read for this agent. Keep in step with its usage reader. */
 export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKind }) {
   switch (driver) {
     case "claudeAgent":

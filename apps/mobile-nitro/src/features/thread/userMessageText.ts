@@ -1,5 +1,5 @@
-import { assistantCitationsToPlainText } from "@t4tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+import { assistantCitationsToPlainText } from "@n9tools/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.

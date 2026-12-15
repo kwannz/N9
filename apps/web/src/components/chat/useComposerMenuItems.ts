@@ -2,12 +2,12 @@ import { useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
-} from "@t4tools/client-runtime/composerThreadItems";
+} from "@n9tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
@@ -19,13 +19,13 @@ import type {
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
-} from "@t4tools/shared/composerPullRequestMatches";
-import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
+} from "@n9tools/shared/composerPullRequestMatches";
+import { formatProviderSkillDisplayName } from "@n9tools/shared/inlineSkills";
 
 import type { ComposerSlashCommand, ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -34,7 +34,7 @@ import {
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
@@ -384,7 +384,7 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
-      // T4's `/clear` replaces the provider's, which would clear a session T4 still treats as live.
+      // N9's `/clear` replaces the provider's, which would clear a session N9 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&

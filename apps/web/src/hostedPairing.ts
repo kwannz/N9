@@ -1,7 +1,7 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t4tools/shared/connectAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
+import { DEFAULT_HOSTED_APP_URL } from "@n9tools/shared/connectAuth";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
-import { getPairingTokenFromUrl } from "@t4tools/shared/remote";
+import { getPairingTokenFromUrl } from "@n9tools/shared/remote";
 
 export interface HostedPairingRequest {
   readonly host: string;

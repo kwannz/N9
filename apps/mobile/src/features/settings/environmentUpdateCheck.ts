@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

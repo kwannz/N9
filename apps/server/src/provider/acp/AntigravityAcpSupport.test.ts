@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t4tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -130,7 +130,7 @@ describe("Antigravity Auto", () => {
   );
 
   it.each(["auto", "auto-accept-edits"] as const)(
-    "runs only server-qualified T4 MCP calls unasked in %s",
+    "runs only server-qualified N9 MCP calls unasked in %s",
     (runtimeMode) => {
       const policy = { runtimeMode, cwd: "/workspace" };
       const request = (

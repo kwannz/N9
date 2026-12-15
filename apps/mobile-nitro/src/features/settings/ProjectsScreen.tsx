@@ -1,17 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   deriveProjectGroupLabel,
   pickableProjectGroups,
   type ProjectGroup,
-} from "@t4tools/client-runtime/state/project-grouping";
-import { planProjectRemoval } from "@t4tools/client-runtime/state/projects";
+} from "@n9tools/client-runtime/state/project-grouping";
+import { planProjectRemoval } from "@n9tools/client-runtime/state/projects";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";

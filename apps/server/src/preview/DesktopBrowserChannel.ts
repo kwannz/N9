@@ -7,7 +7,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

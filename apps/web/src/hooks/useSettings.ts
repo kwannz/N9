@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useRef, useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -12,25 +12,25 @@ import {
   ServerSettings,
   type ServerSettingsPatch,
   sessionGrantsScope,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type ClientSettingsPatch,
   type ClientSettings,
   DEFAULT_CLIENT_SETTINGS,
   type EnvironmentIdentificationMode,
   type UnifiedSettings,
-} from "@t4tools/contracts/settings";
-import { safeErrorLogAttributes } from "@t4tools/client-runtime/errors";
+} from "@n9tools/contracts/settings";
+import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   filterSharedServerPatch,
   splitSharedServerPatch,
   supportsSharedSettingsSync,
-} from "@t4tools/client-runtime/state/shared-settings";
+} from "@n9tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -43,7 +43,7 @@ import {
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
-} from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";

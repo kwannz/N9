@@ -1,9 +1,13 @@
 import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
+import { applyN9EnvAliases } from "@n9tools/shared/n9Env";
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", handleStdioError);
 }
+
+// Before anything reads the environment: N9_<X> wins over T4CODE_<X>, as in the server entry.
+applyN9EnvAliases(process.env);
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -19,8 +23,8 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-import * as NetService from "@t4tools/shared/Net";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
@@ -103,6 +107,7 @@ const layerDesktopEnvironment = Layer.unwrap(
     return DesktopEnvironment.layer({
       dirname: __dirname,
       homeDirectory: NodeOS.homedir(),
+      pathExists: NodeFS.existsSync,
       platform,
       processArch,
       ...metadata,

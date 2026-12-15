@@ -1,5 +1,5 @@
-import { wholeUploadPercent } from "@t4tools/client-runtime/upload-progress";
-import type { ChatAttachment, EnvironmentId } from "@t4tools/contracts";
+import { wholeUploadPercent } from "@n9tools/client-runtime/upload-progress";
+import type { ChatAttachment, EnvironmentId } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";

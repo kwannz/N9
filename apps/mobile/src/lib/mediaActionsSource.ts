@@ -1,5 +1,5 @@
-import type { MediaReference } from "@t4tools/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { MediaReference } from "@n9tools/client-runtime/media-reference";
+import type { AssetResource, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import type { FileBackedComposerAttachment } from "./composerImages";
 
 export type AttachPreviewFile = (

@@ -4,7 +4,7 @@ import {
   SecretRequestError,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

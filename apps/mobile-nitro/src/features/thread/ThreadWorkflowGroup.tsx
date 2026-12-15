@@ -9,11 +9,11 @@ import {
   isAwaitingWorkflowApproval,
   shouldUseWorkflowStopUndo,
   splitApprovalPhases,
-} from "@t4tools/client-runtime/dynamic-workflow-card";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/dynamic-workflow-card";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   canRestartWorkflowAgent,
   canStopWorkflowAgent,
@@ -26,15 +26,15 @@ import {
   WORKFLOW_MEMBER_PAGE_SIZE,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t4tools/client-runtime/state/subagentRuntime";
-import type { ThreadSubagentOverviewRow } from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@n9tools/client-runtime/state/thread-subagents";
 import {
   ThreadId,
   type DynamicWorkflowRunDetail,
   type EnvironmentId,
   type OrchestrationV2Subagent,
-} from "@t4tools/contracts";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/contracts";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";

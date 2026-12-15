@@ -6,7 +6,7 @@ import {
   AuthOrchestrationReadScope,
   clientRpcRequiredScopes,
   ORCHESTRATION_V2_WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as ThreadContextRpc from "./threadContext.ts";

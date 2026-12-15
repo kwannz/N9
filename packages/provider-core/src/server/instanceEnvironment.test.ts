@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { SecretProviderId } from "@t4tools/contracts";
+import { SecretProviderId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import {
   mergeProviderInstanceEnvironment,

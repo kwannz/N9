@@ -1,4 +1,4 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t4tools/contracts";
+import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

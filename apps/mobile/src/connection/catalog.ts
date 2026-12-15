@@ -1,4 +1,4 @@
-import { createEnvironmentCatalogAtoms } from "@t4tools/client-runtime/state/connections";
+import { createEnvironmentCatalogAtoms } from "@n9tools/client-runtime/state/connections";
 
 import { connectionAtomRuntime } from "./runtime";
 

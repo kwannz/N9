@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -20,8 +20,8 @@ const entities = vi.hoisted(() => ({
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t4tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t4tools/contracts");
+  const { compileResolvedKeybindingsConfig } = await import("@n9tools/shared/keybindings");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@n9tools/contracts");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({

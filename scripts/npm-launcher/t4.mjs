@@ -14,9 +14,32 @@ const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "w
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
 
+// N9_<X> wins over the legacy T4CODE_<X> (as in @n9tools/shared/n9Env); children see only T4CODE_<X>.
+for (const name of Object.keys(process.env)) {
+  if (!name.startsWith("N9_") || name === "N9_") continue;
+  process.env[`T4CODE_${name.slice(3)}`] = process.env[name];
+  delete process.env[name];
+}
+
+// The package is still named t4; its `n9` bin is the new command name.
+if (
+  path.basename(process.argv[1] ?? "").replace(/\.(?:cmd|mjs)$/i, "") === "t4" &&
+  process.stderr.isTTY &&
+  !/^(?:__|acp-mcp-|-)/.test(process.argv[2] ?? "")
+) {
+  process.stderr.write(
+    "`t4` is now `n9`. The `t4` command still works for now; use `n9` instead.\n",
+  );
+}
+
 function t4Home() {
   const raw = (process.env.T4CODE_HOME || "").trim();
-  if (raw === "") return path.join(os.homedir(), ".t4");
+  if (raw === "") {
+    // Never create ~/.n9 beside an unmigrated ~/.t4: N9 copies ~/.t4 only while ~/.n9 is absent.
+    const n9 = path.join(os.homedir(), ".n9");
+    const legacy = path.join(os.homedir(), ".t4");
+    return !fs.existsSync(n9) && fs.existsSync(legacy) ? legacy : n9;
+  }
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
   return path.resolve(raw);

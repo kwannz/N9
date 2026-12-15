@@ -12,7 +12,7 @@ import * as Runtime from "effect/Runtime";
 import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import * as NetService from "@t4tools/shared/Net";
+import * as NetService from "@n9tools/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
@@ -47,6 +47,7 @@ import { themeCommand } from "./cli/theme.ts";
 import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
+import { CLI_NAME } from "./cliName.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -72,7 +73,7 @@ const connectUnavailableCommand = Command.make("connect", {
   Command.withHandler(() =>
     Effect.fail(
       new CliError.ShowHelp({
-        commandPath: ["t4", "connect"],
+        commandPath: [CLI_NAME, "connect"],
         errors: [new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage })],
       }),
     ),
@@ -80,16 +81,16 @@ const connectUnavailableCommand = Command.make("connect", {
 );
 
 export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
-  Command.make("t4", { ...sharedServerCommandFlags }).pipe(
+  Command.make(CLI_NAME, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run N9 in this terminal and open it in your browser. To use it from your other devices, run `t4 up`.",
+      "Run N9 in this terminal and open it in your browser. To use it from your other devices, run `n9 up`.",
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([
       Command.make("help").pipe(
         Command.withDescription("Show command help."),
         Command.withHandler(() =>
-          Effect.fail(new CliError.ShowHelp({ commandPath: ["t4"], errors: [] })),
+          Effect.fail(new CliError.ShowHelp({ commandPath: [CLI_NAME], errors: [] })),
         ),
       ),
       acpMcpBridgeCommand,

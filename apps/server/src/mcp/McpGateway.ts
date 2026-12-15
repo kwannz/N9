@@ -1,13 +1,13 @@
-// Labs: agents reach the HTTP MCP servers T4 signed in to through T4's own endpoint,
-// /mcp/up/<name>. Provider config holds only that URL and the session's T4 bearer; T4 adds
+// Labs: agents reach the HTTP MCP servers N9 signed in to through N9's own endpoint,
+// /mcp/up/<name>. Provider config holds only that URL and the session's N9 bearer; N9 adds
 // the upstream's token on the last hop (McpGatewayHttp).
 import {
   type McpHttpTransport,
   type ProviderInstanceId,
   type ResolvedMcpServer,
   type ThreadId,
-} from "@t4tools/contracts";
-import type { McpProviderSessionTools } from "@t4tools/provider-core/server/mcpSession";
+} from "@n9tools/contracts";
+import type { McpProviderSessionTools } from "@n9tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -36,7 +36,7 @@ interface ThreadBinding {
   readonly routed: ReadonlySet<string>;
   /** Upstream MCP session ids each routed server issued to this credential. */
   readonly sessions: Map<string, Set<string>>;
-  /** Routed servers T4 holds no usable grant for, as the relay last found. */
+  /** Routed servers N9 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
@@ -47,7 +47,7 @@ export interface McpGatewayRouteInput {
   readonly providerInstanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly credentialId: string;
-  /** T4's own MCP endpoint, `…/mcp`, as the session reaches it. */
+  /** N9's own MCP endpoint, `…/mcp`, as the session reaches it. */
   readonly endpoint: string;
   readonly authorizationHeader: string;
   readonly tools: McpProviderSessionTools;
@@ -61,7 +61,7 @@ export interface McpGatewayRoute {
   readonly active: Effect.Effect<boolean>;
   readonly ownsSession: (sessionId: string) => boolean;
   readonly claimSession: (sessionId: string) => void;
-  /** Records whether the upstream needs T4 to sign it in again. */
+  /** Records whether the upstream needs N9 to sign it in again. */
   readonly setSignInRequired: (required: boolean) => void;
   readonly dropSession: (sessionId: string) => void;
 }
@@ -70,11 +70,11 @@ export class McpGateway extends Context.Service<
   McpGateway,
   {
     /**
-     * Records the thread's upstreams and returns its tools with every server T4 holds a sign-in
+     * Records the thread's upstreams and returns its tools with every server N9 holds a sign-in
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
-    /** A server T4 itself signs in to for this thread's gateway sessions on this provider. */
+    /** A server N9 itself signs in to for this thread's gateway sessions on this provider. */
     readonly signInTarget: (
       threadId: ThreadId,
       providerInstanceId: ProviderInstanceId,
@@ -85,7 +85,7 @@ export class McpGateway extends Context.Service<
       scope: McpThreadInvocationScope,
       name: string,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
-    /** Whether the thread's routed server waits on a T4 sign-in. */
+    /** Whether the thread's routed server waits on an N9 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
@@ -93,9 +93,9 @@ export class McpGateway extends Context.Service<
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends every open relay so the next request is checked against current settings. */
     readonly policyChanged: Effect.Effect<void>;
-    /** Ends open relays to one server, such as after T4 signs out of it; others keep running. */
+    /** Ends open relays to one server, such as after N9 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
-    /** Threads whose current route offers this server, routed through T4 or not yet. */
+    /** Threads whose current route offers this server, routed through N9 or not yet. */
     readonly threadsOffering: (name: string) => Effect.Effect<ReadonlyArray<ThreadId>>;
   }
 >()("t4/mcp/McpGateway") {}
@@ -107,7 +107,7 @@ const asUpstream = (server: ResolvedMcpServer): McpGatewayUpstream | undefined =
 
 /**
  * With the gateway on, every server the provider keeps for itself still loses a client secret
- * from settings: T4 alone decides where that may be sent, whatever the address or sign-in state.
+ * from settings: N9 alone decides where that may be sent, whatever the address or sign-in state.
  */
 const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer => {
   if (server.transport.type !== "http" || server.transport.oauth?.clientSecret === undefined) {

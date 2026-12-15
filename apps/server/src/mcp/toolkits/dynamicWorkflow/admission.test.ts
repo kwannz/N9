@@ -7,16 +7,16 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   admitDynamicWorkflow,
   evaluateC11,
   type C11Observation,
-} from "@t4tools/harness-core/conformance/dynamicWorkflow";
-import { t4HarnessEndpointIdentity } from "@t4tools/provider-t4/server";
-import type { AgentPort } from "@t4tools/dynamic-workflow/hooks";
-import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
-import { preflight } from "@t4tools/dynamic-workflow/preflight";
+} from "@n9tools/harness-core/conformance/dynamicWorkflow";
+import { t4HarnessEndpointIdentity } from "@n9tools/provider-t4/server";
+import type { AgentPort } from "@n9tools/dynamic-workflow/hooks";
+import { runWorkflow } from "@n9tools/dynamic-workflow/runtime";
+import { preflight } from "@n9tools/dynamic-workflow/preflight";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,7 +49,7 @@ const DRIVERS = [
   ["unknown", undefined],
 ] as const;
 
-/** 只有 T4 Harness 看 C11；其余驱动没有探针，开关与驱动已知就准入（D14 覆写含 Claude）。 */
+/** 只有 N9 Harness 看 C11；其余驱动没有探针，开关与驱动已知就准入（D14 覆写含 Claude）。 */
 const expectedAdmission = (
   workflowsEnabled: boolean,
   driver: ProviderDriverKind | undefined,
@@ -86,7 +86,7 @@ describe("dynamic workflow gate", () => {
     ).toBe(true);
   });
 
-  it("requires an explicit C11 pass from T4 Harness models", () => {
+  it("requires an explicit C11 pass from N9 Harness models", () => {
     const base = { workflowsEnabled: true, driver: T4_HARNESS } as const;
     expect(dynamicWorkflowGate({ ...base, verdict: "pass" }).admitted).toBe(true);
     expect(dynamicWorkflowGate({ ...base, verdict: "fail" }).admitted).toBe(false);
@@ -326,7 +326,7 @@ describe("dynamicWorkflowThreadAdmission", () => {
   );
 });
 
-describe("T4 Harness endpoint identity", () => {
+describe("N9 Harness endpoint identity", () => {
   /** 驱动快照、准入写方与 MCP 门禁读同一个构造器：尾部的 `/v1` 与 `/` 不能各算一个键。 */
   it("collapses Anthropic /v1 and trailing slashes into one key", () => {
     const cases = fc.sample(

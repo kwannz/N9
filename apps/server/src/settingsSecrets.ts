@@ -18,15 +18,15 @@ import {
   type UsageLimitSourceId,
   isSecretReference,
   secretSettingsFields,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Predicate from "effect/Predicate";
-import { acpRegistryClient } from "@t4tools/provider-acp-registry/client";
-import { cursorClient } from "@t4tools/provider-cursor/client";
-import { kiroClient } from "@t4tools/provider-kiro/client";
-import { museClient } from "@t4tools/provider-muse/client";
-import { openCodeClient } from "@t4tools/provider-opencode/client";
-import { piClient } from "@t4tools/provider-pi/client";
-import { t4HarnessClient } from "@t4tools/provider-t4/client";
+import { acpRegistryClient } from "@n9tools/provider-acp-registry/client";
+import { cursorClient } from "@n9tools/provider-cursor/client";
+import { kiroClient } from "@n9tools/provider-kiro/client";
+import { museClient } from "@n9tools/provider-muse/client";
+import { openCodeClient } from "@n9tools/provider-opencode/client";
+import { piClient } from "@n9tools/provider-pi/client";
+import { t4HarnessClient } from "@n9tools/provider-t4/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,

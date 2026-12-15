@@ -6,7 +6,7 @@ import {
   type IssueState,
   type PullRequestRef,
   WorkflowReferenceKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

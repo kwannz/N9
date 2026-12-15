@@ -1,7 +1,7 @@
 // 职责：建群对话框：名称、宿主线程、回复策略与移交上限；创建后把新房间交给页面选中。
 // 边界：只调用 rooms.create；项目由宿主线程推导，客户端不另选项目。
 // 不变量：必须选一个未删除未归档的线程；名称非空；移交上限为非负整数。
-import type { EnvironmentId, RoomReplyPolicy, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, RoomReplyPolicy, ThreadId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";

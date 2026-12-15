@@ -2,9 +2,9 @@
 // 边界：纯函数测试，不渲染 UI、不读写设置。
 // 不变量：隐藏只作用于展示列表；描述符与已保存的选项值保持原样；已选 t4 永远保留。
 
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
-import type { ProviderOptionDescriptor } from "@t4tools/contracts";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
+import type { ProviderOptionDescriptor } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

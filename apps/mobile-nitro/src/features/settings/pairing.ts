@@ -1,4 +1,4 @@
-import { readHostedPairingRequest } from "@t4tools/shared/remote";
+import { readHostedPairingRequest } from "@n9tools/shared/remote";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -56,13 +56,16 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   }
 }
 
-/** The pairing link in a scanned QR code: a `t4code:` deep link's `pairingUrl`, or the text. */
+/** QR deep links: `n9:`, or `t4code:` from servers older than the N9 rename. */
+const PAIRING_LINK_PROTOCOL = /^(?:n9|t4code):$/;
+
+/** The pairing link in a scanned QR code: an app deep link's `pairingUrl`, or the text. */
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();
   if (!trimmed) throw new Error(m(msg("Scanned QR code did not contain a pairing URL.")));
   try {
     const url = new URL(trimmed);
-    if (url.protocol === "t4code:") {
+    if (PAIRING_LINK_PROTOCOL.test(url.protocol)) {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
       if (pairingUrl.length > 0) return pairingUrl;
     }

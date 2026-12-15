@@ -1,4 +1,4 @@
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
@@ -8,7 +8,7 @@ import {
   RuntimeMode,
   type ServerProvider,
   settingsSecretLiteral,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -17,17 +17,17 @@ import {
   makeProviderMaintenanceCapabilities,
   normalizeCommandPath,
   type ProviderMaintenanceCapabilities,
-} from "@t4tools/provider-core/server/maintenanceResolver";
-import type { ProviderMaintenanceManagedAction } from "@t4tools/provider-core/server/maintenance";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/maintenanceResolver";
+import type { ProviderMaintenanceManagedAction } from "@n9tools/provider-core/server/maintenance";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
   resolveNodeExecutable,
   resolveSelfInvocation,
-} from "@t4tools/shared/nodeRuntime";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/shared/nodeRuntime";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -45,7 +45,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
@@ -75,38 +75,38 @@ import {
   readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import type { ServerProviderDraft } from "@t4tools/provider-core/server/snapshotProbe";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import type { ServerProviderDraft } from "@n9tools/provider-core/server/snapshotProbe";
 import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeAntigravityAdapterV2,
   type AntigravityAdapterV2RuntimeInput,
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
-import { makeAcpNativeLoggerFactory } from "@t4tools/provider-acp/server/nativeLogging";
+import { makeAcpNativeLoggerFactory } from "@n9tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import * as ModelCatalog from "@t4tools/provider-core/server/ModelCatalog";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import * as ModelCatalog from "@n9tools/provider-core/server/ModelCatalog";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t4tools/provider-core/server/driver";
+} from "@n9tools/provider-core/server/driver";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
-import { DeferringFailedCheck } from "@t4tools/provider-core/server/managedProvider";
-import { withInstanceIdentity } from "@t4tools/provider-core/server/instanceIdentity";
+} from "@n9tools/provider-core/server/instanceEnvironment";
+import { DeferringFailedCheck } from "@n9tools/provider-core/server/managedProvider";
+import { withInstanceIdentity } from "@n9tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
@@ -314,7 +314,7 @@ function antigravityManagedMaintenanceCapabilities(
   };
 }
 
-// Route advisories by whichever runtime T4 resolves: standalone PATH `agy` updates via
+// Route advisories by whichever runtime N9 resolves: standalone PATH `agy` updates via
 // `agy update`, other PATH installs stay manual-only, and managed installs use the installer.
 function withVersionAdvisory(input: {
   readonly snapshot: ServerProvider;
@@ -843,7 +843,7 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    // The agy CLI ignores T4's browser helper during ACP `authenticate`, so Google sign-in runs its
+    // The agy CLI ignores N9's browser helper during ACP `authenticate`, so Google sign-in runs its
     // remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;

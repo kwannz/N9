@@ -1,24 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   buildHomeProjectScopes,
   type HomeProjectScope,
   sortHomeProjectScopes,
-} from "@t4tools/client-runtime/state/home-project-scopes";
+} from "@n9tools/client-runtime/state/home-project-scopes";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
   pickableProjectGroups,
-} from "@t4tools/client-runtime/state/project-grouping";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+} from "@n9tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { foldLatinDiacritics } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { foldLatinDiacritics } from "@n9tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";

@@ -1,6 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 
-import { CodexSettings } from "@t4tools/contracts";
+import { CodexSettings } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, it } from "vite-plus/test";
 

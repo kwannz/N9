@@ -8,7 +8,7 @@ import {
   type ModelSelection,
   type ServerConfig,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   buildModelOptions,

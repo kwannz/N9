@@ -1,5 +1,5 @@
-import { ProjectMonogramText } from "@t4tools/contracts";
-import { countProjectMonogramGraphemes } from "@t4tools/shared/projectMonogram";
+import { ProjectMonogramText } from "@n9tools/contracts";
+import { countProjectMonogramGraphemes } from "@n9tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-react";
 import { lucideIconNames } from "./lib/lucideIconByName";

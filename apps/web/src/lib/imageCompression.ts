@@ -2,7 +2,7 @@ import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
-} from "@t4tools/client-runtime/image-attachment-size";
+} from "@n9tools/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";

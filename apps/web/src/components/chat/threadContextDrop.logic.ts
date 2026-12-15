@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t4tools/contracts";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+import type { ScopedThreadRef } from "@n9tools/contracts";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 
 export type ThreadContextDropRef = ScopedThreadRef & { readonly title?: string };
 

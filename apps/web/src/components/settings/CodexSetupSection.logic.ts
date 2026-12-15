@@ -2,7 +2,7 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return config !== null &&

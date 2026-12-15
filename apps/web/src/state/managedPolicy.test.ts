@@ -1,4 +1,4 @@
-import { ProviderDriverKind, type ManagedPolicySummary } from "@t4tools/contracts";
+import { ProviderDriverKind, type ManagedPolicySummary } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { managedInstanceLocks } from "./managedPolicy";

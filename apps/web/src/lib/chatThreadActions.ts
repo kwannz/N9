@@ -1,11 +1,11 @@
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
   ScopedProjectRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<

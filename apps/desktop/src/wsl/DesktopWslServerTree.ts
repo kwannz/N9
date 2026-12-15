@@ -39,7 +39,7 @@ export class DesktopWslServerTree extends Context.Service<
     readonly ensure: Effect.Effect<WslServerTreeResult>;
     readonly cleanupLegacy: Effect.Effect<void>;
   }
->()("@t4tools/desktop/wsl/DesktopWslServerTree") {}
+>()("@n9tools/desktop/wsl/DesktopWslServerTree") {}
 
 const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(function* <
   Node,

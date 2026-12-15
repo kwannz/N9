@@ -1,4 +1,4 @@
-import type { McpToolExposureMode } from "@t4tools/provider-core/server/mcpSession";
+import type { McpToolExposureMode } from "@n9tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 

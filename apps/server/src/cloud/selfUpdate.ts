@@ -9,9 +9,9 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,7 +29,7 @@ import {
   crossesReleaseTrack,
   isTrustedReleaseFeedUrl,
   resolveServerReleaseFeed,
-} from "@t4tools/shared/cliRelease";
+} from "@n9tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -99,7 +99,7 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
     const platform = yield* HostProcess.Platform;
     const executablePath = yield* HostProcess.ExecutablePath;
     const { entryPath } = pinnedRuntimePaths(path, input.baseDir, packageJson.version, platform);
-    // The executable path is resolved, so it names the real path of a symlinked T4 home.
+    // The executable path is resolved, so it names the real path of a symlinked N9 home.
     const realEntryPath = yield* fs.realPath(entryPath).pipe(Effect.orElseSucceed(() => entryPath));
     if (!input.managed && executablePath !== entryPath && executablePath !== realEntryPath) {
       return [];
@@ -111,7 +111,7 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
         ? Option.none<string>()
         : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
     const program = Option.flatMapNullishOr(unit, bootServiceProgramOf);
-    // The unit may name it through another spelling of a symlinked T4 home.
+    // The unit may name it through another spelling of a symlinked N9 home.
     const references = Option.isNone(program)
       ? []
       : [
@@ -230,7 +230,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     const launcherProtocol = launcher.protocol;
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
-        "Remote updates require the N9 background service. Run `t4 service install` on the server machine.",
+        "Remote updates require the N9 background service. Run `n9 service install` on the server machine.",
       );
     }
 

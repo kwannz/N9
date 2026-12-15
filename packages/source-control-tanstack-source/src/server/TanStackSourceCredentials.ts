@@ -2,11 +2,11 @@ import {
   requireSettingsSecretLiteral,
   type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { normalizeHost } from "@t4tools/source-control-core/server/pullRequestUtils";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { normalizeHost } from "@n9tools/source-control-core/server/pullRequestUtils";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@n9tools/source-control-core/shared/definition";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -97,9 +97,9 @@ export class TanStackSourceCredentials extends Context.Service<
     ) => Effect.Effect<TanStackSourceCredential, TanStackSourceCredentialUnavailableError>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
   }
->()("@t4tools/source-control-tanstack-source/server/TanStackSourceCredentials") {}
+>()("@n9tools/source-control-tanstack-source/server/TanStackSourceCredentials") {}
 
-/** `src` sends SRC_TOKEN only to SRC_HOST (default source.tanstack.com); so does T4. */
+/** `src` sends SRC_TOKEN only to SRC_HOST (default source.tanstack.com); so does N9. */
 export function environmentToken(
   host: string,
   env: Readonly<Record<string, string | undefined>>,

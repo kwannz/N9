@@ -1,8 +1,8 @@
 // 职责：Issue 详情的阻塞依赖编辑：展示前置阻塞项，按 key 增加或移除，并把整组 key 提交给 tracker。
 // 边界：只调用 issues.update；环检测与作用域校验由服务端裁决，这里只展示原因并刷新列表。
 // 不变量：提交的始终是完整 key 集合；失败保留草稿并回显原因；不可写时只读展示，不出现可用控件。
-import type { EnvironmentId, IssueDetail, IssueRef } from "@t4tools/contracts";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import type { EnvironmentId, IssueDetail, IssueRef } from "@n9tools/contracts";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CircleDashedIcon, XIcon } from "lucide-react";
 import { useState } from "react";

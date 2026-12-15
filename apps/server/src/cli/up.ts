@@ -1,4 +1,4 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -42,9 +42,9 @@ type Routes = Readonly<Record<Route, boolean>>;
 /** How other devices reach this machine now. */
 interface Setup {
   readonly service: BootService.BootServiceStatus;
-  /** Null in builds without T4 Connect. Off when T4 Connect revoked the link. */
+  /** Null in builds without N9 Connect. Off when N9 Connect revoked the link. */
   readonly connect: boolean | null;
-  /** T4 Connect revoked the link; `t4 connect` links again. */
+  /** N9 Connect revoked the link; `n9 connect` links again. */
   readonly connectRevoked: boolean;
   readonly lan: boolean;
   /** An installed service with no T4CODE_LAN or T4CODE_HOST keeps the old default: on. */
@@ -53,7 +53,7 @@ interface Setup {
 }
 
 /**
- * T4 Connect is on when this CLI asked for a managed link, or when the desktop or
+ * N9 Connect is on when this CLI asked for a managed link, or when the desktop or
  * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
  */
 export const connectEnabled = (link: {
@@ -97,8 +97,8 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
 });
 
 /**
- * The routes `t4 up` starts from. With no route flag it asks about every
- * route, starting a machine with no service from T4 Connect. Any route flag
+ * The routes `n9 up` starts from. With no route flag it asks about every
+ * route, starting a machine with no service from N9 Connect. Any route flag
  * means it asks nothing and keeps the routes not named as they are.
  */
 export const planRoutes = (
@@ -121,7 +121,7 @@ export const planRoutes = (
   };
 };
 
-/** A running service reads T4CODE_LAN and its T4 Connect link only when it starts. */
+/** A running service reads T4CODE_LAN and its N9 Connect link only when it starts. */
 const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
@@ -182,7 +182,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
     [
       "Local network",
       setup.host !== undefined
-        ? `overridden · T4CODE_HOST=${setup.host}`
+        ? `overridden · N9_HOST=${setup.host}`
         : setup.lanFromOldDefault
           ? "on · kept from an older install"
           : setup.lan
@@ -282,7 +282,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       cause: "routes",
       userMessage: `No terminal. Choose access with ${
         before.connect === null ? "--lan" : "--connect or --lan"
-      }, or use --yes for the default. See \`t4 up --help\`.`,
+      }, or use --yes for the default. See \`n9 up --help\`.`,
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
@@ -343,11 +343,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T4CODE_LAN;
-  // Also with no service manager: the file records the choice that `t4 status` shows.
+  // Also with no service manager: the file records the choice that `n9 status` shows.
   yield* CliService.writeServiceEnv(baseDir, { T4CODE_LAN: String(routes.lan) });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
-  // A new T4 Connect link is undone too, with any tunnel the failed start saved, so a
+  // A new N9 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T4CODE_LAN: previousLan }).pipe(
@@ -367,7 +367,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     : Effect.void;
   if (before.host !== undefined) {
     yield* Console.warn(
-      `T4CODE_HOST=${before.host} in service.env overrides the network choice. Remove it to apply it.`,
+      `N9_HOST=${before.host} in service.env overrides the network choice. Remove it to apply it.`,
     );
   }
 
@@ -382,7 +382,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     const shellHost = (yield* HostProcess.Environment).T4CODE_HOST;
     if (shellHost !== undefined) {
       yield* Console.warn(
-        `T4CODE_HOST=${shellHost} in this shell overrides that choice. Unset it before you run the command.`,
+        `N9_HOST=${shellHost} in this shell overrides that choice. Unset N9_HOST and T4CODE_HOST before you run the command.`,
       );
     }
   });
@@ -440,7 +440,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         }
         if (outcome === "skipped") {
           yield* Console.log(
-            "The installed service was not restarted. Run `t4 service status` to see why.",
+            "The installed service was not restarted. Run `n9 service status` to see why.",
           );
         }
         started = outcome === "restarted";
@@ -487,12 +487,12 @@ export const upCommand = Command.make("up", {
     "Set up remote access and the N9 background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
-    { command: "t4 up", description: "Choose remote access." },
-    { command: "t4 up --connect", description: "Turn on N9 Connect. Keep other settings." },
-    { command: "t4 up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "t4 up --no-lan", description: "Stop LAN access." },
-    { command: "t4 up --yes", description: "Take the defaults with no questions." },
-    { command: "t4 status --json", description: "Read the settings from a script." },
+    { command: "n9 up", description: "Choose remote access." },
+    { command: "n9 up --connect", description: "Turn on N9 Connect. Keep other settings." },
+    { command: "n9 up --lan", description: "Allow LAN access with pairing codes." },
+    { command: "n9 up --no-lan", description: "Stop LAN access." },
+    { command: "n9 up --yes", description: "Take the defaults with no questions." },
+    { command: "n9 status --json", description: "Read the settings from a script." },
   ]),
   Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
 );
@@ -503,15 +503,15 @@ export const connectCommand = Command.make("connect", {
   ...hostRequestFlags,
 }).pipe(
   Command.withDescription(
-    "Set up N9 Connect for this machine. Same as `t4 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+    "Set up N9 Connect for this machine. Same as `n9 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
   ),
   Command.withExamples([
-    { command: "t4 connect", description: "Sign in here and turn on N9 Connect." },
+    { command: "n9 connect", description: "Sign in here and turn on N9 Connect." },
     {
-      command: "t4 connect --for you@example.com --json",
+      command: "n9 connect --for you@example.com --json",
       description: "Ask to join that account. Approve from a signed-in device, even hours later.",
     },
-    { command: "t4 connect request status", description: "Check that request." },
+    { command: "n9 connect request status", description: "Check that request." },
   ]),
   Command.withHandler((flags) =>
     runCloudCommand(
@@ -543,7 +543,7 @@ export const connectCommand = Command.make("connect", {
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );
 
-/** `t4 status --json`, for scripts and agents. */
+/** `n9 status --json`, for scripts and agents. */
 const setupJson = (setup: Setup) =>
   JSON.stringify(
     {
@@ -574,15 +574,15 @@ export const statusCommand = Command.make("status", {
 }).pipe(
   Command.withDescription("Show service setup and remote access settings."),
   Command.withExamples([
-    { command: "t4 status", description: "Show the settings." },
-    { command: "t4 status --json", description: "Print them for scripts and agents." },
+    { command: "n9 status", description: "Show the settings." },
+    { command: "n9 status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
     Effect.fn("cli.status")(function* (flags) {
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
         quietLogs: flags.json,
       });
-      // Only what readSetup reads: no database, unlike the T4 Connect commands.
+      // Only what readSetup reads: no database, unlike the N9 Connect commands.
       const setup = yield* readSetup().pipe(
         Effect.provide(
           Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(

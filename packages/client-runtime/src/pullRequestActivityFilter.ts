@@ -3,7 +3,7 @@ import {
   type PullRequestActivity,
   type PullRequestActor,
   type PullRequestConversationThread,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface ActivityFilter {
   readonly kind: "all" | "comments" | "commits";

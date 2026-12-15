@@ -1,10 +1,10 @@
-import { EnvironmentId } from "@t4tools/contracts";
-import { mediaMimeType } from "@t4tools/shared/mediaPreview";
+import { EnvironmentId } from "@n9tools/contracts";
+import { mediaMimeType } from "@n9tools/shared/mediaPreview";
 import {
   getProjectFaviconCacheKey,
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
-} from "@t4tools/shared/projectFavicon";
+} from "@n9tools/shared/projectFavicon";
 import * as Base64 from "effect/encoding/Base64";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

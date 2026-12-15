@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 

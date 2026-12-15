@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t4tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t4tools/contracts/relay";
+import { EnvironmentId } from "@n9tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "vite-plus/test";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { splitEnvironmentSections } from "./environmentSections";

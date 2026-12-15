@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t4tools/client-runtime/connection";
-import { scheduledTaskDestinationRows } from "@t4tools/client-runtime/scheduled-task-destination";
+import { connectionStatusTitle } from "@n9tools/client-runtime/connection";
+import { scheduledTaskDestinationRows } from "@n9tools/client-runtime/scheduled-task-destination";
 import { AsyncResult } from "effect/reactivity";
 import {
   AlarmClockIcon,
@@ -33,7 +33,7 @@ import type {
   ScheduledTaskUpsertInput,
   ScheduledTaskWebhookDeliverySummary,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -41,12 +41,12 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-} from "@t4tools/client-runtime/scheduled-task-webhook";
+} from "@n9tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
   scheduleTimeZoneLabel,
-} from "@t4tools/client-runtime/scheduled-task-time-zone";
-import { scheduledTaskWorktreeBaseRef } from "@t4tools/client-runtime/scheduled-task-worktree";
+} from "@n9tools/client-runtime/scheduled-task-time-zone";
+import { scheduledTaskWorktreeBaseRef } from "@n9tools/client-runtime/scheduled-task-worktree";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
@@ -55,11 +55,11 @@ import {
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { m } from "../../i18n/messages";
 
@@ -68,7 +68,7 @@ import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSe
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { webhookAddress } from "@t4tools/client-runtime/webhook-address";
+import { webhookAddress } from "@n9tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
@@ -84,7 +84,7 @@ import {
   useVisibleThreadShells,
 } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -95,8 +95,8 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t4tools/contracts";
-import { resolvePastedPath } from "@t4tools/shared/path";
+import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@n9tools/contracts";
+import { resolvePastedPath } from "@n9tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -130,7 +130,7 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection } from "@t4tools/shared/model";
+import { createModelSelection } from "@n9tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {

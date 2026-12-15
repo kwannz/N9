@@ -5,28 +5,28 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t4tools/contracts";
-import { isDevProxiedPath } from "@t4tools/shared/devProxy";
+} from "@n9tools/contracts";
+import { isDevProxiedPath } from "@n9tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
-} from "@t4tools/shared/mcpApp";
+} from "@n9tools/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
-} from "@t4tools/shared/htmlRender";
-import { hostPreviewMimeTypeFromExtension } from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/htmlRender";
+import { hostPreviewMimeTypeFromExtension } from "@n9tools/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
-} from "@t4tools/shared/desktopReadinessProof";
-import { decodeOtlpTraceRecords } from "@t4tools/shared/observability";
-import * as HttpObservability from "@t4tools/shared/httpObservability";
+} from "@n9tools/shared/desktopReadinessProof";
+import { decodeOtlpTraceRecords } from "@n9tools/shared/observability";
+import * as HttpObservability from "@n9tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

@@ -2,7 +2,7 @@ import {
   type SourceControlDiscoveryResult,
   type VcsDiscoveryItem,
   type VcsDriverKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,7 @@ import {
   failedProbeHint,
   firstNonEmptyLine,
   isExecutableOnPath,
-} from "@t4tools/source-control-core/server/discovery";
+} from "@n9tools/source-control-core/server/discovery";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 
 interface DiscoveryProbe {

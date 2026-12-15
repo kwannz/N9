@@ -1,4 +1,4 @@
-import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
+import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -30,11 +30,11 @@ import type {
   ProviderOptionDescriptor,
   ServerProviderModel,
   ServerProviderSkill,
-} from "@t4tools/contracts";
-import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@n9tools/contracts";
 
-import { codexModelFamily, createModelCapabilities } from "@t4tools/shared/model";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { codexModelFamily, createModelCapabilities } from "@n9tools/shared/model";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import {
   codexAppServerArgs,
   codexUsesStrictConfig,
@@ -48,16 +48,16 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
   type ServerProviderDraft,
-} from "@t4tools/provider-core/server/snapshotProbe";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import { makeUnavailableUsageLimits } from "@t4tools/provider-core/server/usageLimits";
+} from "@n9tools/provider-core/server/snapshotProbe";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import { makeUnavailableUsageLimits } from "@n9tools/provider-core/server/usageLimits";
 import {
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   type CodexRateLimitSnapshot,
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -140,7 +140,7 @@ const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
 const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
 const CODEX_CONFIG_PROBE_TIMEOUT_MS = 3_000;
 const CODEX_CATALOG_REFRESH_POLL = "100 millis" as const;
-const CODEX_CLIENT_NAME = "T4";
+const CODEX_CLIENT_NAME = "N9";
 // Handshake plus account/models/skills requests can exceed the shared 10s probe budget.
 const CODEX_AUTH_PROBE_TIMEOUT_MS = 20_000;
 const CODEX_DISCOVERY_MARGIN_MS = 250;
@@ -162,7 +162,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
   readonly serviceTier?: string | undefined;
-  /** Undefined when `config/read` failed, so T4 cannot know Codex's default program. */
+  /** Undefined when `config/read` failed, so N9 cannot know Codex's default program. */
   readonly daybreakEnabled?: boolean | undefined;
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;

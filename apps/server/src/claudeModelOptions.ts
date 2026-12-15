@@ -1,10 +1,10 @@
-import type { ModelSelection } from "@t4tools/contracts";
+import type { ModelSelection } from "@n9tools/contracts";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,

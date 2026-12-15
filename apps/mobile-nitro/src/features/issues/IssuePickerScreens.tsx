@@ -3,9 +3,9 @@ import {
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   matchingIssueLabels,
-} from "@t4tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t4tools/client-runtime/pull-request-selection";
-import { foldSearchText } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@n9tools/client-runtime/pull-request-selection";
+import { foldSearchText } from "@n9tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";

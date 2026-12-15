@@ -4,7 +4,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
 import { useThreadGitMenuDefinition } from "../threads/ThreadGitControls";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import type { ReviewSectionItem } from "./reviewModel";
 import type { AppBarMenuItem, AppBarMenu } from "../../components/ui/AppBar.types";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";

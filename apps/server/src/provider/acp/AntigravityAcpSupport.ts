@@ -5,7 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderSendTurnInput,
   type RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,15 +26,15 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   unknownRecord,
   type AcpRuntimePolicy,
-} from "@t4tools/provider-acp/server/clientPolicy";
-import type { AcpSessionModeState } from "@t4tools/provider-acp/server/runtimeModel";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { T4_MCP_TOOL_NAMES } from "@t4tools/shared/t4McpToolPresentation";
+} from "@n9tools/provider-acp/server/clientPolicy";
+import type { AcpSessionModeState } from "@n9tools/provider-acp/server/runtimeModel";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { T4_MCP_TOOL_NAMES } from "@n9tools/shared/t4McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
@@ -55,7 +55,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 > {
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly onAuthorizationUrl?: (url: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  /** Serve `fs/read_text_file` from T4 instead of the agent's native reader. */
+  /** Serve `fs/read_text_file` from N9 instead of the agent's native reader. */
   readonly clientFileReads?: boolean;
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
@@ -90,7 +90,7 @@ export const antigravitySteersWithPrompt = (
   return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
 };
 
-/** Whether a runtime that reported its version serves T4, not only allowlisted editors. */
+/** Whether a runtime that reported its version serves N9, not only allowlisted editors. */
 export const antigravityServesT4Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
@@ -205,7 +205,7 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 
 /**
  * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
- * Those stay in `default`, where it asks before acting and T4 answers from the live runtime
+ * Those stay in `default`, where it asks before acting and N9 answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
 export function antigravitySessionMode(
@@ -220,7 +220,7 @@ export function antigravitySessionMode(
   return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
 }
 
-// Only calls that name T4's server: before agy 1.5.8 "Running <tool>" names no server, so another
+// Only calls that name N9's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
 const ANTIGRAVITY_T4_MCP_TITLE = /^Run mcp_t4-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 
@@ -265,7 +265,7 @@ export function antigravityPermissionDisposition(
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
-  // T4 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // N9 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&

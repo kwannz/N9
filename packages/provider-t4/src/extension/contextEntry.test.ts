@@ -2,11 +2,14 @@
 // 边界：真实临时工作区覆盖发现逻辑；假 Pi 事件总线不启动 Pi 进程或网络。
 // 不变量：systemPrompt 不含动态 appContext；失败工具结果不激活规则；session_compact 后规则与 appContext 可重发。
 // oxlint-disable effecttsgo/node-builtin-import -- 真实临时工作区是入口指令与规则发现边界的一部分。
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
+
+import { loadInstructionTree, renderInstructionSections } from "@n9tools/harness-core/context";
 
 import {
   assembleSystemPrompt,
@@ -131,16 +134,125 @@ describe("turnCacheUsageFromEvent", () => {
 });
 
 describe("entry instruction discovery", () => {
-  it("picks the first existing Pi context file for the workspace", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-entry-instructions-"));
+  it("loads global AGENTS, global CLAUDE, then the project AGENTS and CLAUDE groups", async () => {
+    const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-entry-instructions-"));
     try {
-      expect(discoverEntryInstructionPaths(root)).toEqual([]);
+      const home = NodePath.join(base, "home");
+      const root = NodePath.join(base, "ws");
+      await NodeFSP.mkdir(NodePath.join(home, ".claude"), { recursive: true });
+      await NodeFSP.mkdir(root, { recursive: true });
+      const options = { env: {}, homeDir: home };
+      expect(discoverEntryInstructionPaths(root, options)).toEqual([]);
+      await NodeFSP.writeFile(NodePath.join(home, ".claude", "CLAUDE.md"), "global claude");
       await NodeFSP.writeFile(NodePath.join(root, "AGENTS.md"), "agents");
       await NodeFSP.writeFile(NodePath.join(root, "CLAUDE.md"), "@AGENTS.md");
-      expect(discoverEntryInstructionPaths(root)).toEqual([NodePath.join(root, "AGENTS.md")]);
+      expect(discoverEntryInstructionPaths(root, options)).toEqual([
+        { path: NodePath.join(home, ".claude", "CLAUDE.md"), scope: "global" },
+        { path: NodePath.join(root, "AGENTS.md"), scope: "project" },
+        { path: NodePath.join(root, "CLAUDE.md"), scope: "project" },
+      ]);
     } finally {
-      await NodeFSP.rm(root, { recursive: true, force: true });
+      await NodeFSP.rm(base, { recursive: true, force: true });
     }
+  });
+
+  it("∀ existence, symlink and @import combos: spec order, each real file once, no errors", async () => {
+    const slots = [
+      { key: "gA", dir: "codex", name: "AGENTS.md" },
+      { key: "gC", dir: "claude", name: "CLAUDE.md" },
+      { key: "pO", dir: "ws", name: "AGENTS.override.md" },
+      { key: "pA", dir: "ws", name: "AGENTS.md" },
+      { key: "pAU", dir: "ws", name: "AGENTS.MD" },
+      { key: "pC", dir: "ws", name: "CLAUDE.md" },
+      { key: "pCU", dir: "ws", name: "CLAUDE.MD" },
+    ] as const;
+    const kind = fc.constantFrom("absent", "file", "importAgents", "linkAgents");
+    await fc.assert(
+      fc.asyncProperty(fc.tuple(...slots.map(() => kind)), async (kinds) => {
+        const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-entry-combo-"));
+        try {
+          const dirs = {
+            codex: NodePath.join(base, "codex-home"),
+            claude: NodePath.join(base, "claude-config"),
+            ws: NodePath.join(base, "ws"),
+          };
+          for (const dir of Object.values(dirs)) await NodeFSP.mkdir(dir, { recursive: true });
+          const projectAgents = NodePath.join(dirs.ws, "AGENTS.md");
+          for (const [index, slot] of slots.entries()) {
+            const path = NodePath.join(dirs[slot.dir], slot.name);
+            // 大小写不敏感 FS 上 AGENTS.md 与 AGENTS.MD 是同一文件：先写者生效。
+            if (NodeFS.lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+              continue;
+            }
+            // pA 是链接/引用目标；大小写不敏感 FS 上 AGENTS.MD 引用 AGENTS.md 等于自引用。
+            const raw = kinds[index];
+            const choice =
+              (slot.key === "pA" && raw !== "absent") ||
+              (slot.key === "pAU" && raw === "importAgents")
+                ? "file"
+                : raw;
+            if (choice === "file") await NodeFSP.writeFile(path, `body ${slot.key}`);
+            if (choice === "importAgents") await NodeFSP.writeFile(path, `@${projectAgents}`);
+            if (choice === "linkAgents") await NodeFSP.symlink(projectAgents, path);
+          }
+          const env = { CODEX_HOME: dirs.codex, CLAUDE_CONFIG_DIR: dirs.claude };
+          const entries = discoverEntryInstructionPaths(dirs.ws, { env, homeDir: base });
+
+          const exists = (path: string): boolean => {
+            try {
+              return NodeFS.statSync(path).isFile();
+            } catch {
+              return false; // 缺失、悬空或自环链接（ELOOP）
+            }
+          };
+          const firstOf = (names: readonly string[]): string[] =>
+            names
+              .map((name) => NodePath.join(dirs.ws, name))
+              .filter(exists)
+              .slice(0, 1);
+          const expected = [
+            ...[NodePath.join(dirs.codex, "AGENTS.md"), NodePath.join(dirs.claude, "CLAUDE.md")]
+              .filter(exists)
+              .map((path) => ({ path, scope: "global" })),
+            ...firstOf(["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"]).map((path) => ({
+              path,
+              scope: "project",
+            })),
+            ...firstOf(["CLAUDE.md", "CLAUDE.MD"]).map((path) => ({ path, scope: "project" })),
+          ];
+          expect(entries).toEqual(expected);
+
+          const loaded = await loadInstructionTree(
+            {
+              readFile: (path) => NodeFSP.readFile(path, "utf8"),
+              realPath: (path) => NodeFSP.realpath(path),
+            },
+            { workspaceRoot: dirs.ws },
+            entries,
+            { homeDir: base },
+          );
+          const realPaths = loaded.sections.map((section) => section.realPath);
+          expect(new Set(realPaths).size).toBe(realPaths.length);
+          const entryReals = new Set(
+            await Promise.all(entries.map((e) => NodeFSP.realpath(e.path))),
+          );
+          for (const real of entryReals) expect(realPaths).toContain(real);
+          const reachable = new Set(entryReals);
+          if (exists(projectAgents)) reachable.add(await NodeFSP.realpath(projectAgents));
+          for (const real of realPaths) expect(reachable.has(real)).toBe(true);
+          // 引用缺失的 AGENTS.md 只记 missing 诊断；全局文件与其引用从不被判出界。
+          expect(loaded.diagnostics.every((d) => d.code === "missing")).toBe(true);
+          const rendered = renderInstructionSections(loaded.sections);
+          for (const real of entryReals) {
+            const body = await NodeFSP.readFile(real, "utf8");
+            if (body.startsWith("body ")) expect(rendered.split(body)).toHaveLength(2);
+          }
+        } finally {
+          await NodeFSP.rm(base, { recursive: true, force: true });
+        }
+      }),
+      { numRuns: 40 },
+    );
   });
 });
 
@@ -170,7 +282,22 @@ describe("context extension wiring", () => {
     );
     const previousDir = process.env.T4_HARNESS_APP_CONTEXT_DIR;
     const previousThread = process.env.T4CODE_THREAD_ID;
+    const isolatedEnv = {
+      HOME: NodePath.join(appContextDir, "home"),
+      CODEX_HOME: NodePath.join(appContextDir, "codex"),
+      CLAUDE_CONFIG_DIR: NodePath.join(appContextDir, "claude"),
+    };
+    const previousEnv = Object.fromEntries(
+      Object.keys(isolatedEnv).map((key) => [key, process.env[key]]),
+    );
     try {
+      // 测试绝不读真实 ~/.codex、~/.claude。
+      Object.assign(process.env, isolatedEnv);
+      await NodeFSP.mkdir(isolatedEnv.CLAUDE_CONFIG_DIR, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(isolatedEnv.CLAUDE_CONFIG_DIR, "CLAUDE.md"),
+        "global claude rules",
+      );
       await NodeFSP.writeFile(NodePath.join(root, "AGENTS.md"), "root rules\n@extra.md\n");
       await NodeFSP.writeFile(NodePath.join(root, "extra.md"), "expanded extra");
       await NodeFSP.writeFile(NodePath.join(root, "src.ts"), "export const value = 1;\n");
@@ -202,6 +329,10 @@ describe("context extension wiring", () => {
         systemPrompt: string;
       };
       expect(before.systemPrompt).toContain("red");
+      expect(before.systemPrompt).toContain('scope="global">\nglobal claude rules');
+      expect(before.systemPrompt.indexOf("global claude rules")).toBeLessThan(
+        before.systemPrompt.indexOf("root rules"),
+      );
       expect(before.systemPrompt).toContain("root rules");
       expect(before.systemPrompt).toContain("expanded extra");
       expect(before.systemPrompt).not.toContain("daily note");
@@ -256,6 +387,10 @@ describe("context extension wiring", () => {
       )[0] as { messages: ReadonlyArray<{ content?: unknown }> } | undefined;
       expect(String(afterCompactRule?.messages[0]?.content ?? "")).toContain("Use the src helper.");
     } finally {
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       if (previousDir === undefined) delete process.env.T4_HARNESS_APP_CONTEXT_DIR;
       else process.env.T4_HARNESS_APP_CONTEXT_DIR = previousDir;
       if (previousThread === undefined) delete process.env.T4CODE_THREAD_ID;

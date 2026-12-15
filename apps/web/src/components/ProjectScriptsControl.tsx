@@ -1,19 +1,19 @@
 import { m } from "../i18n/messages";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   type ProjectScript,
   type T4ProjectFileScript,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t4tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n9tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { projectScriptMenuLabel } from "@t4tools/shared/projectScriptsCopy";
+} from "@n9tools/client-runtime/state/runtime";
+import { projectScriptMenuLabel } from "@n9tools/shared/projectScriptsCopy";
 import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } from "lucide-react";
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";

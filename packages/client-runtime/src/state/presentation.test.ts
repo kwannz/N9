@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type ServerConfig } from "@t4tools/contracts";
+import { EnvironmentId, type ServerConfig } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";

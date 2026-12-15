@@ -3,7 +3,7 @@ import {
   type HostPressure,
   HostPressureKind,
   severeHostPressureKinds,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 /** One machine's warning of one kind, hidden on this device. */

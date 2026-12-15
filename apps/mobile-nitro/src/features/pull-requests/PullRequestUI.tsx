@@ -1,4 +1,4 @@
-import type { PullRequestActor } from "@t4tools/contracts";
+import type { PullRequestActor } from "@n9tools/contracts";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 

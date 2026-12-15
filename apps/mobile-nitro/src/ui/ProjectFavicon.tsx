@@ -1,11 +1,11 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { isProjectFaviconFallbackUrl } from "@t4tools/shared/projectFavicon";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { isProjectFaviconFallbackUrl } from "@n9tools/shared/projectFavicon";
 import {
   type FaviconColorScheme,
   resolveSvgColorScheme,
-} from "@t4tools/shared/projectFaviconColorScheme";
-import { projectMonogram } from "@t4tools/shared/projectMonogram";
+} from "@n9tools/shared/projectFaviconColorScheme";
+import { projectMonogram } from "@n9tools/shared/projectMonogram";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

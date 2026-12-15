@@ -5,9 +5,9 @@ import {
   type ThreadGroupRow,
   adjacentGroupMembers,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t4tools/contracts";
-import type { SnoozePresetSetting } from "@t4tools/contracts/settings";
-import { foldSearchQuery } from "@t4tools/shared/paletteSearch";
+import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@n9tools/contracts";
+import type { SnoozePresetSetting } from "@n9tools/contracts/settings";
+import { foldSearchQuery } from "@n9tools/shared/paletteSearch";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";

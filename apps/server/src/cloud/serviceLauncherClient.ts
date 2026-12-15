@@ -1,5 +1,5 @@
-import type { ServerSelfUpdateOutcome } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import type { ServerSelfUpdateOutcome } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -199,7 +199,7 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
         if (Option.isNone(contents)) return;
         const current = generatedWindowsShimTarget(contents.value);
         if (current === undefined) return;
-        // The installer may have reached the same T4 home through a junction.
+        // The installer may have reached the same N9 home through a junction.
         if (
           !isVersionExecutable(path, versionsDir, current) &&
           !isVersionExecutable(
@@ -292,12 +292,12 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
               () => Effect.succeedNone,
             ),
           );
-          // A legacy symlink, or the script install.sh and `t4 update` write.
+          // A legacy symlink, or the script install.sh and `n9 update` write.
           const current = Option.isSome(linkTarget)
             ? path.resolve(path.dirname(launchedAs), linkTarget.value)
             : yield* readPosixLauncherTarget(launchedAs);
           if (current === undefined) return;
-          // The installer may have reached the same T4 home through a symlink.
+          // The installer may have reached the same N9 home through a symlink.
           if (
             !launcherOwnsVersionsDir(path, versionsDir, current) &&
             !launcherOwnsVersionsDir(

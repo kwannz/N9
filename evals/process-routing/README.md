@@ -1,7 +1,7 @@
 # Process routing
 
 Checks whether a model routes a task to the right process value. The suite sends only the task and
-T4's real routing prompt, then grades the reply against a fixed enum. Trivial-work controls must stay
+N9's real routing prompt, then grades the reply against a fixed enum. Trivial-work controls must stay
 `direct`, so a change that over-routes everything is visible.
 
 ## Run

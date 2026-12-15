@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

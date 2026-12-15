@@ -3,8 +3,8 @@ import {
   connectLoopbackRedirectUri,
   CONNECT_OAUTH_SCOPES,
   type ConnectAuthorizeRequest,
-} from "@t4tools/shared/connectAuth";
-import { clerkFrontendApiUrlFromPublishableKey } from "@t4tools/shared/relayAuth";
+} from "@n9tools/shared/connectAuth";
+import { clerkFrontendApiUrlFromPublishableKey } from "@n9tools/shared/relayAuth";
 
 import { isHostedStaticApp } from "../hostedPairing";
 import { hasCloudPublicConfig, resolveCloudPublicConfig, trimNonEmpty } from "./publicConfig";

@@ -3,7 +3,7 @@ import {
   type ComposerContextClipboardFragment,
   type ComposerContextId,
   EnvironmentId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 
 const fragment: ComposerContextClipboardFragment = {

@@ -2,9 +2,9 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@t4tools/contracts";
-import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t4tools/shared/git";
-import { extractJsonObject } from "@t4tools/shared/schemaJson";
+import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@n9tools/contracts";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@n9tools/shared/git";
+import { extractJsonObject } from "@n9tools/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {

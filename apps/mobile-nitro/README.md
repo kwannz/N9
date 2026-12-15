@@ -2,14 +2,14 @@
 
 A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.4.0`, Margelo's
 Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
-`@t4tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
+`@n9tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
 
 Scope: pair by link or sign in to N9 Connect; a cross-environment thread list; a thread view with
 markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
 send a message; pull requests and issues across environments, with merge, approve, state actions and
-comments; usage (cost, tokens and limits); agent notifications through N9 Connect; `t4nitro://` links
-(`t4nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
+comments; usage (cost, tokens and limits); agent notifications through N9 Connect; `n9nitro://` links
+(`n9nitro-dev://` for Debug; the old `t4nitro*` schemes still open) to the RN app's paths that have a screen here; and the RN app's Settings
 list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
 colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
 cache directory, since the RN app keeps them outside client-runtime too.
@@ -20,7 +20,7 @@ Native modules in `Modules/`:
   delegate's opened URLs, APNs token and notification taps (`ios/T4AppEvents.swift`, held until
   JavaScript listens so a cold-start link or tap still lands). The relay uses the bundle id this app
   registers as the APNs topic, so pushes need the Push Notifications capability on the
-  `com.t4tools.nitrotrial` App IDs and a relay APNs key from the same team. Universal links are not
+  `com.n9tools.nitrotrial` App IDs and a relay APNs key from the same team. Universal links are not
   set up, since they need the `app.t4.codes` association file.
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
@@ -82,7 +82,7 @@ whose native inputs match. Install it instead of building:
 vp run mobile:install ios [simulator-udid] --app nitro
 # Or: vp run mobile:install android [emulator-or-phone-serial] --app nitro
 vp run start   # in apps/mobile-nitro
-xcrun simctl launch <udid> com.t4tools.nitrotrial.dev -NitroUIDevServerURL http://localhost:8081
+xcrun simctl launch <udid> com.n9tools.nitrotrial.dev -NitroUIDevServerURL http://localhost:8081
 ```
 
 It works like `apps/mobile`'s `mobile:install` (see that README for the cache, `--session`,

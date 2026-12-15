@@ -1,4 +1,4 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@t4tools/contracts";
+import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@n9tools/contracts";
 
 export function deriveSubagentElapsedMs(
   agent: {

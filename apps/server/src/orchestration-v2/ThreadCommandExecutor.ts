@@ -1,5 +1,5 @@
-import type { ThreadId } from "@t4tools/contracts";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
+import type { ThreadId } from "@n9tools/contracts";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

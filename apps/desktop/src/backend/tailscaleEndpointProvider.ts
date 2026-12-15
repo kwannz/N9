@@ -1,9 +1,9 @@
-import { createAdvertisedEndpoint } from "@t4tools/shared/advertisedEndpoint";
+import { createAdvertisedEndpoint } from "@n9tools/shared/advertisedEndpoint";
 import {
   ExecutionEnvironmentDescriptor,
   type AdvertisedEndpoint,
   type AdvertisedEndpointProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   isTailscaleIpv4Address,
@@ -11,7 +11,7 @@ import {
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
   type TailscaleStatus,
-} from "@t4tools/tailscale";
+} from "@n9tools/tailscale";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";

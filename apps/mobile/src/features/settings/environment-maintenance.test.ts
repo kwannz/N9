@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";

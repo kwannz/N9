@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Credential leases coordinate Node server processes.
 import * as NodePath from "node:path";
 import { lock } from "proper-lockfile";
-import { ProviderSetupError, type ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderSetupError, type ProviderInstanceId } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 

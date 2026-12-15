@@ -18,7 +18,7 @@ const decodedBaseUrl = (value: string): string | undefined => {
   return Option.isSome(decoded) ? decoded.value.baseUrl : undefined;
 };
 
-describe("T4 Harness settings form", () => {
+describe("N9 Harness settings form", () => {
   const fieldAnnotations = (key: string) => {
     const field = T4HarnessSettings.fields[key as keyof typeof T4HarnessSettings.fields];
     return (
@@ -43,7 +43,7 @@ describe("T4 Harness settings form", () => {
   });
 });
 
-describe("T4 Harness endpoint URL", () => {
+describe("N9 Harness endpoint URL", () => {
   it("accepts empty and plain http(s) addresses", () => {
     for (const value of [
       "",
@@ -87,7 +87,7 @@ describe("T4 Harness endpoint URL", () => {
   });
 });
 
-describe("T4 Harness base URL normalization", () => {
+describe("N9 Harness base URL normalization", () => {
   it("strips one trailing /v1 from Anthropic endpoints only", () => {
     expect(normalizeT4HarnessBaseUrl("https://api.anthropic.com/v1", "anthropic")).toBe(
       "https://api.anthropic.com",

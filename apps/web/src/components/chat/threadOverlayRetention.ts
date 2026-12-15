@@ -1,6 +1,6 @@
-import { parseScopedThreadKey, scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
 
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

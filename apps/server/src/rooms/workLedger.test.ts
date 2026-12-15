@@ -2,7 +2,7 @@
 // 边界：只驱动纯路由器与账本推导，不碰数据库；随机序列由 Effect Schema Arbitrary 生成。
 // 不变量：欠答复/等答复数各等于 openAsks；收到移交数等于 openTells；每个工作项唯一，停止后账本为空。
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, MessageId, RoomMemberId, type RuntimeMode } from "@t4tools/contracts";
+import { BotId, MessageId, RoomMemberId, type RuntimeMode } from "@n9tools/contracts";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

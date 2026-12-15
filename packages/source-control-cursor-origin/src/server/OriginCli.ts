@@ -14,14 +14,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import { parseGitRemoteHost } from "@t4tools/source-control-core/shared/definition";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import { parseGitRemoteHost } from "@n9tools/source-control-core/shared/definition";
 import { CURSOR_ORIGIN_GIT_HOST } from "../shared/definition.ts";
-import { retryAtFromHeader } from "@t4tools/source-control-core/server/SourceControlRateLimit";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import type { SourceControlProviderContext } from "@t4tools/source-control-core/server/SourceControlProvider";
-import { repositoryPathFromRemoteUrl } from "@t4tools/source-control-core/server/SourceControlProvider";
+import { retryAtFromHeader } from "@n9tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import type { SourceControlProviderContext } from "@n9tools/source-control-core/server/SourceControlProvider";
+import { repositoryPathFromRemoteUrl } from "@n9tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MISSING_TOKEN_TTL_MS = 10_000;
@@ -265,7 +265,7 @@ export class OriginCli extends Context.Service<
       readonly context?: SourceControlProviderContext;
     }) => Effect.Effect<string, OriginCliError>;
   }
->()("@t4tools/source-control-cursor-origin/server/OriginCli") {}
+>()("@n9tools/source-control-cursor-origin/server/OriginCli") {}
 
 const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;

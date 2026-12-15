@@ -8,40 +8,40 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   TextGenerationError,
-} from "@t4tools/contracts";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+} from "@n9tools/contracts";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { ProviderDriverError } from "@t4tools/provider-core/server/errors";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
-} from "@t4tools/provider-core/server/driver";
+} from "@n9tools/provider-core/server/driver";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
-import { makeManagedServerProvider } from "@t4tools/provider-core/server/managedProvider";
+} from "@n9tools/provider-core/server/instanceEnvironment";
+import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t4tools/provider-core/server/snapshotSettings";
+} from "@n9tools/provider-core/server/snapshotSettings";
 import {
   buildServerProvider,
   type ServerProviderDraft,
-} from "@t4tools/provider-core/server/snapshotProbe";
-import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { readCustomModelEntries } from "@t4tools/shared/model";
-import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "@t4tools/provider-pi/server";
-import { PiSettings } from "@t4tools/provider-pi/settings";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/snapshotProbe";
+import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { readCustomModelEntries } from "@n9tools/shared/model";
+import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "@n9tools/provider-pi/server";
+import { PiSettings } from "@n9tools/provider-pi/settings";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 import {
   T4_HARNESS_DRIVER_KIND,
@@ -109,7 +109,7 @@ export function t4HarnessSnapshotModels(
 }
 
 /**
- * Pi 只认 `provider/model` 形式的 slug，而 T4 Harness 的模型都挂在 `t4-harness` 下。
+ * Pi 只认 `provider/model` 形式的 slug，而 N9 Harness 的模型都挂在 `t4-harness` 下。
  * 空白与 `default` 原样透传；已带前缀的输入先 trim 再原样返回，保证幂等。
  */
 export function t4HarnessPiModelSlug(model: string): string {
@@ -234,7 +234,7 @@ function endpointOrigin(baseUrl: string): string | undefined {
 
 /**
  * Wraps a session so every prompt/provider action re-reads the Labs switch. A turn or
- * compaction asked for while T4 Harness is off must fail before the provider gets a request.
+ * compaction asked for while N9 Harness is off must fail before the provider gets a request.
  */
 export function withT4HarnessLabsGate(
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
@@ -433,7 +433,7 @@ export function mapSettings(settings: T4HarnessSettings): PiSettings {
   return decodePiSettings({
     enabled: settings.enabled,
     binaryPath: settings.binaryPath,
-    // T4 owns the session mode and session selection; only trust approval is skipped.
+    // N9 owns the session mode and session selection; only trust approval is skipped.
     launchArgs: "--no-approve",
     customModels: [],
   });
@@ -442,7 +442,7 @@ export function mapSettings(settings: T4HarnessSettings): PiSettings {
 export type T4HarnessDriverEnv = PiAdapterV2DriverEnv;
 
 /**
- * 进程环境：实例覆盖合并进宿主环境后，补上供应商安装脚本写入的目录，再钉死 T4 自己的路径。
+ * 进程环境：实例覆盖合并进宿主环境后，补上供应商安装脚本写入的目录，再钉死 N9 自己的路径。
  * 服务器由非登录 shell 启动时 PATH 里没有 `~/.local/bin`，默认 `binaryPath: "pi"` 就找不到 Pi。
  */
 export const t4HarnessProcessEnvironment = Effect.fn("T4HarnessDriver.processEnvironment")(
@@ -456,9 +456,9 @@ export const t4HarnessProcessEnvironment = Effect.fn("T4HarnessDriver.processEnv
       yield* mergeProviderInstanceEnvironment(input.environment, input.hostEnvironment),
     );
     const environment: NodeJS.ProcessEnv = { ...merged };
-    // T4 owns these paths; an instance environment must not redirect them.
+    // N9 owns these paths; an instance environment must not redirect them.
     environment.T4_HARNESS_APP_CONTEXT_DIR = input.appContextDir;
-    // Pi 内置工具把超长输出写到 os.tmpdir()；把子进程临时目录钉在 T4 状态目录内。
+    // Pi 内置工具把超长输出写到 os.tmpdir()；把子进程临时目录钉在 N9 状态目录内。
     environment.TMPDIR = input.tempDir;
     environment.TMP = input.tempDir;
     environment.TEMP = input.tempDir;
@@ -576,6 +576,8 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
         mapSettings,
         agentDir,
         extensions: harnessExtensions,
+        // The todo harness extension gives the model todo_write; the adapter projects it.
+        capabilities: { planning: { emitsTodoList: true } },
       },
     }).pipe(
       Effect.mapError(

@@ -10,8 +10,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
 
 import {
   ensureTailscaleServe,
@@ -103,7 +103,7 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
-  it.effect("does not treat another T4 server behind the Serve URL as this server", () =>
+  it.effect("does not treat another N9 server behind the Serve URL as this server", () =>
     Effect.gen(function* () {
       const answer = (environmentId: string) =>
         HttpClient.make((request) =>
@@ -112,7 +112,7 @@ describe("tailscale", () => {
               request,
               Response.json({
                 environmentId,
-                label: "T4 server",
+                label: "N9 server",
                 platform: { os: "linux", arch: "x64" },
                 serverVersion: "0.1.9",
                 capabilities: { repositoryIdentity: true },

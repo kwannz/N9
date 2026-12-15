@@ -1,7 +1,7 @@
 // 职责：验证 composer 的流程命令前置判断：活动 run 与待答工作流问题。
 // 边界：只测纯判定函数，不挂载组件、不发 RPC。
 // 不变量：同一线程有未结束的 process-* run 拒绝第二个流程；有未答问题阻止前台提交。
-import { ThreadId } from "@t4tools/contracts";
+import { ThreadId } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

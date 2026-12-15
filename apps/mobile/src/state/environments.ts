@@ -3,9 +3,9 @@ import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
-} from "@t4tools/client-runtime/connection";
-import type { ComposerEnvironmentCandidate } from "@t4tools/client-runtime/composerThreadItems";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import type { ComposerEnvironmentCandidate } from "@n9tools/client-runtime/composerThreadItems";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@n9tools/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "./presentation";

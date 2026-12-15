@@ -1,5 +1,5 @@
-import { type ConnectionCatalogEntry, hasRelayRoute } from "@t4tools/client-runtime/connection";
-import { setManagedRelaySession } from "@t4tools/client-runtime/relay";
+import { type ConnectionCatalogEntry, hasRelayRoute } from "@n9tools/client-runtime/connection";
+import { setManagedRelaySession } from "@n9tools/client-runtime/relay";
 
 import { t4Platform } from "../platform/native.ts";
 import { markPerf } from "../platform/startupTrace.ts";

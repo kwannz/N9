@@ -1,11 +1,11 @@
-import { fileLinkLabel } from "@t4tools/shared/fileLinks";
+import { fileLinkLabel } from "@n9tools/shared/fileLinks";
 import {
   inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-} from "@t4tools/shared/markdownLinks";
-import { resolveMarkdownFileIcon } from "@t4tools/shared/markdownFileIcon";
-import { parseThreadLinkHref } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/markdownLinks";
+import { resolveMarkdownFileIcon } from "@n9tools/shared/markdownFileIcon";
+import { parseThreadLinkHref } from "@n9tools/shared/threadLinks";
 
 import type { MARKDOWN_FILE_ICON_SOURCES } from "./markdownFileIcons.generated";
 
@@ -31,7 +31,7 @@ export type MarkdownLinkPresentation =
 
 export type MarkdownFileIcon = keyof typeof MARKDOWN_FILE_ICON_SOURCES;
 
-export { resolveMarkdownFileIcon } from "@t4tools/shared/markdownFileIcon";
+export { resolveMarkdownFileIcon } from "@n9tools/shared/markdownFileIcon";
 
 /** Native link and media APIs have no document scheme to inherit from protocol-relative URLs. */
 export function normalizeNativeMarkdownUrl(value: string): string {

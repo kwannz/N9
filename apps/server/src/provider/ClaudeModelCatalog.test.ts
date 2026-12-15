@@ -5,7 +5,7 @@ import {
   type ModelSelection,
   ProviderDriverKind,
   ProviderInstanceId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";

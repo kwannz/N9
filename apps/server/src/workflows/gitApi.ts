@@ -1,7 +1,7 @@
 // 职责：workflow 定义可调用的集成原语：把一个已验证提交号合并进当前检出的分支，并报告结果。
 // 边界：只在 step / onEnd 的上下文里可用；Git 命令由 GitVcsDriver 执行，定义文件不直接拼命令。
 // 不变量：source 分支头必须等于传入的已验证提交；冲突以数据返回且工作树保持干净；仓库 hooks 不执行。
-import type { GitCommandError } from "@t4tools/contracts";
+import type { GitCommandError } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

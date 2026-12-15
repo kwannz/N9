@@ -1,7 +1,7 @@
-// 职责：添加提供方对话框，含单屏第三方 API 快速配置（内嵌 Claude Code / T4 Harness）与首方账号向导。
+// 职责：添加提供方对话框，含单屏第三方 API 快速配置（内嵌 Claude Code / N9 Harness）与首方账号向导。
 // 边界：只编排本地表单状态并调用 useSettings 变更；环境变量与模型合并全部委托给纯逻辑模块。
 // 不变量：首方 Codex/Claude/ACP 流程保持三步向导；快速配置只保留 Base URL、API Key、多模型与折叠高级项。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
@@ -13,9 +13,9 @@ import type { MessageResolver } from "../../i18n/messages";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
-} from "@t4tools/client-runtime/provider-instance-ids";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { ProviderClientDefinition } from "@t4tools/provider-core/client";
+} from "@n9tools/client-runtime/provider-instance-ids";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { ProviderClientDefinition } from "@n9tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
@@ -29,7 +29,7 @@ import {
   type ProviderRelayDiscoveryProtocol,
   isManagedDriverAllowed,
   isSecretReference,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   useEnvironmentSettings,
@@ -313,7 +313,7 @@ export function AddProviderInstanceDialog({
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
-  // T4 Harness is available on the first step even before the Labs setting is on.
+  // N9 Harness is available on the first step even before the Labs setting is on.
   const driverOptions = filterAddProviderDriverOptions(providerClients.definitions, managedPolicy);
   const featuredDriverOptions = driverOptions.filter((option) => option.featured !== false);
   const moreDriverOptions = driverOptions.filter((option) => option.featured === false);

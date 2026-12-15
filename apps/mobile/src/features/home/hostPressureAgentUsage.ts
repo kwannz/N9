@@ -1,5 +1,5 @@
-import type { HostPressureAgent } from "@t4tools/contracts";
-import { formatBytes } from "@t4tools/shared/formatBytes";
+import type { HostPressureAgent } from "@n9tools/contracts";
+import { formatBytes } from "@n9tools/shared/formatBytes";
 import { part, plural, type useGT } from "gt-react-native";
 
 /** Memory or cores, whichever the server ranked agents by. */

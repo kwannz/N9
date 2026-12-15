@@ -1,21 +1,21 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t4tools/contracts";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@n9tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProjectId,
   type ProjectScript,
   type ResolvedKeybindingsConfig,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { resolveProjectScripts } from "@t4tools/shared/projectScripts";
-import { clearProjectSettingsOverrides } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
+import { clearProjectSettingsOverrides } from "@n9tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";

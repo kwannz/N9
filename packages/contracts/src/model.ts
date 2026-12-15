@@ -157,7 +157,7 @@ export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
 export const MUSE_DEFAULT_MODEL = "default";
 
-/** T4 Harness has no built-in model: its models are the instance's custom ones, so this alias stands in until they arrive. */
+/** N9 Harness has no built-in model: its models are the instance's custom ones, so this alias stands in until they arrive. */
 const T4_HARNESS_DEFAULT_MODEL = "default";
 
 export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {

@@ -1,6 +1,6 @@
-import type { DeviceHubAccess } from "@t4tools/client-runtime/device/hub-access";
-import { isMarked } from "@t4tools/client-runtime/errors";
-import type { DevicePlatform } from "@t4tools/contracts";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/device/hub-access";
+import { isMarked } from "@n9tools/client-runtime/errors";
+import type { DevicePlatform } from "@n9tools/contracts";
 import type { PlatformOSType } from "react-native";
 
 export interface DeviceStreamConfiguration {

@@ -3,7 +3,7 @@
 // 图层未能及时加载时回退静态图，避免阻塞登录。
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, View, type ViewRef } from "nitro-ui-renderer";
-import { brandSkyAt, skyTint, watchBrandSky } from "@t4tools/shared/brandSky";
+import { brandSkyAt, skyTint, watchBrandSky } from "@n9tools/shared/brandSky";
 import {
   contentOpacity,
   duration,
@@ -11,7 +11,7 @@ import {
   layers,
   maxLoadWait,
   motion,
-} from "@t4tools/client-runtime/welcome-motion";
+} from "@n9tools/client-runtime/welcome-motion";
 import horizon from "../../../../mobile/assets/welcome-motion/horizon.jpg";
 import orbits from "../../../../mobile/assets/welcome-motion/orbits.png";
 import eyes from "../../../../mobile/assets/welcome-motion/eyes.png";

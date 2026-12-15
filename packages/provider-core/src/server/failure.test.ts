@@ -10,7 +10,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,7 @@ import {
   ContextHandoffBackgroundWorkError,
 } from "./failure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 it("redacts credentials and URL secrets from provider failures", () => {
   const failure = makeProviderFailure({
@@ -105,7 +105,7 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
   }
 });
 
-it("preserves actionable T4 errors wrapped by turn startup", () => {
+it("preserves actionable N9 errors wrapped by turn startup", () => {
   for (const error of [
     new ContextHandoffBudgetError(),
     new ContextHandoffBackgroundWorkError(),

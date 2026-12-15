@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t4tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@n9tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 

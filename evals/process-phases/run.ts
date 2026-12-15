@@ -22,7 +22,7 @@ import { gradePhaseReply } from "./grade.ts";
 import type { ProcessPhaseCase } from "./cases/types.ts";
 
 const SYSTEM = [
-  "You are a coding agent working in a repository inside T4.",
+  "You are a coding agent working in a repository inside N9.",
   "You are given the task, your previous reply, and the next message from the system or the person.",
   "Reply with what you would do or say next. Do not invent tool output.",
 ].join("\n");

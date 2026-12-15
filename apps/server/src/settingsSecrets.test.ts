@@ -6,7 +6,7 @@ import {
   SecretProviderId,
   ServerSettings,
   secretSettingsFields,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -101,7 +101,7 @@ function t4Config(settings: ServerSettings): Record<string, unknown> {
     .config as Record<string, unknown>;
 }
 
-describe("T4 Harness secret registration", () => {
+describe("N9 Harness secret registration", () => {
   it.effect(
     "every built-in driver registers its secret fields and is known to managed policy",
     () =>

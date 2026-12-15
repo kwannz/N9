@@ -1,8 +1,8 @@
-import { type EnvironmentId, sessionGrantsScope } from "@t4tools/contracts";
+import { type EnvironmentId, sessionGrantsScope } from "@n9tools/contracts";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
-} from "@t4tools/shared/authScopeOptions";
+} from "@n9tools/shared/authScopeOptions";
 import { T, useGT, useMessages } from "gt-react";
 import { useEnvironmentSessionState } from "~/state/session";
 

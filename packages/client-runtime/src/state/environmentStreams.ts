@@ -1,4 +1,4 @@
-import type { EnvironmentId as EnvironmentIdType } from "@t4tools/contracts";
+import type { EnvironmentId as EnvironmentIdType } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as EnvironmentRegistry from "../connection/registry.ts";

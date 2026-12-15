@@ -2,19 +2,19 @@ import {
   scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
-} from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/environment";
 import {
   type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   type ScopedProjectRef,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { isWildcardHost } from "@t4tools/shared/hostClassification";
-import { normalizePreviewUrl } from "@t4tools/shared/preview";
+import { isWildcardHost } from "@n9tools/shared/hostClassification";
+import { normalizePreviewUrl } from "@n9tools/shared/preview";
 import {
   previewStateAtom,
   previewThreadRefsAtom,
@@ -45,7 +45,7 @@ import {
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 

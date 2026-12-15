@@ -1,4 +1,4 @@
-import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t4tools/contracts";
+import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@n9tools/contracts";
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
@@ -8,7 +8,7 @@ import {
   readUserLoginShell,
   setWindowsPath,
   windowsEnvironmentValueCommand,
-} from "@t4tools/shared/shell";
+} from "@n9tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -98,7 +98,7 @@ export class DesktopShellEnvironment extends Context.Service<
     readonly discoveryFinished: Effect.Effect<boolean>;
     readonly updates: Stream.Stream<DesktopShellEnvironmentSnapshot>;
   }
->()("@t4tools/desktop/shell/DesktopShellEnvironment") {}
+>()("@n9tools/desktop/shell/DesktopShellEnvironment") {}
 
 const LOGIN_SHELL_ENV_NAMES = [
   "PATH",

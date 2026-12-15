@@ -7,8 +7,8 @@ import {
   ThreadId,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

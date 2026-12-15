@@ -2,7 +2,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";

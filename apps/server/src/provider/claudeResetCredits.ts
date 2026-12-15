@@ -2,8 +2,8 @@ import type {
   ProviderConsumeResetCreditOutcome,
   ServerProviderResetCreditOption,
   ServerProviderResetCredits,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

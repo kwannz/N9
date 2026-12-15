@@ -7,14 +7,14 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
-} from "@t4tools/client-runtime/platform";
-import { decodeStoredShellSnapshot } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/platform";
+import { decodeStoredShellSnapshot } from "@n9tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
   ServerConfig,
   ServerProviders,
   VcsListRefsResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

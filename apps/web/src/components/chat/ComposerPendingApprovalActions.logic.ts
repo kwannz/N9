@@ -1,7 +1,7 @@
 // 职责：审批按钮作用域的纯逻辑映射：把决策选项归纳为单次、会话或工作区规则，并生成静态说明。
 // 边界：只处理 ProviderApprovalOption 与可选请求类型；不执行审批、不读全局状态。
 // 不变量：同一组决策选项的作用域排序固定；未知选项不会丢失已有作用域提示。
-import type { ProviderApprovalOption, ProviderRequestKind } from "@t4tools/contracts";
+import type { ProviderApprovalOption, ProviderRequestKind } from "@n9tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

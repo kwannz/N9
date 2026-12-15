@@ -1,4 +1,4 @@
-import { type DeviceToolVersions, WS_METHODS } from "@t4tools/contracts";
+import { type DeviceToolVersions, WS_METHODS } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";

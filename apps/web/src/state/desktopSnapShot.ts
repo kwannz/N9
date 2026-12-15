@@ -1,5 +1,5 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import type { DesktopSnapShotState } from "@t4tools/contracts";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import type { DesktopSnapShotState } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";

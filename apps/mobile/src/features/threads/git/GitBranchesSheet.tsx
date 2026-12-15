@@ -1,5 +1,5 @@
-import { trimAsciiWhitespace } from "@t4tools/contracts";
-import { sanitizeFeatureBranchName } from "@t4tools/shared/git";
+import { trimAsciiWhitespace } from "@n9tools/contracts";
+import { sanitizeFeatureBranchName } from "@n9tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

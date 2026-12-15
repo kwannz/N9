@@ -1,6 +1,6 @@
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { isLoopbackHost } from "@t4tools/shared/preview";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { isLoopbackHost } from "@n9tools/shared/preview";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";

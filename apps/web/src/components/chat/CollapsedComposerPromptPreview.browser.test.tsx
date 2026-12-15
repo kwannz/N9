@@ -1,7 +1,7 @@
 import "~/index.css";
 
-import { EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
-import { serializeAssistantCitation } from "@t4tools/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
+import { serializeAssistantCitation } from "@n9tools/shared/assistantCitations";
 import { expect, it } from "vite-plus/test";
 
 import { formatInlineContextReference } from "~/lib/composerContextReferences";

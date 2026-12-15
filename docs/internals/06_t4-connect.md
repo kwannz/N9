@@ -1,9 +1,9 @@
-# T4 Connect
+# N9 Connect
 
-This personal build disables T4 Connect: `hasCloudPublicConfig` is false, the desktop embeds no
+This personal build disables N9 Connect: `hasCloudPublicConfig` is false, the desktop embeds no
 identity or relay URL, and relay tracing is off. The server code below still ships for reference.
 
-T4 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
+N9 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 

@@ -3,8 +3,8 @@ import {
   type EnvironmentId,
   type T4ProjectFile,
   type T4ProjectFileScript,
-} from "@t4tools/contracts";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+} from "@n9tools/contracts";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 

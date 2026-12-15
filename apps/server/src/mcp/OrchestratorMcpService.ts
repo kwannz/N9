@@ -73,15 +73,15 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
-} from "@t4tools/contracts";
-import { parseRoleModels } from "@t4tools/pstack/roleModels";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t4tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { resolveModelFavoriteSlug } from "@t4tools/shared/serverSettings";
-import { formatThreadLink } from "@t4tools/shared/threadLinks";
-import { threadPullRequestUpdatedAtMs } from "@t4tools/shared/threadPullRequests";
+} from "@n9tools/contracts";
+import { parseRoleModels } from "@n9tools/pstack/roleModels";
+import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@n9tools/shared/model";
+import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { resolveModelFavoriteSlug } from "@n9tools/shared/serverSettings";
+import { formatThreadLink } from "@n9tools/shared/threadLinks";
+import { threadPullRequestUpdatedAtMs } from "@n9tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -107,7 +107,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
-} from "@t4tools/provider-core/server/subagentProjection";
+} from "@n9tools/provider-core/server/subagentProjection";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -601,8 +601,8 @@ const WORKER_CONTRACT_TEXT = [
 ].join("\n");
 
 /**
- * The pstack role a delegated T4 role takes its model from. `general` keeps the parent's model;
- * the mapping is fixed here because role-table labels describe work, not the task roles T4 offers.
+ * The pstack role a delegated N9 role takes its model from. `general` keeps the parent's model;
+ * the mapping is fixed here because role-table labels describe work, not the task roles N9 offers.
  */
 const DELEGATE_ROLE_MODEL_ROLE: Readonly<Partial<Record<OrchestratorMcpTaskRole, string>>> = {
   implementation: "feature, refactoring",
@@ -1529,7 +1529,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
     case "feedback_request":
-      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the T4 team: ${item.feedbackStatus}.`;
+      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the N9 team: ${item.feedbackStatus}.`;
     case "handoff_request":
       return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
         item.failure === undefined
@@ -1811,7 +1811,7 @@ const make = Effect.gen(function* () {
   const resolveProjectTarget = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
     projectId: ProjectId | undefined,
-    missingMessage = "Pass projectId: this MCP client is not running inside a T4 thread.",
+    missingMessage = "Pass projectId: this MCP client is not running inside an N9 thread.",
   ) =>
     projectId !== undefined
       ? Effect.succeed(projectId)
@@ -3032,7 +3032,7 @@ const make = Effect.gen(function* () {
         return yield* failure(
           "invalid_request",
           parent === undefined
-            ? "bindToCurrentThread needs an agent running inside a T4 thread."
+            ? "bindToCurrentThread needs an agent running inside an N9 thread."
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
@@ -3133,7 +3133,7 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             parent === undefined
-              ? "bindToCurrentThread needs an agent running inside a T4 thread."
+              ? "bindToCurrentThread needs an agent running inside an N9 thread."
               : "bindToCurrentThread binds to this thread, which belongs to a different project.",
           );
         }
@@ -4254,7 +4254,7 @@ const make = Effect.gen(function* () {
         : yield* resolveProjectTarget(
             parent,
             input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T4 thread.",
+            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside an N9 thread.",
           );
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);

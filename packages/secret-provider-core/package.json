@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/secret-provider-core",
+  "name": "@n9tools/secret-provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -20,7 +20,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t4tools/contracts": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

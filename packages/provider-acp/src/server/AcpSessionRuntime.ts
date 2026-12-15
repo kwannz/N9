@@ -28,12 +28,12 @@ import * as EffectAcpClient from "effect-acp/client";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
-import { AgentScope, AgentScopeThreadId, RAISE_OOM_SCORE_LINE } from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { AgentScope, AgentScopeThreadId, RAISE_OOM_SCORE_LINE } from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
 
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -1247,7 +1247,7 @@ export class AcpSessionRuntime extends Context.Service<
       payload: unknown,
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   }
->()("@t4tools/provider-acp/server/AcpSessionRuntime") {}
+>()("@n9tools/provider-acp/server/AcpSessionRuntime") {}
 
 interface AcpStartedState extends AcpSessionRuntimeStartResult {}
 

@@ -1,7 +1,7 @@
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
 
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,9 +26,9 @@ import type {
   VcsStatusRemoteResult,
   VcsStatusResult,
   VcsStatusStreamEvent,
-} from "@t4tools/contracts";
-import { GitCommandError, GitManagerError } from "@t4tools/contracts";
-import { applyGitStatusStreamEvent } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { GitCommandError, GitManagerError } from "@n9tools/contracts";
+import { applyGitStatusStreamEvent } from "@n9tools/shared/git";
 
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
@@ -39,7 +39,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
-import { symlinksSupported } from "@t4tools/shared/testing/symlinks";
+import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 

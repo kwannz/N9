@@ -5,10 +5,10 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
   splitsSurrogatePair,
-} from "@t4tools/shared/assistantCitations";
-import { GITHUB_ALERT_MARKER } from "@t4tools/shared/markdownGithubAlerts";
-import { parseThreadLinkHref } from "@t4tools/shared/threadLinks";
-import { replaceComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/assistantCitations";
+import { GITHUB_ALERT_MARKER } from "@n9tools/shared/markdownGithubAlerts";
+import { parseThreadLinkHref } from "@n9tools/shared/threadLinks";
+import { replaceComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";

@@ -50,7 +50,7 @@ export const RoomBot = Schema.Struct({
   runtimeModeLimit: RuntimeMode,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
-  /** Folder slug under the T4 bots root, when this bot is backed by files on disk. */
+  /** Folder slug under the N9 bots root, when this bot is backed by files on disk. */
   sourceDir: Schema.optional(TrimmedNonEmptyString),
   /** Agent name from bot.json, when known. */
   agentHint: Schema.optional(TrimmedNonEmptyString),
@@ -418,7 +418,7 @@ export const RoomContextBlockPayload = Schema.Struct({
   fixedBytes: NonNegativeInt,
   /** Byte length of the unfinished-work, note and pointer part, never above its budget. */
   incrementalBytes: NonNegativeInt,
-  /** The identity section alone, frozen into T4 Harness's static prefix. */
+  /** The identity section alone, frozen into N9 Harness's static prefix. */
   identityText: Schema.String,
   /** FNV-1a hash of `text`; adapters resend an appContext entry only when this changes. */
   blockHash: TrimmedNonEmptyString,

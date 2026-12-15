@@ -7,7 +7,7 @@ import {
   resolveTheme,
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
-import type { ThemeSyntax } from "@t4tools/shared/themePalettes";
+import type { ThemeSyntax } from "@n9tools/shared/themePalettes";
 import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -600,7 +600,7 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
 [data-change-icon="deleted"] {
   color: light-dark(var(--diff-deletion-foreground), var(--diffs-deletion-base)) !important;
 }
-/* The page sets --diff-modified-icon to a muted T4 blue, so the common case stays quiet. */
+/* The page sets --diff-modified-icon to a muted N9 blue, so the common case stays quiet. */
 [data-change-icon="change"],
 [data-change-icon="rename-pure"],
 [data-change-icon="rename-changed"] {

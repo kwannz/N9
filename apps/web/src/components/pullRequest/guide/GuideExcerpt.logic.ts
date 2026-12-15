@@ -2,8 +2,8 @@ import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   excerptExpansionOldContents,
   type DiffRow,
-} from "@t4tools/client-runtime/review-guide-tour";
-import type { PullRequestReviewGuideExcerpt } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/review-guide-tour";
+import type { PullRequestReviewGuideExcerpt } from "@n9tools/contracts";
 
 // Other hunks shift old-side context; expand against an excerpt-matching old side.
 // Loads with the source file's diff, which the loaded contents must reproduce.

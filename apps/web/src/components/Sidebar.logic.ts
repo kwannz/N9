@@ -1,28 +1,28 @@
-import type { EnvironmentServerConfig } from "@t4tools/client-runtime/connection";
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
+import type { EnvironmentServerConfig } from "@n9tools/client-runtime/connection";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
-} from "@t4tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/models";
+import { isShownUnderParent } from "@n9tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
   type ThreadListSection,
-} from "@t4tools/client-runtime/state/thread-list";
+} from "@n9tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   type ThreadListStatusInput,
-} from "@t4tools/client-runtime/state/thread-status";
-import { backgroundWorkHoldsCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestSearchTerms } from "@t4tools/shared/threadPullRequests";
+} from "@n9tools/client-runtime/state/thread-status";
+import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestSearchTerms } from "@n9tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
   type ContextMenuItem,
@@ -31,14 +31,14 @@ import {
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@n9tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
   type ThreadSnoozeShell,
-} from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/thread-settled";
 import {
   activeOrderKeyAt,
   getThreadSortTimestamp,
@@ -47,13 +47,13 @@ import {
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
-} from "@t4tools/client-runtime/state/thread-sort";
+} from "@n9tools/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
-import { THREAD_STATUS_TEXT } from "@t4tools/client-runtime/state/thread-activity-announcement";
+import { THREAD_STATUS_TEXT } from "@n9tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
-import { deadlineAfter, deadlineStore, type ClockStore } from "@t4tools/client-runtime/clock";
+import { deadlineAfter, deadlineStore, type ClockStore } from "@n9tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -1161,7 +1161,7 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@t4tools/client-runtime/state/thread-list";
+export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@n9tools/client-runtime/state/thread-list";
 
 /**
  * Keys the old per-project sidebar saved folder open state under, most
@@ -1225,7 +1225,7 @@ export type SidebarV2TopStatusKind =
   | "working";
 
 export { pinOrderKeyBetween };
-export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t4tools/client-runtime/state/thread-sort";
+export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@n9tools/client-runtime/state/thread-sort";
 
 export function pullRequestMatchesSearchQuery(
   pullRequest: Parameters<typeof threadPullRequestSearchTerms>[0],

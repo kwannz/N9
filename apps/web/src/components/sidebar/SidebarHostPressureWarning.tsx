@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   HostPressureDismissals,
   hideHostPressure,
   shownHostPressureKinds,
-} from "@t4tools/client-runtime/host-pressure-dismissals";
+} from "@n9tools/client-runtime/host-pressure-dismissals";
 import {
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
@@ -14,7 +14,7 @@ import {
   type HostPressureAgent,
   type HostPressureKind,
   hostPressureRanking,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";

@@ -2,7 +2,7 @@ import {
   ProviderSetupError,
   type ProviderAuthState,
   type ProviderInstanceId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AcpErrors from "effect-acp/errors";
 
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
@@ -113,7 +113,7 @@ export interface AntigravityAuthOptions<
   readonly onSignedOut: Effect.Effect<void>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
   readonly usesBrowser?: boolean;
-  /** Undefined when the runtime signs in through ACP `authenticate` and T4's browser helper. */
+  /** Undefined when the runtime signs in through ACP `authenticate` and N9's browser helper. */
   readonly codeLogin?: (input: {
     readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
   }) => Effect.Effect<

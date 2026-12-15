@@ -1,7 +1,7 @@
 import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
-} from "@t4tools/client-runtime/state/composer-dispatch";
+} from "@n9tools/client-runtime/state/composer-dispatch";
 import { msg, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

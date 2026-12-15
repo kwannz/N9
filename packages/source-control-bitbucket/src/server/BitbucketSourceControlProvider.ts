@@ -1,13 +1,13 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { SourceControlProviderError, type ChangeRequest } from "@t4tools/contracts";
+import { SourceControlProviderError, type ChangeRequest } from "@n9tools/contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import type { NormalizedBitbucketPullRequestRecord } from "./bitbucketPullRequests.ts";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
-import type { SourceControlApiDiscoverySpec } from "@t4tools/source-control-core/server/discovery";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
+import type { SourceControlApiDiscoverySpec } from "@n9tools/source-control-core/server/discovery";
 
 const isRepositoryLocatorError = Schema.is(BitbucketApi.BitbucketRepositoryLocatorError);
 

@@ -7,18 +7,18 @@ import {
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
   voiceInputBlocksSubmission,
-} from "@t4tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
+import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@n9tools/contracts";
 import type {
   EnvironmentId,
   EnvironmentSpeechModel,
   EnvironmentSpeechStatus,
   ProjectId,
   SpeechBenchmarkTier,
-} from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { chooseSetupSpeechModel } from "@t4tools/shared/speech";
+} from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { chooseSetupSpeechModel } from "@n9tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, useGT } from "gt-react";

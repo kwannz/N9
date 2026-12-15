@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@n9tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -8,8 +8,8 @@ import {
   type McpAppDisplayMode,
   type McpAppHost,
   type McpAppHostContext,
-} from "@t4tools/client-runtime/mcp-apps";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/mcp-apps";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -18,8 +18,8 @@ import {
   mcpAppAllowAttribute,
   mcpAppFileName,
   type McpAppReference,
-} from "@t4tools/shared/mcpApp";
-import { parseThreadLinkHref, threadLinkCandidates } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/mcpApp";
+import { parseThreadLinkHref, threadLinkCandidates } from "@n9tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
@@ -61,11 +61,11 @@ const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
-// Exclude activation left by input elsewhere in T4.
+// Exclude activation left by input elsewhere in N9.
 const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
-// alone cannot exclude activation from input elsewhere in T4.
+// alone cannot exclude activation from input elsewhere in N9.
 let lastPageInputAt = Number.NEGATIVE_INFINITY;
 if (typeof window !== "undefined") {
   const note = () => {

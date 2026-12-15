@@ -1,4 +1,4 @@
-import { resolveQueuedEditExit } from "@t4tools/client-runtime/queued-run-edit";
+import { resolveQueuedEditExit } from "@n9tools/client-runtime/queued-run-edit";
 import type {
   ChatAttachment,
   ChatFileAttachment,
@@ -9,7 +9,7 @@ import type {
   ModelSelection,
   OrchestrationMessageContext,
   ResponseContextRecord,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,

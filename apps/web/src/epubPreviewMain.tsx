@@ -1,4 +1,4 @@
-import { epubPreviewRequest } from "@t4tools/shared/filePreview";
+import { epubPreviewRequest } from "@n9tools/shared/filePreview";
 import { T } from "gt-react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";

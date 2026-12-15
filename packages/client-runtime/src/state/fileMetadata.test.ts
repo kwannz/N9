@@ -7,7 +7,7 @@ import {
   type FilesystemEntryMetadata,
   type FilesystemGetMetadataInput,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

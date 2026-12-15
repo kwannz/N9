@@ -1,4 +1,4 @@
-import { fileBasename } from "@t4tools/shared/path";
+import { fileBasename } from "@n9tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { createContext, useContext, useEffect, useState } from "react";
 import {

@@ -7,7 +7,7 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-/** Claude Code 未公布默认窗口；T4 自定为 2 分钟并在 3.7 对齐表登记为差异。 */
+/** Claude Code 未公布默认窗口；N9 自定为 2 分钟并在 3.7 对齐表登记为差异。 */
 const DEFAULT_STALL_WINDOW_MS = 120_000;
 export const MAX_STALL_RESTARTS = 5;
 const DEFAULT_STALL_PROBE_INTERVAL_MS = 1_000;

@@ -1,11 +1,11 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t4tools/client-runtime/link-request";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import { offersLinkedEnvironments } from "@n9tools/client-runtime/link-request";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -13,7 +13,7 @@ import {
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
@@ -21,7 +21,7 @@ import type {
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";

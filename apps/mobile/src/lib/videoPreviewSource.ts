@@ -3,8 +3,8 @@ import {
   type AssetResource,
   type ChatFileAttachment,
   type EnvironmentId,
-} from "@t4tools/contracts";
-import { videoMimeType } from "@t4tools/shared/video";
+} from "@n9tools/contracts";
+import { videoMimeType } from "@n9tools/shared/video";
 
 import type { DraftComposerFileAttachment } from "./composerImages";
 import type { MediaActionsSource } from "./mediaActionsSource";

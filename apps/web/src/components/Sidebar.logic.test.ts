@@ -1,9 +1,9 @@
-import { presentThreadShell } from "@t4tools/client-runtime/state/models";
-import { threadKey } from "@t4tools/client-runtime/state/entities";
+import { presentThreadShell } from "@n9tools/client-runtime/state/models";
+import { threadKey } from "@n9tools/client-runtime/state/entities";
 import {
   isThreadWorking as isSidebarThreadWorking,
   sortInboxThreadsByReturn,
-} from "@t4tools/client-runtime/state/thread-inbox";
+} from "@n9tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
@@ -12,7 +12,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
-} from "@t4tools/client-runtime/state/thread-status";
+} from "@n9tools/client-runtime/state/thread-status";
 import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -36,17 +36,17 @@ import {
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
-} from "@t4tools/client-runtime/state/thread-sort";
+} from "@n9tools/client-runtime/state/thread-sort";
 import {
   adjacentGroupMembers,
   placePinnedGroups,
-} from "@t4tools/client-runtime/state/thread-groups";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-groups";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@n9tools/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";

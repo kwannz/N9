@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@t4tools/contracts";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t4tools/shared/composerContextClipboard";
+import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@n9tools/contracts";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@n9tools/shared/composerContextClipboard";
 
 import { toastManager } from "../components/ui/toast";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";

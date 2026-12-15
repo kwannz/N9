@@ -130,7 +130,7 @@ export async function isT4WorkspaceEdit(
   }
 }
 
-// T4 keys "Always allow this session" on this text, so a cut summary ends with the
+// N9 keys "Always allow this session" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
 export function t4ToolInputSummary(input: unknown): string {
   let text: string;

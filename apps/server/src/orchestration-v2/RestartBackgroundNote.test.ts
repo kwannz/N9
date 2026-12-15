@@ -7,7 +7,7 @@ import {
   RunId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -190,7 +190,7 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
 });
 
-it("tells the next turn only after a failed run whose turn T4 interrupted", () => {
+it("tells the next turn only after a failed run whose turn N9 interrupted", () => {
   const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
   const started = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
     run(ordinal, claudeThread, {

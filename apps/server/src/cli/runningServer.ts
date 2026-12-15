@@ -1,4 +1,4 @@
-import { type AuthEnvironmentScope, EnvironmentHttpApi } from "@t4tools/contracts";
+import { type AuthEnvironmentScope, EnvironmentHttpApi } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

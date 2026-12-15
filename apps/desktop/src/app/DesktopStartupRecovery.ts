@@ -1,8 +1,8 @@
 // 职责：后端启动失败时展示自包含恢复窗口，并依据更新状态给出升级/回退/受信 Feed 入口。
 // 边界：只读 DesktopUpdates 状态、写恢复记录并打开受信下载地址；不直接发起更新下载。
 // 不变量：恢复窗口动作仅限白名单；受信 Feed 地址集中来自共享常量，不回退到未校验域名。
-import type { DesktopUpdateState } from "@t4tools/contracts";
-import { DEFAULT_RELEASE_FEED_URL } from "@t4tools/shared/cliRelease";
+import type { DesktopUpdateState } from "@n9tools/contracts";
+import { DEFAULT_RELEASE_FEED_URL } from "@n9tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

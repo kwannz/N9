@@ -1,5 +1,5 @@
-import { parseScopedThreadKey, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { type ScopedThreadRef } from "@t4tools/contracts";
+import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { type ScopedThreadRef } from "@n9tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";

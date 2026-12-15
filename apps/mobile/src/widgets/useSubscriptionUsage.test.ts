@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -68,7 +68,7 @@ vi.mock("../state/server", () => ({
   serverEnvironment: { refreshProviders: { label: "Refresh providers" } },
 }));
 
-vi.mock("@t4tools/client-runtime/state/runtime", () => ({
+vi.mock("@n9tools/client-runtime/state/runtime", () => ({
   runAtomCommand: (
     _registry: unknown,
     _command: unknown,

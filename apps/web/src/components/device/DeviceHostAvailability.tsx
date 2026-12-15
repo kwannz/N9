@@ -1,4 +1,4 @@
-import type { DevicePlatformAvailability } from "@t4tools/contracts";
+import type { DevicePlatformAvailability } from "@n9tools/contracts";
 import { useGT } from "gt-react";
 import { Check, Minus } from "lucide-react";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

@@ -6,7 +6,7 @@ import {
   type PreviewSessionSnapshot,
   ProjectId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
   readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
@@ -33,7 +33,7 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadShell: () => null,
 }));
 vi.mock("./hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t4tools/contracts/settings");
+  const { DEFAULT_CLIENT_SETTINGS } = await import("@n9tools/contracts/settings");
   return {
     getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
     useClientSettings: () => DEFAULT_CLIENT_SETTINGS,

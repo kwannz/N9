@@ -25,7 +25,7 @@ import * as NodeOS from "node:os";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -616,7 +616,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const runI18n = ["@t4tools/desktop", "@t4tools/mobile", "@t4tools/web"].some((app) =>
+  const runI18n = ["@n9tools/desktop", "@n9tools/mobile", "@n9tools/web"].some((app) =>
     affected.includes(app),
   );
   // The affected packages include dependents, so a change is checked against its callers too.
@@ -658,8 +658,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
-    ...(affected.includes("@t4tools/marketing")
-      ? [command("astro check", ["run", "--filter", "@t4tools/marketing", "typecheck"])]
+    ...(affected.includes("@n9tools/marketing")
+      ? [command("astro check", ["run", "--filter", "@n9tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0

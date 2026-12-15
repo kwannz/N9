@@ -1,9 +1,9 @@
 import {
   type ConnectMcpApprovalCall,
   createConnectMcpApprovalCommand,
-} from "@t4tools/client-runtime/state/connectMcpApproval";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/connectMcpApproval";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -11,7 +11,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 
 const connectMcpApproval = createConnectMcpApprovalCommand(connectionAtomRuntime);
 
-/** One agent sign-in call to `environmentId`, sent with this account's T4 Connect session. */
+/** One agent sign-in call to `environmentId`, sent with this account's N9 Connect session. */
 export async function runConnectMcpApproval(
   environmentId: EnvironmentId,
   call: ConnectMcpApprovalCall,

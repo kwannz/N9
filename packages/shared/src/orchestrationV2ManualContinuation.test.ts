@@ -6,7 +6,7 @@ import type {
   OrchestrationV2ThreadProjection,
   RunAttemptId,
   RunId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { unsentManualContinuationSource } from "./orchestrationV2ManualContinuation.ts";
 

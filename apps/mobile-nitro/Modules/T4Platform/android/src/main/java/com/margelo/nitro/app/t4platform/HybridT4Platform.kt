@@ -565,10 +565,10 @@ class HybridT4Platform : HybridT4PlatformSpec() {
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT4PlatformSpec.Companion {
-    const val EXTRA_NOTIFICATION_BODY = "com.t4tools.nitrotrial.NOTIFICATION_BODY"
+    const val EXTRA_NOTIFICATION_BODY = "com.n9tools.nitrotrial.NOTIFICATION_BODY"
     const val EXTRA_SHORTCUT_HREF = T4AndroidAppShortcutsStore.EXTRA_SHORTCUT_HREF
     private const val STARTUP_TAG = "T4Startup"
-    private const val PERMS_PREFS = "com.t4tools.nitrotrial.permissions"
+    private const val PERMS_PREFS = "com.n9tools.nitrotrial.permissions"
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"
     private val DIGESTS = setOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -785,8 +785,8 @@ private object AndroidStartupPrefetch {
 
 private object AndroidSecureStore {
   private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-  private const val KEY_ALIAS = "com.t4tools.nitrotrial.secure-store.v1"
-  private const val PREFS_NAME = "com.t4tools.nitrotrial.secure-store"
+  private const val KEY_ALIAS = "com.n9tools.nitrotrial.secure-store.v1"
+  private const val PREFS_NAME = "com.n9tools.nitrotrial.secure-store"
   private const val AES_GCM = "AES/GCM/NoPadding"
   private const val IV_BYTES = 12
   private const val TAG_BITS = 128

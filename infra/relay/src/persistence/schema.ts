@@ -7,7 +7,7 @@ import type {
   RelayHostRequestReported,
   RelayHostRequestStatus,
   RelayManagedEndpointOrigin,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import {
   bigint,
   boolean,
@@ -71,7 +71,7 @@ export const relayEnvironmentLinks = pgTable(
   {
     userId: varchar("user_id", { length: 191 }).notNull(),
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
-    environmentLabel: text("environment_label").notNull().default("T4 Environment"),
+    environmentLabel: text("environment_label").notNull().default("N9 Environment"),
     environmentPublicKey: text("environment_public_key").notNull(),
     endpointHttpBaseUrl: text("endpoint_http_base_url").notNull(),
     endpointWsBaseUrl: text("endpoint_ws_base_url").notNull(),

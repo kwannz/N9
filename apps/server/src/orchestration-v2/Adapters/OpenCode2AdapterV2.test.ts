@@ -1,6 +1,6 @@
 import * as NodeURL from "node:url";
-import { toolOutputImages } from "@t4tools/shared/toolOutput";
-import { T4_MCP_TOOL_NAMES } from "@t4tools/shared/t4McpToolPresentation";
+import { toolOutputImages } from "@n9tools/shared/toolOutput";
+import { T4_MCP_TOOL_NAMES } from "@n9tools/shared/t4McpToolPresentation";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -26,7 +26,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderReplayEntry,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -41,23 +41,23 @@ import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import { TestClock } from "effect/testing";
 
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t4tools/shared/toolOutput";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@n9tools/shared/toolOutput";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
   t4McpServerName,
-} from "@t4tools/provider-opencode/testing";
+} from "@n9tools/provider-opencode/testing";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { openCode2ReplayRuntime } from "./OpenCode2AdapterV2.testkit.ts";
 import {
   makeProviderReplayGate,
   type ProviderReplayGate,
-} from "@t4tools/provider-testing/replayGate";
+} from "@n9tools/provider-testing/replayGate";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 const WORK = "/work/opencode2";
@@ -920,7 +920,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           ],
           { replayGate: gate },
         );
-        const items: Array<import("@t4tools/contracts").OrchestrationV2TurnItem> = [];
+        const items: Array<import("@n9tools/contracts").OrchestrationV2TurnItem> = [];
         const shellStarted = yield* Deferred.make<void>();
         const terminal = yield* runtime.events.pipe(
           Stream.tap((e) =>
@@ -1375,7 +1375,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       const watch = yield* watchBackgroundTurn(runtime);
       yield* runtime.startTurn(withLineage(thread));
       yield* watch.attached;
-      // The child's nested T4 MCP results live under the root thread and outlive its turn.
+      // The child's nested N9 MCP results live under the root thread and outlive its turn.
       const childResult = { message: "Child note" };
       yield* mcpSessions.recordToolResult(threadId, "send_to_user", childResult, {
         sentMessage: childResult.message,
@@ -2059,7 +2059,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  it.effect("breaks the thread and forgets it when the session was deleted outside T4", () =>
+  it.effect("breaks the thread and forgets it when the session was deleted outside N9", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
@@ -2138,7 +2138,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  it.effect("declines a form T4 cannot show with the reason, instead of leaving it open", () =>
+  it.effect("declines a form N9 cannot show with the reason, instead of leaving it open", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
@@ -3586,7 +3586,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  it.effect("re-registers T4 MCP each turn and drops its instructions when adding fails", () =>
+  it.effect("re-registers N9 MCP each turn and drops its instructions when adding fails", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* mcpSessions.set({
@@ -3743,7 +3743,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
           ...prompt,
-          // An external server keeps its MCP servers while T4's event stream reconnects.
+          // An external server keeps its MCP servers while N9's event stream reconnects.
           ...reconnected({}, "succeeded"),
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", null),
@@ -3778,7 +3778,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  // regression: #16142 OpenCode 2 threads were missing T4's MCP tools
+  // regression: #16142 OpenCode 2 threads were missing N9's MCP tools
   it.effect("names each thread's MCP server within OpenCode's limits, one name per thread", () =>
     Effect.gen(function* () {
       const project = "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258";
@@ -5061,7 +5061,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           sessionID: SESSION,
           item: { type: "user", payload: { text, files: [] }, delivery: "steer" },
         });
-      // T4's own prompt can be admitted after a failed submit ended its turn.
+      // N9's own prompt can be admitted after a failed submit ended its turn.
       const late = `msg_t4_turn_${SESSION}:attempt:late`;
       const { runtime, thread } = yield* resumed([
         prompt(late, "mine"),

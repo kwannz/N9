@@ -1,5 +1,5 @@
-import { isClearComposerCommand, parseSideChatCommand } from "@t4tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t4tools/shared/usageLimits";
+import { isClearComposerCommand, parseSideChatCommand } from "@n9tools/shared/composerTrigger";
+import { isUsageLimitsCommand } from "@n9tools/shared/usageLimits";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 

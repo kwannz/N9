@@ -1,4 +1,4 @@
-import type { ApplicationStoredEvent, ThreadId } from "@t4tools/contracts";
+import type { ApplicationStoredEvent, ThreadId } from "@n9tools/contracts";
 
 import {
   isSubagentTranscriptEvent,

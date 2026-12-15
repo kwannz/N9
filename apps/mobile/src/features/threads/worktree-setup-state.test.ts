@@ -1,5 +1,5 @@
-import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@t4tools/contracts";
-import { resolveVisibleWorktreeSetup } from "@t4tools/client-runtime/worktree-setup";
+import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@n9tools/contracts";
+import { resolveVisibleWorktreeSetup } from "@n9tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";

@@ -1,10 +1,10 @@
 // 职责：t4_dynamic_workflow 按需返回的作者指南文本（模型可见，随产品分发，不占常驻工具列表）。
-// 边界：只描述脚本接口、限制与质量模式；不包含 T4 工具名，脚本在哪个产品里都能跑。
+// 边界：只描述脚本接口、限制与质量模式；不包含 N9 工具名，脚本在哪个产品里都能跑。
 // 不变量：最终一段必须说明“脚本的返回值就是回到线程的结果”；示例脚本必须能通过预检。
 
 /**
  * 作者指南由工具以 `guide: true` 返回，而不是注册成常驻工具或技能：
- * T4 没有技能分发机制，按需返回对所有 provider 一视同仁。
+ * N9 没有技能分发机制，按需返回对所有 provider 一视同仁。
  */
 export const DYNAMIC_WORKFLOW_GUIDE = `# Writing a dynamic workflow
 
@@ -96,7 +96,7 @@ Top-level await works. The file is JavaScript, not TypeScript. Do not use \`impo
 
 A user can save a finished run as a named command. Project commands live in the nearest existing
 \`.claude/workflows/\` folder between the working directory and the repository root; personal ones
-in T4's own \`dynamic-workflows/\` folder (\`~/.claude/workflows/\` is read-only, so both sides of a
+in N9's own \`dynamic-workflows/\` folder (\`~/.claude/workflows/\` is read-only, so both sides of a
 machine share commands). When the user writes \`/name\` followed by arguments (for example
 \`/triage-issues 1024 1025\`), run that saved command instead of writing a new script: pass \`name\`
 to the workflow tool and put the rest of the line into \`args\` as structured data, such as

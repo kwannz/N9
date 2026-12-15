@@ -5,7 +5,7 @@ import {
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@t4tools/shared/orchestrationV2ThreadError";
+} from "@n9tools/shared/orchestrationV2ThreadError";
 import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -28,12 +28,12 @@ import {
   orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   isPullRequestWatchTask,
-} from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
@@ -41,9 +41,9 @@ import {
   getProviderOptionStatedValue,
   resolveSelectableModel,
   withLegacyUltracodeEffort,
-} from "@t4tools/shared/model";
-import { unsentManualContinuationSource } from "@t4tools/shared/orchestrationV2ManualContinuation";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/shared/model";
+import { unsentManualContinuationSource } from "@n9tools/shared/orchestrationV2ManualContinuation";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
 import {

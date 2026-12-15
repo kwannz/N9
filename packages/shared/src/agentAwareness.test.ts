@@ -5,8 +5,8 @@ import type {
   OrchestrationV2ThreadShell,
   Project,
   ThreadId,
-} from "@t4tools/contracts";
-import { ProviderInstanceId, RuntimeRequestId } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";

@@ -1,9 +1,9 @@
 import { useGT, plural, part } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t4tools/client-runtime/link-request";
-import { peerLinkHealth } from "@t4tools/client-runtime/state/peerLinks";
+import { offersLinkedEnvironments } from "@n9tools/client-runtime/link-request";
+import { peerLinkHealth } from "@n9tools/client-runtime/state/peerLinks";
 import { useFocusEffect } from "@react-navigation/native";
-import { AuthAccessReadScope, type EnvironmentId } from "@t4tools/contracts";
+import { AuthAccessReadScope, type EnvironmentId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useCallback, useContext, useState } from "react";
 import { AppState, View } from "react-native";

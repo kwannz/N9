@@ -10,12 +10,12 @@ import {
   DesktopAppActivationResponse,
   type DesktopAppActivationPlatform,
   type DesktopAppActivationRequest,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   resolveDesktopAppControlAddress,
   type DesktopAppControlAddress,
-} from "@t4tools/shared/desktopAppControl";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/shared/desktopAppControl";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,7 +37,7 @@ export class DesktopAppSshUnsupportedError extends Schema.TaggedError<DesktopApp
   {},
 ) {
   override get message(): string {
-    return "`t4 app` only controls a desktop app on the same machine. It cannot run over SSH.";
+    return "`n9 app` only controls a desktop app on the same machine. It cannot run over SSH.";
   }
 }
 
@@ -46,7 +46,7 @@ export class DesktopAppPlatformUnsupportedError extends Schema.TaggedError<Deskt
   { platform: Schema.String },
 ) {
   override get message(): string {
-    return `\`t4 app\` is not supported on ${this.platform}.`;
+    return `\`n9 app\` is not supported on ${this.platform}.`;
   }
 }
 
@@ -60,7 +60,7 @@ export class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnr
   },
 ) {
   override get message(): string {
-    return "Could not reach the N9 desktop app. Start or update the desktop app on this machine, then run `t4 app` again. A running N9 server is not enough.";
+    return "Could not reach the N9 desktop app. Start or update the desktop app on this machine, then run `n9 app` again. A running N9 server is not enough.";
   }
 }
 

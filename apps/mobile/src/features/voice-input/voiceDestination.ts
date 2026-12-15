@@ -8,7 +8,7 @@ import {
   type EnvironmentId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type VoiceTranscriptionDestination,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   getEnvironmentSpeechModels,
   getCloudSpeechKeys,
@@ -19,10 +19,10 @@ import {
   prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
-import { effectiveSpeechLanguage } from "@t4tools/shared/speech";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
+import { effectiveSpeechLanguage } from "@n9tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";

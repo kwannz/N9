@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type TerminalSummary } from "@t4tools/contracts";
-import { selectRunningSubprocessTerminalIds } from "@t4tools/client-runtime/state/terminal";
+import { EnvironmentId, ThreadId, type TerminalSummary } from "@n9tools/contracts";
+import { selectRunningSubprocessTerminalIds } from "@n9tools/client-runtime/state/terminal";
 import { AsyncResult } from "effect/reactivity";
 
 import { selectKnownTerminalSessions } from "./terminalSessions";

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId } from "@n9tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

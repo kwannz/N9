@@ -7,7 +7,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";

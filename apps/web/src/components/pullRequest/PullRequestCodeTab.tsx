@@ -6,14 +6,14 @@ import {
   withPullRequestDiffFold,
   type FileDiffFoldChoices,
   type PullRequestDiffFolds,
-} from "@t4tools/client-runtime/pull-request-diff-fold";
+} from "@n9tools/client-runtime/pull-request-diff-fold";
 import {
   parsePullRequestAnchor,
   pullRequestDiffPathMatches,
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
-} from "@t4tools/shared/pullRequestAnchor";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/shared/pullRequestAnchor";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
@@ -33,8 +33,8 @@ import type {
   PullRequestReviewThread,
   PullRequestThreadCommentsResult,
   ScopedThreadRef,
-} from "@t4tools/contracts";
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@n9tools/contracts";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -83,11 +83,11 @@ import {
 import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
-} from "@t4tools/client-runtime/pull-request-editing";
-import { fileDiffRows } from "@t4tools/client-runtime/review-guide-tour";
-import { isTestChangedFile } from "@t4tools/shared/changedFileKind";
-import { orderDiffFilesForReview } from "@t4tools/client-runtime/diff-file-order";
-import { isWorkspaceImagePreviewPath } from "@t4tools/shared/mediaPreview";
+} from "@n9tools/client-runtime/pull-request-editing";
+import { fileDiffRows } from "@n9tools/client-runtime/review-guide-tour";
+import { isTestChangedFile } from "@n9tools/shared/changedFileKind";
+import { orderDiffFilesForReview } from "@n9tools/client-runtime/diff-file-order";
+import { isWorkspaceImagePreviewPath } from "@n9tools/shared/mediaPreview";
 import {
   buildFileDiffContentVersion,
   buildFileDiffIdentityKey,
@@ -154,7 +154,7 @@ import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
-import { hasCutLines } from "@t4tools/shared/diffCutLines";
+import { hasCutLines } from "@n9tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import {
   nextPendingReviewCommentId,

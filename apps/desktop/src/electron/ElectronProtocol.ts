@@ -19,8 +19,24 @@ export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t4code";
 const DESKTOP_DEVELOPMENT_SCHEME = "t4code-dev";
 
+// The renderer origin keeps the legacy scheme: renaming it would orphan the origin's storage and
+// the auth return URLs and link parsers in @n9tools/shared that validate it.
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+}
+
+const DESKTOP_LINK_SCHEME_PATTERN = /^n9(-[a-z]+)?:/iu;
+
+/** Schemes the OS routes to this app: the N9 link scheme first, then the legacy scheme old links use. */
+export function getDesktopLinkSchemes(isDevelopment: boolean): ReadonlyArray<string> {
+  return isDevelopment ? ["n9-dev", DESKTOP_DEVELOPMENT_SCHEME] : ["n9", DESKTOP_PRODUCTION_SCHEME];
+}
+
+/** Rewrites an `n9:` or `n9-<channel>:` link onto the legacy scheme the shared link parsers read. */
+export function canonicalizeDesktopAppLink(value: string): string {
+  const match = DESKTOP_LINK_SCHEME_PATTERN.exec(value);
+  if (!match) return value;
+  return `${DESKTOP_PRODUCTION_SCHEME}${(match[1] ?? "").toLowerCase()}:${value.slice(match[0].length)}`;
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {
@@ -68,7 +84,7 @@ export class ElectronProtocol extends Context.Service<
       input: DesktopProtocolRegistrationInput,
     ) => Effect.Effect<void, ElectronProtocolRegistrationError, Scope.Scope>;
   }
->()("@t4tools/desktop/electron/ElectronProtocol") {}
+>()("@n9tools/desktop/electron/ElectronProtocol") {}
 
 function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInput): string {
   const clerkOrigin = input.clerkFrontendApiHostname

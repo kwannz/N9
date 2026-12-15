@@ -1,6 +1,6 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
-import type { WorkflowRunSubject } from "@t4tools/contracts";
+import type { WorkflowRunSubject } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -72,7 +72,7 @@ export interface RunFilter {
   readonly keyPrefix?: string | undefined;
   readonly kind?: string | undefined;
   readonly tag?: string | undefined;
-  /** A subject's kind and key, or a web address matched as `t4 workflow list --subject` does. */
+  /** A subject's kind and key, or a web address matched as `n9 workflow list --subject` does. */
   readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
   /** Only runs listed after the run with this id. */
   readonly before?: string | undefined;

@@ -3,9 +3,9 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { MAX_SOCKET_ACK_WINDOW } from "@t4tools/shared/socketFrameParts";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { MAX_SOCKET_ACK_WINDOW } from "@n9tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -325,7 +325,7 @@ export const make = Effect.gen(function* () {
     },
   };
 
-  // Publishing opt-in, relay links and uptime change at runtime (also from the `t4 connect` CLI),
+  // Publishing opt-in, relay links and uptime change at runtime (also from the `n9 connect` CLI),
   // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;

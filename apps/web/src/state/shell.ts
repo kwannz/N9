@@ -1,19 +1,19 @@
 import {
   AVAILABLE_CONNECTION_STATE,
   connectionProjectionPhase,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
   createShellEnvironmentAtoms,
   type EnvironmentShellState,
   type EnvironmentShellStatus,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
-} from "@t4tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/connections";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";

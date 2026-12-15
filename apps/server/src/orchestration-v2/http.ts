@@ -3,8 +3,8 @@ import {
   EnvironmentHttpApi,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
-} from "@t4tools/contracts";
-import { dedupeHistoryPageBodies } from "@t4tools/shared/orchestrationV2DedupedBodies";
+} from "@n9tools/contracts";
+import { dedupeHistoryPageBodies } from "@n9tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

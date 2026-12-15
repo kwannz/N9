@@ -1,12 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   EnvironmentId,
   type IssueTrackerKind,
   ProjectId,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { useContext } from "react";

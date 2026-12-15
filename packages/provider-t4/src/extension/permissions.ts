@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, t4code/no-global-process-runtime -- Pi extensions run outside Effect and read the host process and filesystem directly.
-// 职责：T4 Harness 的 Pi 权限绑定：把 harness-core 的纯求值接到 tool_call，并读取本地策略与项目规则。
+// 职责：N9 Harness 的 Pi 权限绑定：把 harness-core 的纯求值接到 tool_call，并读取本地策略与项目规则。
 // 边界：运行在 Pi 进程内，只读 Pi 公开扩展 API、环境变量与本地文件；不访问网络、不写文件。
 // 不变量：读取或解析失败一律 fail closed 到询问；项目层 allow 永不生效；不可逆操作与受保护路径的审批文案每次唯一。
 
@@ -20,8 +20,8 @@ import {
   tighteningRules,
   type PermissionPolicy,
   type PermissionRule,
-} from "@t4tools/harness-core/permissions";
-import { T4_PERMISSIONS_ACTIVE_GLOBAL } from "@t4tools/provider-pi/extension/constants";
+} from "@n9tools/harness-core/permissions";
+import { T4_PERMISSIONS_ACTIVE_GLOBAL } from "@n9tools/provider-pi/extension/constants";
 
 /** Pi 注入扩展共享的模式变量，与 provider-pi 的常量保持一致。 */
 export const T4_HARNESS_PI_RUNTIME_MODE_ENV = "T4_PI_RUNTIME_MODE";
@@ -29,7 +29,7 @@ export const T4_HARNESS_MANAGED_MAX_MODE_ENV = "T4_HARNESS_MANAGED_MAX_MODE";
 export const T4_HARNESS_PERMISSION_POLICY_ENV = "T4_HARNESS_PERMISSION_POLICY";
 export const T4_HARNESS_PROJECT_PERMISSIONS_ENV = "T4_HARNESS_PROJECT_PERMISSIONS";
 export const T4_HARNESS_T4_HOME_ENV = "T4_HARNESS_T4_HOME";
-/** `--base-dir` 的等价环境变量：service 安装把它设成真实 T4 主目录。 */
+/** `--base-dir` 的等价环境变量：service 安装把它设成真实 N9 主目录。 */
 export const T4_HARNESS_T4CODE_HOME_ENV = "T4CODE_HOME";
 export const T4_HARNESS_PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
@@ -240,7 +240,7 @@ function projectRulesPath(env: Readonly<Record<string, string | undefined>>, cwd
 const RUNTIME_GENERATION = NodeCrypto.randomBytes(6).toString("hex");
 
 /**
- * 截断的长输入必须带上完整内容的摘要：T4 的「本会话始终允许」按审批文案去重，
+ * 截断的长输入必须带上完整内容的摘要：N9 的「本会话始终允许」按审批文案去重，
  * 只保留前 4000 字符会让共享前缀、不同尾部的两次调用得到同一张审批卡。
  */
 function toolInputSummary(input: unknown): string {
@@ -256,7 +256,7 @@ function toolInputSummary(input: unknown): string {
 }
 
 /**
- * 不可逆与受保护路径的每次审批都带唯一序号与运行时世代：T4 的「本会话始终允许」按文案去重，
+ * 不可逆与受保护路径的每次审批都带唯一序号与运行时世代：N9 的「本会话始终允许」按文案去重，
  * 而 Pi 进程重启、扩展重载、会话重建后序号会归零；世代一换，旧文案就不能再自动放行。
  */
 function approvalDetail(
@@ -360,7 +360,7 @@ export function createT4HarnessPermissionEnforcer(
     try {
       const kind = permissionToolKind(event.toolName);
       const root = (await options.realpath(ctx.cwd).catch(() => undefined)) ?? ctx.cwd;
-      // T4 的主目录可由 --base-dir / T4CODE_HOME 迁移；只认 ~/.t4 会把真实主目录当普通工作区。
+      // N9 的主目录可由 --base-dir / T4CODE_HOME 迁移；只认 ~/.t4 会把真实主目录当普通工作区。
       const configuredT4Home =
         envValue(options.env, T4_HARNESS_T4_HOME_ENV) ??
         envValue(options.env, T4_HARNESS_T4CODE_HOME_ENV);

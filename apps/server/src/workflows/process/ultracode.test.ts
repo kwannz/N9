@@ -9,7 +9,7 @@ import {
   type ModelCapabilities,
   type ProviderOptionSelection,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 

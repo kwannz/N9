@@ -1,6 +1,6 @@
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { environmentThreadShells, threadEnvironment } from "../state/threads";

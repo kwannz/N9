@@ -2,7 +2,7 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   getCloneDirectoryName,
   projectSubdirectory,
-} from "@t4tools/client-runtime/operations/projects";
+} from "@n9tools/client-runtime/operations/projects";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -11,8 +11,8 @@ import {
   type ScopedThreadRef,
   type ThreadHandoffProjectChoice,
   type TurnItemId,
-} from "@t4tools/contracts";
-import { withoutRemoteUrlCredentials } from "@t4tools/shared/cloneUrl";
+} from "@n9tools/contracts";
+import { withoutRemoteUrlCredentials } from "@n9tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 

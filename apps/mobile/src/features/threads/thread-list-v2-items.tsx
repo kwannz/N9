@@ -1,5 +1,5 @@
-import { formatModelSlugName } from "@t4tools/shared/model";
-import type { ThreadGroupRow } from "@t4tools/client-runtime/state/thread-groups";
+import { formatModelSlugName } from "@n9tools/shared/model";
+import type { ThreadGroupRow } from "@n9tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -23,19 +23,19 @@ import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentThreadSearchMatch } from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentThreadSearchMatch } from "@n9tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
-} from "@t4tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t4tools/contracts";
-import { toServerClock } from "@t4tools/client-runtime/clock";
-import type { SnoozePresetSetting } from "@t4tools/contracts/settings";
-import { canSnooze, type SnoozePreset } from "@t4tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t4tools/client-runtime/state/thread-status";
-import { threadChipCopyTarget } from "@t4tools/client-runtime/thread-reference";
+} from "@n9tools/client-runtime/state/models";
+import { type EnvironmentId, type EnvironmentMachineKind } from "@n9tools/contracts";
+import { toServerClock } from "@n9tools/client-runtime/clock";
+import type { SnoozePresetSetting } from "@n9tools/contracts/settings";
+import { canSnooze, type SnoozePreset } from "@n9tools/client-runtime/state/thread-settled";
+import { shouldRecedeThreadListRow } from "@n9tools/client-runtime/state/thread-status";
+import { threadChipCopyTarget } from "@n9tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
@@ -56,13 +56,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { groupIconFallbacks } from "@t4tools/client-runtime/state/project-grouping";
+import { groupIconFallbacks } from "@n9tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
   ThreadListV2ProjectFolderListItem,
   ThreadListV2ProjectFolderMoreListItem,
   ThreadListV2Variant,
-} from "@t4tools/client-runtime/state/thread-list";
+} from "@n9tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   ProviderIcon,
@@ -93,7 +93,7 @@ import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regenerati
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   threadListV2ShowMoreAccessibilityLabel,
@@ -124,7 +124,7 @@ import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
-} from "@t4tools/client-runtime/thread-row-layout";
+} from "@n9tools/client-runtime/thread-row-layout";
 
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.

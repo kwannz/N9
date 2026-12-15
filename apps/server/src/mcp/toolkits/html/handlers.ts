@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t4tools/contracts";
+import { OrchestratorMcpFailure } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -55,7 +55,7 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
 });
 
 const handlers = {
-  // Local-file access limits this host browser to T4-launched agents.
+  // Local-file access limits this host browser to N9-launched agents.
   html_preview: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

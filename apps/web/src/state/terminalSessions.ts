@@ -6,7 +6,7 @@ import {
   selectRunningSubprocessTerminalIds,
   type KnownTerminalSession,
   type TerminalSessionState,
-} from "@t4tools/client-runtime/state/terminal";
+} from "@n9tools/client-runtime/state/terminal";
 import {
   EnvironmentId,
   ThreadId,
@@ -14,7 +14,7 @@ import {
   AuthTerminalOperateScope,
   TerminalAttachInput,
   type TerminalSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

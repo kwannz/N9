@@ -1,14 +1,14 @@
 import {
   parseGitRemoteHost,
   unknownRemoteProvider,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import {
   probeSourceControlProvider,
   refineUnknownRemoteProvider,
-} from "@t4tools/source-control-core/server/discovery";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
-import { processOutput } from "@t4tools/source-control-testing/TestSourceControlHost";
+} from "@n9tools/source-control-core/server/discovery";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
+import { processOutput } from "@n9tools/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

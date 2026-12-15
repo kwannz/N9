@@ -4,7 +4,7 @@
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -107,7 +107,7 @@ export const machineLoad = Effect.gen(function* () {
 const COMPETING = /^(node|node-MainThread|t4|claude|codex|vite|pnpm)/;
 
 /**
- * CPU seconds of every node, T4, claude or codex process outside this script's own tree, keyed by
+ * CPU seconds of every node, N9, claude or codex process outside this script's own tree, keyed by
  * pid and start time so a reused pid is a new process. Linux only; elsewhere none, and the run
  * records only the load average.
  */
@@ -165,7 +165,7 @@ const load1 = Effect.gen(function* () {
 
 /**
  * Starts watching the machine for one run; the returned effect reads what competed with it: the
- * highest 1-minute load seen and the cores other T4, node and agent processes kept busy.
+ * highest 1-minute load seen and the cores other N9, node and agent processes kept busy.
  */
 export const watchMachine = Effect.gen(function* () {
   const startedAt = yield* nowMs;

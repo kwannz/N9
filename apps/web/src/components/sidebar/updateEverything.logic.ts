@@ -1,8 +1,8 @@
 import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
-} from "@t4tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t4tools/client-runtime/state/server";
+} from "@n9tools/client-runtime/contract-labels";
+import type { ServerUpdateState } from "@n9tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
@@ -10,9 +10,9 @@ import {
   type ProviderDriverKind,
   type ServerConfig,
   type ServerSelfUpdateCapability,
-} from "@t4tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+} from "@n9tools/contracts";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

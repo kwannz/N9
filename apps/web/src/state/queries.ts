@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
@@ -14,15 +14,15 @@ import {
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   trimAsciiWhitespace,
-} from "@t4tools/contracts";
-import { messageSearchTokens } from "@t4tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t4tools/shared/String";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t4tools/client-runtime/state/vcs";
+} from "@n9tools/contracts";
+import { messageSearchTokens } from "@n9tools/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@n9tools/shared/String";
+import { mergeBranchRefPages, type VcsRefTarget } from "@n9tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2GetTurnItemResult,
@@ -33,7 +33,7 @@ import type {
   TurnItemId,
   VcsListRefsResult,
   VcsRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";

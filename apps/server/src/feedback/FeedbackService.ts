@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import type { ThreadId } from "@t4tools/contracts";
+import type { ThreadId } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";

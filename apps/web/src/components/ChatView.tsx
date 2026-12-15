@@ -1,5 +1,5 @@
 import { m } from "../i18n/messages";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
@@ -7,16 +7,16 @@ import {
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t4tools/shared/usageLimits";
-import { queuedRunEditBlockedReason } from "@t4tools/client-runtime/queued-run-edit";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
+import { queuedRunEditBlockedReason } from "@n9tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
   announcedRun,
   isDetailBehindShell,
-} from "@t4tools/client-runtime/state/thread-activity-announcement";
+} from "@n9tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
   hasThreadStartCheckpoint,
@@ -61,17 +61,17 @@ import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
   partitionProjectionSubagents,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import {
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
-import { subagentRequest } from "@t4tools/client-runtime/state/threads";
+import { subagentRequest } from "@n9tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
-import { resolveWorktreeRepositorySelection } from "@t4tools/client-runtime/state/thread-repositories";
-import { visibleThreadPullRequests } from "@t4tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t4tools/contracts";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import { resolveWorktreeRepositorySelection } from "@n9tools/client-runtime/state/thread-repositories";
+import { visibleThreadPullRequests } from "@n9tools/shared/threadPullRequests";
+import type { UsageLimitSourceSnapshots } from "@n9tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -84,7 +84,7 @@ import {
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -112,7 +112,7 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -129,17 +129,17 @@ import {
   limitRecoveryOwnsSnooze,
   deriveTaskListNow,
   findLatestTaskList,
-} from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
   workflowOpeningParentThreadId,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
   threadCanSteer,
   threadSupportsProviderHandoff,
-} from "@t4tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t4tools/client-runtime/handoff";
+} from "@n9tools/client-runtime/state/thread-workflows";
+import { resolvePendingHandoff } from "@n9tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -147,18 +147,18 @@ import {
   isCompleteTurnItemRow,
   shouldShowLoadEarlierControl,
   type CodexFeedbackSubmission,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
-import { formatModelSlugName, resolveSelectableModel } from "@t4tools/shared/model";
-import { projectScriptCwd, resolveProjectScripts } from "@t4tools/shared/projectScripts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { orchestrationV2WorktreePending } from "@t4tools/shared/orchestrationV2ThreadError";
-import { resolveTerminalSessionLabel } from "@t4tools/shared/terminalLabelsCopy";
+} from "@n9tools/client-runtime/environment";
+import { formatModelSlugName, resolveSelectableModel } from "@n9tools/shared/model";
+import { projectScriptCwd, resolveProjectScripts } from "@n9tools/shared/projectScripts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { orchestrationV2WorktreePending } from "@n9tools/shared/orchestrationV2ThreadError";
+import { resolveTerminalSessionLabel } from "@n9tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
@@ -189,7 +189,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -249,7 +249,7 @@ import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
-import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t4tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@n9tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
@@ -286,7 +286,7 @@ import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadA
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import {
   isSameSidebarThreadRef,
   useSidebarPendingFileDropStore,
@@ -306,7 +306,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
-import { revisionedQuery } from "@t4tools/client-runtime/state/revisionedQuery";
+import { revisionedQuery } from "@n9tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
@@ -315,7 +315,7 @@ import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
 import {
   type EnvironmentPresentation,
@@ -367,7 +367,7 @@ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
-import { sideThreadComposer, sideThreadKindOf } from "@t4tools/client-runtime/side-thread";
+import { sideThreadComposer, sideThreadKindOf } from "@n9tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
@@ -415,7 +415,7 @@ import {
   keptProviderTurns,
   latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
-} from "@t4tools/client-runtime/state/context-window";
+} from "@n9tools/client-runtime/state/context-window";
 import {
   MOBILE_COMPOSER_VIEW_TRANSITION_NAME,
   MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
@@ -457,8 +457,8 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
-import { threadRuntimeIsActive, type ThreadStructure } from "@t4tools/client-runtime/state/shell";
-import { resolveUnstartedThreadModelSelection } from "@t4tools/client-runtime/state/unstarted-thread-model";
+import { threadRuntimeIsActive, type ThreadStructure } from "@n9tools/client-runtime/state/shell";
+import { resolveUnstartedThreadModelSelection } from "@n9tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import {
@@ -484,7 +484,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
-import type { CodexArtifactTemplate } from "@t4tools/shared/codexArtifactTemplates";
+import type { CodexArtifactTemplate } from "@n9tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];

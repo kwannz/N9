@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment, ProviderInstanceId } from "@t4tools/contracts";
+import type { ProviderInstanceEnvironment, ProviderInstanceId } from "@n9tools/contracts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -9,7 +9,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 
 const decodeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ binding: Schema.String, authenticated: Schema.Boolean })),

@@ -11,13 +11,13 @@ import {
   type ServerConfig,
   type ServerProviderModel,
   type ThreadId,
-} from "@t4tools/contracts";
-import { webhookFilterDraftsChanged } from "@t4tools/client-runtime/scheduled-task-webhook";
-import { withImplicitFastModeDefault } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { webhookFilterDraftsChanged } from "@n9tools/client-runtime/scheduled-task-webhook";
+import { withImplicitFastModeDefault } from "@n9tools/shared/model";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
-} from "@t4tools/shared/projectSettings";
+} from "@n9tools/shared/projectSettings";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

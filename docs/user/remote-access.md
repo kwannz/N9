@@ -7,7 +7,7 @@ Drive N9 from your phone, browser (`app.t4.codes`), or another desktop app while
 N9 Connect links your host to your other devices without router port-forwarding.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **N9 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
-- **CLI / headless host**: Run `t4 up` (or `t4 connect` / `t4 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t4 status [--json]`.
+- **CLI / headless host**: Run `n9 up` (or `n9 connect` / `n9 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `n9 status [--json]`.
 - **Other devices**: Sign in to the same N9 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 ### Add a machine without signing in on it
@@ -15,20 +15,20 @@ N9 Connect links your host to your other devices without router port-forwarding.
 On the machine you want to add, run this command with a verified email address on your N9 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
 
 ```sh
-t4 connect --for you@example.com
+n9 connect --for you@example.com
 ```
 
 Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **N9 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
 
-Run `t4 connect request status` to check progress or `t4 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
+Run `n9 connect request status` to check progress or `n9 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
 ### Name your environments
 
-Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `t4 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `n9 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
 
 ### Approve new devices
 
-By default, any device signed into your N9 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t4 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t4 auth connect-device revoke <code>`.
+By default, any device signed into your N9 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `n9 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `n9 auth connect-device revoke <code>`.
 
 ### More machines with T4 Chat
 
@@ -37,7 +37,7 @@ Free N9 Connect accounts can link up to **3 host machines** (phones and browsers
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `t4 up --lan` (background service) or `t4 serve --lan` (foreground), then run `t4 pair` to generate a QR code / pairing URL (`t4code://pair` opens directly in the desktop app).
+- **CLI host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`t4code://pair` opens directly in the desktop app).
 - **Hosted web app (`app.t4.codes`)**: Requires an HTTPS endpoint (N9 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
@@ -52,7 +52,7 @@ Routes N9 finds for a machine you added through N9 Connect still sign in through
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
-- **CLI**: Run `t4 serve --tailscale-serve` or `t4 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+- **CLI**: Run `n9 serve --tailscale-serve` or `n9 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
 ### Balance new threads across machines
 
@@ -64,11 +64,11 @@ N9 learns which machines stay online. A machine that is online less than 22 hour
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). N9 downloads its runtime to `~/.t4/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). N9 downloads its runtime to `~/.n9/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
-- Revoke unused SSH sessions in **Settings → Sharing & access** or `t4 auth session revoke <id>`.
+- Revoke unused SSH sessions in **Settings → Sharing & access** or `n9 auth session revoke <id>`.
 - If you open the N9 app on the host itself while a server started over SSH uses the host's default N9 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer N9 version is left running, and the app explains how to stop it.
 
 ## Browser on a remote environment
@@ -80,23 +80,23 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Open on this device (mobile)**: Tap **Open on this device** on a streamed `localhost` tab or long-press a `localhost` link in chat for native touch scrolling.
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
 - **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
-- **Local servers**: N9 lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T4CODE_PORT_DISCOVERY=0`.
+- **Local servers**: N9 lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `N9_PORT_DISCOVERY=0`.
 
 ### Browser host setup
 
 The first server browser tab downloads ~120 MB headless Chromium (shared with [HTML renders](./html-renders.md)). On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
 
 ```sh
-sudo t4 browser setup
+sudo n9 browser setup
 ```
 
-This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the N9 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
+This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the N9 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `N9_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
 
 ## Link another environment
 
 Link two N9 machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
-1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t4 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `n9 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
@@ -132,10 +132,10 @@ Over a link with less than full access, the thread arrives limited the way that 
 
 ## Manage or revoke access
 
-Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t4 auth --help`.
+Manage pairing links and active client sessions in **Settings → Sharing & access** or via `n9 auth --help`.
 
-- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t4 pair`, `t4 auth pairing create`, or `t4 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from N9 Connect**: Open your account menu → **N9 Connect → Deregister** (or `t4 connect unlink` / `t4 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `n9 pair`, `n9 auth pairing create`, or `n9 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
+- **Deregister from N9 Connect**: Open your account menu → **N9 Connect → Deregister** (or `n9 connect unlink` / `n9 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only

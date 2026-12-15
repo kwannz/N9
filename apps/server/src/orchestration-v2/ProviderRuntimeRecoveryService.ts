@@ -1,4 +1,4 @@
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import {
   CommandId,
   isProviderNativeSubagentThread,
@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -34,7 +34,7 @@ import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
-} from "@t4tools/provider-core/server/subagentProjection";
+} from "@n9tools/provider-core/server/subagentProjection";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,

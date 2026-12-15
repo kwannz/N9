@@ -28,14 +28,14 @@ Set `T4CODE_CHANNEL=nightly` for nightly builds or `T4CODE_VERSION=<ver>` to pin
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
 | Start server and open web app | `t4` (or `t4 ./my-project`)                                             |
-| Start server without browser  | `t4 serve`                                                              |
-| Set up remote access          | `t4 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t4 service install` ([Background service](./background-service.md))    |
-| Update                        | `t4 update`                                                             |
-| Reclaim database space        | `t4 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t4 uninstall`                                                          |
+| Start server without browser  | `n9 serve`                                                              |
+| Set up remote access          | `n9 up` ([Remote access](./remote-access.md))                           |
+| Run in the background         | `n9 service install` ([Background service](./background-service.md))    |
+| Update                        | `n9 update`                                                             |
+| Reclaim database space        | `n9 doctor` ([Details](./background-service.md#reclaim-database-space)) |
+| Uninstall                     | `n9 uninstall`                                                          |
 
-If `t4` reports a server is already running, connect with `t4 pair` or pass a separate `--base-dir`. Run `t4 --help` for all commands.
+If `t4` reports a server is already running, connect with `n9 pair` or pass a separate `--base-dir`. Run `n9 --help` for all commands.
 
 ### Intel Macs
 
@@ -68,7 +68,7 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 
 The desktop app bundles `t4` and sets it up on first launch (manage anytime under **Settings → About → t4 command**). Use **Add to PATH** if needed, then open a new terminal.
 
-- **Open a folder in the running desktop app**: Run `t4 app` (or `t4 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
+- **Open a folder in the running desktop app**: Run `n9 app` (or `n9 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 
 ### Windows Subsystem for Linux
 
@@ -107,21 +107,21 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 If a working CLI times out during N9's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
 
 ```bash
-T4CODE_CODEX_PROBE_TIMEOUT_MS=60000 T4CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t4 serve
+N9_CODEX_PROBE_TIMEOUT_MS=60000 N9_CLAUDE_PROBE_TIMEOUT_MS=60000 n9 serve
 ```
 
-| Provider     | Environment variable                   |
-| ------------ | -------------------------------------- |
-| Codex        | `T4CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude       | `T4CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Grok Build   | `T4CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity  | `T4CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Kiro         | `T4CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx           | `T4CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi           | `T4CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code    | `T4CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode     | `T4CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry | `T4CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Provider     | Environment variable               |
+| ------------ | ---------------------------------- |
+| Codex        | `N9_CODEX_PROBE_TIMEOUT_MS`        |
+| Claude       | `N9_CLAUDE_PROBE_TIMEOUT_MS`       |
+| Grok Build   | `N9_CURSOR_PROBE_TIMEOUT_MS`       |
+| Antigravity  | `N9_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
+| Kiro         | `N9_KIRO_PROBE_TIMEOUT_MS`         |
+| fx           | `N9_FX_PROBE_TIMEOUT_MS`           |
+| Pi           | `N9_PI_PROBE_TIMEOUT_MS`           |
+| Muse Code    | `N9_MUSE_PROBE_TIMEOUT_MS`         |
+| OpenCode     | `N9_OPENCODE_PROBE_TIMEOUT_MS`     |
+| ACP Registry | `N9_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 
 ## Next steps
 

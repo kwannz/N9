@@ -26,7 +26,7 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const hook = `${project}/.git/hooks/post-commit`;
-        // Hold the real index after Git has recorded the commit, before T4 syncs the selected paths.
+        // Hold the real index after Git has recorded the commit, before N9 syncs the selected paths.
         yield* fs.writeFileString(
           hook,
           '#!/bin/sh\n: > "$(git rev-parse --absolute-git-dir)/index.lock"\n',

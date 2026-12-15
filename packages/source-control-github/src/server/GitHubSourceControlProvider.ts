@@ -2,7 +2,7 @@ import {
   requireSettingsSecretLiteral,
   SourceControlFailureReason,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -27,11 +27,11 @@ import {
   type ChangeRequest,
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
-} from "@t4tools/contracts";
-import { normalizeGitRemoteUrl } from "@t4tools/shared/git";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import { isSshRemoteUrl } from "@t4tools/shared/sourceControl";
+} from "@n9tools/contracts";
+import { normalizeGitRemoteUrl } from "@n9tools/shared/git";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import { isSshRemoteUrl } from "@n9tools/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -51,14 +51,14 @@ import {
   resolveGitHubRepository,
   type GitHubRepositoryLocator,
 } from "./gitHubRepositoryResolution.ts";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
 import {
   effectiveGitHubAccount,
   findAuthenticatedGitHubAccount,
   parseGitHubAuthStatus,
   type GitHubAuthStatusAccount,
 } from "./gitHubAuthStatus.ts";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
@@ -67,13 +67,13 @@ import {
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
   type SourceControlManagedCliDiscoverySpec,
-} from "@t4tools/source-control-core/server/discovery";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
+} from "@n9tools/source-control-core/server/discovery";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
 import {
   parseGitRemoteHost,
   readSourceControlHostSettings,
   unknownRemoteProvider,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -1155,7 +1155,7 @@ export const make = Effect.gen(function* () {
         return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
       },
     ),
-    // `gh pr create` run in the checkout, as an agent in a T4 worktree often does, takes its base
+    // `gh pr create` run in the checkout, as an agent in an N9 worktree often does, takes its base
     // from this key.
     recordBranchBase: Effect.fn("GitHubSourceControlProvider.recordBranchBase")(function ({
       cwd,

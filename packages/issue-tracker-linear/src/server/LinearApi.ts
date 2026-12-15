@@ -19,8 +19,8 @@ import {
 import { HttpClient } from "effect/http";
 import * as Headers from "effect/http/Headers";
 import { LINEAR_KIND } from "../shared/issueUrl.ts";
-import { IssueTrackerError } from "@t4tools/source-control-core/server/IssueTracker";
-import * as IssueTrackerHost from "@t4tools/source-control-core/server/IssueTrackerHost";
+import { IssueTrackerError } from "@n9tools/source-control-core/server/IssueTracker";
+import * as IssueTrackerHost from "@n9tools/source-control-core/server/IssueTrackerHost";
 
 import type {
   CommentCreateInput,
@@ -157,15 +157,15 @@ export class LinearApi extends Context.Service<
       IssueTrackerError
     >;
   }
->()("@t4tools/issue-tracker-linear/server/LinearApi") {}
+>()("@n9tools/issue-tracker-linear/server/LinearApi") {}
 
 /** The API key a call is sent with: the stored one, or a new one being vetted. */
 class LinearToken extends Context.Service<LinearToken, string>()(
-  "@t4tools/issue-tracker-linear/server/LinearApi/LinearToken",
+  "@n9tools/issue-tracker-linear/server/LinearApi/LinearToken",
 ) {}
 
 class LinearAuth extends GraphQLMiddleware.Service<LinearAuth, { requires: LinearToken }>()(
-  "@t4tools/issue-tracker-linear/server/LinearApi/LinearAuth",
+  "@n9tools/issue-tracker-linear/server/LinearApi/LinearAuth",
 ) {}
 
 const LinearGroup = LinearApiGraphQLGroup.middleware(LinearAuth);

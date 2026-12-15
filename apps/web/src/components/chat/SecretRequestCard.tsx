@@ -13,19 +13,19 @@ import {
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
-} from "@t4tools/client-runtime/secret-request";
+} from "@n9tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { hasFeatureFlag } from "@t4tools/client-runtime/state/server";
+import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,

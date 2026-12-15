@@ -1,4 +1,4 @@
-import { rememberSearchQuery } from "@t4tools/client-runtime/search-query-history";
+import { rememberSearchQuery } from "@n9tools/client-runtime/search-query-history";
 
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 

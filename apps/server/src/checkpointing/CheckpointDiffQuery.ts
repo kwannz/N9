@@ -8,7 +8,7 @@ import {
   type OrchestrationGetTurnDiffResult as OrchestrationGetTurnDiffResultType,
   type ThreadId,
   type ThreadTurnRepositoryDiff,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

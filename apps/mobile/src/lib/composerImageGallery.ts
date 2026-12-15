@@ -1,5 +1,5 @@
-import { imageMimeType } from "@t4tools/shared/image";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { imageMimeType } from "@n9tools/shared/image";
+import type { EnvironmentId } from "@n9tools/contracts";
 import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
 import { isFileBackedComposerAttachment, type DraftComposerAttachment } from "./composerImages";
 import { remoteAttachmentImageSource } from "./filePreviewGallery";

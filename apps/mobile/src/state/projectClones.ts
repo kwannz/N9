@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedProjectKey, scopedProjectKey } from "@t4tools/client-runtime/environment";
+import { parseScopedProjectKey, scopedProjectKey } from "@n9tools/client-runtime/environment";
 import type {
   EnvironmentId,
   ProjectCloneSnapshot,
   ProjectId,
   ScopedProjectRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";

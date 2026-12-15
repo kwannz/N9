@@ -24,10 +24,10 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   withTrackedPermissionToolCall,
-} from "@t4tools/provider-acp/server/runtimeModel";
-import { acpToolCallDiffPatch } from "@t4tools/provider-acp/server/adapter";
-import { acpChangedPathsOfToolCall } from "@t4tools/provider-acp/server/clientPolicy";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t4tools/shared/toolOutput";
+} from "@n9tools/provider-acp/server/runtimeModel";
+import { acpToolCallDiffPatch } from "@n9tools/provider-acp/server/adapter";
+import { acpChangedPathsOfToolCall } from "@n9tools/provider-acp/server/clientPolicy";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@n9tools/shared/toolOutput";
 
 const isSessionNotification = Schema.is(AcpWireSchema.SessionNotification);
 
@@ -879,7 +879,7 @@ describe("Antigravity tool results", () => {
     );
   });
 
-  it("keeps bounded screenshot bytes from T4 MCP tool results", () => {
+  it("keeps bounded screenshot bytes from N9 MCP tool results", () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
     const tooLarge = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
@@ -1018,7 +1018,7 @@ describe("Antigravity served reads", () => {
       },
     }).update;
 
-  it("credits a read T4 served before the agent announced it", () => {
+  it("credits a read N9 served before the agent announced it", () => {
     const reads = makeAntigravityReadRepair();
     reads.attempted("/repo/a.ts", true);
     const announced = reads.repair({
@@ -1040,7 +1040,7 @@ describe("Antigravity served reads", () => {
     });
   });
 
-  it("drops agy's toolSummary from T4 MCP call arguments only", () => {
+  it("drops agy's toolSummary from N9 MCP call arguments only", () => {
     const t4Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({

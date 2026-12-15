@@ -12,18 +12,18 @@ import {
   type SourceControlRepositoryVisibility,
   type VcsError,
   type VcsProcessExitFailureKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import { AzureCliInstallLocation } from "./azureCliLauncher.ts";
 import {
   decodeAzureDevOpsPullRequestJson,
   decodeAzureDevOpsPullRequestListJson,
   type NormalizedAzureDevOpsPullRequestRecord,
 } from "./azureDevOpsPullRequests.ts";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
 
 // Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
 export const AZ_TIMEOUT_MS = 120_000;
@@ -225,7 +225,7 @@ export class AzureDevOpsCli extends Context.Service<
       readonly args: ReadonlyArray<string>;
       readonly timeoutMs?: number;
       readonly maxOutputBytes?: number;
-      /** The remote T4 selected; without one, the checkout's primary remote scopes the command. */
+      /** The remote N9 selected; without one, the checkout's primary remote scopes the command. */
       readonly remoteUrl?: string;
       readonly stdin?: string;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
@@ -292,7 +292,7 @@ export class AzureDevOpsCli extends Context.Service<
       readonly remoteUrl?: string;
     }) => Effect.Effect<string | null, AzureDevOpsCliError>;
   }
->()("@t4tools/source-control-azure-devops/server/AzureDevOpsCli") {}
+>()("@n9tools/source-control-azure-devops/server/AzureDevOpsCli") {}
 
 /** The pull request number in `42`, `#42` or a pull request URL. */
 function normalizeChangeRequestId(reference: string): string | null {
@@ -385,7 +385,7 @@ function decodeAzureDevOpsJson<S extends Schema.Top>(
   );
 }
 
-/** The remote that scopes `az` when T4 selected none, from `git remote -v` output. */
+/** The remote that scopes `az` when N9 selected none, from `git remote -v` output. */
 export function primaryRemoteUrl(output: string) {
   if (!output.endsWith("\n")) return null;
   const remotes = new Map<string, string>();

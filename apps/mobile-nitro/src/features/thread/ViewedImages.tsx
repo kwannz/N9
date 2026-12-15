@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveViewedImageAsset } from "@t4tools/client-runtime/work-log/presentation";
-import type { EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
-import { fileBasename } from "@t4tools/shared/path";
+import { resolveViewedImageAsset } from "@n9tools/client-runtime/work-log/presentation";
+import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
+import { fileBasename } from "@n9tools/shared/path";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";

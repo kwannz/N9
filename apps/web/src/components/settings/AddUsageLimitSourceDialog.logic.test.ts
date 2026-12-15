@@ -1,5 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t4tools/contracts";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@n9tools/contracts";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";

@@ -1,7 +1,7 @@
 // 职责：房间置顶记事 room_pins 的服务端存取：正文规范化、条数与字节上限校验、按房间读取。
 // 边界：只碰 room_pins 表；作者由调用方给出（人直接写，bot 通过移交单的 pin 字段写），不解析模型输出。
 // 不变量：超过条数或总字节上限的追加不改表；每条置顶正文非空且带作者；读取顺序按写入时间稳定。
-import { BotId, RoomId, type RoomMessageAuthor, type RoomPin } from "@t4tools/contracts";
+import { BotId, RoomId, type RoomMessageAuthor, type RoomPin } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";

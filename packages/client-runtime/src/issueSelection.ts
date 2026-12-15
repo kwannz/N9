@@ -1,5 +1,5 @@
-import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t4tools/contracts";
-import { foldSearchText } from "@t4tools/shared/path";
+import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@n9tools/contracts";
+import { foldSearchText } from "@n9tools/shared/path";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 

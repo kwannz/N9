@@ -10,11 +10,11 @@ import {
   preloadThreadT4BotsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import { m, type MessageResolver } from "../i18n/messages";
-import { parseScopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   useProjects,
   useQuietThreadShell,
@@ -24,7 +24,7 @@ import {
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -34,9 +34,9 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
-} from "@t4tools/contracts";
-import { getTerminalLabel } from "@t4tools/shared/terminalLabelsCopy";
-import { formatSubagentDisplayTitle } from "@t4tools/client-runtime/state/subagent-display";
+} from "@n9tools/contracts";
+import { getTerminalLabel } from "@n9tools/shared/terminalLabelsCopy";
+import { formatSubagentDisplayTitle } from "@n9tools/client-runtime/state/subagent-display";
 import {
   closestCenter,
   DndContext,
@@ -115,7 +115,7 @@ import {
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
-import { faviconUrlForOrigin } from "@t4tools/shared/favicon";
+import { faviconUrlForOrigin } from "@n9tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
@@ -201,7 +201,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
-  /** Absent where T4 Bots are off or unavailable. */
+  /** Absent where N9 Bots are off or unavailable. */
   onAddT4Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
@@ -400,7 +400,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
-  /** Absent where T4 Bots are not offered. */
+  /** Absent where N9 Bots are not offered. */
   onAddT4Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;

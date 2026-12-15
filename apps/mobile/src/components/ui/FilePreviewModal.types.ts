@@ -1,4 +1,4 @@
-import type { AssetResource, EnvironmentId } from "@t4tools/contracts";
+import type { AssetResource, EnvironmentId } from "@n9tools/contracts";
 
 import type { FileBackedComposerAttachment } from "../../lib/composerImages";
 import type { AttachPreviewFile, MediaActionsSource } from "../../lib/mediaActionsSource";

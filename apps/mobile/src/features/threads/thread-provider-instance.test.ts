@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ServerConfig } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId, type ServerConfig } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { Atom, AtomRegistry } from "effect/reactivity";
 

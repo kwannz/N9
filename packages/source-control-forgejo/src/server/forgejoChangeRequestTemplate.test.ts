@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

@@ -17,7 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
@@ -52,7 +52,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
-import { formatComposerContextReference } from "@t4tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@n9tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,

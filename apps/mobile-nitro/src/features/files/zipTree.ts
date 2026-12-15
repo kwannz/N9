@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t4tools/shared/path";
+import { foldSearchText } from "@n9tools/shared/path";
 import { msg, part as gtPart, plural } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";

@@ -6,7 +6,7 @@ import {
   type ProviderOptionSelection,
   type ScopedThreadRef,
   type ServerProviderModel,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentValue,
@@ -14,7 +14,7 @@ import {
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
   withImplicitFastModeDefault,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";

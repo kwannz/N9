@@ -1,8 +1,8 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
-import { environmentIdsKey, resetCreditFailureText } from "@t4tools/client-runtime/state/usage";
+import { environmentIdsKey, resetCreditFailureText } from "@n9tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
-import { normalizeProviderAccentColor } from "@t4tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderAccentColor } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -11,7 +11,7 @@ import {
   type ServerProvider,
   type ServerProviderResetCredits,
   type ServerProviderUsageWindow,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type ResetCreditChoice,
   paceOf,
@@ -19,8 +19,8 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   resetCountdown,
-} from "@t4tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t4tools/shared/usageLimitsCopy";
+} from "@n9tools/shared/usageLimits";
+import { formatDuration, limitsNotice, resetCreditChoices } from "@n9tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";

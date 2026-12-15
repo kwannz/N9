@@ -1,4 +1,4 @@
-import { filePreviewResponseSize } from "@t4tools/client-runtime/file-preview";
+import { filePreviewResponseSize } from "@n9tools/client-runtime/file-preview";
 import { PreviewError } from "./previewFailure";
 
 export async function readBoundedDocument(

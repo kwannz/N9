@@ -7,7 +7,7 @@ import {
   RoomMemberId,
   type RoomMessageAuthor,
   type RoomTellHandoff,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { renderRoomContextBlock } from "../../../apps/server/src/rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../../../apps/server/src/rooms/roomSummary.ts";

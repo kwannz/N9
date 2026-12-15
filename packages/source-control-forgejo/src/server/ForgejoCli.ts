@@ -14,12 +14,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as NodePath from "node:path";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessExitError } from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import type { SourceControlProviderContext } from "@t4tools/source-control-core/server/SourceControlProvider";
+import { VcsProcessExitError } from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import type { SourceControlProviderContext } from "@n9tools/source-control-core/server/SourceControlProvider";
 
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -219,7 +219,7 @@ export class ForgejoCli extends Context.Service<
       input: ForgejoApiInput,
     ) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, ForgejoCliError>;
   }
->()("@t4tools/source-control-forgejo/server/ForgejoCli") {}
+>()("@n9tools/source-control-forgejo/server/ForgejoCli") {}
 
 export const NO_DEFAULT_GT_SERVER =
   "Several gt servers are signed in and gt's default server has no account. Choose one with `gt config set default_host <server-url>`.";

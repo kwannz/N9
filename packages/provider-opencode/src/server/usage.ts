@@ -1,14 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
 import * as NodeFSP from "node:fs/promises";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import {
   totalTokens,
   type ProviderUsageReader,
   type UsageRecord,
-} from "@t4tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+} from "@n9tools/provider-core/server/usage";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -8,7 +8,7 @@ import type {
   VcsProcessExitFailureKind,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -140,4 +140,4 @@ export class SourceControlHost extends Context.Service<
       ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
     };
   }
->()("@t4tools/source-control-core/server/SourceControlHost") {}
+>()("@n9tools/source-control-core/server/SourceControlHost") {}

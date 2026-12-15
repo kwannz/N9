@@ -5,9 +5,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { routineSpan } from "@t4tools/shared/observability";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { routineSpan } from "@n9tools/shared/observability";
 
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",

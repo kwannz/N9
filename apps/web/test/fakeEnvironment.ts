@@ -31,15 +31,15 @@ import {
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   ConnectionAttemptError,
   ConnectionCatalogEntry,
   EnvironmentConnectionLease,
   RouteCheck,
-} from "@t4tools/client-runtime/connection";
-import type { WsRpcProtocolClient } from "@t4tools/client-runtime/rpc";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t4tools/shared/keybindings";
+} from "@n9tools/client-runtime/connection";
+import type { WsRpcProtocolClient } from "@n9tools/client-runtime/rpc";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n9tools/shared/keybindings";
 import { APP_VERSION } from "~/branding";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

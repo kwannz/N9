@@ -1,9 +1,9 @@
-import type { ProjectFaviconTarget } from "@t4tools/client-runtime/project-favicon-cache";
+import type { ProjectFaviconTarget } from "@n9tools/client-runtime/project-favicon-cache";
 import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   projectFaviconResource,
-} from "@t4tools/client-runtime/state/assets";
+} from "@n9tools/client-runtime/state/assets";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";

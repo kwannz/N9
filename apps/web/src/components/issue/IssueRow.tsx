@@ -1,4 +1,4 @@
-import type { EnvironmentIssueEntry } from "@t4tools/client-runtime/issue-list";
+import type { EnvironmentIssueEntry } from "@n9tools/client-runtime/issue-list";
 import { CheckCircle2Icon, CircleDashedIcon, MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 

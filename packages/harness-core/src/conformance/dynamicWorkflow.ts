@@ -134,7 +134,7 @@ export function evaluateC11(observation: C11Observation): ProbeVerdictCheck {
 
 /**
  * 工具准入：只有记录为 pass 的模型拿到 t4_dynamic_workflow。没有记录（尚未跑过 C11）
- * 同样拒绝，符合「未过 C11 的模型看不到工具」；非 T4 Harness 线程不调用本函数。
+ * 同样拒绝，符合「未过 C11 的模型看不到工具」；非 N9 Harness 线程不调用本函数。
  */
 export function admitDynamicWorkflow(
   verdict: DynamicWorkflowProbeVerdict | undefined,

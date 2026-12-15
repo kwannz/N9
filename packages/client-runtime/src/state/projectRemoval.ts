@@ -1,4 +1,4 @@
-import { isListedThreadLineage } from "@t4tools/contracts";
+import { isListedThreadLineage } from "@n9tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";

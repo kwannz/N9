@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
-import { compareSemverVersions } from "@t4tools/shared/semver";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
 import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
 
-// The fields of the server's `server-runtime.json` that identify the owner of a T4 home.
+// The fields of the server's `server-runtime.json` that identify the owner of an N9 home.
 const HomeOwnerRuntimeState = Schema.Struct({
   pid: Schema.Int,
   port: Schema.Int,
@@ -43,7 +43,7 @@ const isProcessAlive = (pid: number): boolean => {
 };
 
 /**
- * Whether a server holds the T4 home's ownership lock (an exclusive transaction on
+ * Whether a server holds the N9 home's ownership lock (an exclusive transaction on
  * `server-owner.sqlite`). A read-only read is refused with SQLITE_BUSY only while it is held.
  */
 const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(function* () {
@@ -85,7 +85,7 @@ export const awaitHomeOwnershipRelease = Effect.fn("DesktopHomeOwner.awaitHomeOw
   }),
 );
 
-/** The live server recorded as owning the desktop's T4 home. Only call once the ownership lock is known held: a live PID alone may be reused. */
+/** The live server recorded as owning the desktop's N9 home. Only call once the ownership lock is known held: a live PID alone may be reused. */
 export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -114,7 +114,7 @@ const isSshLaunchedServe = (pid: number) =>
   );
 
 /**
- * A server that a T4 app on another machine launched over SSH, recorded as `managed`
+ * A server that an N9 app on another machine launched over SSH, recorded as `managed`
  * under `<home>/ssh-launch/<key>/`. A newer one may have migrated the database past this app.
  */
 const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(function* (
@@ -148,7 +148,7 @@ const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(fu
 });
 
 /**
- * Stops a server that another machine's T4 app launched over SSH on this home, so this app
+ * Stops a server that another machine's N9 app launched over SSH on this home, so this app
  * can own it. That app restarts its server through the launch script, which waits on the launch
  * lock held here until this app's backend owns the home, and then adopts that backend instead.
  */
@@ -206,7 +206,7 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
 );
 
 /**
- * Whether this app can own its T4 home: the lock frees within the release grace, or its owner is
+ * Whether this app can own its N9 home: the lock frees within the release grace, or its owner is
  * reclaimable from SSH. Reclaim is retried because an SSH server may record itself while we wait.
  */
 export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {

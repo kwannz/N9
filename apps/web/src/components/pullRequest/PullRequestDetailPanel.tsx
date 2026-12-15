@@ -6,17 +6,17 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
-} from "@t4tools/shared/pullRequestAnchor";
-import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t4tools/client-runtime/state/pull-requests";
-import { normalizeThreadPullRequestKey } from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/shared/pullRequestAnchor";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@n9tools/client-runtime/state/pull-requests";
+import { normalizeThreadPullRequestKey } from "@n9tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -31,7 +31,7 @@ import {
   type PullRequestSummary,
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   ArrowDownUpIcon,
   ArrowLeftIcon,
@@ -86,7 +86,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";

@@ -4,10 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@t4tools/contracts";
-import type * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t4tools/shared/logging";
-import { errorTag } from "@t4tools/shared/observability";
+import type { ThreadId } from "@n9tools/contracts";
+import type * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@n9tools/shared/logging";
+import { errorTag } from "@n9tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

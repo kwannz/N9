@@ -1,10 +1,10 @@
-import type { ChangeRequestTerminology } from "@t4tools/client-runtime/source-control-clients";
+import type { ChangeRequestTerminology } from "@n9tools/client-runtime/source-control-clients";
 import {
   EnvironmentId,
   ProjectId,
   type PullRequestListEntry,
   type PullRequestSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react-native";

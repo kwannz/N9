@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/scripts",
+  "name": "@n9tools/scripts",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,10 +12,10 @@
     "@effect/platform-node": "catalog:",
     "@electron/asar": "^4.3.0",
     "@electron/osx-sign": "2.7.0",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-testing": "workspace:*",
-    "@t4tools/shared": "workspace:*",
-    "@t4tools/tailscale": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-testing": "workspace:*",
+    "@n9tools/shared": "workspace:*",
+    "@n9tools/tailscale": "workspace:*",
     "agent-device": "0.22.0",
     "e2e": "0.24.0",
     "effect": "catalog:",

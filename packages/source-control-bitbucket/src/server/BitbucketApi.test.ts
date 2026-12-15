@@ -1,4 +1,4 @@
-import { SecretProviderId, SourceControlProviderKind } from "@t4tools/contracts";
+import { SecretProviderId, SourceControlProviderKind } from "@n9tools/contracts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -12,9 +12,9 @@ import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 

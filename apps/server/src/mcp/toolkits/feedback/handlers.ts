@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t4tools/contracts";
+import { OrchestratorMcpFailure } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../../../feedback/FeedbackReport.ts";

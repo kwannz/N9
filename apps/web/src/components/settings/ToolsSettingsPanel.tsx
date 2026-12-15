@@ -9,10 +9,10 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { writeAgentMcpServerOff } from "@t4tools/client-runtime/state/server";
-import { isAgentMcpServerOff } from "@t4tools/shared/agentTools";
+import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
+import { isAgentMcpServerOff } from "@n9tools/shared/agentTools";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
@@ -72,7 +72,7 @@ const SUBGRID_ROW =
 
 /**
  * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
- * T4 holds for them, and the servers agents load from their own configs, ready to add.
+ * N9 holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
@@ -794,7 +794,7 @@ function AgentMcpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
-  /** The agents' own servers T4's agent sessions skip, by name. */
+  /** The agents' own servers N9's agent sessions skip, by name. */
   readonly serversOff: ReadonlyArray<string>;
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
@@ -899,7 +899,7 @@ function AgentMcpServerRows({
     ),
     configs,
   );
-  // A server turned off from a notice may come from a file T4 doesn't read, such as a plugin's.
+  // A server turned off from a notice may come from a file N9 doesn't read, such as a plugin's.
   const found = new Set(query.data.servers.map((server) => server.name));
   const unlisted =
     shown === "all" ? serversOff.filter((name) => isOff(name) && !found.has(name)) : [];
@@ -1030,7 +1030,7 @@ function AgentMcpServerRows({
                     label={gt`Already in N9.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    <T context="agent MCP server already added to T4">Added</T>
+                    <T context="agent MCP server already added to N9">Added</T>
                   </SharedTooltipTrigger>
                 ) : unsupported ? (
                   <SharedTooltipTrigger
@@ -1054,7 +1054,7 @@ function AgentMcpServerRows({
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >
-                      <T context="verb, adds an agent's MCP server to T4">Add</T>
+                      <T context="verb, adds an agent's MCP server to N9">Add</T>
                     </Button>
                   </EditControl>
                 )}

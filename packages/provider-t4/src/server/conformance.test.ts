@@ -1,16 +1,16 @@
-// 职责：T4 Harness 准入的缓存与运行测试：端点失效、按模型合并、假模型得 C（I25）、未观测探针不分档。
-// 边界：传输是脚本化的；存储用 Effect 的临时目录，不触真实端点与 T4 数据库。
+// 职责：N9 Harness 准入的缓存与运行测试：端点失效、按模型合并、假模型得 C（I25）、未观测探针不分档。
+// 边界：传输是脚本化的；存储用 Effect 的临时目录，不触真实端点与 N9 数据库。
 // 不变量：换端点后旧档位不复用；报告逐探针记录耗时与 token；C 档被流程模式拒绝；
 // 线路层自报未观测的 C3/C8 不进 results，也不让档位超过 B。
 
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { profileFromReport, admitProcessMode } from "@t4tools/harness-core/conformance/tiering";
+import { profileFromReport, admitProcessMode } from "@n9tools/harness-core/conformance/tiering";
 import {
   type ProbeId,
   PROBE_IDS,
   type ProbeObservations,
-} from "@t4tools/harness-core/conformance/probes";
+} from "@n9tools/harness-core/conformance/probes";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

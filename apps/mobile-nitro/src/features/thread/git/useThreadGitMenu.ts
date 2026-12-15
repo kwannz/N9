@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t4tools/client-runtime/state/models";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { resolveMergeBackTargetThreadId } from "@t4tools/client-runtime/state/thread-relationships";
-import { resolveLatestMergeBackRun } from "@t4tools/client-runtime/state/thread-workflows";
-import { resolveQuickAction } from "@t4tools/client-runtime/state/vcs";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/models";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { resolveMergeBackTargetThreadId } from "@n9tools/client-runtime/state/thread-relationships";
+import { resolveLatestMergeBackRun } from "@n9tools/client-runtime/state/thread-workflows";
+import { resolveQuickAction } from "@n9tools/client-runtime/state/vcs";
 import {
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
@@ -12,9 +12,9 @@ import {
   selectInlineLinkedPullRequests,
   threadPullRequestKeyOf,
   truncateEnd,
-} from "@t4tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef, VcsStatusResult } from "@t4tools/contracts";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+} from "@n9tools/client-runtime/thread-pull-requests";
+import type { ScopedThreadRef, VcsStatusResult } from "@n9tools/contracts";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";

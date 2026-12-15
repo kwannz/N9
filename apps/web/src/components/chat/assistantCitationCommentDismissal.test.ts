@@ -3,11 +3,11 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

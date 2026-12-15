@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t4tools/contracts";
+import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { FEEDBACK_TRACE_TURNS, type FeedbackTrace, resolveT4ToolName } from "./FeedbackReport.ts";
@@ -21,7 +21,7 @@ export const FEEDBACK_TRACE_ITEM_TYPES = [
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 // Claude and Codex namespace or mark tools from other MCP servers; other harnesses name them
-// like built-ins, so there every tool that is not T4's could be one.
+// like built-ins, so there every tool that is not N9's could be one.
 const NAMES_BUILT_IN_TOOLS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 const BUILT_IN_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 /** Every tool from the user's other MCP servers, whose names describe their setup. */

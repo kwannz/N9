@@ -2,7 +2,7 @@
 // 边界与依赖：只读 SQLite 投影表；具体 key 匹配、额外列/条件与 schema 解码由调用方注入。
 // 核心不变量：只返回未删除且非 side-chat 的线程，按 updatedAt DESC, id ASC 排序；过滤值全部使用绑定参数。
 
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";

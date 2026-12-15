@@ -6,7 +6,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";

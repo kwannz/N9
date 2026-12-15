@@ -1,4 +1,4 @@
-import { LSOF_LOCAL_HOST_TOKENS } from "@t4tools/shared/preview";
+import { LSOF_LOCAL_HOST_TOKENS } from "@n9tools/shared/preview";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 

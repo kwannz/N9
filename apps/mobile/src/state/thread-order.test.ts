@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import type { Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

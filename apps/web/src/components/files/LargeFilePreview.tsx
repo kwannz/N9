@@ -1,7 +1,7 @@
 // 职责：展示大文件完整预览，按大小/类型分流到高亮源码、分块 Markdown 或 Worker 纯文本查看器。
 // 边界：只协调预览分支与加载状态；下载统计在 fullFileText，分块与虚拟化在 ChunkedMarkdown。
 // 不变量：预览字节/行数估算必须缓存，避免每次渲染重复编码；Markdown 分块必须异步下发 Worker 并提供回退。
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";

@@ -1,12 +1,12 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import {
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
   type EnvironmentId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -33,7 +33,7 @@ import {
   settleAsyncResult,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,

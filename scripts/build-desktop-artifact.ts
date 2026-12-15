@@ -18,14 +18,14 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
-import { fromYaml } from "@t4tools/shared/schemaYaml";
+import { fromYaml } from "@n9tools/shared/schemaYaml";
 import {
   T4CODE_DESKTOP_UPDATE_FEED_URL_ENV,
   resolveConfiguredReleaseFeedUrl,
-} from "@t4tools/shared/cliRelease";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { clerkFrontendApiHostnameFromPublishableKey } from "@t4tools/shared/relayAuth";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/shared/cliRelease";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { clerkFrontendApiHostnameFromPublishableKey } from "@n9tools/shared/relayAuth";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -70,7 +70,9 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.t4tools.t4code";
+const DESKTOP_APP_ID = "com.n9tools.n9";
+// n9 links are the N9 scheme; t4code stays registered for older links and the renderer origin.
+const DESKTOP_LINK_SCHEMES = ["n9", "n9-dev", "t4code", "t4code-dev"];
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2889,7 +2891,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T4-Code-${version}-${arch}.${ext}",
+    artifactName: "N9-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t4` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2991,7 +2993,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "N9",
-          schemes: ["t4code", "t4code-dev"],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
         {
           name: "Web site URL",
@@ -3036,7 +3038,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: [target],
-      executableName: "t4code",
+      executableName: "n9",
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
@@ -3044,13 +3046,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "N9",
-          schemes: ["t4code", "t4code-dev"],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "com.t4tools.T4Code",
+          StartupWMClass: "com.n9tools.N9",
         },
       },
     };
@@ -3058,13 +3060,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "T4-Code-Nightly-${arch}.${ext}" : "T4-Code-${arch}.${ext}",
+          updateChannel === "nightly" ? "N9-Nightly-${arch}.${ext}" : "N9-${arch}.${ext}",
       };
     }
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: [
-        `${path.join(repoRoot, "apps/desktop/resources/linux/com.t4tools.t4code.metainfo.xml")}=/usr/share/metainfo/com.t4tools.t4code.metainfo.xml`,
+        `${path.join(repoRoot, "apps/desktop/resources/linux/com.n9tools.n9.metainfo.xml")}=/usr/share/metainfo/com.n9tools.n9.metainfo.xml`,
       ],
       // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
       depends: [
@@ -4154,7 +4156,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t4code",
+    name: "n9",
     version: appVersion,
     buildVersion: appVersion,
     t4codeCommitHash: commitHash,
@@ -4165,7 +4167,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "N9 is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t4.codes",
+    homepage: "https://github.com/kwannz/N9",
     author: "N9",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
@@ -4311,7 +4313,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const builderArgs = [
     "exec",
     "--filter",
-    "@t4tools/desktop",
+    "@n9tools/desktop",
     "--",
     "electron-builder",
     "--projectDir",
@@ -4329,7 +4331,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       shell: builderCommand.shell,
     }),
     {
-      label: `vp exec --filter @t4tools/desktop -- electron-builder --projectDir ${stageAppDir} ${platformConfig.cliFlag} --${options.arch} --publish never`,
+      label: `vp exec --filter @n9tools/desktop -- electron-builder --projectDir ${stageAppDir} ${platformConfig.cliFlag} --${options.arch} --publish never`,
       verbose: options.verbose,
     },
   );

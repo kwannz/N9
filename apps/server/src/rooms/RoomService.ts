@@ -31,7 +31,7 @@ import {
   ModelSelection,
   type RuntimeMode,
   isRuntimeModeAbove,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   OrchestrationV2ConversationMessage,
   RoomOpenAsk,
@@ -47,7 +47,7 @@ import {
   roomMarkerOf,
   roomMarkerRecord,
   type RoomWorkLedger,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -59,8 +59,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import type { OrchestrationMessageContext } from "@t4tools/contracts";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import type { OrchestrationMessageContext } from "@n9tools/contracts";
 import * as ServerConfig from "../config.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree and resolve the fallback bots path.
 import * as NodeChildProcess from "node:child_process";
@@ -278,14 +278,14 @@ const pendingArray = Schema.decodeUnknownOption(
   Schema.Array(RoomPendingDeliverySchema),
 ) as UnknownDecoder<ReadonlyArray<RoomPendingDelivery>>;
 const openAskArray = Schema.decodeUnknownOption(Schema.Array(RoomOpenAsk)) as UnknownDecoder<
-  ReadonlyArray<import("@t4tools/contracts").RoomOpenAsk>
+  ReadonlyArray<import("@n9tools/contracts").RoomOpenAsk>
 >;
 const openTellArray = Schema.decodeUnknownOption(Schema.Array(RoomOpenTell)) as UnknownDecoder<
-  ReadonlyArray<import("@t4tools/contracts").RoomOpenTell>
+  ReadonlyArray<import("@n9tools/contracts").RoomOpenTell>
 >;
 const utteranceArray = Schema.decodeUnknownOption(
   Schema.Array(RoomHumanUtterance),
-) as UnknownDecoder<ReadonlyArray<import("@t4tools/contracts").RoomHumanUtterance>>;
+) as UnknownDecoder<ReadonlyArray<import("@n9tools/contracts").RoomHumanUtterance>>;
 const stringArray = Schema.decodeUnknownOption(Schema.Array(Schema.String)) as UnknownDecoder<
   ReadonlyArray<string>
 >;
@@ -359,7 +359,7 @@ export interface RoomServiceShape {
   readonly getRoom: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly addMember: (input: RoomAddMemberInput) => Effect.Effect<RoomSummary, RoomError>;
   readonly removeMember: (
-    input: import("@t4tools/contracts").RoomRemoveMemberInput,
+    input: import("@n9tools/contracts").RoomRemoveMemberInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
   readonly postHumanMessage: (
     input: RoomPostMessageInput,
@@ -367,10 +367,10 @@ export interface RoomServiceShape {
   readonly stop: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly resume: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly acceptPending: (
-    input: import("@t4tools/contracts").RoomAcceptPendingInput,
+    input: import("@n9tools/contracts").RoomAcceptPendingInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
   readonly timeline: (
-    input: import("@t4tools/contracts").RoomTimelineInput,
+    input: import("@n9tools/contracts").RoomTimelineInput,
   ) => Effect.Effect<RoomTimeline, RoomError>;
   readonly ask: (
     input: RoomAskInput & { readonly threadId: ThreadId },
@@ -2349,7 +2349,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
-  const removeMember = (input: import("@t4tools/contracts").RoomRemoveMemberInput) =>
+  const removeMember = (input: import("@n9tools/contracts").RoomRemoveMemberInput) =>
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
@@ -2518,7 +2518,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
-  const acceptPending = (input: import("@t4tools/contracts").RoomAcceptPendingInput) =>
+  const acceptPending = (input: import("@n9tools/contracts").RoomAcceptPendingInput) =>
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
@@ -2568,7 +2568,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
 
   const timeline = Effect.fn("RoomService.timeline")(function* (
-    input: import("@t4tools/contracts").RoomTimelineInput,
+    input: import("@n9tools/contracts").RoomTimelineInput,
   ) {
     const loaded = yield* loadRoom(input.roomId);
     // A cursor caller gets every row above it by default; a window caller gets the newest page.

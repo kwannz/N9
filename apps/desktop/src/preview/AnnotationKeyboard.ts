@@ -1,4 +1,4 @@
-import type { PreviewAnnotationSubmission } from "@t4tools/contracts";
+import type { PreviewAnnotationSubmission } from "@n9tools/contracts";
 
 interface AnnotationKeyboardEvent {
   readonly isTrusted: boolean;

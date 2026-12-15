@@ -2,7 +2,7 @@
 // 边界：纯函数测试，不渲染组件、不依赖服务端；标题字面量与 TurnEndGateStatusRow.tsx 的匹配规则一致。
 // 核心不变量：只有服务端门禁标题前缀与尝试格式都被识别时才返回状态。
 
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { turnEndGateStatus } from "./TurnEndGateStatusRow";

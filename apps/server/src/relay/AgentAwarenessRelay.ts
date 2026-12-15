@@ -6,24 +6,24 @@ import {
   type OrchestrationV2TurnItem,
   type Project,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   RelayApi,
   RelayAgentActivityPublishRateLimitedError,
   RelayAuthInvalidError,
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
-} from "@t4tools/shared/agentAwareness";
-import { turnItemUpdateCanEndBackgroundWork } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { makeDrainableWorker } from "@t4tools/shared/DrainableWorker";
-import { withRelayClientTracing } from "@t4tools/shared/relayTracing";
-import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t4tools/shared/relayJwt";
+} from "@n9tools/shared/agentAwareness";
+import { turnItemUpdateCanEndBackgroundWork } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { makeDrainableWorker } from "@n9tools/shared/DrainableWorker";
+import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
+import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@n9tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1023,7 +1023,7 @@ export const make = Effect.gen(function* () {
   });
 
   // Many environments never link, so while unlinked the retry backs off from 5
-  // s to 60 s. A linked environment keeps the 5 s retry, because `t4 connect
+  // s to 60 s. A linked environment keeps the 5 s retry, because `n9 connect
   // publish` can turn publishing on from another process. Keep this untraced:
   // an unlinked environment can retry for the lifetime of the process.
   const publishActiveThreadsWhenConfigured = Effect.fnUntraced(function* (

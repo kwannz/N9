@@ -57,7 +57,7 @@ jobs:
           run-install: false
 
       - name: Install bundle dependencies
-        run: vp install --filter=t4... --filter=@t4tools/web... --filter=@t4tools/desktop... --filter=@t4tools/scripts...
+        run: vp install --filter=t4... --filter=@n9tools/web... --filter=@n9tools/desktop... --filter=@n9tools/scripts...
 
       # The publish workflow derives the same version from this run's number,
       # so the version baked into the bundle matches the packaged app.
@@ -70,7 +70,7 @@ jobs:
 
           base_version="$(node -p "require('./apps/desktop/package.json').version")"
           node scripts/update-release-package-versions.ts "${base_version}-pr.${PR_NUMBER}.${GITHUB_RUN_NUMBER}"
-          # Public T4 Connect identifiers (Clerk publishable key, relay URL).
+          # Public N9 Connect identifiers (Clerk publishable key, relay URL).
           cp .env.example .env
 
       # PR heads from before build:desktop:bundle use the full build, which

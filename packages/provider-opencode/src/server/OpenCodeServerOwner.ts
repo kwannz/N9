@@ -26,7 +26,7 @@ export class OpenCodeServerOwner extends Context.Service<
     /** Stops a server no one is borrowing now instead of waiting out its idle TTL. */
     readonly closeIdle: Effect.Effect<void>;
   }
->()("@t4tools/provider-opencode/server/OpenCodeServerOwner") {}
+>()("@n9tools/provider-opencode/server/OpenCodeServerOwner") {}
 
 export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   readonly binaryPath: string;

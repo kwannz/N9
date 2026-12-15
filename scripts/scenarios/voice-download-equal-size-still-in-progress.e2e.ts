@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t4tools/contracts";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@n9tools/contracts";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t4.ts";

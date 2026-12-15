@@ -3,7 +3,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   ExecutionEnvironmentDescriptor,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

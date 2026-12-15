@@ -1,11 +1,11 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
   PreviewStreamInput,
-} from "@t4tools/client-runtime/preview/server-browser-stream";
+} from "@n9tools/client-runtime/preview/server-browser-stream";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   painted: null as (() => void) | null,
 }));
 
-vi.mock(import("@t4tools/client-runtime/preview/server-browser-stream"), async (original) => ({
+vi.mock(import("@n9tools/client-runtime/preview/server-browser-stream"), async (original) => ({
   ...(await original()),
   createPreviewStreamClient: mocks.createClient as never,
   createPreviewFramePainter: (_canvas, onPainted) => {

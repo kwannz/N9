@@ -98,7 +98,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
-        "@t4tools/web",
+        "@n9tools/web",
         "ffi-rs",
         "koffi",
         "speech-rule-engine",
@@ -145,8 +145,8 @@
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @t4tools/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@t4tools/docs"],
+      // The build task in vite.config.ts depends on @n9tools/docs#build and copies its output.
+      "ignoreDependencies": ["@astrojs/check", "@n9tools/docs"],
     },
     "apps/mobile-nitro": {
       // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
@@ -166,8 +166,8 @@
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
-        "@t4tools/mobile-review-diff-native",
-        "@t4tools/mobile-terminal-native",
+        "@n9tools/mobile-review-diff-native",
+        "@n9tools/mobile-terminal-native",
       ],
     },
     "apps/mobile/modules/t4-highlights": {

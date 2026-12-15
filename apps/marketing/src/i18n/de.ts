@@ -25,7 +25,7 @@ export const de: Messages = {
     description: "N9. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agenten."],
     heroSub:
-      "Steuere Claude Code, Codex, Antigravity, OpenCode, Grok Build und Muse Code von einer Oberfläche aus. Nutze dein eigenes Abo. Forke das ganze Ding.",
+      "Steuere Claude Code, Codex, Antigravity, OpenCode, Grok Build und Muse Code von einer Oberfläche aus. Nutze dein eigenes Abo oder melde dich bei NOEXP an. Forke das ganze Ding.",
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",
@@ -38,12 +38,13 @@ export const de: Messages = {
     endorsementsSub: "Ein paar haben sogar Nettes getwittert.",
     endorsementsLabel: "Stimmen von Entwicklern",
     readPost: "Beitrag von {handle} auf X lesen",
-    harnessTitle: "Bring dein eigenes Abo mit",
+    harnessTitle: "Dein Abo oder NOEXP",
     harnessBody:
-      "N9 verkauft keine Tokens weiter. Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Wir orchestrieren sie, du behältst dein Abo.",
+      "Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Kein Abo? Melde dich in N9 bei NOEXP an, und N9 richtet Claude Code, Codex und N9 Harness für dich ein.",
+    noexpCta: "NOEXP auf ai.noexp.net aufladen",
     googleSignIn: "Google-Anmeldung",
     harnessPoints: [
-      "Keine weiterverkauften Keys. Keine Kontingentgrenzen.",
+      "Dein Abo oder Prepaid-Guthaben bei NOEXP.",
       "Modell mitten im Thread wechseln.",
       "Jede Woche neue Agenten.",
     ],
@@ -89,7 +90,7 @@ export const de: Messages = {
       },
       {
         title: "Bei einem Agenten anmelden",
-        body: "N9 steuert die Agenten, die schon auf deinem Rechner sind. Melde dich einmal bei einem davon an.",
+        body: "N9 steuert die Agenten, die schon auf deinem Rechner sind. Melde dich einmal bei einem davon an oder in Settings → Providers bei NOEXP.",
         code: "claude auth login",
       },
       {
@@ -143,7 +144,7 @@ export const de: Messages = {
           },
           {
             q: "Was kostet N9?",
-            a: "Nichts. Du zahlst weiter deinen eigenen Agenten- oder Modellanbieter. N9 verkauft weder Tokens noch Abos.",
+            a: "N9 selbst ist kostenlos. Du zahlst weiter deinen eigenen Agenten- oder Modellanbieter oder lädst ein Prepaid-Konto bei NOEXP auf ai.noexp.net auf.",
           },
           {
             q: "Warum N9 statt der eigenen App des Agenten?",
@@ -154,6 +155,10 @@ export const de: Messages = {
       {
         title: "Agenten und Konten",
         items: [
+          {
+            q: "Was ist NOEXP?",
+            a: "Der empfohlene Weg zu Modellen in N9: ein Prepaid-Modell-Gateway auf ai.noexp.net. Melde dich in Settings → Providers an, und N9 richtet für jede Gruppe deines Kontos Claude Code, Codex und N9 Harness ein. Aufladungen, Erstattungen und Datenschutz richten sich nach den Bedingungen von NOEXP auf ai.noexp.net/legal.",
+          },
           {
             q: "Kann ich mein Claude-Code- oder Codex-Abo nutzen?",
             a: "Ja. Melde dich mit der CLI des Agenten an (zum Beispiel `claude auth login` oder `codex login`), und N9 erkennt es.",

@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t4tools/contracts";
-import { KiroSettings } from "@t4tools/provider-kiro/settings";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+import { ProviderInstanceId } from "@n9tools/contracts";
+import { KiroSettings } from "@n9tools/provider-kiro/settings";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,10 +10,10 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import type { ProviderReplayGate } from "@t4tools/provider-testing/replayGate";
+import type { ProviderReplayGate } from "@n9tools/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 import {
   type AcpReplayTranscript,
@@ -22,7 +22,7 @@ import {
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
-import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t4tools/provider-kiro/testing";
+import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@n9tools/provider-kiro/testing";
 
 const KIRO_REPLAY_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });
 

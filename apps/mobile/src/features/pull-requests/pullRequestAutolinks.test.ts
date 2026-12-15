@@ -1,4 +1,4 @@
-import { changeRequestReferenceAutolinker } from "@t4tools/client-runtime/pull-request-references";
+import { changeRequestReferenceAutolinker } from "@n9tools/client-runtime/pull-request-references";
 import { describe, expect, it } from "vite-plus/test";
 
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";

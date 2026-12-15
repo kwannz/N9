@@ -1,8 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t4tools/contracts/relay";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import type { RelayAgentActivityAggregateState } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -33,7 +33,7 @@ const layerTest = ApnsClient.layer.pipe(
 describe("ApnsClient", () => {
   const now = DateTime.makeUnsafe(0);
   const state: RelayAgentActivityAggregateState = {
-    title: "T4",
+    title: "N9",
     subtitle: "Agent work in progress",
     activeCount: 1,
     updatedAt: DateTime.formatIso(now),

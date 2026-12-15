@@ -1,5 +1,5 @@
-import { DpopProof, ManagedRelay } from "@t4tools/client-runtime/relay";
-import { RelayMobileClientId } from "@t4tools/contracts/relay";
+import { DpopProof, ManagedRelay } from "@n9tools/client-runtime/relay";
+import { RelayMobileClientId } from "@n9tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

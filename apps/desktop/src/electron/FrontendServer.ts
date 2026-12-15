@@ -13,8 +13,8 @@ import {
   frontendFingerprint,
   frontendProof,
   isDevProxiedPath,
-} from "@t4tools/shared/devProxy";
-import { isPrivateNetworkHost, isWildcardHost } from "@t4tools/shared/hostClassification";
+} from "@n9tools/shared/devProxy";
+import { isPrivateNetworkHost, isWildcardHost } from "@n9tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";

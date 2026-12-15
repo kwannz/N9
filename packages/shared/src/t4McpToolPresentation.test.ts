@@ -7,7 +7,7 @@ import {
 } from "./t4McpToolPresentation.ts";
 
 describe("resolveT4McpToolPresentation", () => {
-  it("recognizes every T4 tool across provider prefixes and completion suffixes", () => {
+  it("recognizes every N9 tool across provider prefixes and completion suffixes", () => {
     for (const tool of T4_MCP_TOOL_NAMES) {
       const presentation = resolveT4McpToolPresentation(tool);
       for (const prefix of [
@@ -22,7 +22,7 @@ describe("resolveT4McpToolPresentation", () => {
         "t4code:",
         "mcp_t4-code_",
         "N9 ",
-        "T4 ",
+        "N9 ",
         "t4-code · ",
       ]) {
         expect(resolveT4McpToolPresentation(`${prefix}${tool} completed`), tool).toEqual(

@@ -5,7 +5,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -19,7 +19,7 @@ const loads = vi.hoisted(() => [] as string[]);
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
-vi.mock("@t4tools/client-runtime/state/threads", async (importOriginal) => {
+vi.mock("@n9tools/client-runtime/state/threads", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   const stateAtom = Atom.family((key: string) =>
     Atom.make(() => {

@@ -22,10 +22,10 @@ import {
   type ServerSettings,
   type T4ProjectFile,
   type ThreadId,
-} from "@t4tools/contracts";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import { resolveProjectScripts } from "@t4tools/shared/projectScripts";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+} from "@n9tools/contracts";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,11 +1,11 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import { managedRelaySessionAtom } from "@t4tools/client-runtime/relay";
+import { managedRelaySessionAtom } from "@n9tools/client-runtime/relay";
 import {
   type ConnectMcpApprovalCall,
   ConnectMcpApprovalUnavailableError,
-} from "@t4tools/client-runtime/state/connectMcpApproval";
-import { type AuthMcpApprovalDetails, EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/connectMcpApproval";
+import { type AuthMcpApprovalDetails, EnvironmentId } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
@@ -34,7 +34,7 @@ function readEnvironmentId(): EnvironmentId | null {
   return value ? EnvironmentId.make(value) : null;
 }
 
-/** Sends each call with the owner's T4 Connect session and remembers where the environment is. */
+/** Sends each call with the owner's N9 Connect session and remembers where the environment is. */
 function connectTransport(
   environmentId: EnvironmentId,
   onEnvironment: (environment: { readonly url: string; readonly label: string }) => void,
@@ -73,8 +73,8 @@ function connectTransport(
 }
 
 /**
- * The consent screen for an agent sign-in on a T4 Connect environment: the owner signs in to
- * T4 Connect here and approves with that session, so no sign-in code is needed.
+ * The consent screen for an agent sign-in on an N9 Connect environment: the owner signs in to
+ * N9 Connect here and approves with that session, so no sign-in code is needed.
  */
 export function ApproveAgentSurface() {
   const gt = useGT();

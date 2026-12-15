@@ -2,12 +2,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { createModelCapabilities } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import { assert, it } from "@effect/vitest";
+import * as fc from "fast-check";
 
-import { hydrateCachedProvider } from "./providerStatusCache.ts";
+import { hydrateCachedProvider, orderProviderSnapshots } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -91,4 +93,31 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+});
+
+// Clients default new threads to the first healthy group in this order.
+it("orders Claude Code instances first and Codex second for any provider set", () => {
+  const drivers = ["claudeAgent", "codex", "cursor", "opencode", "kiro", "acpRegistry"] as const;
+  fc.assert(
+    fc.property(
+      fc.array(fc.record({ driver: fc.constantFrom(...drivers), id: fc.nat() }), {
+        maxLength: 10,
+      }),
+      (input) => {
+        const ordered = orderProviderSnapshots(
+          input.map(({ driver, id }) =>
+            makeProvider(ProviderDriverKind.make(driver), {
+              instanceId: ProviderInstanceId.make(`${driver}-${id}`),
+            }),
+          ),
+        ).map((provider) => provider.driver);
+        const rank = (driver: string) =>
+          driver === "claudeAgent" ? 0 : driver === "codex" ? 1 : 2;
+        assert.deepStrictEqual(
+          ordered.map(rank),
+          ordered.map(rank).toSorted((left, right) => left - right),
+        );
+      },
+    ),
+  );
 });

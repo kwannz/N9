@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-fetch -- Pi extensions run outside Effect; the global fetch is their runtime contract.
 // 职责：Pi 注入扩展内的最小 MCP HTTP 客户端与工具结果到 Pi 内容的转换。
-// 边界：只在扩展进程内运行，依赖全局 fetch；typebox 由用户 Pi 安装解析，不随 T4 打包。
+// 边界：只在扩展进程内运行，依赖全局 fetch；typebox 由用户 Pi 安装解析，不随 N9 打包。
 // 不变量：MCP 会话头协议版本固定；结构化输出只在无模型可见块时作为文本兜底。
 
 import { Type } from "typebox";

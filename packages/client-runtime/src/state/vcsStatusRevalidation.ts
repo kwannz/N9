@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- The wake debounce runs in an atom subscription, outside an Effect runtime.
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./runtime.ts";

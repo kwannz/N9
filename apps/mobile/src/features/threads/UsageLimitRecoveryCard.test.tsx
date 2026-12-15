@@ -1,9 +1,9 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";

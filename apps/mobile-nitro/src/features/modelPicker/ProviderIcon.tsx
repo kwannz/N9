@@ -2,8 +2,8 @@ import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
-} from "@t4tools/client-runtime/state/provider-instance-display";
-import { resolveOfficialAcpRegistryIconUrl } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/provider-instance-display";
+import { resolveOfficialAcpRegistryIconUrl } from "@n9tools/contracts";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 

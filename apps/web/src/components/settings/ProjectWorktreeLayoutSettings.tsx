@@ -1,10 +1,10 @@
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthTerminalOperateScope,
   type WorktreeLayoutCommand,
   type WorktreeLayoutCommandKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

@@ -13,7 +13,7 @@ import {
   type IssueListResult,
   type IssueRef,
   type IssueCandidatesInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

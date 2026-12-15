@@ -10,7 +10,7 @@ import {
   type VoiceInputState,
   type VoiceRecorder,
   type VoiceTranscriber,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";

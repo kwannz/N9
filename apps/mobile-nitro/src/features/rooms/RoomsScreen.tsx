@@ -4,14 +4,14 @@
  * 核心不变量：无变化不发请求（只有签名/聚焦触发）；乐观发言在真实条目到达后消失；4s 撤回前无副作用。
  */
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   mergeRoomTimelineIncrement,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
-} from "@t4tools/client-runtime/state/rooms";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/rooms";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   MessageId,
   type EnvironmentId,
@@ -20,7 +20,7 @@ import {
   type RoomTellHandoff,
   type RoomTimeline,
   type RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";

@@ -18,8 +18,8 @@ import {
   type ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
-} from "@t4tools/contracts";
-import type { EffortDisplay } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import type { EffortDisplay } from "@n9tools/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -33,7 +33,7 @@ import {
   deriveLatestContextWindowSnapshot,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
-} from "@t4tools/client-runtime/state/context-window";
+} from "@n9tools/client-runtime/state/context-window";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";

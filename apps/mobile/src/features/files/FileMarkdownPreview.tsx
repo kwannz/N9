@@ -1,8 +1,8 @@
-import { settlePromise } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { settlePromise } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
-import { getBrowseDirectoryPath } from "@t4tools/client-runtime/state/projects";
-import { maskMarkdownFrontmatter } from "@t4tools/shared/markdownFrontmatter";
+import { getBrowseDirectoryPath } from "@n9tools/client-runtime/state/projects";
+import { maskMarkdownFrontmatter } from "@n9tools/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -12,7 +12,7 @@ import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   splitMarkdown,
   withMarkdownDefinitions,
-} from "@t4tools/shared/markdownChunks";
+} from "@n9tools/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 

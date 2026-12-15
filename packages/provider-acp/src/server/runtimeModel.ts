@@ -9,8 +9,8 @@ import * as EffectAcpSchemaV1 from "effect-acp/schema-v1";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
-} from "@t4tools/shared/toolActivity";
-import { T4_MCP_TOOL_NAMES } from "@t4tools/shared/t4McpToolPresentation";
+} from "@n9tools/shared/toolActivity";
+import { T4_MCP_TOOL_NAMES } from "@n9tools/shared/t4McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -20,7 +20,7 @@ import type {
   OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1136,7 +1136,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
   return undefined;
 }
 
-// Known T4 inventory gates matches, so server-name separators can stay loose. Kiro titles "@t4-code/<tool>".
+// Known N9 inventory gates matches, so server-name separators can stay loose. Kiro titles "@t4-code/<tool>".
 const T4_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t4[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 

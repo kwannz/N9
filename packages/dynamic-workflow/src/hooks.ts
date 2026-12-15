@@ -1,6 +1,6 @@
 /**
  * 职责：定义动态 workflow 运行时与宿主之间的端口契约：代理端口、workflow 加载器与观察钩子。
- * 边界：只含类型与纯函数，不依赖 T4 服务端，也不导入 QuickJS；运行时把它当作注入面。
+ * 边界：只含类型与纯函数，不依赖 N9 服务端，也不导入 QuickJS；运行时把它当作注入面。
  * 不变量：跨界数据必须是可 JSON 序列化的值；代理结果只能经由 AgentOutcome 的形状进入运行时。
  */
 import type { JournalEntry, RunLifecycleState } from "./journal.ts";

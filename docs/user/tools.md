@@ -4,7 +4,7 @@ N9 can add MCP servers to the agent sessions on an environment and hide skills f
 agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
 for any key in a private card. Either way, a value marked **Secret** goes to N9's secret store,
 never into settings.json. You can also edit the environment's `<t4-home>/userdata/settings.json`
-(`~/.t4/userdata/settings.json` by default) yourself. N9 reads the file as soon as it's saved.
+(`~/.n9/userdata/settings.json` by default) yourself. N9 reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,

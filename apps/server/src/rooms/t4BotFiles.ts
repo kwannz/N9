@@ -1,4 +1,4 @@
-// 职责：在 botsRootDir 与 SQLite 的 bots/bot_notes 之间双向同步 T4 Bot 文件，并管理内存态磁盘元数据。
+// 职责：在 botsRootDir 与 SQLite 的 bots/bot_notes 之间双向同步 N9 Bot 文件，并管理内存态磁盘元数据。
 // 边界：只读写安全子目录下的 bot.json、SOUL.md、MEMORY.md；不触碰 AGENTS.md、memory/**、specs/** 等其它历史文件，也不改 DB schema。
 // 核心不变量：子目录 slug 必须安全且解析后严格是 root 直接子级；磁盘读前先 lstat 拒绝软链；写回用同目录临时文件 + 异步 rename 原子替换；
 // 三文件 mtime 水位未变时扫描不读文件也不查 SQL；记事正文统一折行后入库并按 created_at, note_id 稳定排序。
@@ -13,7 +13,7 @@ import {
   type ModelSelection,
   type RoomBot,
   type RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

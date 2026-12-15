@@ -2,7 +2,7 @@ import {
   terminalOutputText,
   type TerminalGrid,
   type TerminalOutputState,
-} from "@t4tools/client-runtime/state/terminal";
+} from "@n9tools/client-runtime/state/terminal";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {

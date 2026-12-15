@@ -5,7 +5,7 @@ import {
   type SessionGrantInput,
   type UsageAccessRequest,
   type UsageSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mFallback, msg } from "gt-i18n";
@@ -72,7 +72,7 @@ export function unansweredUsageAccessRequests(input: {
   );
 }
 
-/** What usage access lets T4 read for an agent, as the short note beside its switch. */
+/** What usage access lets N9 read for an agent, as the short note beside its switch. */
 export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
   switch (driver) {
     case "claudeAgent":

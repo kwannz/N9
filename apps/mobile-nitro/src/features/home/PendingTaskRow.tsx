@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentMachineKind } from "@t4tools/contracts";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentMachineKind } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

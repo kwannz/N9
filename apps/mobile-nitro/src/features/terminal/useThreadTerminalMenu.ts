@@ -4,14 +4,14 @@ import {
   AuthTerminalReadScope,
   type ProjectScript,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
   resolveProjectScripts,
-} from "@t4tools/shared/projectScripts";
-import { projectScriptMenuLabel } from "@t4tools/shared/projectScriptsCopy";
+} from "@n9tools/shared/projectScripts";
+import { projectScriptMenuLabel } from "@n9tools/shared/projectScriptsCopy";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";

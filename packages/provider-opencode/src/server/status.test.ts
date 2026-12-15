@@ -15,10 +15,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
-import { settingsSecretLiteral } from "@t4tools/contracts";
+import { settingsSecretLiteral } from "@n9tools/contracts";
 
 import { OpenCodeSettings } from "../settings.ts";
-import type { ProviderCompatibilityLookup } from "@t4tools/provider-core/server/compatibility";
+import type { ProviderCompatibilityLookup } from "@n9tools/provider-core/server/compatibility";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import {
@@ -34,7 +34,7 @@ import {
   OPENCODE_2_RESPONSES,
   replayOpenCodeServer,
 } from "./probeResponses.fixture.ts";
-import { DEFAULT_VARIANT_CHOICE_ID } from "@t4tools/shared/model";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@n9tools/shared/model";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
@@ -624,7 +624,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
           ? goVariant.options.find((option) => option.isDefault)?.id
           : undefined,
         "high",
-        "an OpenCode Go model badges the default reasoning variant T4 infers",
+        "an OpenCode Go model badges the default reasoning variant N9 infers",
       );
       NodeAssert.equal(runtimeMock.state.sdkClientInputs.length, 0);
     }),

@@ -9,9 +9,9 @@ import type {
   Todo as OpenCodeTodo,
   ToolPart,
 } from "@opencode-ai/sdk/v2";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue, trimMessageText } from "@t4tools/shared/model";
-import { causeErrorTag } from "@t4tools/shared/observability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@n9tools/shared/model";
+import { causeErrorTag } from "@n9tools/shared/observability";
 import {
   type AgentFeedbackMode,
   defaultInstanceIdForDriver,
@@ -39,7 +39,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
   settingsSecretLiteral,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -59,35 +59,35 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { brokenVersionDetail } from "@t4tools/provider-core/server/compatibility";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { mcpToolPresentation } from "@t4tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import { brokenVersionDetail } from "@n9tools/provider-core/server/compatibility";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { mcpToolPresentation } from "@n9tools/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
-} from "@t4tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import { t4OrchestrationSystemPrompt } from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+} from "@n9tools/provider-core/server/nativeProtocolLogging";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import { t4OrchestrationSystemPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
-import { providerMessageTextWithAttachmentPaths } from "@t4tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
+import { providerMessageTextWithAttachmentPaths } from "@n9tools/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
+} from "@n9tools/provider-core/server/adapterDriver";
 import {
   makeSubagentChildThread,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
+} from "@n9tools/provider-core/server/subagentProjection";
 import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
@@ -614,7 +614,7 @@ interface OpenCodeSubagentContext {
   launch: ToolPart | null;
 }
 
-/** Root work OpenCode began with no T4 turn, such as a background task's result; held until a run admits it. */
+/** Root work OpenCode began with no N9 turn, such as a background task's result; held until a run admits it. */
 interface OpenCodeWake {
   readonly events: Array<OpenCodeEvent>;
   // A user message alone can be a late update; only a busy root is work worth a run.
@@ -987,7 +987,7 @@ function permissionRuleEquals(
 }
 
 /**
- * Separates the parent rules T4 writes into a child from the child's own rules, so a restarted
+ * Separates the parent rules N9 writes into a child from the child's own rules, so a restarted
  * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
  * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
  */
@@ -997,7 +997,7 @@ const OPENCODE_CHILD_RULES_MARKER = {
   action: "ask",
 } as const;
 
-/** The denies T4 writes for any policy below full access; in a child they came from its parent. */
+/** The denies N9 writes for any policy below full access; in a child they came from its parent. */
 const OPENCODE_POLICY_DENIES: PermissionRuleset = [
   { permission: "*", pattern: "*", action: "deny" },
   ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
@@ -1011,7 +1011,7 @@ const OPENCODE_POLICY_DENIES: PermissionRuleset = [
 
 /**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
- * `previousParentRules` are the parent rules already written into `childRules` by a T4 that wrote no marker.
+ * `previousParentRules` are the parent rules already written into `childRules` by an N9 that wrote no marker.
  * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
@@ -1376,9 +1376,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }),
           );
         }
-        // A server T4 starts serves this session alone. An external one shares
+        // A server N9 starts serves this session alone. An external one shares
         // added servers with every client in the directory, including threads
-        // that switched them off, so it gets none, like T4's own. One that fails
+        // that switched them off, so it gets none, like N9's own. One that fails
         // to register must not stop the session.
         for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1436,7 +1436,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // OpenCode reads its config once per server; undefined until read.
         let compactionConfig: { readonly value: OpenCodeCompactionConfig | undefined } | undefined;
-        // A server T4 did not start may run with another output cap; OpenCode does not report it.
+        // A server N9 did not start may run with another output cap; OpenCode does not report it.
         const outputTokenMax =
           (connection.external
             ? undefined
@@ -1920,7 +1920,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
             const resumingUnknownChild =
               resumedChild === undefined && recordString(input, "task_id") === childSessionId;
-            // A child T4 wrote before the marker existed holds parent rules T4 no longer knows.
+            // A child N9 wrote before the marker existed holds parent rules N9 no longer knows.
             const childPermission = openCodeChildPermissionRules(
               parentRules,
               nativeChildSession.permission ?? [],
@@ -3276,7 +3276,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             onRunEndedWithoutStarting: () => stopWake(state, wake),
           });
 
-        // Callers hold eventPermit. A root user message with no T4 turn starts a wake; its work stays
+        // Callers hold eventPermit. A root user message with no N9 turn starts a wake; its work stays
         // held, with that of children no turn has claimed yet, until startTurn takes it.
         const acceptEvent = Effect.fnUntraced(function* (event: OpenCodeEvent) {
           const sessionId = sessionWorkEventSessionId(event);

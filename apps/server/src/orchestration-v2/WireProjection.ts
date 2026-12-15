@@ -1,4 +1,4 @@
-import { isIntermediateCheckpointBaseline } from "@t4tools/contracts";
+import { isIntermediateCheckpointBaseline } from "@n9tools/contracts";
 import type {
   CheckpointId,
   MessageId,
@@ -14,18 +14,18 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
-} from "@t4tools/shared/orchestrationV2DedupedBodies";
-import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t4tools/shared/mcpApp";
+} from "@n9tools/shared/orchestrationV2DedupedBodies";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@n9tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;

@@ -1,7 +1,7 @@
 // 职责：验证上下文详情行的按需加载、拆解/摘要展示与带可选指令的 compact/clear 控制。
 // 边界：隔离连接运行时与命令执行，只渲染 ThreadDetailsContext 组件并检查交互载荷。
 // 不变量：展开前不请求上下文；控制命令必须携带 environmentId/threadId 且透传 trim 后指令。
-import { deriveLatestContextWindowSnapshot } from "@t4tools/client-runtime/state/context-window";
+import { deriveLatestContextWindowSnapshot } from "@n9tools/client-runtime/state/context-window";
 import {
   ContextHandoffId,
   EnvironmentId,
@@ -11,7 +11,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadContext,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 // oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证上下文详情面板在按需 RPC/命令替身下的展开、拆解展示与 /compact、/clear 载荷，隔离真实连接。
@@ -27,7 +27,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
   useAtomValue: () => true,
 }));
 vi.mock(
-  import("@t4tools/client-runtime/rpc/thread-context"),
+  import("@n9tools/client-runtime/rpc/thread-context"),
   () =>
     ({
       requestThreadContext: () => null,

@@ -4,7 +4,7 @@ import type {
   ScopedProjectRef,
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mFallback, type M } from "gt-i18n";

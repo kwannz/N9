@@ -3,7 +3,7 @@
 // 核心不变量：阶梯只上升不下降；只有一个模型时没有更强的可选，必须转人工；
 // 同一份设置文本在委派（P30）与升级（P31）两条路径上的文法必须一致。
 
-import { parseRoleModels as parseValidatedRoleModels } from "@t4tools/pstack/roleModels";
+import { parseRoleModels as parseValidatedRoleModels } from "@n9tools/pstack/roleModels";
 
 /** 与 workflowAgent 的 CORRECTIONS 保持一致：同模型最多纠正 2 次。 */
 export const CORRECTION_LIMIT = 2;
@@ -21,7 +21,7 @@ const normalizeRole = (role: string): string =>
 
 /**
  * 解析 pstack 角色表：每角色一行，`role: model[, model...]`。
- * 与 P30 的 `@t4tools/pstack/roleModels` 共用同一校验：未知、重复、空值与非法模型值的行
+ * 与 P30 的 `@n9tools/pstack/roleModels` 共用同一校验：未知、重复、空值与非法模型值的行
  * 整行不进入结果，因此流程路由不会采用委派路径判为非法的行。
  */
 export function parseRoleModels(text: string): RoleModelTable {

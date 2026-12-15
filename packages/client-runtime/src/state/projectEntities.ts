@@ -5,7 +5,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ServerConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentProject } from "./models.ts";

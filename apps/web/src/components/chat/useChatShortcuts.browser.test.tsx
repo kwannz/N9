@@ -4,7 +4,7 @@ import {
   ThreadId,
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
@@ -13,7 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, OwnerWindowContext } from "~/lib/ownerWindow";
 import { isPreviewFocused } from "~/lib/previewFocus";

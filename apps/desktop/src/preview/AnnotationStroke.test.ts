@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPoint } from "@t4tools/contracts";
+import type { PreviewAnnotationPoint } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

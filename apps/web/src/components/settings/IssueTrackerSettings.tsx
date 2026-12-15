@@ -8,8 +8,8 @@ import {
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
-} from "@t4tools/client-runtime/state/issue-trackers";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/issue-trackers";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
@@ -18,7 +18,7 @@ import type {
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";

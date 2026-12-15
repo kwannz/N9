@@ -7,8 +7,8 @@ import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -115,7 +115,7 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT4Home = ServerConfig.layerTest(process.cwd(), { prefix: "t4-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate a T4 home a running server owns", () =>
+  it.effect("does not migrate an N9 home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = BUILD_MIGRATION_HEAD - 1;
       yield* migrateTo(recorded);
@@ -187,7 +187,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT4Home)),
   );
 
-  it.effect("opens a current T4 home while a running server owns it", () =>
+  it.effect("opens a current N9 home while a running server owns it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
       yield* ownT4Home();

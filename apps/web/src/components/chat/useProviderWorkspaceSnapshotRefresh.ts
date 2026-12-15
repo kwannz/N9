@@ -1,10 +1,10 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, type ProviderInstanceId } from "@t4tools/contracts";
+import { type EnvironmentId, type ProviderInstanceId } from "@n9tools/contracts";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   isProviderWorkspaceSnapshotScanning,
   type ProviderWorkspaceSnapshotRefreshState,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import { Atom } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";

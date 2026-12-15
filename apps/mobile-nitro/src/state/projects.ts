@@ -1,7 +1,7 @@
-import { buildProjectGroups } from "@t4tools/client-runtime/state/project-grouping";
-import { createProjectEnvironmentAtoms } from "@t4tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import { buildProjectGroups } from "@n9tools/client-runtime/state/project-grouping";
+import { createProjectEnvironmentAtoms } from "@n9tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

@@ -1,4 +1,4 @@
-package com.t4tools.nitrotrial
+package com.n9tools.nitrotrial
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -166,7 +166,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
     views.setTextColor(R.id.widget_footer, secondaryColor)
 
     val url = snapshot?.optString("url")?.takeIf { it.isNotBlank() }
-      ?: "t4nitro://settings/usage?tab=limits"
+      ?: "n9nitro://settings/usage?tab=limits"
     val openIntent = Intent(context, MainActivity::class.java).apply {
       action = Intent.ACTION_VIEW
       data = Uri.parse(url)

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import type { PullRequestCheck } from "@t4tools/contracts";
+import type { PullRequestCheck } from "@n9tools/contracts";
 
 // The branch endpoint reports the governing protection rule with repository read access.
 export const ForgejoBranchStatusChecks = Schema.Struct({

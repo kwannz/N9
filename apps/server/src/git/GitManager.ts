@@ -48,22 +48,22 @@ import {
   type ThreadPullRequestKey,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   hasProjectSettingsOverrides,
   resolveProjectSettings,
-} from "@t4tools/shared/projectSettings";
+} from "@n9tools/shared/projectSettings";
 import {
   mergeGitStatusParts,
   resolveAutoFeatureBranchName,
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
-} from "@t4tools/shared/git";
-import { isSshRemoteUrl } from "@t4tools/shared/sourceControl";
+} from "@n9tools/shared/git";
+import { isSshRemoteUrl } from "@n9tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -74,13 +74,13 @@ import {
   GitManagerError,
   GitPullRequestMaterializationError,
   trimAsciiWhitespace,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   historicalMessage,
   renderHistory,
   limitCommandOutput,
   selectHistory,
-} from "@t4tools/provider-core/server/handoffBudget";
+} from "@n9tools/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   conventionalCommitsTextGenerationPolicy,
@@ -96,13 +96,13 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { type GitManagerFailureReason, GitManagerServiceError } from "@t4tools/contracts";
+import { type GitManagerFailureReason, GitManagerServiceError } from "@n9tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import type { ChangeRequest } from "@t4tools/contracts";
+import type { ChangeRequest } from "@n9tools/contracts";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
@@ -241,7 +241,7 @@ export class GitManager extends Context.Service<
       readonly cwd: string;
       readonly commit: string;
     }) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
-    /** Whether T4 checked this pull request out onto the branch, which ties it to later threads. */
+    /** Whether N9 checked this pull request out onto the branch, which ties it to later threads. */
     readonly checkedOutPullRequest: (input: {
       readonly cwd: string;
       readonly branch: string;
@@ -1032,8 +1032,8 @@ export const make = Effect.gen(function* () {
         ),
       ),
   );
-  // Hands the base T4 recorded for a branch to the host, whose own tools may keep it elsewhere.
-  // Best-effort: nothing T4 does reads it back from there.
+  // Hands the base N9 recorded for a branch to the host, whose own tools may keep it elsewhere.
+  // Best-effort: nothing N9 does reads it back from there.
   const shareBranchBase = Effect.fn("GitManager.shareBranchBase")(function* (
     cwd: string,
     branch: string,
@@ -3355,7 +3355,7 @@ export const make = Effect.gen(function* () {
       preferredName: companion.repository.split("/")[0] || "private",
       url: companion.url,
     });
-    // Recorded before the push, so a later push of this branch, by T4 or by plain `git push`,
+    // Recorded before the push, so a later push of this branch, by N9 or by plain `git push`,
     // goes to the companion too and never publishes the branch.
     const pushRemoteKey = `branch.${branch}.pushRemote`;
     const readPushRemote = gitCore
@@ -3720,7 +3720,7 @@ export const make = Effect.gen(function* () {
     ) {
       return remembered.value;
     }
-    // invalidateStatus bumps the epoch. A read that started before a T4 git
+    // invalidateStatus bumps the epoch. A read that started before an N9 git
     // action, or before a newer read finished, must not replace their state.
     const epoch = prLookupEpoch(cwd);
     const useMemoized =

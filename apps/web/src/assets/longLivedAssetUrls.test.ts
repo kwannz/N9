@@ -1,4 +1,4 @@
-import { EnvironmentId, type AssetResource } from "@t4tools/contracts";
+import { EnvironmentId, type AssetResource } from "@n9tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -10,7 +10,7 @@ import {
   ultracodeKeywordRanges,
   ultracodeKeywordRangesInRuns,
   type UltracodeTextRun,
-} from "@t4tools/shared/ultracodeKeyword";
+} from "@n9tools/shared/ultracodeKeyword";
 
 import { readAtomSource } from "../composer-rich-text-doc";
 

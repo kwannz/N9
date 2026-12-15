@@ -16,18 +16,18 @@ import {
   type LinkRequestItem,
   linkRequestTarget,
   rankMachinesByHint,
-} from "@t4tools/client-runtime/link-request";
+} from "@n9tools/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { T4UIKit } from "app-t4uikit";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads portal-owned screenshot files at the native boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
-import type { SnapShotKeyChord } from "@t4tools/contracts";
+import type { SnapShotKeyChord } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { nativeImage } from "electron";
 

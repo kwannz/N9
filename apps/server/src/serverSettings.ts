@@ -24,7 +24,7 @@ import {
   isSecretReference,
   type SecretReference,
   withIdleCompaction,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -32,7 +32,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,19 +47,19 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import { redactConfiguredUrl } from "@t4tools/shared/httpObservability";
-import { resolveSymlinkTarget } from "@t4tools/shared/symlink";
-import { isAgentMcpServerOff } from "@t4tools/shared/agentTools";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
+import { resolveSymlinkTarget } from "@n9tools/shared/symlink";
+import { isAgentMcpServerOff } from "@n9tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
-import { type DeepPartial, deepMerge } from "@t4tools/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@t4tools/shared/schemaJson";
+import { type DeepPartial, deepMerge } from "@n9tools/shared/Struct";
+import { fromJsonStringPretty, fromLenientJson } from "@n9tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
-} from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -88,7 +88,7 @@ import {
 export {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
-} from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
@@ -539,7 +539,7 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T4's shape. Headers (often a login)
+ * `{command, args, env}` or `{url, headers, oauth}`, read as N9's shape. Headers (often a login)
  * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
  * redacted entry moves the value to the secret store.
  */
@@ -1057,7 +1057,7 @@ const make = Effect.gen(function* () {
           : mapSettingsSecrets(settings, (secret) =>
               moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
             );
-      // MCP values written into the file stay as written: T4 never rewrites a value it was given.
+      // MCP values written into the file stay as written: N9 never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
       const stored = new Set<string>();

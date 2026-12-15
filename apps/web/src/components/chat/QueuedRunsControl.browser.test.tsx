@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { EnvironmentThreadState } from "@t4tools/client-runtime/state/threads";
-import { RunId } from "@t4tools/contracts";
+import type { EnvironmentThreadState } from "@n9tools/client-runtime/state/threads";
+import { RunId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   commandCalls: 0,
 }));
 
-vi.mock(import("@t4tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
+vi.mock(import("@n9tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
   ...(await importOriginal()),
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
@@ -44,7 +44,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
 // The thread detail atoms are real, fed by one state atom the test writes.
 vi.mock(import("../../state/threads"), async (importOriginal) => {
   const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
-    await import("@t4tools/client-runtime/state/threads");
+    await import("@n9tools/client-runtime/state/threads");
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
   const { makeThreadProjectionFixture } = await import("../../test-fixtures");
@@ -75,7 +75,7 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 }));
 
 import "~/index.css";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t4tools/client-runtime/state/threads";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@n9tools/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";

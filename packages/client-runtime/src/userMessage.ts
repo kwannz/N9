@@ -10,19 +10,19 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t4tools/shared/filePreview";
-import { imageMimeType } from "@t4tools/shared/image";
-import { isFileQuoteReviewComment } from "@t4tools/shared/reviewCommentFormat";
-import { videoMimeType } from "@t4tools/shared/video";
+} from "@n9tools/shared/composerContextReferences";
+import { filePreviewKind } from "@n9tools/shared/filePreview";
+import { imageMimeType } from "@n9tools/shared/image";
+import { isFileQuoteReviewComment } from "@n9tools/shared/reviewCommentFormat";
+import { videoMimeType } from "@n9tools/shared/video";
 import { msg } from "gt-i18n";
 
-/** The working row while T4's own compaction runs. */
+/** The working row while N9's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   onReturn: msg("Compacting…"),

@@ -1,22 +1,22 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t4tools/client-runtime/state/context-window";
-import { threadRuntimeIsActive } from "@t4tools/client-runtime/state/shell";
+import { compactBeforeSendTokens } from "@n9tools/client-runtime/state/context-window";
+import { threadRuntimeIsActive } from "@n9tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
-} from "@t4tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t4tools/client-runtime/handoff";
+} from "@n9tools/client-runtime/state/thread-workflows";
+import { resolvePendingHandoff } from "@n9tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
   offeredPromptSuggestion,
-} from "@t4tools/client-runtime/state/thread-activity-announcement";
+} from "@n9tools/client-runtime/state/thread-activity-announcement";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
@@ -29,7 +29,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
-} from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -42,18 +42,18 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
   type CodexFeedbackSubmission,
-} from "@t4tools/client-runtime/state/threads";
-import { resolveThreadWorkingStartedAt } from "@t4tools/client-runtime/state/models";
-import { deriveThreadTitleSeed } from "@t4tools/client-runtime/operations";
-import type { UpgradedLegacyContext } from "@t4tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
-import { trimMessageText } from "@t4tools/shared/model";
+} from "@n9tools/client-runtime/state/threads";
+import { resolveThreadWorkingStartedAt } from "@n9tools/client-runtime/state/models";
+import { deriveThreadTitleSeed } from "@n9tools/client-runtime/operations";
+import type { UpgradedLegacyContext } from "@n9tools/shared/composerContextLegacy";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
+import { trimMessageText } from "@n9tools/shared/model";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -79,7 +79,7 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   buildThreadFeed,
   createThreadFeedCache,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
@@ -113,16 +113,16 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t4tools/shared/composerTrigger";
-import { orchestrationV2WorktreePending } from "@t4tools/shared/orchestrationV2ThreadError";
+import { isClearComposerCommand, parseSideChatCommand } from "@n9tools/shared/composerTrigger";
+import { orchestrationV2WorktreePending } from "@n9tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
-} from "@t4tools/client-runtime/state/composer-dispatch";
+} from "@n9tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";

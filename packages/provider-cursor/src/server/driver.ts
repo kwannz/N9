@@ -2,7 +2,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   type ServerProviderModel,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
@@ -14,26 +14,26 @@ import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import { makeCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
-import { ProviderDriverError } from "@t4tools/provider-core/server/errors";
+import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
-import { makeManagedServerProvider } from "@t4tools/provider-core/server/managedProvider";
+import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t4tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t4tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/driver";
+import { withInstanceIdentity } from "@n9tools/provider-core/server/instanceIdentity";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@n9tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t4tools/provider-core/server/snapshotSettings";
+} from "@n9tools/provider-core/server/snapshotSettings";
 import { probeCursorSkills } from "./skills.ts";
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";

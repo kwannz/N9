@@ -8,7 +8,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
   ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 

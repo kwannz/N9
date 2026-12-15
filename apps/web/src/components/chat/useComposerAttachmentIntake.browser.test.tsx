@@ -5,10 +5,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   RuntimeRequestId,
   ThreadId,
-} from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { makeThreadRequestsResolvedAnnouncer } from "@t4tools/client-runtime/state/thread-requests";
-import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t4tools/client-runtime/text-paste";
+} from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { makeThreadRequestsResolvedAnnouncer } from "@n9tools/client-runtime/state/thread-requests";
+import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@n9tools/client-runtime/text-paste";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import {

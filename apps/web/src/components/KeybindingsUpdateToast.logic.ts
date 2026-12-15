@@ -1,4 +1,4 @@
-import type { ServerConfigStreamEvent } from "@t4tools/contracts";
+import type { ServerConfigStreamEvent } from "@n9tools/contracts";
 
 const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
 

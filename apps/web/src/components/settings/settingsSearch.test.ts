@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";

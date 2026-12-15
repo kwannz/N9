@@ -1,4 +1,4 @@
-import { countThreadSearchOccurrences } from "@t4tools/shared/threadSearch";
+import { countThreadSearchOccurrences } from "@n9tools/shared/threadSearch";
 import * as fc from "fast-check";
 import type { Element, Root, RootContent } from "hast";
 import { describe, expect, it } from "vite-plus/test";

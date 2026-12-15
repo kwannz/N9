@@ -1,5 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";

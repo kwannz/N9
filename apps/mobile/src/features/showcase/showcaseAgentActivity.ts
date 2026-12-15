@@ -4,7 +4,7 @@ import { m } from "../../i18n/messages";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 
 import type {
   AgentActivityPhase,

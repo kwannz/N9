@@ -1,15 +1,15 @@
-import { offersLinkedEnvironments } from "@t4tools/client-runtime/link-request";
-import { sessionDeniesScope } from "@t4tools/client-runtime/state/session";
+import { offersLinkedEnvironments } from "@n9tools/client-runtime/link-request";
+import { sessionDeniesScope } from "@n9tools/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
   type AuthSessionState,
   type EnvironmentId,
   type ServerConfig,
   sessionGrantsScope,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { canShareWithGuest } from "@t4tools/client-runtime/state/guest-share";
+import { canShareWithGuest } from "@n9tools/client-runtime/state/guest-share";
 
 export interface ThreadRowPermissions {
   readonly canOperateThread: boolean;

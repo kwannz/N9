@@ -6,8 +6,8 @@ import {
   type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t4tools/contracts";
-import { isSvgAttachment } from "@t4tools/shared/image";
+} from "@n9tools/contracts";
+import { isSvgAttachment } from "@n9tools/shared/image";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

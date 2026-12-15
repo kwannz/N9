@@ -1,5 +1,5 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { pathSetupCommand, resolveCommandPath } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { pathSetupCommand, resolveCommandPath } from "@n9tools/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { CLI_NAME } from "../cliName.ts";
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -35,7 +36,7 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<T4 home>/runtime/versions/<version>/t4`: the layout the install scripts and npm launcher share. */
+/** `<N9 home>/runtime/versions/<version>/t4`: the layout the install scripts and npm launcher share. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
@@ -78,7 +79,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
-  // Resolve fully so a link through a symlinked T4 home still counts as ours; a dangling one
+  // Resolve fully so a link through a symlinked N9 home still counts as ours; a dangling one
   // (a pruned version) falls back to its own text.
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
@@ -143,6 +144,19 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     yield* writePosixLauncher({ launcher: link, executable, exclusive: !occupied }).pipe(
       Effect.mapError(failed(`Could not write ${link}.`)),
     );
+  }
+
+  // `n9` is the command's new name: an alias of the launcher above, never replacing another file.
+  const alias = path.join(binDir, windows ? `${CLI_NAME}.cmd` : CLI_NAME);
+  const aliasTaken =
+    (yield* fs.exists(alias).pipe(Effect.orElseSucceed(() => true))) ||
+    Option.isSome(yield* fs.readLink(alias).pipe(Effect.option));
+  if (!aliasTaken) {
+    yield* (
+      windows
+        ? fs.writeFileString(alias, `@echo off\r\n"%~dp0${name}" %*`, { flag: "wx" })
+        : fs.symlink(name, alias)
+    ).pipe(Effect.ignore);
   }
 
   // Pruning keeps what recorded launchers point at; a background service cannot see binDir otherwise.
@@ -320,7 +334,7 @@ export const inTerminalForeground = Effect.gen(function* () {
 
 /**
  * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `t4`
- * command. Yes is the default. No, no answer, or a failed install is saved in the T4 home until
+ * command. Yes is the default. No, no answer, or a failed install is saved in the N9 home until
  * the next minor release. Returns false when the user quits the prompt, so the command does not run.
  */
 export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E2, R2>(input: {

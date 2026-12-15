@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopDiscoveredSshHost } from "@t4tools/contracts";
+import type { DesktopBridge, DesktopDiscoveredSshHost } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";

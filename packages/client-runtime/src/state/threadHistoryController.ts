@@ -1,4 +1,4 @@
-import type { EnvironmentId, RunId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,7 +58,7 @@ export class ThreadHistoryController extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<void>;
   }
->()("@t4tools/client-runtime/state/threadHistoryController") {}
+>()("@n9tools/client-runtime/state/threadHistoryController") {}
 
 export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
   ThreadHistoryController,

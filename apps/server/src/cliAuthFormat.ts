@@ -4,7 +4,7 @@ import type {
   AuthConnectDevice,
   AuthConnectDeviceRequest,
   AuthPairingLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";

@@ -1,4 +1,4 @@
-// 职责：本地 Issue 追踪器驱动，把项目内的 issue、评论与依赖边存进 T4 自己的 SQLite。
+// 职责：本地 Issue 追踪器驱动，把项目内的 issue、评论与依赖边存进 N9 自己的 SQLite。
 // 边界：只实现 source-control-core 的 IssueTrackerApi，只读写 local_* 三张表；不访问网络，也不感知远端追踪器。
 // 不变量：scope 就是项目 id，依赖边只在同一项目内；写边时拒绝自环与成环；「就绪」由状态纯函数派生，不落库。
 import * as Clock from "effect/Clock";
@@ -17,14 +17,14 @@ import {
   type IssueLabel,
   type IssueLabelCandidate,
   type IssueState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssuePage,
   type TrackerIssueSummary,
-} from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/source-control-core/server/IssueTracker";
 
 export const LOCAL_ISSUE_TRACKER_KIND: IssueTrackerKind = IssueTrackerKind.make("local");
 export const LOCAL_ISSUE_TRACKER_HOST = "local";

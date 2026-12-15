@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import type { AcpRegistryListSessionsResult } from "@t4tools/contracts";
+import type { AcpRegistryListSessionsResult } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";

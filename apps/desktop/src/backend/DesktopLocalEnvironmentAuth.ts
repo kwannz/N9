@@ -1,7 +1,7 @@
-import { bootstrapRemoteBearerSession } from "@t4tools/client-runtime/authorization";
-import type { RemoteEnvironmentRequestError } from "@t4tools/client-runtime/rpc";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t4tools/contracts";
-import { currentDesktopBootstrapToken } from "@t4tools/shared/desktopBootstrapToken";
+import { bootstrapRemoteBearerSession } from "@n9tools/client-runtime/authorization";
+import type { RemoteEnvironmentRequestError } from "@n9tools/client-runtime/rpc";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@n9tools/contracts";
+import { currentDesktopBootstrapToken } from "@n9tools/shared/desktopBootstrapToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -63,7 +63,7 @@ export class DesktopLocalEnvironmentAuth extends Context.Service<
   {
     readonly getBearerToken: Effect.Effect<string, DesktopLocalEnvironmentAuthError>;
   }
->()("@t4tools/desktop/backend/DesktopLocalEnvironmentAuth") {}
+>()("@n9tools/desktop/backend/DesktopLocalEnvironmentAuth") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

@@ -1,26 +1,26 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t4tools/contracts";
+import type { ModelSelection, ProjectId, ProviderInstanceId } from "@n9tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { exhaustedUsageWindow } from "@t4tools/shared/usageLimits";
-import { fallbackTextGenerationModelSelection } from "@t4tools/shared/serverSettings";
+import { exhaustedUsageWindow } from "@n9tools/shared/usageLimits";
+import { fallbackTextGenerationModelSelection } from "@n9tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
-import { TextGenerationError } from "@t4tools/contracts";
+import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
+import { TextGenerationError } from "@n9tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 
 export type {
   BranchNameGenerationInput,
@@ -35,7 +35,7 @@ export type {
   ThreadTitleGenerationResult,
   TranscriptionPostProcessingInput,
   TranscriptionPostProcessingResult,
-} from "@t4tools/provider-core/server/textGeneration";
+} from "@n9tools/provider-core/server/textGeneration";
 
 export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
   "t4/textGeneration/TextGeneration",

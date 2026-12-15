@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { DeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
-import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@t4tools/contracts";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
+import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@n9tools/contracts";
 import { useRef, useState } from "react";
 import { deviceDetailAtom, deviceDetailReadAtom, deviceEnvironment } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";

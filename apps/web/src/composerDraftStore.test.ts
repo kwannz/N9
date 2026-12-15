@@ -1,12 +1,12 @@
-import { PrimaryConnectionTarget } from "@t4tools/client-runtime/connection";
-import { createEnvironmentThreadShellAtoms } from "@t4tools/client-runtime/state/threads";
+import { PrimaryConnectionTarget } from "@n9tools/client-runtime/connection";
+import { createEnvironmentThreadShellAtoms } from "@n9tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
   createEnvironmentSnapshotAtom,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
   type EnvironmentShellStatus,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -16,8 +16,8 @@ import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t4tools/contracts/settings";
+} from "@n9tools/client-runtime/environment";
+import { DEFAULT_UNIFIED_SETTINGS } from "@n9tools/contracts/settings";
 import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -35,8 +35,8 @@ import {
   type ProviderOptionSelection,
   type ScopedThreadRef,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { createModelSelection } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelSelection } from "@n9tools/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
 const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
@@ -91,7 +91,7 @@ import {
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 

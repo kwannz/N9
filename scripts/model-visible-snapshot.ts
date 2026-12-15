@@ -4,7 +4,7 @@
 // 不变量：run 输出确定性 JSON 清单；compare 仅在条目新增、删除或字节/哈希变化时报出差异。
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fromJsonStringPretty } from "@t4tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@n9tools/shared/schemaJson";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -106,7 +106,7 @@ const compareSubcommand = Command.make(
 ).pipe(Command.withDescription("Compare two model-visible surface snapshot JSON files."));
 
 const modelVisibleCommand = Command.make("model-visible-snapshot").pipe(
-  Command.withDescription("Export and compare T4's model-visible surface snapshots."),
+  Command.withDescription("Export and compare N9's model-visible surface snapshots."),
   Command.withSubcommands([runSubcommand, compareSubcommand]),
 );
 

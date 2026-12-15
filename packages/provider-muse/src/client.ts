@@ -1,5 +1,5 @@
-import { ProviderDriverKind } from "@t4tools/contracts";
-import { defineProviderClient } from "@t4tools/provider-core/client";
+import { ProviderDriverKind } from "@n9tools/contracts";
+import { defineProviderClient } from "@n9tools/provider-core/client";
 
 import { MuseSettings } from "./settings.ts";
 

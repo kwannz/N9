@@ -1,1 +1,1 @@
-export { providerClients } from "@t4tools/client-runtime/provider-clients";
+export { providerClients } from "@n9tools/client-runtime/provider-clients";

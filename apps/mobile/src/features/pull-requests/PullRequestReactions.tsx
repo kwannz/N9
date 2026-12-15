@@ -8,12 +8,12 @@ import {
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
-} from "@t4tools/client-runtime/pull-request-reactions";
+} from "@n9tools/client-runtime/pull-request-reactions";
 import type {
   PullRequestComment,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";

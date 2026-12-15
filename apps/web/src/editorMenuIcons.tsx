@@ -1,4 +1,4 @@
-import type { EditorId } from "@t4tools/contracts";
+import type { EditorId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { flushSync } from "react-dom";

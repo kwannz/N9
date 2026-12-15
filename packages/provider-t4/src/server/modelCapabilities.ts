@@ -1,4 +1,4 @@
-// 职责：声明 T4 Harness 模型的通用能力，并读取线程选择里的 ultracode 布尔值。
+// 职责：声明 N9 Harness 模型的通用能力，并读取线程选择里的 ultracode 布尔值。
 // 边界：只做纯数据与纯函数；不读写设置、不启动 Pi，也不把 key 或端点带进来。
 // 核心不变量：只有显式通过 C11 的模型才声明布尔 ultracode 描述符（准入失败时连用户声明项也隐藏）；
 // 读取只认布尔 true，字符串 "true" 与缺失都不算开启。
@@ -7,8 +7,8 @@ import {
   type ModelCapabilities,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-} from "@t4tools/contracts";
-import { createModelCapabilities } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelCapabilities } from "@n9tools/shared/model";
 
 /** 与 Claude 模型能力、shared/model 的旧档位兼容逻辑共用同一个 id。 */
 export const T4_HARNESS_ULTRACODE_OPTION_ID = "ultracode";

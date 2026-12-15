@@ -14,7 +14,7 @@ import {
   type ProviderSettingsFormOption,
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
@@ -28,7 +28,7 @@ import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import type { ProviderClientDefinition } from "@t4tools/provider-core/client";
+import type { ProviderClientDefinition } from "@n9tools/provider-core/client";
 
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
   readonly driverKind?: ProviderClientDefinition["driverKind"];

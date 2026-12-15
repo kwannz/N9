@@ -17,7 +17,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -65,7 +65,7 @@ import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowServ
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
@@ -1332,7 +1332,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
-      // Any OAuth client can register under the label `t4 feedback` signs in with.
+      // Any OAuth client can register under the label `n9 feedback` signs in with.
       const cliScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
         requestNamespace: "cliToken",
@@ -1431,7 +1431,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       expect(yield* found).toEqual([]);
       for (const token of ["agentToken", "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
-        // `t4 feedback` turns exactly this answer into the Labs message.
+        // `n9 feedback` turns exactly this answer into the Labs message.
         expect(yield* report(token)).toMatchObject({
           error: { code: -32602, message: "Tool 't4_feedback' not found" },
         });

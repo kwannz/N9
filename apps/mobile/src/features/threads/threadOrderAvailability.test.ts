@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import {
   computeThreadMoveAvailability,

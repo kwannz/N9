@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t4tools/contracts";
+import type { ProviderInstanceId } from "@n9tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

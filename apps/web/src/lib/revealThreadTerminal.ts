@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";

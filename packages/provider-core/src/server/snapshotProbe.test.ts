@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ModelCapabilities } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { createModelCapabilities } from "@t4tools/shared/model";
+import type { ModelCapabilities } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";

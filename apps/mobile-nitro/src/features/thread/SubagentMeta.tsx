@@ -1,17 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "@t4tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { resolveSubagentMetadata } from "@t4tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
-import { formatSubagentEffort } from "@t4tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { resolveSubagentMetadata } from "@n9tools/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@n9tools/client-runtime/state/subagentRuntime";
+import { formatSubagentEffort } from "@n9tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2Subagent } from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";

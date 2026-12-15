@@ -4,9 +4,9 @@ import type {
   DesktopSshEnvironmentTarget,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
-} from "@t4tools/contracts";
-import { readHashParams, resolveRemotePairingTarget } from "@t4tools/shared/remote";
-import { decodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+} from "@n9tools/contracts";
+import { readHashParams, resolveRemotePairingTarget } from "@n9tools/shared/remote";
+import { decodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -84,7 +84,7 @@ export interface SshConnectionInput {
 
 export interface DirectPairingInput {
   readonly environmentId: EnvironmentId;
-  /** A route T4 Connect found (`isRelayLearnedRoute`). */
+  /** A route N9 Connect found (`isRelayLearnedRoute`). */
   readonly routeId: string;
 }
 
@@ -109,9 +109,9 @@ export class ConnectionOnboarding extends Context.Service<
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
     >;
     /**
-     * Pairs this device with an address T4 Connect found, using a code the host mints over the
+     * Pairs this device with an address N9 Connect found, using a code the host mints over the
      * live Connect session and binds to this device's key. The host lists the new session like
-     * any paired device; a T4 Connect sign-out removes it from this device.
+     * any paired device; an N9 Connect sign-out removes it from this device.
      */
     readonly pairDirectly: (
       input: DirectPairingInput,
@@ -125,7 +125,7 @@ export class ConnectionOnboarding extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => Effect.Effect<boolean>;
   }
->()("@t4tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
+>()("@n9tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
 
 const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.resolvePairingTarget")(
   function* (input: PairingConnectionInput) {

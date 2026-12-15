@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { buildHomeProjectScopes } from "@t4tools/client-runtime/state/home-project-scopes";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import { buildHomeProjectScopes } from "@n9tools/client-runtime/state/home-project-scopes";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
   worktreeRepositoryChoices,
-} from "@t4tools/client-runtime/state/thread-repositories";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-repositories";
+import { AuthFilesystemReadScope, type EnvironmentId } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 

@@ -2,8 +2,8 @@ import {
   embeddedScripts,
   withEmbeddedScripts,
   type SyntaxToken,
-} from "@t4tools/client-runtime/work-log/embedded-scripts";
-import type { T4Highlights } from "@t4tools/mobile-highlights-native";
+} from "@n9tools/client-runtime/work-log/embedded-scripts";
+import type { T4Highlights } from "@n9tools/mobile-highlights-native";
 import { NitroModules } from "react-native-nitro-modules";
 
 import { highlightLanguageId } from "./highlightLanguage";

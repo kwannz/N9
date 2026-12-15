@@ -16,7 +16,7 @@ import {
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import * as DateTime from "effect/DateTime";
 

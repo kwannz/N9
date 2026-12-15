@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";

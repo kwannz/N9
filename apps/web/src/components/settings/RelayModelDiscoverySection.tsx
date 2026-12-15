@@ -2,18 +2,18 @@
 // 边界：只经 serverEnvironment.discoverProviderModels 调用服务端；模型集合运算与过滤复用 providerRelay.logic。
 // 不变量：探测按钮在无地址或禁用时不可用；任何错误文案与界面绝不回显 API Key 原文；
 // 已选模型保持非本次发现条目的顺序与存在；过期在途响应不得更新状态或回调；归一化地址仅在能写回时提示。
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import type {
   DiscoveredRelayModel,
   DiscoverProviderModelsResult,
   EnvironmentId,
   ProviderInstanceId,
   ProviderRelayDiscoveryProtocol,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";

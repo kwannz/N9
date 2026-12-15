@@ -1,7 +1,7 @@
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-group = 'com.t4tools.terminal'
+group = 'com.n9tools.terminal'
 version = '0.0.0'
 
 android {

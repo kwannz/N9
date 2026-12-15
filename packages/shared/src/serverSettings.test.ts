@@ -8,7 +8,7 @@ import {
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

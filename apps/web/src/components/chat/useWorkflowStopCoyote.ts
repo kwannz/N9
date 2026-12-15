@@ -1,5 +1,5 @@
 // 职责：Workflow Stop 的 3.5 秒 Coyote 撤回：先原位暂停，宽限期内可无损恢复，到点或卸载提交一次停机。
-// 边界：只持有时钟与 @t4tools/shared/coyoteUndo 的单源会话状态机；pause/resume/stop 由调用方注入。
+// 边界：只持有时钟与 @n9tools/shared/coyoteUndo 的单源会话状态机；pause/resume/stop 由调用方注入。
 // 不变量：宽限期内重复点击幂等；每个 token 至多一次 pause 与一次收口；过期的定时器与晚到的失败回调永不生效。
 import {
   advanceWorkflowStopCoyote,
@@ -7,7 +7,7 @@ import {
   type WorkflowStopCoyoteEvent,
   type WorkflowStopCoyoteOutcome,
   type WorkflowStopCoyoteSession,
-} from "@t4tools/shared/coyoteUndo";
+} from "@n9tools/shared/coyoteUndo";
 import { useEffect, useRef, useState } from "react";
 
 import { useOwnerWindow } from "../../lib/ownerWindow";

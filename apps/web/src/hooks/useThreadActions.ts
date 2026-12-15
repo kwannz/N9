@@ -1,20 +1,20 @@
 // 职责：线程动作的统一入口：归档、删除、置顶、静音、标记未读与撤回通知接线。
 // 边界：只通过 orchestration/vcs 命令改变服务端状态；无工作树的删除在 4s coyote 窗口后才真正提交。
 // 不变量：可撤回删除在撤回后零删除 RPC；有工作树或未解析的线程走立即分支；每个线程同时只持有一个延迟删除。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t4tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t4tools/client-runtime/state/models";
+} from "@n9tools/client-runtime/state/runtime";
+import { canSnooze, threadWokeAt } from "@n9tools/client-runtime/state/thread-settled";
+import { threadRuntimeCanArchive } from "@n9tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -23,8 +23,8 @@ import {
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
-} from "@t4tools/contracts";
-import { resolveWorktreeCleanup } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolveWorktreeCleanup } from "@n9tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -36,7 +36,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -75,7 +75,7 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";

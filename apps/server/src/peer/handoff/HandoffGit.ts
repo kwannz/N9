@@ -3,11 +3,11 @@ import {
   T4_PROJECT_FILE_NAME,
   VcsProcessTimeoutError,
   type WorktreeSubmodules,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import { resolveProjectFileBackedSetting } from "@t4tools/shared/projectSettings";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import { resolveProjectFileBackedSetting } from "@n9tools/shared/projectSettings";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -206,9 +206,9 @@ export class HandoffGit extends Context.Service<
 >()("t4/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
-  GIT_AUTHOR_NAME: "T4",
+  GIT_AUTHOR_NAME: "N9",
   GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
-  GIT_COMMITTER_NAME: "T4",
+  GIT_COMMITTER_NAME: "N9",
   GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
 };
 
@@ -1242,7 +1242,7 @@ const make = Effect.gen(function* () {
       const staged =
         indexTree === tipTree || (input.extra && indexTree === tree)
           ? null
-          : yield* commitTree(indexTree, tip, "T4 handoff index");
+          : yield* commitTree(indexTree, tip, "N9 handoff index");
       const uncommitted = tree !== tipTree || staged !== null;
       const snapshot =
         input.extra && !uncommitted
@@ -1360,7 +1360,7 @@ const make = Effect.gen(function* () {
       topLevel,
       tip,
       indexPath,
-      message: `T4 handoff ${input.handoffId}`,
+      message: `N9 handoff ${input.handoffId}`,
       env: packNoHooksEnv,
     });
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
@@ -1425,7 +1425,7 @@ const make = Effect.gen(function* () {
             tree,
             ...[...parents].flatMap((id) => ["-p", id]),
             "-m",
-            `T4 handoff branches ${input.handoffId}`,
+            `N9 handoff branches ${input.handoffId}`,
           ],
           { env: { ...packNoHooksEnv, ...IDENTITY } },
         );

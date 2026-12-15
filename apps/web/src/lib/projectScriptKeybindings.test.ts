@@ -1,4 +1,4 @@
-import { compileResolvedKeybindingsConfig } from "@t4tools/shared/keybindings";
+import { compileResolvedKeybindingsConfig } from "@n9tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keybindingValueForCommand } from "./projectScriptKeybindings";

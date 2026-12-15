@@ -1,5 +1,5 @@
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { ThreadId } from "@n9tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";

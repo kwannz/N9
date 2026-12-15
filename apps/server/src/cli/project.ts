@@ -7,10 +7,10 @@ import {
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
-} from "@t4tools/contracts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { normalizeProjectPathForComparison } from "@n9tools/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

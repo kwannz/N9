@@ -1,9 +1,9 @@
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
 import {
   finishOpenRouterSignIn,
   getOpenRouterSignInStatus,
   startOpenRouterSignIn,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
 import { useEffect, useId, useState } from "react";
 import { ensureLocalApi } from "../../localApi";

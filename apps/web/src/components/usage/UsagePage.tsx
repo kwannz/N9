@@ -1,5 +1,5 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { usesChatGptSharing } from "@t4tools/shared/usageLimits";
+import { usesChatGptSharing } from "@n9tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -9,19 +9,19 @@ import {
   type EnvironmentId,
   type UsageProviderKind,
   type UsageSummaryInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
-import { settlePromise } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise } from "@n9tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t4tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@n9tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
   usageLoadingState,
-} from "@t4tools/client-runtime/state/usage-progress";
+} from "@n9tools/client-runtime/state/usage-progress";
 
 import {
   isCompatibleUsageContractVersion,
@@ -29,7 +29,7 @@ import {
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
-} from "@t4tools/shared/usageMerge";
+} from "@n9tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
 import {
@@ -58,8 +58,8 @@ import {
   formatTokens,
   formatUsd,
   makeWindow,
-} from "@t4tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t4tools/shared/usageFormatCopy";
+} from "@n9tools/shared/usageFormat";
+import { formatUsageContractMismatch, usageSourceMessages } from "@n9tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";

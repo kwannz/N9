@@ -2,7 +2,7 @@ import {
   type PullRequestActionInput,
   type PullRequestDetail,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -32,7 +32,7 @@ import type {
   GitPreparePullRequestThreadInput,
   ModelSelection,
   ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -48,13 +48,13 @@ import {
   TextGenerationError,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   fromRunner,
   decodeJsonReply,
-} from "@t4tools/provider-core/server/textGenerationOperations";
+} from "@n9tools/provider-core/server/textGenerationOperations";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -63,7 +63,7 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import type {
   SourceControlProvider,
   SourceControlRefSelector,
-} from "@t4tools/source-control-core/server/SourceControlProvider";
+} from "@n9tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -933,7 +933,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("a git read in flight during a T4 git action does not outlive it", () =>
+  it.effect("a git read in flight during an N9 git action does not outlive it", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t4code-git-manager-");
       yield* initRepo(repoDir);

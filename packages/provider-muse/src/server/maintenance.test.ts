@@ -1,14 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { compareMuseVersions, enrichMuseSnapshot, museMaintenance } from "./maintenance.ts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t4tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@n9tools/provider-core/server/maintenanceResolver";
 
 const maintenanceCapabilities = {
   ...makeManualOnlyProviderMaintenanceCapabilities({

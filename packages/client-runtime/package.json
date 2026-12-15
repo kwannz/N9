@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/client-runtime",
+  "name": "@n9tools/client-runtime",
   "private": true,
   "type": "module",
   "exports": {
@@ -573,6 +573,10 @@
       "types": "./src/state/threadRepositories.ts",
       "default": "./src/state/threadRepositories.ts"
     },
+    "./state/local-agents": {
+      "types": "./src/state/localAgents.ts",
+      "default": "./src/state/localAgents.ts"
+    },
     "./state/thread-execution": {
       "types": "./src/state/threadExecution.ts",
       "default": "./src/state/threadExecution.ts"
@@ -842,22 +846,22 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/issue-tracker-linear": "workspace:*",
+    "@n9tools/provider-acp-registry": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/provider-cursor": "workspace:*",
+    "@n9tools/provider-fx": "workspace:*",
+    "@n9tools/provider-kiro": "workspace:*",
+    "@n9tools/provider-muse": "workspace:*",
+    "@n9tools/provider-opencode": "workspace:*",
+    "@n9tools/provider-pi": "workspace:*",
+    "@n9tools/provider-t4": "workspace:*",
+    "@n9tools/secret-provider-definitions": "workspace:*",
+    "@n9tools/shared": "workspace:*",
+    "@n9tools/source-control-core": "workspace:*",
+    "@n9tools/source-control-definitions": "workspace:*",
     "@pierre/diffs": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/issue-tracker-linear": "workspace:*",
-    "@t4tools/provider-acp-registry": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/provider-cursor": "workspace:*",
-    "@t4tools/provider-fx": "workspace:*",
-    "@t4tools/provider-kiro": "workspace:*",
-    "@t4tools/provider-muse": "workspace:*",
-    "@t4tools/provider-opencode": "workspace:*",
-    "@t4tools/provider-pi": "workspace:*",
-    "@t4tools/provider-t4": "workspace:*",
-    "@t4tools/secret-provider-definitions": "workspace:*",
-    "@t4tools/shared": "workspace:*",
-    "@t4tools/source-control-core": "workspace:*",
-    "@t4tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "emojibase-data": "18.0.0",

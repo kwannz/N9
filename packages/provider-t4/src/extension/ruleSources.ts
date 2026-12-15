@@ -6,7 +6,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { isPathInside, type PathGatedRuleSource } from "@t4tools/harness-core/context";
+import { isPathInside, type PathGatedRuleSource } from "@n9tools/harness-core/context";
 
 export type RuleSourceDiagnosticCode = "unreadable" | "missing-paths" | "invalid-paths";
 

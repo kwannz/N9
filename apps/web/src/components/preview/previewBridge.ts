@@ -1,4 +1,4 @@
-import { PreviewCaptureFailure, type PreviewCaptureFailureEncoded } from "@t4tools/contracts";
+import { PreviewCaptureFailure, type PreviewCaptureFailureEncoded } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

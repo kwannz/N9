@@ -1,10 +1,10 @@
 import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { upgradeLegacyContextMessage } from "@t4tools/shared/composerContextLegacy";
-import { isUserAuthoredReviewComment } from "@t4tools/shared/reviewCommentFormat";
+import { upgradeLegacyContextMessage } from "@n9tools/shared/composerContextLegacy";
+import { isUserAuthoredReviewComment } from "@n9tools/shared/reviewCommentFormat";
 
 import { buildNativeSourceCommentData } from "../files/nativeSourceFileAdapter";
 import {

@@ -3,7 +3,7 @@
  * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
  * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
  */
-import type { RoomContextOverview, RoomMember, RoomTimelineItem } from "@t4tools/contracts";
+import type { RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

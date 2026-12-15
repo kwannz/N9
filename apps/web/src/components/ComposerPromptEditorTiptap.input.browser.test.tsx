@@ -12,7 +12,7 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "./chat/composerDraftHistoryCache";
 
-import { type ServerProviderSkill } from "@t4tools/contracts";
+import { type ServerProviderSkill } from "@n9tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
@@ -35,7 +35,7 @@ import {
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } =
-    await import("@t4tools/shared/keybindings");
+    await import("@n9tools/shared/keybindings");
   return {
     ...(await original()),
     primaryServerKeybindingsAtom: Atom.make(

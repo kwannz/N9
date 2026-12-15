@@ -5,7 +5,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
@@ -21,12 +21,12 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
-} from "@t4tools/shared/htmlRender";
+} from "@n9tools/shared/htmlRender";
 import {
   isMacPlatform,
   matchesKeybindingShortcut,
   normalizeEventKey,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import {
   lazy,
   type ReactNode,

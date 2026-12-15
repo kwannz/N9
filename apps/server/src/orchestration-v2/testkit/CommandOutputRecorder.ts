@@ -1,9 +1,9 @@
-import type { TurnItemId } from "@t4tools/contracts";
+import type { TurnItemId } from "@n9tools/contracts";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   type TerminalOutputState,
-} from "@t4tools/shared/terminalOutput";
+} from "@n9tools/shared/terminalOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

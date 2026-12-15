@@ -1,12 +1,12 @@
-import { trimOptionalString } from "@t4tools/source-control-core/server/pullRequestUtils";
+import { trimOptionalString } from "@n9tools/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
 
 export interface NormalizedGitLabMergeRequestRecord {
   readonly number: number;

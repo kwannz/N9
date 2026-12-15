@@ -14,9 +14,9 @@ import {
   RuntimeRequestId,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { usageLimitBlockedRun } from "@t4tools/shared/orchestrationV2ThreadError";
+import { usageLimitBlockedRun } from "@n9tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";

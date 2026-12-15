@@ -2,8 +2,8 @@ import type {
   EnvironmentId,
   IssueTrackerConnectionList,
   ScopedThreadRef,
-} from "@t4tools/contracts";
-import { resolveIssueLinkTarget } from "@t4tools/client-runtime/issue-links";
+} from "@n9tools/contracts";
+import { resolveIssueLinkTarget } from "@n9tools/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
-import { serializeAssistantCitation } from "@t4tools/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
+import { serializeAssistantCitation } from "@n9tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 
 import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
 

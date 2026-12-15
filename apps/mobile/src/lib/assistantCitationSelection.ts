@@ -1,9 +1,9 @@
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
-import { createAssistantTextSelector } from "@t4tools/shared/assistantCitations";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
+import { createAssistantTextSelector } from "@n9tools/shared/assistantCitations";
 import {
   splitCodexArtifactTemplateMarkdown,
   renderCodexInlineDirectivesAsMarkdown,
-} from "@t4tools/shared/codexMarkdownDirectives";
+} from "@n9tools/shared/codexMarkdownDirectives";
 import { splitMarkdownDetails } from "./markdownDetails";
 import {
   markdownReferenceDefinitions,

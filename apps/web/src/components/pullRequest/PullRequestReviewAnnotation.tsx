@@ -7,7 +7,7 @@ import type {
   PullRequestReviewThread,
   PullRequestThreadCommentsResult,
   PullRequestThreadComment,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   HammerIcon,
   MessageSquareIcon,
@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { m } from "~/i18n/messages";

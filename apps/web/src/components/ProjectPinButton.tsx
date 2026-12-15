@@ -1,4 +1,4 @@
-import type { ResolvedKeybindingsConfig } from "@t4tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@n9tools/contracts";
 import { useGT } from "gt-react";
 import { PinIcon, PinOffIcon } from "lucide-react";
 import type { KeyboardEvent } from "react";

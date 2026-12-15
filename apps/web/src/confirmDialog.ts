@@ -1,4 +1,4 @@
-import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t4tools/contracts";
+import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@n9tools/contracts";
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
 

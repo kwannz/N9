@@ -1,12 +1,12 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t4tools/shared/nodeRuntime";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation, type SelfInvocation } from "@n9tools/shared/nodeRuntime";
 import {
   type ModelSelection,
   ProviderDriverKind,
   type OrchestrationV2ProviderCapabilities,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { KiroSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t4tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@n9tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -19,27 +19,27 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
   type AcpAdapterV2SubagentUpdate,
-} from "@t4tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t4tools/provider-acp/server/runtimeModel";
-import { makeAcpNativeLoggerFactory } from "@t4tools/provider-acp/server/nativeLogging";
+} from "@n9tools/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@n9tools/provider-acp/server/runtimeModel";
+import { makeAcpNativeLoggerFactory } from "@n9tools/provider-acp/server/nativeLogging";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
-import type * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import type * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import type * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+} from "@n9tools/provider-core/server/adapterDriver";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import type * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import type * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import type * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import {
   KIRO_AGENT_CONFIG_ID,
   KIRO_AUTOPILOT_CONFIG_ID,
@@ -53,7 +53,7 @@ import {
 } from "./acpSupport.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
-/** T4's slug for "Kiro default", and Kiro's documented default model id. */
+/** N9's slug for "Kiro default", and Kiro's documented default model id. */
 const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
@@ -99,7 +99,7 @@ const decodeKiroExtensionMethods = Schema.decodeUnknownOption(
 );
 
 /**
- * Kiro answers a `/compact` prompt as chat, so T4 compacts with Kiro's own request,
+ * Kiro answers a `/compact` prompt as chat, so N9 compacts with Kiro's own request,
  * on deployments whose `initialize` result lists it among Kiro's extension methods.
  */
 const kiroCompactSession = {
@@ -253,7 +253,7 @@ const applyKiroModel = Effect.fn("KiroAdapterV2.applyKiroModel")(function* (
 });
 
 /**
- * Bound on waiting for Kiro to advertise the model T4 just wrote. Kiro 2.27.0
+ * Bound on waiting for Kiro to advertise the model N9 just wrote. Kiro 2.27.0
  * sent it 40-90 ms after the write's result.
  */
 const KIRO_MODEL_ADVERT_BOUND = "2 seconds";
@@ -555,7 +555,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
-    // `_kiro/hooks/*` requests, which T4 does not answer.
+    // `_kiro/hooks/*` requests, which N9 does not answer.
     clientCapabilitiesMeta: { kiro: { hooks: { enabled: true, v2: true } } },
     makeRuntime,
     promptFailure: kiroPromptFailure,
@@ -572,7 +572,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     // there would put the agent's own model back.
     ownedModelOptionIds: ["reasoningEffort", KIRO_AGENT_CONFIG_ID],
     // With Autopilot off (Supervised) Kiro asks the user to accept a turn's
-    // changes before it ends. T4's runtime policy answers its per-tool prompts
+    // changes before it ends. N9's runtime policy answers its per-tool prompts
     // either way, and a runtime-mode change reopens the session to reapply it.
     sessionConfigForPolicy: (policy) => [
       { id: KIRO_AUTOPILOT_CONFIG_ID, value: kiroAutopilotValue(policy) },

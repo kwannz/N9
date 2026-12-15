@@ -9,13 +9,13 @@ import {
   type RuntimeMode,
   type ServerProvider,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";

@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadStreamItem } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadStreamItem } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

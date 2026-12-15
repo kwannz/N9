@@ -41,7 +41,7 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
-import { withoutRoutineSpans } from "@t4tools/shared/observability";
+import { withoutRoutineSpans } from "@n9tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
 export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
@@ -811,7 +811,7 @@ export const title = (
 };
 
 /**
- * Tag the run, for finding it among the others: `t4 workflow list --tag` and `runs({ tag })`.
+ * Tag the run, for finding it among the others: `n9 workflow list --tag` and `runs({ tag })`.
  * Calling it again replaces the tags.
  */
 export const tags = (
@@ -842,7 +842,7 @@ export const tags = (
 /**
  * Say what the run is about: an issue or pull request a trigger or listing gave, `{ threadId }`,
  * or a web address. Lists show it and link to it, and `runs({ subject })` and
- * `t4 workflow list --subject` find the run by it. Calling it again replaces the subject.
+ * `n9 workflow list --subject` find the run by it. Calling it again replaces the subject.
  */
 export const subject = (
   value: SubjectInput,

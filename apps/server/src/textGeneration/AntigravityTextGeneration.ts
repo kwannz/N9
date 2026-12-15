@@ -1,4 +1,4 @@
-import { ProviderSetupError, TextGenerationError } from "@t4tools/contracts";
+import { ProviderSetupError, TextGenerationError } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,9 +20,9 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t4tools/provider-acp/server/runtimeModel";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { collectSessionConfigOptionValues } from "@n9tools/provider-acp/server/runtimeModel";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;

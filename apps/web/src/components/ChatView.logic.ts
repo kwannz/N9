@@ -1,39 +1,39 @@
-import { toServerClock } from "@t4tools/client-runtime/clock";
-import { deriveThreadTitleSeed } from "@t4tools/client-runtime/operations";
-import { replaceComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+import { toServerClock } from "@n9tools/client-runtime/clock";
+import { deriveThreadTitleSeed } from "@n9tools/client-runtime/operations";
+import { replaceComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   deriveLatestThreadRun,
   deriveThreadRuntime,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { findRevertCheckpoint } from "@t4tools/client-runtime/state/thread-checkpoints";
-import { turnChanges } from "@t4tools/client-runtime/state/thread-repositories";
-import { COMPACT_COMMAND_PATTERN } from "@t4tools/client-runtime/state/context-window";
-import { derivePendingBackgroundWork } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { findRevertCheckpoint } from "@n9tools/client-runtime/state/thread-checkpoints";
+import { turnChanges } from "@n9tools/client-runtime/state/thread-repositories";
+import { COMPACT_COMMAND_PATTERN } from "@n9tools/client-runtime/state/context-window";
+import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
-} from "@t4tools/shared/orchestrationV2ThreadError";
+} from "@n9tools/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
   applyClaudePromptEffortPrefix,
   resolvePromptInjectedEffort,
   trimMessageText,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
-import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type {
   EnvironmentThread,
   EnvironmentThreadShell,
   ThreadStructure,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -61,22 +61,22 @@ import {
   type ThreadLinkedPullRequest,
   type RunId,
   type WorktreeSetupSnapshot,
-} from "@t4tools/contracts";
-import { worktreeSetupAgentStarted } from "@t4tools/client-runtime/worktree-setup";
+} from "@n9tools/contracts";
+import { worktreeSetupAgentStarted } from "@n9tools/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
-import { resolveAssetUrl } from "@t4tools/client-runtime/state/assets";
+import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
-import { videoMimeType } from "@t4tools/shared/video";
+import { videoMimeType } from "@n9tools/shared/video";
 import {
   appendCodexArtifactTemplateUsePrompt,
   codexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
-} from "@t4tools/shared/codexArtifactTemplates";
-import { presentThreadShell } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/shared/codexArtifactTemplates";
+import { presentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   type ChatMessage,
   isImageAttachment,
@@ -109,7 +109,7 @@ import {
   reviewCommentContextLabel,
   terminalContextReference,
 } from "../lib/composerContextRecords";
-import type { ComposerDispatchMode } from "@t4tools/client-runtime/state/composer-dispatch";
+import type { ComposerDispatchMode } from "@n9tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
@@ -358,7 +358,7 @@ export {
   holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   type HeldWorktreeSetup,
-} from "@t4tools/client-runtime/worktree-setup";
+} from "@n9tools/client-runtime/worktree-setup";
 
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
@@ -768,7 +768,7 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
 
 export { readFileAsDataUrl } from "../lib/imageCompression";
 
-export { resolveSendEnvMode } from "@t4tools/shared/projectSettings";
+export { resolveSendEnvMode } from "@n9tools/shared/projectSettings";
 
 export function resolveBackgroundDraftWorkspaceOptions(input: {
   envMode: DraftThreadEnvMode;
@@ -1287,7 +1287,7 @@ export function mergeDirectPreviewAnnotation(input: {
   return { images, previewAnnotations };
 }
 
-export { isThreadWokeUnseen } from "@t4tools/client-runtime/state/thread-settled";
+export { isThreadWokeUnseen } from "@n9tools/client-runtime/state/thread-settled";
 
 export function formatOutgoingPrompt(params: {
   provider: ProviderDriverKind;

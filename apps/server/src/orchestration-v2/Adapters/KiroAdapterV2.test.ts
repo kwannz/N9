@@ -15,9 +15,9 @@ import {
   type RuntimeMode,
   type RuntimeRequestId,
   ThreadId,
-} from "@t4tools/contracts";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
-import { htmlRenderFromToolItem } from "@t4tools/shared/toolOutput";
+} from "@n9tools/contracts";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
+import { htmlRenderFromToolItem } from "@n9tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -34,10 +34,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   ProviderAdapterTurnStartError,
   type ProviderAdapterV2Error,
@@ -45,7 +45,7 @@ import {
   type ProviderAdapterV2TurnInput,
   ProviderCompactionUnsupportedError,
   ProviderAdapterV2RuntimePolicy,
-} from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/ProviderAdapter";
 import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
@@ -54,16 +54,16 @@ import {
 import {
   makeProviderReplayGate,
   type ProviderReplayGate,
-} from "@t4tools/provider-testing/replayGate";
-import { readProviderReplayTranscript } from "@t4tools/provider-testing/replayTranscript";
-import { KiroSettings } from "@t4tools/provider-kiro/settings";
+} from "@n9tools/provider-testing/replayGate";
+import { readProviderReplayTranscript } from "@n9tools/provider-testing/replayTranscript";
+import { KiroSettings } from "@n9tools/provider-kiro/settings";
 import {
   KIRO_PROVIDER,
   kiroApprovalOptions,
   kiroAutopilotValue,
   kiroPermissionDisposition,
   makeKiroAdapterV2,
-} from "@t4tools/provider-kiro/testing";
+} from "@n9tools/provider-kiro/testing";
 
 const testLayer = Layer.mergeAll(
   IdAllocator.layer,
@@ -239,7 +239,7 @@ const configResult = (configOptions: ReadonlyArray<unknown>) =>
   answer("session/set_config_option", { configOptions });
 const reasoning = (value: string) => [{ id: "reasoningEffort", value }];
 
-/** Kiro's `session/new` result, recorded from 2.27.0 and trimmed to what T4 reads. */
+/** Kiro's `session/new` result, recorded from 2.27.0 and trimmed to what N9 reads. */
 const sessionSetup = (configOptions: ReadonlyArray<unknown>) => ({
   _meta: { schemaVersion: "1.0.0", id: SESSION_ID, agentMode: "vibe", source: "local" },
   sessionId: SESSION_ID,
@@ -254,13 +254,13 @@ const sessionSetup = (configOptions: ReadonlyArray<unknown>) => ({
   configOptions,
 });
 
-/** What Kiro sends right after `initialize` and around `session/new`, all unknown to T4. */
+/** What Kiro sends right after `initialize` and around `session/new`, all unknown to N9. */
 const kiroSessionNoise: ReadonlyArray<Frame> = [
   kiroNotification("_kiro/mcp/status", { sessionId: SESSION_ID, servers: [] }),
   kiroNotification("_kiro/sessions/changed", { upserted: [], deleted: [] }),
 ];
 
-// Kiro advertises `sessionCapabilities.close`, so T4 closes the session on teardown.
+// Kiro advertises `sessionCapabilities.close`, so N9 closes the session on teardown.
 const closeSession: ReadonlyArray<Frame> = [
   outbound("session/close", { sessionId: SESSION_ID }),
   answer("session/close", {}),
@@ -316,7 +316,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       model: string,
       options?: ModelSelection["options"],
     ) => Effect.Effect<void, ProviderAdapterV2Error>;
-    /** Runs T4's compact action as turn `ordinal`. */
+    /** Runs N9's compact action as turn `ordinal`. */
     readonly compact: (ordinal: number) => Effect.Effect<void, ProviderAdapterV2Error>;
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
@@ -483,7 +483,7 @@ describe("KiroAdapterV2", () => {
         outbound("initialize"),
         answer("initialize", KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS),
         outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // No autopilot option advertised, so T4 sends no config write.
+        // No autopilot option advertised, so N9 sends no config write.
         answer("session/new", sessionSetup([modeOption])),
         turnPrompt,
         update({
@@ -496,7 +496,7 @@ describe("KiroAdapterV2", () => {
         Effect.gen(function* () {
           yield* startTurn;
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-          // `_kiro/session/compact` is not advertised, so T4 must not send it.
+          // `_kiro/session/compact` is not advertised, so N9 must not send it.
           const compacted = yield* Effect.exit(compact(2));
           const error = Exit.isFailure(compacted) ? Cause.squash(compacted.cause) : undefined;
           assert.instanceOf(error, ProviderAdapterTurnStartError);
@@ -847,7 +847,7 @@ describe("KiroAdapterV2 early Stop", () => {
 
   /**
    * Runs a Kiro turn and presses Stop as soon as it runs. Once Stop holds its
-   * cancel, `drive` gets the replay gate, a receipt for the cancel T4 sends,
+   * cancel, `drive` gets the replay gate, a receipt for the cancel N9 sends,
    * and Stop's exit.
    */
   const earlyStop = (input: {
@@ -1018,7 +1018,7 @@ describe("KiroAdapterV2 MCP tools", () => {
   // Probed live on Kiro 2.33.1 against a stdio MCP server named t4-code, without
   // the permission round trip. Kiro titles the call "@t4-code/html_render", names
   // it in `tool_id`, and keeps only the result's text.
-  it.effect("shows T4's html_render as T4's tool with the page T4 published", () =>
+  it.effect("shows N9's html_render as N9's tool with the page N9 published", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const toolCallId = "tooluse_4N3LnlI9PRlphUtzdBQGDD";
@@ -1065,7 +1065,7 @@ describe("KiroAdapterV2 MCP tools", () => {
         ],
         drive: ({ events, startTurn }) =>
           Effect.gen(function* () {
-            // T4's MCP server records the page when Kiro calls html_render.
+            // N9's MCP server records the page when Kiro calls html_render.
             yield* mcpSessions.recordHtmlRender(
               ThreadId.make("thread-kiro-mcp-html-render"),
               args,
@@ -1099,7 +1099,7 @@ describe("KiroAdapterV2 MCP tools", () => {
 
 describe("KiroAdapterV2 unknown model", () => {
   // Recorded live from Kiro 2.27.0 with the thread on a model id the account
-  // lacks. Kiro has not advertised `model` yet, so T4 sends the id; Kiro
+  // lacks. Kiro has not advertised `model` yet, so N9 sends the id; Kiro
   // accepts it and fails the prompt with its own explanation.
   it.effect("fails the turn with Kiro's own unavailable-model message", () =>
     Effect.gen(function* () {
@@ -1128,7 +1128,7 @@ describe("KiroAdapterV2 unknown model", () => {
       yield* runKiroScript({
         scenario: "unknown-model",
         model: "not-a-kiro-model",
-        // As recorded: Kiro already runs on Autopilot, so T4 writes only the model.
+        // As recorded: Kiro already runs on Autopilot, so N9 writes only the model.
         runtimeMode: "full-access",
         frames: [
           ...(frames as ReadonlyArray<Frame>),

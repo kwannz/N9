@@ -9,18 +9,18 @@ import {
   linkedThreadFailure,
   type LinkedThreadFailure,
   type LinkedThreadTarget,
-} from "@t4tools/client-runtime/linked-thread";
+} from "@n9tools/client-runtime/linked-thread";
 import {
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
-} from "@t4tools/client-runtime/work-log/item-detail";
+} from "@n9tools/client-runtime/work-log/item-detail";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
-} from "@t4tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/threads";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -39,7 +39,7 @@ import {
   formatItemFullDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";

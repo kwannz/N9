@@ -6,11 +6,11 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId, type ProviderReplayEntry } from "@t4tools/contracts";
-import { FxSettings } from "@t4tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapterV2 } from "@t4tools/provider-fx/testing";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+import { ProviderInstanceId, type ProviderReplayEntry } from "@n9tools/contracts";
+import { FxSettings } from "@n9tools/provider-fx/settings";
+import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapterV2 } from "@n9tools/provider-fx/testing";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Config from "effect/Config";
@@ -23,12 +23,12 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
-import { ACP_PROTOCOL } from "@t4tools/provider-acp/server/adapter";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
+import { ACP_PROTOCOL } from "@n9tools/provider-acp/server/adapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import { checkpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
@@ -179,7 +179,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
   return { entries, droppedFrames };
 }
 
-/** Replaces T4-owned request content. User prompt text, clientCapabilities, and _meta stay. */
+/** Replaces N9-owned request content. User prompt text, clientCapabilities, and _meta stay. */
 function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
@@ -474,7 +474,7 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
       generatedBy: "live-fx-recorder",
       fxVersion: initializeAgent.version ?? "unknown",
       normalization:
-        "Session ids are fx-session-NN, the workspace is <workspace>, HOME is /home/fx-replay and the recording user is fx-replay. T4-owned prompt text, MCP servers and initialize params other than clientCapabilities and _meta are <any>. User skill names, emails and token-shaped strings are removed. Timestamps are kept as recorded.",
+        "Session ids are fx-session-NN, the workspace is <workspace>, HOME is /home/fx-replay and the recording user is fx-replay. N9-owned prompt text, MCP servers and initialize params other than clientCapabilities and _meta are <any>. User skill names, emails and token-shaped strings are removed. Timestamps are kept as recorded.",
       droppedFrames,
     },
     entries: [

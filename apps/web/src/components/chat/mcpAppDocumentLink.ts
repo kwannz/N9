@@ -1,4 +1,4 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t4tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/shared/mcpApp";
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 

@@ -1,8 +1,8 @@
-import { fitImageAttachmentSize } from "@t4tools/client-runtime/image-attachment-size";
+import { fitImageAttachmentSize } from "@n9tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
-} from "@t4tools/shared/imageDimensions";
+} from "@n9tools/shared/imageDimensions";
 
 // Canvas work shared by the main thread and imageCompression.worker.ts, so it imports no UI code.
 

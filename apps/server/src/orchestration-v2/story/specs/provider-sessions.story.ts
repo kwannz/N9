@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t4tools/contracts";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
+import { ProviderDriverKind } from "@n9tools/contracts";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

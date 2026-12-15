@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import {
   BUILD_MIGRATION_HEAD,
@@ -171,7 +171,7 @@ const makeLayerConfig = <E, R>(
 
 export const layerConfig = makeLayerConfig(layerFromPath);
 
-/** For CLI commands: pending migrations run only while no server owns the T4 home. */
+/** For CLI commands: pending migrations run only while no server owns the N9 home. */
 export const layerCliConfig = makeLayerConfig(
   makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
 );

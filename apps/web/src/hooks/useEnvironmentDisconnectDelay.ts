@@ -1,5 +1,5 @@
-import { deadlineAfter } from "@t4tools/client-runtime/clock";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { deadlineAfter } from "@n9tools/client-runtime/clock";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { useState } from "react";
 
 import { useDeadlinePassed } from "./useDeadline";

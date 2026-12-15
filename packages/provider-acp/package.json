@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/provider-acp",
+  "name": "@n9tools/provider-acp",
   "private": true,
   "type": "module",
   "exports": {
@@ -48,9 +48,9 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:"
   },

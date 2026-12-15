@@ -1,4 +1,5 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveDefaultN9Home } from "@n9tools/shared/n9Home";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,7 +40,7 @@ const runStep = Effect.fn("browserSetup.runStep")(function* (
   }
 });
 
-/** Under sudo, an unspecified home uses the invoking user's ~/.t4. */
+/** Under sudo, an unspecified home uses the invoking user's ~/.n9 (or a legacy ~/.t4). */
 const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Option.Option<string>) {
   const env = yield* HostProcess.Environment;
   const raw = Option.getOrUndefined(explicit) ?? env.T4CODE_HOME;
@@ -51,8 +52,9 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
     )
     .pipe(Effect.orElseSucceed(() => ""));
   const home = entry.trim().split(":")[5];
-  const path = yield* Path.Path;
-  return home ? path.join(home, ".t4") : yield* resolveBaseDir(undefined);
+  if (!home) return yield* resolveBaseDir(undefined);
+  // Root resolves the user's home with the same rule the user's own N9 uses.
+  return yield* resolveDefaultN9Home({ homeDirectory: home });
 });
 
 const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {

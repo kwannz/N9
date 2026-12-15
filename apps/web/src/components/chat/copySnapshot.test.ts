@@ -1,9 +1,9 @@
-import { ComposerContextId, EnvironmentId } from "@t4tools/contracts";
+import { ComposerContextId, EnvironmentId } from "@n9tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import { expect, it } from "vite-plus/test";
 
 import { copySnapshot } from "./copySnapshot";

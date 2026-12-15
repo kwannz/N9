@@ -4,30 +4,30 @@ import {
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
-} from "@t4tools/client-runtime/turn-fold-replies";
+} from "@n9tools/client-runtime/turn-fold-replies";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
-} from "@t4tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t4tools/client-runtime/user-message";
+} from "@n9tools/client-runtime/worktree-setup";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
-import { claudeResumeCompactionAge } from "@t4tools/shared/claudeCompaction";
+import { claudeResumeCompactionAge } from "@n9tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
-} from "@t4tools/client-runtime/user-message";
-import type { HandoffTimelineRun } from "@t4tools/client-runtime/handoff";
+} from "@n9tools/client-runtime/user-message";
+import type { HandoffTimelineRun } from "@n9tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
   commandDisplayText,
   commandProgramName,
-} from "@t4tools/client-runtime/work-log/command-label";
+} from "@n9tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
   genericCommandStatusLabel,
@@ -44,7 +44,7 @@ import {
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
-} from "@t4tools/client-runtime/work-log/presentation";
+} from "@n9tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
   isStreamingMessageTextUpdate,
@@ -72,24 +72,24 @@ import {
   RunId,
   type ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import type { ThreadRunSummary } from "@t4tools/client-runtime/state/shell";
-import type { ThreadHistoryGapSeam } from "@t4tools/client-runtime/state/threads";
-import type { ToolCallVisibility } from "@t4tools/contracts/settings";
-import { resolveT4McpToolDefinition } from "@t4tools/shared/t4McpToolPresentation";
-import { compactDynamicToolOutput } from "@t4tools/shared/toolOutput";
-import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t4tools/shared/htmlRender";
-import { mcpAppReferencesEqual, type McpAppReference } from "@t4tools/shared/mcpApp";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/contracts";
+import type { ThreadRunSummary } from "@n9tools/client-runtime/state/shell";
+import type { ThreadHistoryGapSeam } from "@n9tools/client-runtime/state/threads";
+import type { ToolCallVisibility } from "@n9tools/contracts/settings";
+import { resolveT4McpToolDefinition } from "@n9tools/shared/t4McpToolPresentation";
+import { compactDynamicToolOutput } from "@n9tools/shared/toolOutput";
+import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@n9tools/shared/htmlRender";
+import { mcpAppReferencesEqual, type McpAppReference } from "@n9tools/shared/mcpApp";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { collectToolFilePaths } from "@t4tools/shared/toolActivity";
+import { collectToolFilePaths } from "@n9tools/shared/toolActivity";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t4tools/shared/toolActivityCopy";
-import { isHostPath } from "@t4tools/shared/path";
+} from "@n9tools/shared/toolActivityCopy";
+import { isHostPath } from "@n9tools/shared/path";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -660,7 +660,7 @@ type MessagesTimelineRowContent =
       label: string;
       tokenCounts: ReturnType<typeof contextCompactionTokenCounts>;
       active: boolean;
-      /** Replaces "Context compacted" when T4 compacted without being asked. */
+      /** Replaces "Context compacted" when N9 compacted without being asked. */
       title?: string;
       /** The compaction finished, so `title` names it. */
       compacted?: true;

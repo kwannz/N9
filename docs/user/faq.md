@@ -8,8 +8,8 @@ Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Ki
 
 ## Why use N9 instead of Claude Code or the Codex app?
 
-- **Bring your own subscription**: Use Claude, Codex, and every other agent you already have installed in one place.
-- **Remote-first**: Run `t4 up` on any box and drive it from anywhere.
+- **Bring your own subscription, or use NOEXP**: Use Claude, Codex, and every other agent you already have installed in one place, or [sign in to NOEXP](./noexp.md) for prepaid models.
+- **Remote-first**: Run `n9 up` on any box and drive it from anywhere.
 - **Native mobile app**: Approve steps, review PRs, and steer threads from iOS and Android.
 - **Open source (MIT)**: Fork the source code under your own branding if you ever want something different.
 
@@ -19,7 +19,7 @@ Yes.
 
 ## How much does N9 cost?
 
-Nothing. You pay your own model/agent providers. N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+N9 itself is free. You pay your own model/agent providers, or top up a prepaid [NOEXP](./noexp.md) account at [ai.noexp.net](https://ai.noexp.net). N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
 
 ## Can I fork or redistribute N9?
 
@@ -35,7 +35,7 @@ Since v0.1.7, Claude in N9 drains your 5-hour limit at the same rate as Claude C
 
 ## How do I use N9 remotely?
 
-Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `t4 up` on that machine and connect via N9 Connect, LAN, Tailscale, or [app.t4.codes](https://app.t4.codes). See [Remote access](./remote-access.md).
+Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 up` on that machine and connect via N9 Connect, LAN, Tailscale, or [app.t4.codes](https://app.t4.codes). See [Remote access](./remote-access.md).
 
 ## How do I use N9 on my phone?
 
@@ -52,6 +52,10 @@ No. N9 stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Buil
 ## Can I add a bunch of accounts for one provider?
 
 N9 intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), N9 can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
+
+## What if I don't have a subscription?
+
+[Sign in to NOEXP](./noexp.md) in **Settings → Providers** and top up at [ai.noexp.net](https://ai.noexp.net). N9 sets up Claude Code, Codex, and N9 Harness for each of your NOEXP groups.
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 

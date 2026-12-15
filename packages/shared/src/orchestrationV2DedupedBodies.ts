@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 /**

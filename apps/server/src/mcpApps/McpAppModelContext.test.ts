@@ -1,6 +1,6 @@
-import { ThreadId, TurnItemId } from "@t4tools/contracts";
+import { ThreadId, TurnItemId } from "@n9tools/contracts";
 import { assert, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

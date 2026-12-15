@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { scriptPunctuationAfterAscii } from "@t4tools/shared/markdownLinks";
+import { scriptPunctuationAfterAscii } from "@n9tools/shared/markdownLinks";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 
 const encodeSubject = Schema.encodeEffect(

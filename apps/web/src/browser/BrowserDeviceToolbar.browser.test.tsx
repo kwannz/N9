@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting } from "@t4tools/contracts";
+import type { PreviewViewportSetting } from "@n9tools/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

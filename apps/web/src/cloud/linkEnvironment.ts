@@ -16,15 +16,15 @@ import {
   EnvironmentHttpUnauthorizedError,
   EnvironmentId,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type RelayEnvironmentLinkResponse,
   type RelayManagedEndpointProviderKind,
-} from "@t4tools/contracts/relay";
-import { EnvironmentRegistry, EnvironmentSupervisor } from "@t4tools/client-runtime/connection";
-import { request, runStream } from "@t4tools/client-runtime/rpc";
-import { ManagedRelay, relayRequestFailureDetail } from "@t4tools/client-runtime/relay";
-import { executeConnectedEnvironmentHttpRequest } from "@t4tools/client-runtime/state/environmentHttpAuth";
+} from "@n9tools/contracts/relay";
+import { EnvironmentRegistry, EnvironmentSupervisor } from "@n9tools/client-runtime/connection";
+import { request, runStream } from "@n9tools/client-runtime/rpc";
+import { ManagedRelay, relayRequestFailureDetail } from "@n9tools/client-runtime/relay";
+import { executeConnectedEnvironmentHttpRequest } from "@n9tools/client-runtime/state/environmentHttpAuth";
 
 import { m } from "../i18n/messages";
 import { resolveCloudPublicConfig } from "./publicConfig";
@@ -281,7 +281,7 @@ export const readCloudLinkState: (input: {
     );
   });
 
-/** Runs the environment's T4 Connect reachability check now; the link state then reports it. */
+/** Runs the environment's N9 Connect reachability check now; the link state then reports it. */
 export const checkCloudReachability: (input: {
   readonly target: CloudLinkTarget;
 }) => Effect.Effect<EnvironmentConnectReachability, CloudEnvironmentLinkError, CloudLinkServices> =

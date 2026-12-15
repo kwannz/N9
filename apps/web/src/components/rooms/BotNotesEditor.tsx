@@ -1,7 +1,7 @@
 // 职责：一个 bot 成员的记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
 // 边界：只调用 rooms.botNotes / rooms.addBotNote / rooms.updateBotNote / rooms.removeBotNote。
 // 不变量：未加载到服务端真实列表前不展示“暂无记事”也不允许写入；只读客户端不能改；提交前按服务端同样的规范拦截。
-import type { EnvironmentId, RoomBotNote, RoomMember } from "@t4tools/contracts";
+import type { EnvironmentId, RoomBotNote, RoomMember } from "@n9tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";

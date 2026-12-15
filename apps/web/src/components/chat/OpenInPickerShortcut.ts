@@ -3,7 +3,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 

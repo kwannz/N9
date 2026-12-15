@@ -1,4 +1,4 @@
-import type { SpeechSynthesisWord } from "@t4tools/contracts";
+import type { SpeechSynthesisWord } from "@n9tools/contracts";
 
 /** The whitespace-separated words of `text`, as UTF-16 offsets. */
 export function textWords(text: string) {

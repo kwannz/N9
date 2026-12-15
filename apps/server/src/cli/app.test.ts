@@ -7,10 +7,10 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { DesktopAppActivationRequest } from "@t4tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t4tools/shared/desktopAppControl";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
+import type { DesktopAppActivationRequest } from "@n9tools/contracts";
+import { resolveDesktopAppControlAddress } from "@n9tools/shared/desktopAppControl";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -161,7 +161,7 @@ describe("t4 server command safety", () => {
   );
 });
 
-describe("t4 app", () => {
+describe("n9 app", () => {
   it.live.each(["permissions", "owner", "symlink", "missing owner"] as const)(
     "rejects unsafe %s on the socket directory before sending",
     (unsafe) =>

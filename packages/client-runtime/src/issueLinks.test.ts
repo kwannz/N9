@@ -4,7 +4,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mayContainStandaloneIssueLink, resolveIssueLinkTarget } from "./issueLinks.ts";

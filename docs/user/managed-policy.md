@@ -5,10 +5,10 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 ## Roll out a policy
 
 1. Author a JSON policy (see [Write a policy](#write-a-policy)). Do **not** include secrets—all local users can read the policy.
-2. Validate it: `t4 policy check policy.json`.
+2. Validate it: `n9 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
 4. Restart N9 on the machine (policies load at startup only).
-5. Verify with `t4 policy show`.
+5. Verify with `n9 policy show`.
 
 ## Write a policy
 
@@ -41,19 +41,19 @@ Use **one** source per machine (having both a native policy and a policy file pr
 | **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\T4Tools\T4Code` | `C:\Program Files\T4Code\policy.json`             |
 | **Linux**   | —                                                                                 | `/etc/t4code/policy.json`                         |
 
-- **macOS profile**: Generate `macos/t4code.mobileconfig` with `t4 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o com.t4tools.t4code.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
-- **Windows GPO**: Generate `windows/t4code.admx` and `windows/en-US/t4code.adml` with `t4 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → N9**, set **Organization**, run `gpupdate /target:computer /force`, and restart N9.
+- **macOS profile**: Generate `macos/t4code.mobileconfig` with `n9 policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o com.t4tools.t4code.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
+- **Windows GPO**: Generate `windows/t4code.admx` and `windows/en-US/t4code.adml` with `n9 policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → N9**, set **Organization**, run `gpupdate /target:computer /force`, and restart N9.
 - **Windows registry**: Set `Policy` (`REG_SZ`) to single-line JSON (do not mix with GPO template values).
 
 ## Check what the server loaded
 
-Run `t4 policy show` as the user running N9 to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `t4 service restart`. Removing a policy restores the user's own saved settings.
+Run `n9 policy show` as the user running N9 to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `n9 service restart`. Removing a policy restores the user's own saved settings.
 
-> Note: N9 **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `t4 policy check` and upgrade N9 before deploying newer keys.
+> Note: N9 **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `n9 policy check` and upgrade N9 before deploying newer keys.
 
 ## Settings
 
-Run `t4 policy settings` to list every manageable path from `settings.json` and its default.
+Run `n9 policy settings` to list every manageable path from `settings.json` and its default.
 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
@@ -104,7 +104,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 `clients` allows any subset of `desktop`, `local-browser`, and `remote` (keep `desktop` on desktop machines).
 
-- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/N9 Connect, and refuses startup if a Tailscale Serve route still forwards to N9 (or if a legacy service has LAN enabled—run `t4 up --no-lan`).
+- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/N9 Connect, and refuses startup if a Tailscale Serve route still forwards to N9 (or if a legacy service has LAN enabled—run `n9 up --no-lan`).
 - Set `"connect": false` to disable N9 Connect while allowing LAN/Tailscale remote access.
 
 ### Other capabilities

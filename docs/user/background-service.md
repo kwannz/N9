@@ -8,33 +8,33 @@ Install the `t4` CLI first ([Command line](./install.md#command-line)), then run
 
 | Task                                    | Command                                                   |
 | --------------------------------------- | --------------------------------------------------------- |
-| Set up access from other devices        | `t4 up`                                                   |
-| Check how other devices reach it        | `t4 status`                                               |
-| Install and start (or repair)           | `t4 service install`                                      |
-| Check status and log path               | `t4 service status`                                       |
-| Update to a newer release               | `t4 update`                                               |
-| Restart                                 | `t4 service restart`                                      |
-| Stop and remove from startup            | `t4 service uninstall`                                    |
-| Remove service, launcher, and downloads | `t4 uninstall` (keeps `~/.t4/userdata` and `service.env`) |
+| Set up access from other devices        | `n9 up`                                                   |
+| Check how other devices reach it        | `n9 status`                                               |
+| Install and start (or repair)           | `n9 service install`                                      |
+| Check status and log path               | `n9 service status`                                       |
+| Update to a newer release               | `n9 update`                                               |
+| Restart                                 | `n9 service restart`                                      |
+| Stop and remove from startup            | `n9 service uninstall`                                    |
+| Remove service, launcher, and downloads | `n9 uninstall` (keeps `~/.n9/userdata` and `service.env`) |
 
-- Pairing codes are never written to logs; run `t4 pair` or `t4 up` on the host to connect a device.
-- `t4 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t4 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
+- Pairing codes are never written to logs; run `n9 pair` or `n9 up` on the host to connect a device.
+- `n9 update` asks before restarting (pass `--yes` in scripts). Pin a version with `n9 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
-New services bind to localhost only. Run `t4 up --lan` (sets `T4CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t4 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T4CODE_HOST` overrides `T4CODE_LAN`. Hosted `app.t4.codes` always uses N9 Connect.
+New services bind to localhost only. Run `n9 up --lan` (writes `T4CODE_LAN=true` to `service.env`; `N9_LAN` is accepted there too and wins) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `n9 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `N9_HOST` overrides `N9_LAN`. Hosted `app.t4.codes` always uses N9 Connect.
 
 ## Configure the service environment
 
-Add `KEY=VALUE` entries to `service.env` in your N9 home directory (`~/.t4/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+Add `KEY=VALUE` entries to `service.env` in your N9 home directory (`~/.n9/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
-T4CODE_PORT=3773
-T4CODE_HOST=127.0.0.1
+N9_PORT=3773
+N9_HOST=127.0.0.1
 ```
 
-- `PATH`, `T4CODE_HOME`, `T4_BOOT_SERVICE_UNIT`, and `T4_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
-- Run `t4 service restart` after editing (and `chmod 600 ~/.t4/service.env` if it holds secrets).
+- `PATH`, `N9_HOME`, `T4_BOOT_SERVICE_UNIT`, and `T4_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Run `n9 service restart` after editing (and `chmod 600 ~/.n9/service.env` if it holds secrets).
 
 ## Platform support
 
@@ -49,10 +49,10 @@ T4CODE_HOST=127.0.0.1
 On Linux, agents run at lower priority than the server, but heavy memory use can still trigger the OOM killer. Run as your normal user:
 
 ```sh
-t4 service protect
+n9 service protect
 ```
 
-It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `t4 service restart` for OOM-killer protection to take effect, or `t4 service protect --undo` to remove it.
+It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `n9 service restart` for OOM-killer protection to take effect, or `n9 service protect --undo` to remove it.
 
 When the host is in trouble, the sidebar (or a pill at the bottom of the thread
 list on mobile) says so: **Low on memory** (this can happen before
@@ -74,15 +74,15 @@ offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
 
-Run `t4 service status` on the host to see the log path and health checks:
+Run `n9 service status` on the host to see the log path and health checks:
 
 | Status                                 | Fix                                                                                                                                        |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run N9 as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                      |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                           |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t4code.service`, then run `t4 service install`.                                                 |
-| `restart-pending`                      | Run `t4 service restart` to switch to the newly installed version.                                                                         |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t4code.service`, then run `n9 service install`.                                                 |
+| `restart-pending`                      | Run `n9 service restart` to switch to the newly installed version.                                                                         |
 
 For N9 Connect issues, see [N9 Connect troubleshooting](./t4-connect-troubleshooting.md).
 
@@ -93,10 +93,10 @@ N9 automatically prunes old internal history while keeping conversations. Older 
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
 ```sh
-t4 doctor          # Interactive repair (auto-stops/restarts a background service)
-t4 doctor --dry-run
-t4 doctor --fix    # Non-interactive recommended repairs
+n9 doctor          # Interactive repair (auto-stops/restarts a background service)
+n9 doctor --dry-run
+n9 doctor --fix    # Non-interactive recommended repairs
 ```
 
 - Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
-- `t4 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
+- `n9 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).

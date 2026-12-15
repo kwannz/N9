@@ -1,4 +1,4 @@
-import { secondTick } from "@t4tools/client-runtime/clock";
+import { secondTick } from "@n9tools/client-runtime/clock";
 import { useSyncExternalStore } from "react";
 
 const subscribeInactive = () => () => {};

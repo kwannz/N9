@@ -3,12 +3,12 @@ import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
-} from "@t4tools/contracts";
-import { CLI_RELEASE_BASE_URL_ENV } from "@t4tools/shared/cliRelease";
-import * as NetService from "@t4tools/shared/Net";
-import * as SshAuth from "@t4tools/ssh/auth";
-import { resolveSshTarget } from "@t4tools/ssh/command";
-import { discoverSshHosts } from "@t4tools/ssh/config";
+} from "@n9tools/contracts";
+import { CLI_RELEASE_BASE_URL_ENV } from "@n9tools/shared/cliRelease";
+import * as NetService from "@n9tools/shared/Net";
+import * as SshAuth from "@n9tools/ssh/auth";
+import { resolveSshTarget } from "@n9tools/ssh/command";
+import { discoverSshHosts } from "@n9tools/ssh/config";
 import {
   SshCommandError,
   SshHostDiscoveryError,
@@ -17,8 +17,8 @@ import {
   SshPairingError,
   SshPasswordPromptError,
   SshReadinessError,
-} from "@t4tools/ssh/errors";
-import * as SshTunnel from "@t4tools/ssh/tunnel";
+} from "@n9tools/ssh/errors";
+import * as SshTunnel from "@n9tools/ssh/tunnel";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -76,7 +76,7 @@ export class DesktopSshEnvironment extends Context.Service<
     ) => Effect.Effect<void, DesktopSshEnvironmentOperationError>;
     readonly closeAllTunnels: Effect.Effect<void>;
   }
->()("@t4tools/desktop/ssh/DesktopSshEnvironment") {}
+>()("@n9tools/desktop/ssh/DesktopSshEnvironment") {}
 
 export interface DesktopSshEnvironmentLayerOptions {
   readonly resolveCliRunner?: Effect.Effect<SshTunnel.RemoteT4RunnerOptions>;

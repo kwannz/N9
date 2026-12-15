@@ -1,4 +1,11 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@n9tools/contracts";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
@@ -6,6 +13,7 @@ import {
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
   resolveSelectableProviderInstance,
 } from "./providerInstances";
 
@@ -340,5 +348,93 @@ describe("resolveDefaultProviderModelSelection", () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+describe("resolveProjectDefaultProviderModelSelection", () => {
+  // Mirrors BUILT_IN_DRIVER_ORDER in apps/server/src/provider/providerStatusCache.ts.
+  const SERVER_DRIVER_ORDER = ["claudeAgent", "codex", "cursor", "opencode", "antigravity"];
+  const health = ["healthy", "disabled", "unavailable", "error"] as const;
+  const instances = fc.uniqueArray(
+    fc.record({
+      driver: fc.constantFrom(...SERVER_DRIVER_ORDER),
+      suffix: fc.nat({ max: 3 }),
+      health: fc.constantFrom(...health),
+    }),
+    { selector: (instance) => `${instance.driver}-${instance.suffix}`, maxLength: 8 },
+  );
+  const toServerOrderedProviders = (
+    input: ReadonlyArray<{
+      readonly driver: string;
+      readonly suffix: number;
+      readonly health: (typeof health)[number];
+    }>,
+  ) =>
+    input
+      .toSorted(
+        (left, right) =>
+          SERVER_DRIVER_ORDER.indexOf(left.driver) - SERVER_DRIVER_ORDER.indexOf(right.driver),
+      )
+      .map((instance) =>
+        provider({
+          provider: ProviderDriverKind.make(instance.driver),
+          instanceId: `${instance.driver}-${instance.suffix}`,
+          enabled: instance.health !== "disabled",
+          ...(instance.health === "unavailable" ? { availability: "unavailable" as const } : {}),
+          status: instance.health === "error" ? "error" : "ready",
+          models: [model(`${instance.driver}-model`, false, true)],
+        }),
+      );
+  // Extra accounts are only enabled when settings declare them, as the server writes them.
+  const settingsFor = (providers: ReadonlyArray<ServerProvider>) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: Object.fromEntries(
+      providers.map((entry) => [
+        entry.instanceId,
+        { driver: entry.driver, enabled: entry.enabled, config: {} },
+      ]),
+    ),
+  });
+  const newThreadDefault = (
+    providers: ReadonlyArray<ServerProvider>,
+    configured: Parameters<typeof resolveNewThreadModelSelection>[0]["defaultSelection"],
+  ) =>
+    resolveNewThreadModelSelection({
+      defaultSelection:
+        configured ??
+        resolveProjectDefaultProviderModelSelection(providers, settingsFor(providers), null),
+      fallbackSelection: null,
+      providers,
+      now: 0,
+    }).selection;
+
+  it("defaults to Claude Code when healthy, else to the next healthy driver in server order", () => {
+    fc.assert(
+      fc.property(instances, (input) => {
+        const providers = toServerOrderedProviders(input);
+        const healthy = providers.filter(
+          (entry) =>
+            entry.enabled && entry.availability !== "unavailable" && entry.status === "ready",
+        );
+        const expected = healthy[0];
+        const resolved = newThreadDefault(providers, null);
+        expect(resolved?.instanceId ?? null).toBe(expected?.instanceId ?? null);
+        if (healthy.some((entry) => entry.driver === "claudeAgent")) {
+          expect(resolved?.instanceId.startsWith("claudeAgent-")).toBe(true);
+        }
+      }),
+    );
+  });
+
+  it("keeps an explicit default model selection regardless of provider health", () => {
+    fc.assert(
+      fc.property(instances, fc.constantFrom(...SERVER_DRIVER_ORDER), (input, driver) => {
+        const configured = {
+          instanceId: ProviderInstanceId.make(`${driver}-explicit`),
+          model: "pinned-model",
+        };
+        expect(newThreadDefault(toServerOrderedProviders(input), configured)).toBe(configured);
+      }),
+    );
   });
 });

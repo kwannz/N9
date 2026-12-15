@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { DeviceHostId, SecretProviderId, UsageLimitSourceId } from "@t4tools/contracts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import { DeviceHostId, SecretProviderId, UsageLimitSourceId } from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
 import {

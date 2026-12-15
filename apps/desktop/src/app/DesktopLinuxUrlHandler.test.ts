@@ -24,7 +24,7 @@ interface RecordedRegistration {
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-const HANDLER_PATH = "/home/alice/.local/share/com.t4tools.T4Code/open-url";
+const HANDLER_PATH = "/home/alice/.local/share/com.n9tools.N9/open-url";
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/T4-Code.AppImage",
   executablePath: process.execPath,
@@ -37,7 +37,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     isPackaged: true,
     isDevelopment: false,
     displayName: "T4 (Alpha)",
-    linuxDesktopEntryName: "com.t4tools.T4Code.desktop",
+    linuxDesktopEntryName: "com.n9tools.N9.desktop",
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
     appImagePath: Option.some("/home/alice/Applications/T4-Code.AppImage"),
@@ -207,7 +207,7 @@ describe("DesktopLinuxUrlHandler", () => {
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
         displayName: "T4 (Beta)",
         execTarget: previous,
-        scheme: "t4code",
+        schemes: ["n9", "t4code"],
       });
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
@@ -231,10 +231,13 @@ describe("DesktopLinuxUrlHandler", () => {
         assert.equal(recorded.files.length, 1);
         assert.equal(
           recorded.files[0]?.path,
-          "/home/alice/.local/share/applications/com.t4tools.T4Code.desktop",
+          "/home/alice/.local/share/applications/com.n9tools.N9.desktop",
         );
         assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
-        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t4code;");
+        assert.include(
+          recorded.files[0]?.content,
+          "MimeType=x-scheme-handler/n9;x-scheme-handler/t4code;",
+        );
         assert.deepEqual(recorded.commands, [
           {
             command: "update-desktop-database",
@@ -242,7 +245,12 @@ describe("DesktopLinuxUrlHandler", () => {
           },
           {
             command: "xdg-mime",
-            args: ["default", "com.t4tools.T4Code.desktop", "x-scheme-handler/t4code"],
+            args: [
+              "default",
+              "com.n9tools.N9.desktop",
+              "x-scheme-handler/n9",
+              "x-scheme-handler/t4code",
+            ],
           },
         ]);
       });
@@ -272,8 +280,8 @@ describe("DesktopLinuxUrlHandler", () => {
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T4 (Alpha)",
           execTarget: process.execPath,
-          scheme: "t4code",
-          iconPath: "/home/alice/.local/share/icons/com.t4tools.T4Code.desktop.png",
+          schemes: ["n9", "t4code"],
+          iconPath: "/home/alice/.local/share/icons/com.n9tools.N9.desktop.png",
         }),
       );
     });
@@ -293,7 +301,7 @@ describe("DesktopLinuxUrlHandler", () => {
           module: "FileSystem",
           method: "writeFileString",
           description: "read-only filesystem",
-          pathOrDescriptor: "/home/alice/.local/share/applications/com.t4tools.T4Code.desktop",
+          pathOrDescriptor: "/home/alice/.local/share/applications/com.n9tools.N9.desktop",
         }),
       });
 

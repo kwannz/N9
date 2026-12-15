@@ -11,9 +11,9 @@ import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
-import { CodexSettings } from "@t4tools/contracts";
-import { preflight, type PreflightResult } from "@t4tools/dynamic-workflow/preflight";
-import { isClaudeAcpConfig } from "@t4tools/provider-acp-registry/settings";
+import { CodexSettings } from "@n9tools/contracts";
+import { preflight, type PreflightResult } from "@n9tools/dynamic-workflow/preflight";
+import { isClaudeAcpConfig } from "@n9tools/provider-acp-registry/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

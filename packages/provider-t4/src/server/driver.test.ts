@@ -1,4 +1,4 @@
-// 职责：守住 T4 Harness 驱动的运行门禁：三种运行模式、C11 对 Ultracode 的准入、Labs 关闭后拒绝回合。
+// 职责：守住 N9 Harness 驱动的运行门禁：三种运行模式、C11 对 Ultracode 的准入、Labs 关闭后拒绝回合。
 // 边界：不启动 Pi；用最小测试 ProviderHost、假 spawner 与临时状态目录。
 // 不变量：快照只声明三种模式；没有 C11 pass 就不声明 ultracode；Labs 关闭时 openSession/startTurn 失败。
 
@@ -15,19 +15,19 @@ import {
   type ServerProvider,
   type ServerSettings,
   ThreadId,
-} from "@t4tools/contracts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { noCompatibilityPolicy } from "@t4tools/provider-core/server/compatibility";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { noCompatibilityPolicy } from "@n9tools/provider-core/server/compatibility";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
   t4HarnessAgentDirName,
-} from "@t4tools/provider-t4/settings";
+} from "@n9tools/provider-t4/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -66,7 +66,7 @@ const MODEL = "deepseek-flash";
 class TestSettings extends Context.Service<
   TestSettings,
   { readonly set: (settings: ServerSettings) => Effect.Effect<void> }
->()("@t4tools/provider-t4/server/driver.test/TestSettings") {}
+>()("@n9tools/provider-t4/server/driver.test/TestSettings") {}
 
 const testHostLayer = Layer.effectContext(
   Effect.gen(function* () {
@@ -325,7 +325,7 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
     ),
   );
 
-  it.effect("keeps the T4 driver kind through open, register and resume", () => {
+  it.effect("keeps the N9 driver kind through open, register and resume", () => {
     const launches: Array<ReadonlyArray<string>> = [];
     return Effect.scoped(
       Effect.gen(function* () {
@@ -377,7 +377,7 @@ it.layer(layerTest)("T4HarnessDriver snapshot", (it) => {
   });
 });
 
-it.layer(layerTest)("T4 Harness Labs snapshot refresh", (it) => {
+it.layer(layerTest)("N9 Harness Labs snapshot refresh", (it) => {
   it.effect("maps settings to Pi settings with --no-approve", () =>
     Effect.sync(() => {
       const mapped = mapSettings(config);
@@ -440,7 +440,7 @@ it.layer(layerTest)("T4 Harness Labs snapshot refresh", (it) => {
   );
 });
 
-describe("T4 Harness process environment", () => {
+describe("N9 Harness process environment", () => {
   const build = (input: {
     readonly environment?: ProviderInstanceEnvironment;
     readonly path?: string;
@@ -479,7 +479,7 @@ describe("T4 Harness process environment", () => {
     }),
   );
 
-  it.effect("keeps T4's appContext and temp paths over the instance environment", () =>
+  it.effect("keeps N9's appContext and temp paths over the instance environment", () =>
     Effect.gen(function* () {
       const environment = yield* build({
         environment: [
@@ -494,7 +494,7 @@ describe("T4 Harness process environment", () => {
     }),
   );
 
-  it.effect("∀ instance environments: T4 pins appContext and all temp variables under it", () =>
+  it.effect("∀ instance environments: N9 pins appContext and all temp variables under it", () =>
     Effect.gen(function* () {
       const suffixes = fc.sample(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), {
         numRuns: 24,
@@ -528,7 +528,7 @@ describe("T4 Harness process environment", () => {
   );
 });
 
-describe("T4 Harness Pi model selection", () => {
+describe("N9 Harness Pi model selection", () => {
   const arbitraryModel = fc.oneof(
     fc
       .tuple(fc.constantFrom("alpha", "deepseek", "z"), fc.string())
@@ -832,7 +832,7 @@ describe("T4 Harness Pi model selection", () => {
   );
 });
 
-describe("T4 Harness Labs gate on an open session", () => {
+describe("N9 Harness Labs gate on an open session", () => {
   const turn = {
     threadId: ThreadId.make("thread"),
     providerThread: { id: "provider-thread" },
@@ -1004,7 +1004,7 @@ describe("T4 Harness Labs gate on an open session", () => {
   );
 });
 
-it.layer(layerTest)("T4 Harness status and models.json credential boundaries", (it) => {
+it.layer(layerTest)("N9 Harness status and models.json credential boundaries", (it) => {
   it.effect("∀ keys and Labs/enabled states: invalid keys are warnings and Labs message wins", () =>
     Effect.sync(() => {
       const keyArb = fc.constantFrom(

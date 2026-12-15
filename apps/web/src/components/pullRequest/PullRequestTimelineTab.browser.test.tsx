@@ -3,7 +3,7 @@ import {
   ProjectId,
   SourceControlProviderKind,
   type PullRequestDetailView,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const linkState = vi.hoisted(() => ({

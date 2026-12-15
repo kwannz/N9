@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { SpeechPcm } from "@t4tools/shared/speech";
+import type { SpeechPcm } from "@n9tools/shared/speech";
 
 import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";
 

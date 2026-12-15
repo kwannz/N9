@@ -1,4 +1,4 @@
-import { createOrchestrationEnvironmentAtoms } from "@t4tools/client-runtime/state/orchestration";
+import { createOrchestrationEnvironmentAtoms } from "@n9tools/client-runtime/state/orchestration";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentShell } from "./environments.ts";

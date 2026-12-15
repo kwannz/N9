@@ -2,7 +2,7 @@ import { msg } from "gt-react-native";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
-} from "@t4tools/client-runtime/provider-instance-ids";
+} from "@n9tools/client-runtime/provider-instance-ids";
 import {
   defaultInstanceIdForDriver,
   isManagedSettingPath,
@@ -12,7 +12,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { m } from "../../i18n/messages";
 

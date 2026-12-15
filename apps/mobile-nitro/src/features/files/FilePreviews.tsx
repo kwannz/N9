@@ -1,6 +1,6 @@
-import type { AssetResource, EnvironmentId } from "@t4tools/contracts";
-import { imageMimeType } from "@t4tools/shared/image";
-import { videoMimeType } from "@t4tools/shared/video";
+import type { AssetResource, EnvironmentId } from "@n9tools/contracts";
+import { imageMimeType } from "@n9tools/shared/image";
+import { videoMimeType } from "@n9tools/shared/video";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";

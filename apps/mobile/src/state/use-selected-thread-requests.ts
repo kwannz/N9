@@ -31,7 +31,7 @@ import {
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
@@ -40,8 +40,8 @@ import {
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
   userInputDraftKey,
-} from "@t4tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -50,7 +50,7 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
-} from "@t4tools/client-runtime/state/pending-user-input";
+} from "@n9tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
@@ -400,7 +400,7 @@ export function useSelectedThreadRequests() {
     if (userInputResponsesInFlight.current.has(responseKey)) return;
     const attachmentsByQuestionId = new Map<
       string,
-      import("@t4tools/contracts").UserInputAttachments[string]
+      import("@n9tools/contracts").UserInputAttachments[string]
     >();
     for (const question of activePendingUserInput.questions) {
       const key = questionAttachmentDraftKey(

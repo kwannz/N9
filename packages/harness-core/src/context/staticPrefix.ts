@@ -1,4 +1,4 @@
-// 职责：装配并冻结 T4 Harness 的静态前缀，导出字节数与确定性前缀哈希。
+// 职责：装配并冻结 N9 Harness 的静态前缀，导出字节数与确定性前缀哈希。
 // 边界：纯函数，不读文件系统、时钟、git 或环境；provider 绑定与预算测试共用这一份文本。
 // 不变量：相同输入逐字节稳定；时间戳、git 状态、待办等易变字段不进入前缀，未知字段被忽略。
 
@@ -17,7 +17,7 @@ export interface FrozenStaticPrefix {
 /** 身份段是唯一始终存在的前缀内容；其余分段由绑定层按稳定输入追加。 */
 export const T4_HARNESS_IDENTITY = [
   "<harness_identity>",
-  "You are T4 Harness, a coding agent running inside T4. Work in the user's workspace and follow the instructions loaded for the files you read.",
+  "You are N9 Harness, a coding agent running inside N9. Work in the user's workspace and follow the instructions loaded for the files you read.",
   "</harness_identity>",
 ].join("\n");
 

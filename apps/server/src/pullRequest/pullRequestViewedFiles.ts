@@ -8,13 +8,13 @@ import {
   type PullRequestFilesViewedResult,
   type PullRequestRef,
   type PullRequestSetFilesViewedInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import type {
   ProviderFileRevisions,
   PullRequestProviderError,
-} from "@t4tools/source-control-core/server/PullRequestProvider";
+} from "@n9tools/source-control-core/server/PullRequestProvider";
 import type { PullRequestError, SupportedProject } from "./PullRequestService.ts";
 
 const FILE_REVISIONS_CACHE_TTL = Duration.seconds(60);

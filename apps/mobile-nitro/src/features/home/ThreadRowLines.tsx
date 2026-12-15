@@ -1,11 +1,11 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { ThreadRowProviderInstance } from "@t4tools/client-runtime/state/thread-provider-instance";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { ThreadRowProviderInstance } from "@n9tools/client-runtime/state/thread-provider-instance";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
-} from "@t4tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/thread-row-layout";
+import type { EnvironmentId, EnvironmentMachineKind } from "@n9tools/contracts";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";

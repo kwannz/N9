@@ -4,7 +4,7 @@ import {
   type LinkPairing,
   linkDestination,
   linkPairingNotice,
-} from "@t4tools/client-runtime/link-request";
+} from "@n9tools/client-runtime/link-request";
 import { T, useGT, useMessages } from "gt-react";
 import { CloudOffIcon } from "lucide-react";
 import { useId } from "react";
@@ -128,7 +128,7 @@ function MachineName({ machine }: { readonly machine: LinkableMachine }) {
   );
 }
 
-/** The user's other machines, including those on their T4 Connect account, then an address. */
+/** The user's other machines, including those on their N9 Connect account, then an address. */
 export function LinkMachineSelect({
   machines,
   value,

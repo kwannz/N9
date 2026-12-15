@@ -1,6 +1,6 @@
-import { isActiveSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
-import type { OrchestrationV2Subagent } from "@t4tools/contracts";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+import { isActiveSubagentStatus } from "@n9tools/client-runtime/state/subagentRuntime";
+import type { OrchestrationV2Subagent } from "@n9tools/contracts";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
 import { m, type MessageResolver } from "../../i18n/messages";

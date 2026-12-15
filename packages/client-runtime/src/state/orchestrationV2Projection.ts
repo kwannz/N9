@@ -2,7 +2,7 @@ import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
   isQueuedProviderThreadPlaceholder,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   MessageId,
   OrchestrationV2DomainEvent,
@@ -12,18 +12,18 @@ import type {
   OrchestrationV2TurnItem,
   PlanId,
   TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
   restoreTurnItemBodies,
   type DedupedBodySource,
-} from "@t4tools/shared/orchestrationV2DedupedBodies";
+} from "@n9tools/shared/orchestrationV2DedupedBodies";
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   withPreviousProviderTurnUsage,
-} from "@t4tools/shared/orchestrationV2Timeline";
+} from "@n9tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;

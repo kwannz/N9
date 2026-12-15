@@ -4,19 +4,19 @@ import type {
   ReviewCommentContextRecord,
   ThreadContextRecord,
   UserInputQuestion,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   projectComposerContextForProvider,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { formatThreadLink } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/composerContextReferences";
+import { formatThreadLink } from "@n9tools/shared/threadLinks";
 import {
   buildPendingUserInputAnswers,
   normalizeSelectedOptionValues,
   resolvePendingUserInputAnswer,
   type PendingUserInputAnswer,
   type PendingUserInputDraftAnswer,
-} from "@t4tools/client-runtime/state/pending-user-input";
+} from "@n9tools/client-runtime/state/pending-user-input";
 
 import { collectInlineContextIds } from "./lib/composerContextReferences";
 import {

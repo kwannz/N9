@@ -12,7 +12,7 @@ import {
   type DevicePlatform,
   type EasDeviceHostConfig,
   type SettingsSecretValue,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -29,11 +29,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";

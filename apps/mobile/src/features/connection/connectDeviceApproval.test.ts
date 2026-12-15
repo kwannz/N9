@@ -1,4 +1,4 @@
-import type { AuthPairingLink } from "@t4tools/contracts";
+import type { AuthPairingLink } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

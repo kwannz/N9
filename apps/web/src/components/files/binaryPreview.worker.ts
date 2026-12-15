@@ -1,7 +1,7 @@
 import { previewUnlock } from "./previewUnlock";
 import type { Database } from "sql.js";
 
-import { boundedZip } from "@t4tools/client-runtime/zip/bounded-zip";
+import { boundedZip } from "@n9tools/client-runtime/zip/bounded-zip";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_ENTRIES,

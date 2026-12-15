@@ -1,11 +1,11 @@
-import { TokenStore } from "@t4tools/client-runtime/authorization";
+import { TokenStore } from "@n9tools/client-runtime/authorization";
 import {
   ConnectionTransientError,
   CredentialStore,
   makePullRequestRoutingPermissions,
   ProfileStore,
   PullRequestRoutingPermissions,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
@@ -19,7 +19,7 @@ import {
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
   setRoutesInCatalog,
-} from "@t4tools/client-runtime/platform";
+} from "@n9tools/client-runtime/platform";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

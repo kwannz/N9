@@ -145,7 +145,7 @@ class T4NativeControlsModule : Module() {
   }
 }
 
-private const val EXTRA_LAUNCH_INTENT_CONSUMED = "com.t4tools.t4code.LAUNCH_INTENT_CONSUMED"
+private const val EXTRA_LAUNCH_INTENT_CONSUMED = "com.n9tools.n9.LAUNCH_INTENT_CONSUMED"
 
 internal fun isConsumableLaunchIntent(
   action: String?,

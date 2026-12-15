@@ -2,7 +2,7 @@
 // 边界：不执行脚本、不读取脚本路径；路径与预检规则全部由服务负责（scriptPath 优先于 script）。
 // 不变量：非线程、子代理或准入未通过的调用一律拒绝；guide 调用不产生运行。
 
-import { OrchestratorMcpFailure, type ThreadId } from "@t4tools/contracts";
+import { OrchestratorMcpFailure, type ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as DynamicWorkflowService from "../../../dynamicWorkflows/DynamicWorkflowService.ts";
@@ -17,7 +17,7 @@ import { DynamicWorkflowToolkit } from "./tools.ts";
  */
 export const DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES = {
   unavailable:
-    "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows, and a T4 Harness model that passed the C11 admission test.",
+    "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows, and an N9 Harness model that passed the C11 admission test.",
   resumeFromAnotherThread:
     "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
   resultFromAnotherThread: "A result can only be read from the thread that started the run.",

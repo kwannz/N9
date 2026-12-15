@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/source-control-definitions",
+  "name": "@n9tools/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,14 +9,14 @@
     }
   },
   "dependencies": {
-    "@t4tools/source-control-azure-devops": "workspace:*",
-    "@t4tools/source-control-bitbucket": "workspace:*",
-    "@t4tools/source-control-core": "workspace:*",
-    "@t4tools/source-control-cursor-origin": "workspace:*",
-    "@t4tools/source-control-forgejo": "workspace:*",
-    "@t4tools/source-control-gitcafe": "workspace:*",
-    "@t4tools/source-control-github": "workspace:*",
-    "@t4tools/source-control-gitlab": "workspace:*",
-    "@t4tools/source-control-tanstack-source": "workspace:*"
+    "@n9tools/source-control-azure-devops": "workspace:*",
+    "@n9tools/source-control-bitbucket": "workspace:*",
+    "@n9tools/source-control-core": "workspace:*",
+    "@n9tools/source-control-cursor-origin": "workspace:*",
+    "@n9tools/source-control-forgejo": "workspace:*",
+    "@n9tools/source-control-gitcafe": "workspace:*",
+    "@n9tools/source-control-github": "workspace:*",
+    "@n9tools/source-control-gitlab": "workspace:*",
+    "@n9tools/source-control-tanstack-source": "workspace:*"
   }
 }

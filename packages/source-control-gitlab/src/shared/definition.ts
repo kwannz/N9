@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -11,7 +11,7 @@ import {
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
   remoteWebOrigin,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 

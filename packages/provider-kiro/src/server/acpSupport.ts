@@ -1,5 +1,5 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { ProviderApprovalOption, RuntimeMode } from "@t4tools/contracts";
+import type { ProviderApprovalOption, RuntimeMode } from "@n9tools/contracts";
 import type { KiroSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,13 +13,13 @@ import {
   unknownRecord,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
-} from "@t4tools/provider-acp/server/clientPolicy";
-import type { AcpApprovalPresentation } from "@t4tools/provider-acp/server/adapter";
+} from "@n9tools/provider-acp/server/clientPolicy";
+import type { AcpApprovalPresentation } from "@n9tools/provider-acp/server/adapter";
 import {
   extractPermissionFilePaths,
   type AcpPermissionRequest,
-} from "@t4tools/provider-acp/server/runtimeModel";
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+} from "@n9tools/provider-acp/server/runtimeModel";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 
 /**
  * Kiro's default engine is a v2 server this driver does not speak, so V3 is
@@ -30,7 +30,7 @@ const KIRO_ACP_ARGS = ["acp", "--agent-engine=v3", "--auth-method=cli"] as const
 
 /**
  * Kiro's `autopilot` session option. Off (Supervised), Kiro also asks the user
- * to review a turn's file changes before it ends. Sessions start "on", so T4
+ * to review a turn's file changes before it ends. Sessions start "on", so N9
  * sets it from the thread's runtime mode.
  */
 export const KIRO_AUTOPILOT_CONFIG_ID = "autopilot";
@@ -52,7 +52,7 @@ export const KIRO_EFFORT_CONFIG_ID = "effortLevel";
 export const KIRO_AGENT_CONFIG_ID = "mode";
 
 /**
- * Kiro offers two permission postures, Supervised and Autopilot, which T4's
+ * Kiro offers two permission postures, Supervised and Autopilot, which N9's
  * Supervised and Full access select. Any other mode runs Supervised.
  */
 export const KIRO_SUPPORTED_RUNTIME_MODES = [
@@ -63,7 +63,7 @@ export const KIRO_SUPPORTED_RUNTIME_MODES = [
 /**
  * Autopilot is on only for an unrestricted Full access thread. An explicit
  * approval or sandbox override keeps Kiro Supervised, so its end-of-turn
- * review still reaches the user and every tool prompt reaches T4's policy
+ * review still reaches the user and every tool prompt reaches N9's policy
  * check (the same rule as Grok's `grokLaunchRuntimeMode`).
  */
 export function kiroAutopilotValue(policy: {
@@ -115,7 +115,7 @@ export function kiroApprovalOptions(
 }
 
 /**
- * T4's answer to a Kiro permission request. A policy approval may only use
+ * N9's answer to a Kiro permission request. A policy approval may only use
  * Kiro's `allow_once`: its `allow_always` saves a consent rule for the whole
  * workspace or wider, which would outlive the thread. When Kiro offers no
  * one-time choice, the request goes to the user instead of persisting a grant.

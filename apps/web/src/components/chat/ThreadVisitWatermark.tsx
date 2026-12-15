@@ -1,9 +1,9 @@
 import { useAtomMount } from "@effect/atom-react";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t4tools/client-runtime/state/entities";
-import { threadWokeAt } from "@t4tools/client-runtime/state/thread-settled";
-import { createThreadVisitTracker } from "@t4tools/client-runtime/state/thread-visits";
-import { type ScopedThreadRef } from "@t4tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@n9tools/client-runtime/state/entities";
+import { threadWokeAt } from "@n9tools/client-runtime/state/thread-settled";
+import { createThreadVisitTracker } from "@n9tools/client-runtime/state/thread-visits";
+import { type ScopedThreadRef } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";

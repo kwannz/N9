@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { msg } from "gt-react-native";
 import { useCallback } from "react";

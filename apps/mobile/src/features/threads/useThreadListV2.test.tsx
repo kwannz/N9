@@ -1,10 +1,10 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { OlderSettledShelfEnvironment } from "@t4tools/client-runtime/state/threads";
-import { presentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { OlderSettledShelfEnvironment } from "@n9tools/client-runtime/state/threads";
+import { presentThreadShell } from "@n9tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@n9tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

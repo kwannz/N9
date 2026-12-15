@@ -1,4 +1,4 @@
-import { AuthStandardClientScopes } from "@t4tools/contracts";
+import { AuthStandardClientScopes } from "@n9tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -12,7 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   currentDesktopBootstrapToken,
-} from "@t4tools/shared/desktopBootstrapToken";
+} from "@n9tools/shared/desktopBootstrapToken";
 
 import * as ServerConfig from "../config.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";

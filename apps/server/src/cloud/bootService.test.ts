@@ -1,8 +1,8 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t4tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@n9tools/contracts";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
@@ -813,7 +813,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("restart and install leave a service that serves another T4 home alone", () =>
+  it.effect("restart and install leave a service that serves another N9 home alone", () =>
     Effect.gen(function* () {
       const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
       const plan = yield* service.install();
@@ -832,7 +832,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands).toEqual([]);
       expect((yield* other.status).otherBaseDir).toBe(baseDir);
 
-      const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'T4 "Data"'));
+      const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'N9 "Data"'));
       commands.length = 0;
       const unloadable = yield* quoted.install().pipe(Effect.flip);
       expect(unloadable._tag).toBe("BootServiceBaseDirUnsupportedError");
@@ -847,7 +847,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const { fs, commands, invocations, control, makeService } = yield* makeHarness();
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-handoff-" });
-      const baseDir = path.join(home, "T4 Data 100%", "${UNSET}", "$literal");
+      const baseDir = path.join(home, "N9 Data 100%", "${UNSET}", "$literal");
       const outside = yield* makeService(undefined, "1.2.3", baseDir);
       const plan = yield* outside.install();
       const statePath = path.join(baseDir, "runtime", "service-state.json");
@@ -876,7 +876,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         "service",
         "install",
         "--base-dir",
-        path.join(home, "T4 Data 100%", "$${UNSET}", "$$literal"),
+        path.join(home, "N9 Data 100%", "$${UNSET}", "$$literal"),
         "--allow-downgrade",
       ]);
 
@@ -1212,7 +1212,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("puts the runtime an update installs on PATH through a symlinked T4 home", () =>
+  it.effect("puts the runtime an update installs on PATH through a symlinked N9 home", () =>
     Effect.gen(function* () {
       const { makeService, fs, home, baseDir, runtime } = yield* makeHarness("darwin");
       const path = yield* Path.Path;

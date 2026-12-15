@@ -1,7 +1,7 @@
 // 职责：把 t4_room_ask / t4_room_tell 的调用转成 RoomService 的路由请求，并把房间错误翻译成 MCP 失败。
 // 边界：只处理类型化工具参数；调用线程必须是活跃线程且是房间成员，服务端再做一次成员校验。
 // 不变量：工具从不读取模型输出文本，也不解析 @；目标成员只来自参数。
-import { OrchestratorMcpFailure, type RoomError } from "@t4tools/contracts";
+import { OrchestratorMcpFailure, type RoomError } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

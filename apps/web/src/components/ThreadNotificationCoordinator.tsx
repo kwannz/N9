@@ -4,14 +4,14 @@ import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,
   presentThreadShell,
-} from "@t4tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/models";
+import { isShownUnderParent } from "@n9tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
-import { parseThreadKey, threadKey } from "@t4tools/client-runtime/state/entities";
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t4tools/contracts";
-import { monitorHoldsWakeCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import type { ClientSettings } from "@t4tools/contracts/settings";
+import { parseThreadKey, threadKey } from "@n9tools/client-runtime/state/entities";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@n9tools/contracts";
+import { monitorHoldsWakeCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import type { ClientSettings } from "@n9tools/contracts/settings";
 import * as Option from "effect/Option";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import {
@@ -38,7 +38,7 @@ import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
   type ThreadListStatus,
-} from "@t4tools/client-runtime/state/thread-status";
+} from "@n9tools/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
@@ -47,7 +47,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
-import { selectProjectGroupingSettings } from "@t4tools/client-runtime/state/project-grouping";
+import { selectProjectGroupingSettings } from "@n9tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScope,

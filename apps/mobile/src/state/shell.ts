@@ -1,13 +1,13 @@
-import { enabledEnvironmentIds } from "@t4tools/client-runtime/state/connections";
+import { enabledEnvironmentIds } from "@n9tools/client-runtime/state/connections";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
   createShellEnvironmentAtoms,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 

@@ -1,4 +1,4 @@
-import type { SecretProviderKind } from "@t4tools/contracts";
+import type { SecretProviderKind } from "@n9tools/contracts";
 import type * as Schema from "effect/Schema";
 
 /** What clients and the server both need to know about one kind of secret provider. */

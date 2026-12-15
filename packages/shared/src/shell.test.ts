@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The synchronous shell probe runs real commands with isolated config files.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { DesktopHostTelemetryMessage } from "@t4tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { DesktopHostTelemetryMessage } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,4 +1,4 @@
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t4tools/contracts";
+import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

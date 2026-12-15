@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const query = vi.hoisted(() => vi.fn());
 vi.mock(
-  import("@t4tools/client-runtime/state/runtime"),
+  import("@n9tools/client-runtime/state/runtime"),
   () =>
     ({
       executeAtomQuery: query,

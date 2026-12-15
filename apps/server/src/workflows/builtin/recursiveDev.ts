@@ -3,7 +3,7 @@
 // 核心不变量：深度 ≤ 3（默认 3，受引擎 invoke 深度限制）、任务预算（默认 30）、每任务自动尝试 ≤ 3；副作用都经 journaled step，
 // 重放不重复派发或重复建 issue；集成只合并已验证的提交号，目标分支恒异于集成分支；full-access 自动终局合入，其余模式合入前必须人工确认。
 
-import { RuntimeMode } from "@t4tools/contracts";
+import { RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

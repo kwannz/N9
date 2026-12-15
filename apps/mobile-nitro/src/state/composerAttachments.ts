@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t4tools/client-runtime/image-attachment-size";
+import { IMAGE_ATTACHMENT_MAX_EDGE } from "@n9tools/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
-} from "@t4tools/client-runtime/state/attachment-uploads";
+} from "@n9tools/client-runtime/state/attachment-uploads";
 import {
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
@@ -12,10 +12,10 @@ import {
   fileAttachmentTooLargeMessage,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
-} from "@t4tools/client-runtime/state/attachments";
-import { resolveAssetUrl } from "@t4tools/client-runtime/state/assets";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { nextPastedTextFileName } from "@t4tools/client-runtime/text-paste";
+} from "@n9tools/client-runtime/state/attachments";
+import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { nextPastedTextFileName } from "@n9tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -27,7 +27,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ServerConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { T4UIKit, type PickedAttachment } from "app-t4uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

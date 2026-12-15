@@ -1,8 +1,8 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { PullRequestChangeBreakdown } from "@t4tools/contracts";
+import type { PullRequestChangeBreakdown } from "@n9tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
 import { memo, useState } from "react";
 import { View } from "react-native";

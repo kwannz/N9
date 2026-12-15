@@ -1,10 +1,10 @@
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
 import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type EnvironmentId,
   type ProviderRuntimeModeLimit,
   type RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";

@@ -1,4 +1,4 @@
-import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@t4tools/contracts";
+import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@n9tools/contracts";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
-} from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/client-runtime/source-control-clients";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";

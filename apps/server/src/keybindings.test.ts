@@ -1,4 +1,4 @@
-import { KeybindingRule, KeybindingsConfig } from "@t4tools/contracts";
+import { KeybindingRule, KeybindingsConfig } from "@n9tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";
@@ -10,8 +10,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
-import * as SharedKeybindings from "@t4tools/shared/keybindings";
-import { KeybindingsConfigError } from "@t4tools/contracts";
+import * as SharedKeybindings from "@n9tools/shared/keybindings";
+import { KeybindingsConfigError } from "@n9tools/contracts";
 
 const KeybindingsConfigJson = Schema.fromJsonString(KeybindingsConfig);
 const encodeKeybindingsConfigJson = Schema.encodeEffect(KeybindingsConfigJson);

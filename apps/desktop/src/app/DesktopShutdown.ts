@@ -13,7 +13,7 @@ export class DesktopShutdown extends Context.Service<
     readonly awaitComplete: Effect.Effect<void>;
     readonly isComplete: Effect.Effect<boolean>;
   }
->()("@t4tools/desktop/app/DesktopShutdown") {}
+>()("@n9tools/desktop/app/DesktopShutdown") {}
 
 const make = Effect.gen(function* () {
   const requested = yield* Deferred.make<void>();

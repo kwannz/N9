@@ -3,17 +3,17 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentCardPreview,
-} from "@t4tools/client-runtime/state/subagent-display";
+} from "@n9tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
   promptTitle,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t4tools/client-runtime/state/subagentRuntime";
-import { REASONING_EFFORT_OPTION_IDS } from "@t4tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t4tools/contracts";
-import { copySorted } from "@t4tools/shared/Array";
-import { resolveSelectableModel } from "@t4tools/shared/model";
+} from "@n9tools/client-runtime/state/subagentRuntime";
+import { REASONING_EFFORT_OPTION_IDS } from "@n9tools/client-runtime/state/thread-execution";
+import type { OrchestrationV2Subagent, ServerProvider } from "@n9tools/contracts";
+import { copySorted } from "@n9tools/shared/Array";
+import { resolveSelectableModel } from "@n9tools/shared/model";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";

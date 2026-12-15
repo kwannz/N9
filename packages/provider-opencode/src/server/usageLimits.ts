@@ -1,6 +1,6 @@
 import * as NodeSqlite from "node:sqlite";
 
-import type { ServerProviderUsageWindow } from "@t4tools/contracts";
+import type { ServerProviderUsageWindow } from "@n9tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,8 +17,8 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
   makeUsageLimits,
-} from "@t4tools/provider-core/server/usageLimits";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/usageLimits";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 const AuthFile = Schema.Struct({ "opencode-go": Schema.optionalKey(Schema.Unknown) });
 const ApiAuth = Schema.Struct({ type: Schema.Literal("api"), key: Schema.String });

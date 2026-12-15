@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   ProviderAuthInteraction,
@@ -12,7 +12,7 @@ import type {
   ProviderAuthResponse,
   ProviderInstanceId,
   ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";

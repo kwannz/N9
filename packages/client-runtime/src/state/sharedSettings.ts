@@ -1,5 +1,5 @@
-import type { ServerSettings, ServerSettingsPatch } from "@t4tools/contracts";
-import { isModelSelectionProviderEnabled } from "@t4tools/shared/serverSettings";
+import type { ServerSettings, ServerSettingsPatch } from "@n9tools/contracts";
+import { isModelSelectionProviderEnabled } from "@n9tools/shared/serverSettings";
 import * as Struct from "effect/Struct";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 
 import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { pullRequestEnvironment } from "~/state/pullRequests";

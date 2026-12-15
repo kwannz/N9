@@ -7,7 +7,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface DesktopAppActivationProject {
   readonly id: ProjectId;

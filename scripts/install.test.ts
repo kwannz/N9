@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Drives the real shell installer against a local GitHub fixture.
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -160,7 +160,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t4 
         NodePath.join(home, "runtime/versions/1.0.0/helper"),
       );
 
-      // An upgrade over an older version's link, written through a symlinked T4 home.
+      // An upgrade over an older version's link, written through a symlinked N9 home.
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/t4"), link);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));

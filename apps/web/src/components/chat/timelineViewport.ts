@@ -1,4 +1,4 @@
-import { readHtmlRenderContentHeight } from "@t4tools/shared/htmlRender";
+import { readHtmlRenderContentHeight } from "@n9tools/shared/htmlRender";
 
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { registerCommands } from "../../shortcuts/dispatcher";

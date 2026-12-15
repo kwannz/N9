@@ -9,8 +9,8 @@ const COMMAND_CODE_ENTRY_POINTS = [
 ];
 
 /**
- * Agents that take T4's MCP endpoint over ACP HTTP: Command Code cannot start the stdio
- * bridge on Windows, where it spawns MCP commands through cmd.exe and the unquoted T4
+ * Agents that take N9's MCP endpoint over ACP HTTP: Command Code cannot start the stdio
+ * bridge on Windows, where it spawns MCP commands through cmd.exe and the unquoted N9
  * executable path splits at the space.
  */
 export function prefersHttpMcpTransport(settings: AcpRegistrySettings): boolean {

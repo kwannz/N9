@@ -2,7 +2,7 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProvider,
   ServerSettingsError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";

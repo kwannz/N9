@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/ssh",
+  "name": "@n9tools/ssh",
   "private": true,
   "type": "module",
   "exports": {
@@ -28,8 +28,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/shared": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

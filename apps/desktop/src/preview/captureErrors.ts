@@ -1,4 +1,4 @@
-import { PreviewCaptureFailure } from "@t4tools/contracts";
+import { PreviewCaptureFailure } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import type { PreviewManagerError } from "./Manager.ts";
 

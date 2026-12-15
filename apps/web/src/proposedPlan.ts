@@ -1,9 +1,9 @@
-import { foldSearchText } from "@t4tools/shared/path";
+import { foldSearchText } from "@n9tools/shared/path";
 import {
   displayedPlanMarkdown,
   proposedPlanTitle,
   proposedPlanTitleMarkdown,
-} from "@t4tools/shared/proposedPlanText";
+} from "@n9tools/shared/proposedPlanText";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";

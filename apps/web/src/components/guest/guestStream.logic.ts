@@ -13,7 +13,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -22,7 +22,7 @@ import {
   applyThreadStreamItem,
   initialThreadStreamState,
   type ThreadStreamState,
-} from "@t4tools/client-runtime/state/thread-stream";
+} from "@n9tools/client-runtime/state/thread-stream";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

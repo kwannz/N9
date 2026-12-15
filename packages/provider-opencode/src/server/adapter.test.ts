@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
-import { toolOutputImages } from "@t4tools/shared/toolOutput";
+import { toolOutputImages } from "@n9tools/shared/toolOutput";
 import {
   CheckpointId,
   EnvironmentId,
@@ -24,7 +24,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderOptionSelection,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -41,17 +41,17 @@ import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import type * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import type * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
-} from "@t4tools/provider-core/server/mcpSession";
+} from "@n9tools/provider-core/server/mcpSession";
 
 import {
   advanceOpenCodePromptAdmission,
@@ -62,7 +62,7 @@ import {
   makeOpenCodeAdapterV2,
   OPENCODE_PROVIDER,
 } from "./adapter.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOpenCodeSettings = Schema.decodeEffect(OpenCodeSettings);
@@ -866,7 +866,7 @@ describe("OpenCodeAdapterV2", () => {
       const root = "ses_legacy_root";
       const child = "ses_legacy_child";
       const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-      // Written by a T4 without the marker while the thread was supervised; then T4 restarted.
+      // Written by an N9 without the marker while the thread was supervised; then N9 restarted.
       const nativePermissions = new Map<string, ReturnType<typeof openCodePermissionRules>>([
         [child, [...openCodePermissionRules(supervised), taskDeny]],
       ]);
@@ -1057,7 +1057,7 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("adds the user's MCP servers only to an OpenCode server T4 started", () =>
+  it.effect("adds the user's MCP servers only to an OpenCode server N9 started", () =>
     Effect.gen(function* () {
       const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
         const added: string[] = [];

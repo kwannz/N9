@@ -1,5 +1,5 @@
-import { issueEventSentence } from "@t4tools/client-runtime/issue-presentation";
-import type { IssueComment, IssueDetail, IssueEvent, IssueState } from "@t4tools/contracts";
+import { issueEventSentence } from "@n9tools/client-runtime/issue-presentation";
+import type { IssueComment, IssueDetail, IssueEvent, IssueState } from "@n9tools/contracts";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 

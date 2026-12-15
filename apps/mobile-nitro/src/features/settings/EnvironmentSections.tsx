@@ -11,22 +11,22 @@ import {
   isPairedOverConnect,
   isRelayLearnedRoute,
   signsInThroughConnect,
-} from "@t4tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+} from "@n9tools/client-runtime/connection";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t4tools/client-runtime/contract-labels";
-import { serverUpdateFailureText } from "@t4tools/client-runtime/state/server";
+} from "@n9tools/client-runtime/state/runtime";
+import { managedUpdatesDenial } from "@n9tools/client-runtime/contract-labels";
+import { serverUpdateFailureText } from "@n9tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type EnvironmentId,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";

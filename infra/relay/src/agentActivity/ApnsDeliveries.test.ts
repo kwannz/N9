@@ -1,9 +1,9 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
-import { ThreadId } from "@t4tools/contracts";
+import { ThreadId } from "@n9tools/contracts";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
@@ -77,7 +77,7 @@ const state: RelayAgentActivityState = {
 };
 
 const aggregate: RelayAgentActivityAggregateState = {
-  title: "T4",
+  title: "N9",
   subtitle: "Agent work in progress",
   activeCount: 1,
   updatedAt: state.updatedAt,

@@ -1,6 +1,6 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { threadSupportsProviderHandoff } from "@t4tools/client-runtime/state/thread-workflows";
-import type { ThreadStructure } from "@t4tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { threadSupportsProviderHandoff } from "@n9tools/client-runtime/state/thread-workflows";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/models";
 
 type ThreadStartMarkers = Pick<
   EnvironmentThreadShell,

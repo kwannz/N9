@@ -1,5 +1,5 @@
 import { Atom, AsyncResult } from "effect/reactivity";
-import type { AtomCommandResult } from "@t4tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -44,7 +44,7 @@ vi.mock(import("~/state/server"), async (original) => ({
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 

@@ -1,12 +1,12 @@
 // 职责：一次「延迟提交 + 宽限期撤回」的本地状态：撤回零副作用，到点或卸载提交恰好一次。
-// 边界：只持有时钟与 @t4tools/shared/coyoteUndo 状态机；真正的 RPC 由 onCommit 发出，hook 不发请求。
+// 边界：只持有时钟与 @n9tools/shared/coyoteUndo 状态机；真正的 RPC 由 onCommit 发出，hook 不发请求。
 // 不变量：每次 arm 至多提交一次；undo 之后永不提交；定时器挂在 owner window 上，卸载时清除并收口。
 import {
   advanceCoyoteUndo,
   idleCoyoteUndo,
   type CoyoteUndoEvent,
   type CoyoteUndoState,
-} from "@t4tools/shared/coyoteUndo";
+} from "@n9tools/shared/coyoteUndo";
 import { useEffect, useRef, useState } from "react";
 
 import { useOwnerWindow } from "../lib/ownerWindow";

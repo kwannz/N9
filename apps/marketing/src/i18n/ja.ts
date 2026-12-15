@@ -25,7 +25,7 @@ export const ja: Messages = {
     description: "N9。オープンソースのコーディングエージェント制御プレーン。",
     heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
     heroSub:
-      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。サブスクリプションは手持ちのものをそのまま。まるごとフォークも自由です。",
+      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。手持ちのサブスクリプションでも、NOEXP へのサインインでも。まるごとフォークも自由です。",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
@@ -38,12 +38,13 @@ export const ja: Messages = {
     endorsementsSub: "温かいツイートまでいただいています。",
     endorsementsLabel: "開発者の声",
     readPost: "X で {handle} の投稿を読む",
-    harnessTitle: "サブスクは持ち込みで",
+    harnessTitle: "サブスクの持ち込み、または NOEXP",
     harnessBody:
-      "N9 はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。N9 は制御プレーンのみを提供。プランは今のままで。",
+      "すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。サブスクがない場合は、N9 の中で NOEXP にサインインすれば Claude Code、Codex、N9 Harness を自動で設定します。",
+    noexpCta: "ai.noexp.net で NOEXP にチャージ",
     googleSignIn: "Google でサインイン",
     harnessPoints: [
-      "キーの再販なし。使用量の上限なし。",
+      "手持ちのプランでも、プリペイドの NOEXP でも。",
       "スレッドの途中でモデルを切り替え。",
       "対応エージェントは毎週追加。",
     ],
@@ -89,7 +90,7 @@ export const ja: Messages = {
       },
       {
         title: "エージェントにサインイン",
-        body: "N9 はマシンにすでにあるエージェントを動かします。どれかひとつに一度サインインするだけです。",
+        body: "N9 はマシンにすでにあるエージェントを動かします。どれかひとつに一度サインインするか、Settings → Providers で NOEXP にサインインしてください。",
         code: "claude auth login",
       },
       {
@@ -143,7 +144,7 @@ export const ja: Messages = {
           },
           {
             q: "N9 の料金は？",
-            a: "無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払います。N9 はトークンもサブスクリプションも販売しません。",
+            a: "N9 自体は無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払うか、ai.noexp.net でプリペイドの NOEXP アカウントにチャージします。",
           },
           {
             q: "エージェント純正のアプリではなく N9 を使う理由は？",
@@ -154,6 +155,10 @@ export const ja: Messages = {
       {
         title: "エージェントとアカウント",
         items: [
+          {
+            q: "NOEXP とは？",
+            a: "N9 でモデルを使うためのおすすめの方法で、ai.noexp.net のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定します。チャージ、返金、プライバシーは ai.noexp.net/legal にある NOEXP の規約に従います。",
+          },
           {
             q: "Claude Code や Codex のサブスクリプションを使えますか？",
             a: "はい。エージェント自身の CLI でサインインすれば（例：`claude auth login` や `codex login`）、N9 が自動で認識します。",

@@ -2,7 +2,7 @@
 // 边界：只读 command_execution 回合项；标题由服务端生成（保持英文），组件本身不新增用户文案。
 // 核心不变量：标题前缀与尝试格式不匹配时返回 null，不误判普通命令行；数字仅作计数展示。
 
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
 import { CheckIcon, CircleSlashIcon, LoaderCircleIcon, XIcon, type LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";

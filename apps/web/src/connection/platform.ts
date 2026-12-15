@@ -3,7 +3,7 @@ import {
   ClientCapabilities,
   PlatformConnectionSource,
   Persistence,
-} from "@t4tools/client-runtime/platform";
+} from "@n9tools/client-runtime/platform";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -19,12 +19,12 @@ import {
   PrimaryConnectionTarget,
   sshTargetKey,
   Wakeups,
-} from "@t4tools/client-runtime/connection";
-import { bootstrapRemoteBearerSession } from "@t4tools/client-runtime/authorization";
-import { fetchRemoteEnvironmentDescriptor } from "@t4tools/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t4tools/client-runtime/relay";
-import { EnvironmentRpcRequestObserver } from "@t4tools/client-runtime/rpc";
-import { clearIssueCommentDraftsEnvironment } from "@t4tools/client-runtime/state/issues";
+} from "@n9tools/client-runtime/connection";
+import { bootstrapRemoteBearerSession } from "@n9tools/client-runtime/authorization";
+import { fetchRemoteEnvironmentDescriptor } from "@n9tools/client-runtime/environment";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@n9tools/client-runtime/relay";
+import { EnvironmentRpcRequestObserver } from "@n9tools/client-runtime/rpc";
+import { clearIssueCommentDraftsEnvironment } from "@n9tools/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
   type DesktopBridge,
@@ -33,7 +33,7 @@ import {
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

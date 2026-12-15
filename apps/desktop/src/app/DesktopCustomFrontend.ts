@@ -32,7 +32,7 @@ export class DesktopCustomFrontend extends Context.Service<
     readonly restore: Effect.Effect<void>;
     readonly onChange: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t4tools/desktop/app/DesktopCustomFrontend") {}
+>()("@n9tools/desktop/app/DesktopCustomFrontend") {}
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

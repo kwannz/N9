@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.t4tools.t4code</id>
+  <id>com.n9tools.n9</id>
   <name>N9</name>
   <summary>Desktop GUI for coding agents</summary>
   <developer id="personal.build">
@@ -16,14 +16,14 @@
       Connect from desktop, web, or mobile to continue working remotely.
     </p>
   </description>
-  <launchable type="desktop-id">t4code.desktop</launchable>
-  <icon type="stock">t4code</icon>
+  <launchable type="desktop-id">n9.desktop</launchable>
+  <icon type="stock">n9</icon>
   <provides>
-    <binary>t4code</binary>
+    <binary>n9</binary>
   </provides>
   <categories>
     <category>Development</category>
   </categories>
 
-  <url type="vcs-browser">https://github.com/pingdotgg/t4code</url>
+  <url type="vcs-browser">https://github.com/kwannz/N9</url>
 </component>

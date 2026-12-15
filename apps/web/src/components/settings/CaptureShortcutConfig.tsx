@@ -3,12 +3,12 @@ import {
   type DesktopCaptureConfigApplied,
   type DesktopCaptureConfigPreview,
   type DesktopSnapShotState,
-} from "@t4tools/contracts";
-import { parseKeybindingShortcut } from "@t4tools/shared/keybindings";
+} from "@n9tools/contracts";
+import { parseKeybindingShortcut } from "@n9tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
 import { T, useGT, Var } from "gt-react";
 import { parseDiffFromFile } from "@pierre/diffs";
-import { settlePromise } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise } from "@n9tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";

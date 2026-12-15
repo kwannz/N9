@@ -4,14 +4,14 @@ import {
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
   DesktopTelemetryControlMessage,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
-} from "@t4tools/shared/databaseMigrationLog";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
+} from "@n9tools/shared/databaseMigrationLog";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

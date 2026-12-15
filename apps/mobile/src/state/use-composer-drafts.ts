@@ -22,17 +22,17 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
-import { parseScopedThreadKey, scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import { draftModelPickMatchesThread } from "@t4tools/shared/model";
+} from "@n9tools/client-runtime/state/shell";
+import { draftModelPickMatchesThread } from "@n9tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -42,9 +42,9 @@ import {
   formatComposerContextReference,
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { imageMimeType } from "@t4tools/shared/image";
-import { videoMimeType } from "@t4tools/shared/video";
+} from "@n9tools/shared/composerContextReferences";
+import { imageMimeType } from "@n9tools/shared/image";
+import { videoMimeType } from "@n9tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
   composerAttachmentFileReferenceKey,

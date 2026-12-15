@@ -13,7 +13,7 @@ import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
@@ -67,7 +67,7 @@ export class SpeechModelStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError>;
     /** The outside file a linked model points at. */
     readonly linkedFrom: (model: ModelFile) => Effect.Effect<string | undefined>;
-    /** Removes T4's file or link; a linked file itself is left in place. */
+    /** Removes N9's file or link; a linked file itself is left in place. */
     readonly remove: (model: ModelFile) => Effect.Effect<void, PlatformError>;
   }
 >()("t4/speech/SpeechModelStore") {}
@@ -260,7 +260,7 @@ const make = Effect.gen(function* () {
         for (const model of models) {
           if (model.size !== size || linked.has(model)) continue;
           const finalPath = modelPath(model);
-          // Pointing at T4's own model folder must not replace a file with a link to itself.
+          // Pointing at N9's own model folder must not replace a file with a link to itself.
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
           if (yield* verifiedPath(model, finalPath)) continue;
           const hashed = yield* expectedFile(model, file);

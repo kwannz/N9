@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { executeAtomQuery } from "@t4tools/client-runtime/state/runtime";
+import { executeAtomQuery } from "@n9tools/client-runtime/state/runtime";
 import { type AsyncResult, type Atom } from "effect/reactivity";
 import { use, useEffect, useRef, useState } from "react";
 

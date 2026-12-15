@@ -1,8 +1,8 @@
 import {
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
-} from "@t4tools/client-runtime/linked-thread";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/linked-thread";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import { useConnectedEnvironmentIds, useEnvironment } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";

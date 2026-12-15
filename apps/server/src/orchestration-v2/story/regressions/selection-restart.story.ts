@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, TurnItemId } from "@t4tools/contracts";
-import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
+import { ProviderInstanceId, TurnItemId } from "@n9tools/contracts";
+import { checkpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
 import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";

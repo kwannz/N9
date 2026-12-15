@@ -1,5 +1,5 @@
 // 职责：中转站预设表、CLI 中转环境变量（含 Claude Code 多模型与 DeepSeek 档位）的无损读写、已发现模型过滤与模型代数。
-// 边界：设置面板的纯逻辑层，只依赖 @t4tools/contracts 的类型；禁止引入 React、DOM、RPC 或读写实例配置。
+// 边界：设置面板的纯逻辑层，只依赖 @n9tools/contracts 的类型；禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
 // read(apply(...)) 还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
 import {
@@ -9,7 +9,7 @@ import {
   type ModelCapabilities,
   type ProviderInstanceEnvironmentVariable,
   type ProviderRelayDiscoveryProtocol,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
 
@@ -34,7 +34,7 @@ export interface RelayStationPreset {
   readonly baseUrlPlaceholder: string;
   /** 可直接预填的官方端点；需要用户自填时为 null。 */
   readonly defaultBaseUrl: string | null;
-  /** 该预设启动的 CLI；三种协议全部由 T4 Harness 的 pi 驱动。 */
+  /** 该预设启动的 CLI；三种协议全部由 N9 Harness 的 pi 驱动。 */
   readonly binaryPath: string;
   /** Claude Code 仅支持 Anthropic Messages，Responses 专用预设不提供。 */
   readonly supportsClaudeCode: boolean;

@@ -3,7 +3,7 @@ import {
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export function isBufferedProviderNotification(
   message: Pick<

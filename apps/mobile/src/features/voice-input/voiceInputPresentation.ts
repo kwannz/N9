@@ -1,4 +1,4 @@
-import type { VoiceInputPhase, VoiceInputState } from "@t4tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@n9tools/client-runtime/voice-input";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

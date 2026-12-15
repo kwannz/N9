@@ -12,7 +12,7 @@ import {
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { m } from "../i18n/messages";
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */

@@ -3,8 +3,8 @@ import {
   OrchestrationV2ThreadProjection,
   ProviderSessionId,
   ThreadId,
-} from "@t4tools/contracts";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

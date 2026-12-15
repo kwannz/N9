@@ -1,4 +1,4 @@
-import { AuthProvidersManageScope } from "@t4tools/contracts";
+import { AuthProvidersManageScope } from "@n9tools/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -6,10 +6,10 @@ import {
   ProviderInstanceId,
   type EnvironmentId,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
-import { usesChatGptSharing } from "@t4tools/shared/usageLimits";
+import { usesChatGptSharing } from "@n9tools/shared/usageLimits";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";

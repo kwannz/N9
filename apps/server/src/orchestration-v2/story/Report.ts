@@ -1,4 +1,4 @@
-import type { QuiescenceSnapshot } from "@t4tools/shared/Quiescence";
+import type { QuiescenceSnapshot } from "@n9tools/shared/Quiescence";
 import * as Schema from "effect/Schema";
 
 import { clip, summarize } from "./Match.ts";

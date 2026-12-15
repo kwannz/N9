@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace, type VcsRef } from "@t4tools/contracts";
+import { trimAsciiWhitespace, type VcsRef } from "@n9tools/contracts";
 
 /** An empty base is automatic: the project's default branch, else `main` or `master`. */
 export function scheduledTaskWorktreeBaseRef(

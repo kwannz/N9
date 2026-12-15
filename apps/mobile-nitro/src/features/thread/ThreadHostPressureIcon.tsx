@@ -4,7 +4,7 @@ import {
   type ThreadId,
   hostPressureCulprit,
   hostPressureRanking,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";

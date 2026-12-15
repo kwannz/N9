@@ -9,9 +9,9 @@ import {
   issueTrackerKey,
   createIssuePageRereader,
   type HeldIssuePage,
-} from "@t4tools/client-runtime/issue-list";
-import { issueTrackerDetailText } from "@t4tools/client-runtime/state/issue-trackers";
-import { issueEntryKey } from "@t4tools/client-runtime/state/issues";
+} from "@n9tools/client-runtime/issue-list";
+import { issueTrackerDetailText } from "@n9tools/client-runtime/state/issue-trackers";
+import { issueEntryKey } from "@n9tools/client-runtime/state/issues";
 import type {
   EnvironmentId,
   IssueInvolvement,
@@ -22,7 +22,7 @@ import type {
   IssueTrackerKind,
   IssueTrackerSummary,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
@@ -120,7 +120,7 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";

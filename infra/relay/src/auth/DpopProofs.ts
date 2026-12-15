@@ -9,7 +9,7 @@ import {
   DPOP_MAX_CLOCK_SKEW_SECONDS,
   DpopVerificationFailureCode,
   verifyDpopProof,
-} from "@t4tools/shared/dpop";
+} from "@n9tools/shared/dpop";
 import * as RelayDb from "../db.ts";
 import { relayDpopProofs } from "../persistence/schema.ts";
 

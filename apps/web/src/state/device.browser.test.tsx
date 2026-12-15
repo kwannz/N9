@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, type DeviceServiceState } from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

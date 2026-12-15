@@ -1,4 +1,4 @@
-import { type DesktopEnvironmentBootstrap, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t4tools/contracts";
+import { type DesktopEnvironmentBootstrap, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createDesktopSecondaryBootstrapsReader } from "./desktopLocal";

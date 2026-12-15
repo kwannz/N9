@@ -5,25 +5,25 @@ import type {
   OrchestrationMessageContext,
   RunId,
   UploadChatAttachment,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   restoreTrailingTokenSpace,
-} from "@t4tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
+} from "@n9tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
 import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
   type QueuedRunsAtom,
-} from "@t4tools/client-runtime/queued-run-edit";
+} from "@n9tools/client-runtime/queued-run-edit";
 
 import { m } from "../i18n/messages";
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";

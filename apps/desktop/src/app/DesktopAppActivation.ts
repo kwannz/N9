@@ -11,9 +11,9 @@ import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t4tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t4tools/shared/desktopAppControl";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import { resolveDesktopAppControlAddress } from "@n9tools/shared/desktopAppControl";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -288,7 +288,7 @@ export class DesktopAppActivation extends Context.Service<
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
     readonly complete: (response: DesktopAppActivationResponse) => Effect.Effect<void>;
   }
->()("@t4tools/desktop/app/DesktopAppActivation") {}
+>()("@n9tools/desktop/app/DesktopAppActivation") {}
 
 const { logWarning } = makeComponentLogger("desktop-app-activation");
 

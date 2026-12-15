@@ -1,4 +1,4 @@
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@t4tools/contracts";
+import { DEFAULT_TERMINAL_ID, ThreadId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

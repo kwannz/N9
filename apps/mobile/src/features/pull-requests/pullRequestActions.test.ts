@@ -1,4 +1,4 @@
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { describe, expect, it } from "vite-plus/test";
 import {
   allowedMergeMethods,
@@ -9,7 +9,7 @@ import {
 
 const GITHUB = sourceControlClients.get("github").changeRequest;
 
-import type { PullRequestAction } from "@t4tools/contracts";
+import type { PullRequestAction } from "@n9tools/contracts";
 
 const ALL_PR_ACTIONS: readonly PullRequestAction[] = [
   "merge",

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -14,8 +14,8 @@ import {
   type ProjectFolderDot,
   type ThreadListV2ProjectFolders,
   type ThreadListV2ThreadListItem,
-} from "@t4tools/client-runtime/state/thread-list";
-import { computeThreadMoveAvailability } from "@t4tools/client-runtime/state/thread-order";
+} from "@n9tools/client-runtime/state/thread-list";
+import { computeThreadMoveAvailability } from "@n9tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
   beginThreadSelectionDelete,
@@ -29,7 +29,7 @@ import {
   toggleSelectAllThreads,
   toggleThreadSelection,
   type ThreadSelectionState,
-} from "@t4tools/client-runtime/state/thread-selection";
+} from "@n9tools/client-runtime/state/thread-selection";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -38,11 +38,11 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import {
   deriveHomeEmptyState,
   workspaceConnectionStatusPresentation,
-} from "@t4tools/client-runtime/state/workspace";
+} from "@n9tools/client-runtime/state/workspace";
 import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
@@ -52,21 +52,21 @@ import {
   sortHomeProjectScopes,
   toProjectFolderGroups,
   type HomeProjectScope,
-} from "@t4tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t4tools/client-runtime/state/project-grouping";
-import { createThreadRowProviderInstanceResolver } from "@t4tools/client-runtime/state/thread-provider-instance";
+} from "@n9tools/client-runtime/state/home-project-scopes";
+import { pickableProjectGroups } from "@n9tools/client-runtime/state/project-grouping";
+import { createThreadRowProviderInstanceResolver } from "@n9tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
-} from "@t4tools/client-runtime/thread-row-layout";
+} from "@n9tools/client-runtime/thread-row-layout";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t4tools/contracts";
-import { foldSearchQuery, rankMessageMatches } from "@t4tools/shared/paletteSearch";
+} from "@n9tools/contracts";
+import { foldSearchQuery, rankMessageMatches } from "@n9tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
   useCallback,

@@ -14,16 +14,16 @@ import {
   resolveProviderInstanceEnabled,
   type RuntimeMode,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { acpRegistryClient } from "@t4tools/provider-acp-registry/client";
-import { cursorClient } from "@t4tools/provider-cursor/client";
-import { fxClient } from "@t4tools/provider-fx/client";
-import { kiroClient } from "@t4tools/provider-kiro/client";
-import { museClient } from "@t4tools/provider-muse/client";
-import { openCodeClient } from "@t4tools/provider-opencode/client";
-import { piClient } from "@t4tools/provider-pi/client";
-import { t4HarnessClient } from "@t4tools/provider-t4/client";
-import type { ProviderClientDefinition } from "@t4tools/provider-core/client";
+} from "@n9tools/contracts";
+import { acpRegistryClient } from "@n9tools/provider-acp-registry/client";
+import { cursorClient } from "@n9tools/provider-cursor/client";
+import { fxClient } from "@n9tools/provider-fx/client";
+import { kiroClient } from "@n9tools/provider-kiro/client";
+import { museClient } from "@n9tools/provider-muse/client";
+import { openCodeClient } from "@n9tools/provider-opencode/client";
+import { piClient } from "@n9tools/provider-pi/client";
+import { t4HarnessClient } from "@n9tools/provider-t4/client";
+import type { ProviderClientDefinition } from "@n9tools/provider-core/client";
 
 interface KnownDriver {
   readonly label: string;
@@ -54,7 +54,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
 ];
 
 /**
- * Fields that make an instance launch without the settings a pin sets: managed Codex runs T4's own
+ * Fields that make an instance launch without the settings a pin sets: managed Codex runs N9's own
  * runtime against OpenAI, and a server URL points OpenCode at a server it does not start. A policy
  * that owns a pin owns these too, holding each at the value given here, which clients still send
  * when they add an instance.
@@ -87,7 +87,7 @@ type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 /**
  * Fields that decide what a provider starts and reads on startup; a driver has those its schema
  * has. Under a ceiling they are the administrator's: a wrapper binary, a skip-permissions flag, or
- * a config directory with allow rules each outrank T4's mode, and no flag filter stops a wrapper.
+ * a config directory with allow rules each outrank N9's mode, and no flag filter stops a wrapper.
  */
 const LAUNCH_CONFIG_FIELDS = [
   "binaryPath",

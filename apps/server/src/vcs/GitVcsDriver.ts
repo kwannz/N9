@@ -40,10 +40,10 @@ import {
   type VcsStatusInput,
   type VcsStatusResult,
   type WorktreeSubmodules,
-} from "@t4tools/contracts";
-import { isMissingExecutable } from "@t4tools/source-control-core/server/discovery";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { quoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
+} from "@n9tools/contracts";
+import { isMissingExecutable } from "@n9tools/source-control-core/server/discovery";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -816,7 +816,7 @@ export class GitVcsDriver extends Context.Service<
       key: string,
     ) => Effect.Effect<string | null, GitCommandError>;
     /**
-     * The branch, named as on the host, that T4 recorded `branch` was cut from. Null when none
+     * The branch, named as on the host, that N9 recorded `branch` was cut from. Null when none
      * was recorded.
      */
     readonly readBranchBase: (
@@ -1589,9 +1589,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     (excludePaths ?? []).map((relativePath) => `:(exclude,literal)${relativePath}`);
 
   const checkpointIdentity: NodeJS.ProcessEnv = {
-    GIT_AUTHOR_NAME: "T4",
+    GIT_AUTHOR_NAME: "N9",
     GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
-    GIT_COMMITTER_NAME: "T4",
+    GIT_COMMITTER_NAME: "N9",
     GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
   };
 
@@ -1822,9 +1822,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         GIT_ALTERNATE_OBJECT_DIRECTORIES: quotedObjects.startsWith('"')
           ? quotedObjects
           : `"${quotedObjects}"`,
-        GIT_AUTHOR_NAME: "T4",
+        GIT_AUTHOR_NAME: "N9",
         GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
-        GIT_COMMITTER_NAME: "T4",
+        GIT_COMMITTER_NAME: "N9",
         GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
         // Any command on the scratch index can run the clean filter, not just add.
         ...VcsProcess.gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),

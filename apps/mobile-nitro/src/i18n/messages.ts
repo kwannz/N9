@@ -1,4 +1,4 @@
-import { orderSupportedLocales, resolveLocaleSelection } from "@t4tools/client-runtime/locales";
+import { orderSupportedLocales, resolveLocaleSelection } from "@n9tools/client-runtime/locales";
 import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@t4tools/contracts";
+import { EnvironmentId, ProviderInstanceId } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";

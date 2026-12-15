@@ -1,4 +1,4 @@
-import { createRelayEnvironmentDiscoveryAtoms } from "@t4tools/client-runtime/state/relay";
+import { createRelayEnvironmentDiscoveryAtoms } from "@n9tools/client-runtime/state/relay";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

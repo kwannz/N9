@@ -22,7 +22,7 @@ import {
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";

@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -11,16 +11,16 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { DEFAULT_SERVER_SETTINGS, VcsProcessSpawnError } from "@t4tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, VcsProcessSpawnError } from "@n9tools/contracts";
 import type {
   SourceControlCliDiscoverySpec,
   SourceControlManagedCliDiscoverySpec,
   SourceControlProviderDiscoverySpec,
-} from "@t4tools/source-control-core/server/discovery";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import { fakeSourceControlProvider } from "@t4tools/source-control-testing/fakeSourceControlDriver";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+} from "@n9tools/source-control-core/server/discovery";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import { fakeSourceControlProvider } from "@n9tools/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";

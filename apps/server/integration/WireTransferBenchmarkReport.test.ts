@@ -88,7 +88,7 @@ describe("WireTransferBenchmarkReport", () => {
     expect(remote.composite.totalWireBytes).toBe(expectedCompositeWire);
 
     const markdown = formatWireBenchmarkMarkdown(report);
-    expect(markdown).toContain("# T4 Wire Transfer Benchmark (RX + TX)");
+    expect(markdown).toContain("# N9 Wire Transfer Benchmark (RX + TX)");
     expect(markdown).toContain("Active Streaming and WS Framing");
   });
 

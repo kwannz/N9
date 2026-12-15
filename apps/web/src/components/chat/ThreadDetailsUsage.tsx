@@ -9,7 +9,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type LimitPace,
   type LimitPoolWindow,
@@ -17,14 +17,14 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
-} from "@t4tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t4tools/shared/usageLimitsCopy";
+} from "@n9tools/shared/usageLimits";
+import { formatDuration, limitsNotice } from "@n9tools/shared/usageLimitsCopy";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import type { ContextWindowSnapshot } from "@t4tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@n9tools/client-runtime/state/context-window";
 import { useEnvironmentScope } from "../../state/session";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
@@ -132,7 +132,7 @@ function InstanceRows({
   return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
 }
 
-/** Limits that need T4 to read the agent's sign-in, which the user has not allowed yet. */
+/** Limits that need N9 to read the agent's sign-in, which the user has not allowed yet. */
 function UsageAccessRow({
   environmentId,
   instanceId,

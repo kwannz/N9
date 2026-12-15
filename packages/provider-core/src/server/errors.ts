@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 export class ProviderDriverError extends Schema.TaggedError<ProviderDriverError>()(

@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { nextTextGeneratorId } from "./textGenerators";

@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t4tools/contracts";
+import type { ProviderReplayTranscript } from "@n9tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -38,7 +38,7 @@ export function assertKiroMessageSteeringOutput(
   ]);
   assertUserMessageInputIntents(projection, ["turn_start", "steer"]);
   assertAssistantTextIncludes(projection, "steering fixture observed");
-  // Kiro's model appends a `[STEERING steer-…]` note for Kiro's own UI; T4 drops it.
+  // Kiro's model appends a `[STEERING steer-…]` note for Kiro's own UI; N9 drops it.
   assert.notInclude(
     projection.turnItems
       .map((item) => (item.type === "assistant_message" ? item.text : ""))

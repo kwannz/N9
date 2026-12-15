@@ -21,7 +21,7 @@ clients read declared capabilities, never provider names.
   `ProviderAdapterV2` adapters are only for non-ACP protocols.
 - **Package boundaries.** Providers live in `packages/provider-<name>` (see
   [Pi](../../packages/provider-pi) as reference). Server code imports only
-  `@t4tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
+  `@n9tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
   `ProviderHost` rather than `apps/server`. Client definitions (`./client`) must stay browser- and
   React Native-safe.
 
@@ -36,7 +36,7 @@ the agent's maintainer, including a minimal protocol transcript and the relevant
 Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared
 ACP text generation and user-hosted HTTP quota sources, are welcome.
 
-A misleading permission guarantee in T4 is a T4 bug. Correct the shared behavior so the capability
+A misleading permission guarantee in N9 is an N9 bug. Correct the shared behavior so the capability
 and permission claims match what the protocol can enforce.
 
 ## Honest capabilities and permissions
@@ -45,7 +45,7 @@ and permission claims match what the protocol can enforce.
   subagent capabilities the provider lacks so orchestration degrades cleanly (for example, portable
   context handoff for forks). A capability left enabled that fails at runtime is a bug.
 - **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
-  not fake a mode by auto-answering approvals in T4. Unoffered stored modes fall back to Supervised.
+  not fake a mode by auto-answering approvals in N9. Unoffered stored modes fall back to Supervised.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined.
 - **Hide plan mode unless it produces proposed-plan cards.**
@@ -62,9 +62,9 @@ and permission claims match what the protocol can enforce.
 - **Reject conversation rollback before touching files** when the provider cannot roll back its
   conversation (see [checkpoints](./01_architecture.md#turn-completion-and-checkpoints)).
 
-## T4 Harness path-gated rules
+## N9 Harness path-gated rules
 
-T4 Harness discovers `.claude/rules/*.md` under the workspace root and in nested directories up to
+N9 Harness discovers `.claude/rules/*.md` under the workspace root and in nested directories up to
 four levels deep, skipping hidden directories, `node_modules`, and `.git`. A rule opts into path
 gating with frontmatter:
 
@@ -80,7 +80,7 @@ Prefer the local helpers.
 `paths` may be a YAML list, an inline array, or a single string, and patterns match paths relative
 to the workspace root. A file without a valid `paths` list is never loaded and never path-bound, so
 its body cannot become an ordinary instruction. Discovery does classify those files with
-`missing-paths`/`invalid-paths` diagnostics, but the T4 Harness context extension currently drops
+`missing-paths`/`invalid-paths` diagnostics, but the N9 Harness context extension currently drops
 the diagnostics instead of surfacing them, so a misplaced rule is silently skipped rather than
 reported to the user. Rule files stay unread until a tool result reports a matching path; the
 binding then strips the frontmatter and delivers the body as a `<system-reminder>`. Discovery and
@@ -96,7 +96,7 @@ loading are fail-open: a missing or unreadable file never blocks a turn.
   read-only installs (such as Nix) manual-only.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
-- **T4 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T4 tools, and
+- **N9 MCP tools.** Inject the thread's authenticated MCP server so agents can reach N9 tools, and
   keep turns working if that server is unreachable.
 
 ## Model manifest
@@ -124,7 +124,7 @@ Traps that have broken multiple adapters:
 - **Early Stop.** Cancelling before the provider registers the prompt can be ignored or strand a
   session. Gate cancellation on the provider's turn-started signal.
 - **Work outliving a turn.** Background tasks, subagents, and provider-initiated continuations can
-  report after T4's turn settles. Route subagent updates by subagent (not active run), request
+  report after N9's turn settles. Route subagent updates by subagent (not active run), request
   continuations when needed, and report pending background work so idle cleanup does not kill the
   session.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must

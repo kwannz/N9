@@ -1,7 +1,7 @@
 // 职责：待回答问题的输入面板：选项/自定义回答、数字快捷键与单选后的延迟自动前进。
 // 边界：只读 pendingUserInputs 与本地草稿状态；提交与响应状态由上层持有，不直接发 RPC。
 // 不变量：自动前进计时器必须挂在当前 ownerWindow 上，并在题目切换、禁用、换窗或卸载时清理。
-import { type RuntimeRequestId, type ScopedThreadRef } from "@t4tools/contracts";
+import { type RuntimeRequestId, type ScopedThreadRef } from "@n9tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
 import {
@@ -16,7 +16,7 @@ import {
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
-import type { PendingUserInputDraftAnswer } from "@t4tools/client-runtime/state/pending-user-input";
+import type { PendingUserInputDraftAnswer } from "@n9tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";

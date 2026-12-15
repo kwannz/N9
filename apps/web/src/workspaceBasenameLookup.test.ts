@@ -6,7 +6,7 @@ import {
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
-} from "@t4tools/client-runtime/workspace-basename-lookup";
+} from "@n9tools/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
   const entries = [

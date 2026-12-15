@@ -5,7 +5,7 @@ import type {
   UsageReadError,
   UsageSource,
   UsageTokenTotals,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 

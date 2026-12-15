@@ -1,12 +1,12 @@
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t4tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@n9tools/contracts";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
-} from "@t4tools/client-runtime/image-attachment-size";
+} from "@n9tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
-} from "@t4tools/shared/imageDimensions";
+} from "@n9tools/shared/imageDimensions";
 import { estimateBase64ByteSize } from "./base64";
 
 const PHOTO_JPEG_QUALITY = 0.85;

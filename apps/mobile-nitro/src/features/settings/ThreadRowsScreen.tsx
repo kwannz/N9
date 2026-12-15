@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { relativeTime } from "@t4tools/client-runtime/state/thread-list";
-import type { ThreadListProvider } from "@t4tools/client-runtime/state/thread-list-environments";
-import { resolveThreadProviderInstance } from "@t4tools/client-runtime/state/thread-provider-instance";
-import { resolveThreadActivityTimestamp } from "@t4tools/client-runtime/state/thread-sort";
+import { relativeTime } from "@n9tools/client-runtime/state/thread-list";
+import type { ThreadListProvider } from "@n9tools/client-runtime/state/thread-list-environments";
+import { resolveThreadProviderInstance } from "@n9tools/client-runtime/state/thread-provider-instance";
+import { resolveThreadActivityTimestamp } from "@n9tools/client-runtime/state/thread-sort";
 import {
   findSidebarRowToken,
   insertSidebarRowSpacer,
@@ -20,12 +20,12 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-} from "@t4tools/client-runtime/thread-row-layout";
+} from "@n9tools/client-runtime/thread-row-layout";
 import {
   previewThreads,
   seededPreviewRandom,
-} from "@t4tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/thread-row-preview-threads";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { Fragment, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

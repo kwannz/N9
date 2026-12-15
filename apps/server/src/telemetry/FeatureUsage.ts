@@ -1,4 +1,4 @@
-import { type OrchestrationV2Command, WS_METHODS } from "@t4tools/contracts";
+import { type OrchestrationV2Command, WS_METHODS } from "@n9tools/contracts";
 
 export interface FeatureUsage {
   readonly feature: string;

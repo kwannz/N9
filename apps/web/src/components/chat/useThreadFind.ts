@@ -1,10 +1,10 @@
-import type { InlineSkill } from "@t4tools/shared/inlineSkills";
+import type { InlineSkill } from "@n9tools/shared/inlineSkills";
 import type {
   OrchestrationV2SearchThreadResult,
   ProviderInstanceId,
   ScopedThreadRef,
-} from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";

@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createOlderSettledShelfHooks,
   showMoreOlderSettled,
-} from "@t4tools/client-runtime/react/older-settled-shelf";
+} from "@n9tools/client-runtime/react/older-settled-shelf";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";

@@ -3,8 +3,8 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
-} from "@t4tools/contracts";
-import { collectComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/contracts";
+import { collectComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 

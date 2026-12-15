@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
@@ -14,16 +14,16 @@ import {
   ServerSettings,
   type T4ProjectFile,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import { resolveServerBackgroundActivitySettings } from "@t4tools/shared/backgroundActivitySettings";
+} from "@n9tools/contracts";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import { resolveServerBackgroundActivitySettings } from "@n9tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
   resolveWorktreeCleanup,
   type ProjectSettingSource,
-} from "@t4tools/shared/projectSettings";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/projectSettings";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";

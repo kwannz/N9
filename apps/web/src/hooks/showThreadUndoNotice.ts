@@ -1,12 +1,12 @@
 // 职责：线程操作的全局撤回条与 4s 宽限期收口，包括延迟删除线程的零副作用撤回。
 // 边界：只管理通知、claim 与单一超时计时器；真正的撤销/提交动作由调用方注入，不发 RPC。
-// 不变量：回执计时由 @t4tools/shared/coyoteUndo 驱动，每个通知组到点提交一次，撤回后永不提交。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+// 不变量：回执计时由 @n9tools/shared/coyoteUndo 驱动，每个通知组到点提交一次，撤回后永不提交。
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
@@ -16,12 +16,12 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 import {
   advanceCoyoteUndo,
   idleCoyoteUndo,
   type CoyoteUndoState,
-} from "@t4tools/shared/coyoteUndo";
+} from "@n9tools/shared/coyoteUndo";
 import { COYOTE_UNDO_GRACE_MS } from "./useCoyoteUndo";
 
 type UndoOptions = {

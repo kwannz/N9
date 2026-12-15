@@ -1,4 +1,4 @@
-import { ProjectId, ProviderInstanceId } from "@t4tools/contracts";
+import { ProjectId, ProviderInstanceId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeComposerMessageForServer } from "./composerContext";

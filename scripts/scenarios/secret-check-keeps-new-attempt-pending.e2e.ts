@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { SecretProviderId, SecretProviderKind } from "@t4tools/contracts";
+import { SecretProviderId, SecretProviderKind } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

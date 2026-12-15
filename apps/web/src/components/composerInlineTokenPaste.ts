@@ -1,20 +1,20 @@
-import { ComposerContextId } from "@t4tools/contracts";
+import { ComposerContextId } from "@n9tools/contracts";
 import type {
   ComposerContextClipboardFragment,
   ComposerContextRecord,
   ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
   decodeComposerContextClipboardHtml,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
   threadLinkContextReferences,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 
 import { restorePastedMarkdownLinks } from "~/markdown-clipboard";
 import { readThreadShell } from "~/state/entities";

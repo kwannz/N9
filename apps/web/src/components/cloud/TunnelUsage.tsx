@@ -1,4 +1,4 @@
-import { T4CHAT_PLAN_TUNNEL_LIMITS } from "@t4tools/contracts/relay";
+import { T4CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";

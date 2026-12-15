@@ -3,8 +3,8 @@ import {
   ProviderInstanceId,
   type ProviderOptionSelection,
   type ServerProviderModel,
-} from "@t4tools/contracts";
-import { createModelCapabilities } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

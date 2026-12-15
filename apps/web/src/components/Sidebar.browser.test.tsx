@@ -6,15 +6,15 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { EnvironmentServerConfig } from "@t4tools/client-runtime/connection";
+import type { EnvironmentServerConfig } from "@n9tools/client-runtime/connection";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+} from "@n9tools/client-runtime/environment";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -24,9 +24,9 @@ import {
   RunId,
   ThreadId,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { isMacPlatform } from "@t4tools/shared/keybindings";
+import { isMacPlatform } from "@n9tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -78,7 +78,7 @@ vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t4tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@n9tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },

@@ -4,7 +4,7 @@ import {
   type AuthEnvironmentScope,
   type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,7 @@ const layerClientPresentation = Layer.succeed(
   ClientCapabilities.ClientPresentation,
   ClientCapabilities.ClientPresentation.of({
     metadata: {
-      label: "T4 Test",
+      label: "N9 Test",
       deviceType: "desktop",
       os: "Test OS",
     },
@@ -291,7 +291,7 @@ describe("connection onboarding", () => {
       const tokenParams = new URLSearchParams(tokenBody);
       expect(tokenParams.get("subject_token")).toBe("pairing-token");
       expect(tokenParams.has("scope")).toBe(false);
-      expect(tokenParams.get("client_label")).toBe("T4 Test");
+      expect(tokenParams.get("client_label")).toBe("N9 Test");
       expect(tokenParams.get("client_device_type")).toBe("desktop");
       expect(tokenParams.get("client_os")).toBe("Test OS");
     }),
@@ -676,7 +676,7 @@ describe("connection onboarding", () => {
   );
 });
 
-describe("pairing directly over T4 Connect", () => {
+describe("pairing directly over N9 Connect", () => {
   const RELAY = new RelayConnectionTarget({
     environmentId: PAIRED_ENVIRONMENT_ID,
     label: "Paired environment",
@@ -700,7 +700,7 @@ describe("pairing directly over T4 Connect", () => {
       }),
     ),
   };
-  // Paired by hand, so its session is not T4 Connect's to hand out.
+  // Paired by hand, so its session is not N9 Connect's to hand out.
   const MANUAL = {
     target: new BearerConnectionTarget({
       environmentId: PAIRED_ENVIRONMENT_ID,
@@ -736,7 +736,7 @@ describe("pairing directly over T4 Connect", () => {
     /** The environment the found address answers as. */
     readonly answersAs?: string;
     readonly sessionKeyPairing?: boolean;
-    /** The route the live session uses; T4 Connect unless set. */
+    /** The route the live session uses; N9 Connect unless set. */
     readonly activeTarget?: ConnectionTarget;
   }) =>
     Effect.gen(function* () {
@@ -897,7 +897,7 @@ describe("pairing directly over T4 Connect", () => {
     }),
   );
 
-  it.effect("mints nothing over a session T4 Connect did not issue", () =>
+  it.effect("mints nothing over a session N9 Connect did not issue", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly body: unknown }> = [];
       const registered: Array<ConnectionRegistration> = [];

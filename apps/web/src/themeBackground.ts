@@ -1,6 +1,6 @@
-import { resolveAssetUrl } from "@t4tools/client-runtime/state/assets";
-import { executeAtomQuery } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
+import { executeAtomQuery } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { assetEnvironment } from "./state/assets";

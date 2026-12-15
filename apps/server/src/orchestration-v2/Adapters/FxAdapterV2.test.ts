@@ -11,15 +11,15 @@ import {
   RunId,
   type RuntimeMode,
   ThreadId,
-} from "@t4tools/contracts";
-import { ACP_PROTOCOL } from "@t4tools/provider-acp/server/adapter";
-import { FxSettings } from "@t4tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@t4tools/provider-fx/testing";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import { ProviderAdapterV2RuntimePolicy } from "@t4tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+} from "@n9tools/contracts";
+import { ACP_PROTOCOL } from "@n9tools/provider-acp/server/adapter";
+import { FxSettings } from "@n9tools/provider-fx/settings";
+import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@n9tools/provider-fx/testing";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import { ProviderAdapterV2RuntimePolicy } from "@n9tools/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

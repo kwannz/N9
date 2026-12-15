@@ -1,10 +1,10 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";

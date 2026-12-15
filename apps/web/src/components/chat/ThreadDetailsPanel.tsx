@@ -5,10 +5,10 @@ import type {
   ProjectScript,
   ResolvedKeybindingsConfig,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT4ProjectFileState } from "../../hooks/useT4ProjectFileScripts";
@@ -31,7 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import type { TaskListPlan } from "@t4tools/client-runtime/state/thread-execution";
+import type { TaskListPlan } from "@n9tools/client-runtime/state/thread-execution";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsOrder,

@@ -6,7 +6,7 @@ import {
   type PeerLinkSummary,
   type PeerLinkThreadInput,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

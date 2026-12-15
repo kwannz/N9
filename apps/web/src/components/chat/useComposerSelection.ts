@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import type { UnifiedSettings } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import type { UnifiedSettings } from "@n9tools/contracts";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -12,8 +12,8 @@ import {
   type ServerProvider,
   type ThreadId,
   RuntimeMode,
-} from "@t4tools/contracts";
-import type { deriveThreadStructureRuntime } from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/contracts";
+import type { deriveThreadStructureRuntime } from "@n9tools/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "../ui/toast";

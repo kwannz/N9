@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t4tools/shared/keybindings";
+import { parseKeybindingShortcut } from "@n9tools/shared/keybindings";
 import { readKdlNodes, type KdlNode } from "./captureConfigKdl.ts";
 import { niriCaptureBinding } from "./linuxCaptureSession.ts";
 

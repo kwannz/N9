@@ -4,19 +4,19 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentEnsureOptions,
   DesktopSshEnvironmentTarget,
-} from "@t4tools/contracts";
-import { waitForHttpReady as waitForHttpReadyShared } from "@t4tools/shared/httpReadiness";
-import { DEFAULT_RELEASE_FEED_URL, resolveTrustedReleaseFeedUrl } from "@t4tools/shared/cliRelease";
-import { redactConfiguredUrl } from "@t4tools/shared/httpObservability";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import * as NetService from "@t4tools/shared/Net";
-import { extractJsonObject, fromLenientJson } from "@t4tools/shared/schemaJson";
-import { satisfiesSemverRange } from "@t4tools/shared/semver";
+} from "@n9tools/contracts";
+import { waitForHttpReady as waitForHttpReadyShared } from "@n9tools/shared/httpReadiness";
+import { DEFAULT_RELEASE_FEED_URL, resolveTrustedReleaseFeedUrl } from "@n9tools/shared/cliRelease";
+import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import * as NetService from "@n9tools/shared/Net";
+import { extractJsonObject, fromLenientJson } from "@n9tools/shared/schemaJson";
+import { satisfiesSemverRange } from "@n9tools/shared/semver";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -2547,7 +2547,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 export class SshEnvironmentManager extends Context.Service<
   SshEnvironmentManager,
   SshEnvironmentManagerShape
->()("@t4tools/ssh/tunnel/SshEnvironmentManager") {
+>()("@n9tools/ssh/tunnel/SshEnvironmentManager") {
   static readonly layer = (options: SshEnvironmentManagerOptions = {}) =>
     Layer.effect(SshEnvironmentManager, makeSshEnvironmentManager(options));
 }

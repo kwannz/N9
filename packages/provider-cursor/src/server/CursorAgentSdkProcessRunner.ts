@@ -1,7 +1,7 @@
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

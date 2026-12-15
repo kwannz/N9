@@ -15,10 +15,10 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { EDITORS } from "@t4tools/contracts";
-import { resolveEditorCommand } from "@t4tools/shared/editor";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+import { EDITORS } from "@n9tools/contracts";
+import { resolveEditorCommand } from "@n9tools/shared/editor";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -361,7 +361,7 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-// A project opened from T4 must not replace the editor's last active window.
+// A project opened from N9 must not replace the editor's last active window.
 it.effect.skipIf(windowsHost)(
   "opens a project folder in a new VS Code window and a file in the existing one",
   () =>

@@ -10,8 +10,8 @@ import type {
   ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";

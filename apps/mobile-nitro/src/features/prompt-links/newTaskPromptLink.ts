@@ -1,28 +1,28 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   availableScratchWorkspaceRoot,
   getCloneDirectoryName,
-} from "@t4tools/client-runtime/operations/projects";
+} from "@n9tools/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
   resolvePromptLinkModelSelection,
-} from "@t4tools/client-runtime/prompt-links";
+} from "@n9tools/client-runtime/prompt-links";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   type LinkedPrompt,
   type PromptLinkPullRequest,
   type PromptLinkRepository,
   promptLinkRepositoryName,
-} from "@t4tools/shared/promptLinks";
+} from "@n9tools/shared/promptLinks";
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

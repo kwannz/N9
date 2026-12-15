@@ -15,7 +15,7 @@ import {
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
   type ProviderInstanceConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -30,10 +30,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t4tools/shared/git";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t4tools/shared/path";
-import { repositoryPathFromRemoteUrl } from "@t4tools/source-control-core/server/SourceControlProvider";
+import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@n9tools/shared/git";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { normalizeProjectPathForComparison } from "@n9tools/shared/path";
+import { repositoryPathFromRemoteUrl } from "@n9tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -41,9 +41,9 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import { piHome, resolvePiSessionsDir } from "@t4tools/provider-pi/server/usage";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import { piHome, resolvePiSessionsDir } from "@n9tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
@@ -1023,7 +1023,7 @@ export const make = Effect.gen(function* () {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
   };
-  // Resolved candidates are compared with T4's folders as resolved too, so a symlinked base still matches.
+  // Resolved candidates are compared with N9's folders as resolved too, so a symlinked base still matches.
   const realPathOf = (directory: string) =>
     fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
   const realT4Dirs = {
@@ -1742,7 +1742,7 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyArray<string>> => new Map()));
   });
 
-  // Only chats left in a scratch folder, such as Codex's, take their project's root; T4's own stay excluded.
+  // Only chats left in a scratch folder, such as Codex's, take their project's root; N9's own stay excluded.
   const projectCwd = Effect.fnUntraced(function* (
     cwd: string,
     projectRoots: ReadonlyArray<string> | undefined,

@@ -334,7 +334,7 @@ private struct ReviewDiffNativeStyle: Equatable {
 
 public final class T4ReviewDiffView: ExpoView, UIScrollViewDelegate {
   private let payloadDecodeQueue = DispatchQueue(
-    label: "com.t4tools.review-diff.payload-decode",
+    label: "com.n9tools.review-diff.payload-decode",
     qos: .userInitiated
   )
   private let scrollView = UIScrollView()

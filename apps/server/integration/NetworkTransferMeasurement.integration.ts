@@ -3,11 +3,11 @@ import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { WsRpcGroup } from "@t4tools/contracts";
+import { WsRpcGroup } from "@n9tools/contracts";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
-} from "@t4tools/shared/socketFrameParts";
+} from "@n9tools/shared/socketFrameParts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

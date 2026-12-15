@@ -8,7 +8,7 @@ import os
 
 @main
 final class AppDelegate: NitroUIAppDelegate {
-  private static let startupLog = OSLog(subsystem: "com.t4tools.nitrotrial", category: .pointsOfInterest)
+  private static let startupLog = OSLog(subsystem: "com.n9tools.nitrotrial", category: .pointsOfInterest)
 
   static func markStartupPhase(_ phase: String) {
     os_signpost(.event, log: startupLog, name: "Startup phase", "%{public}@", phase)

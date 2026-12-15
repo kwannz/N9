@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as SplashScreen from "expo-splash-screen";
 import { Dimensions, Platform } from "react-native";

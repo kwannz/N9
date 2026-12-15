@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t4tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { enabledEnvironmentIds } from "@n9tools/client-runtime/state/connections";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";

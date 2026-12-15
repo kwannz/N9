@@ -2,9 +2,9 @@
 // 边界：只渲染 CommandOutputPanel 并传入真实内存 Atom，不访问真实 WS。
 // 不变量：输出查询只在面板挂载时订阅一次；折叠与展开仅切换本地视图。
 import { RegistryContext } from "@effect/atom-react";
-import type { CommandOutputView } from "@t4tools/client-runtime/state/command-output";
-import { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
-import { EMPTY_TERMINAL_OUTPUT } from "@t4tools/shared/terminalOutput";
+import type { CommandOutputView } from "@n9tools/client-runtime/state/command-output";
+import { EnvironmentId, ThreadId, TurnItemId } from "@n9tools/contracts";
+import { EMPTY_TERMINAL_OUTPUT } from "@n9tools/shared/terminalOutput";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

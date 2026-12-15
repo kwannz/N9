@@ -1,6 +1,6 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t4tools/shared/nodeRuntime";
-import { type OrchestrationV2ProviderCapabilities } from "@t4tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation, type SelfInvocation } from "@n9tools/shared/nodeRuntime";
+import { type OrchestrationV2ProviderCapabilities } from "@n9tools/contracts";
 import { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,9 +13,9 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import type * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { makeAcpNativeLoggerFactory } from "@t4tools/provider-acp/server/nativeLogging";
+import type * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import type * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { makeAcpNativeLoggerFactory } from "@n9tools/provider-acp/server/nativeLogging";
 import {
   applyFxEffortDefault,
   applyFxModelSelection,
@@ -29,23 +29,23 @@ import {
   makeFxAcpRuntime,
   withFxSessionMode,
 } from "./acpSupport.ts";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import type * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import type * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import type * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
+} from "@n9tools/provider-core/server/adapterDriver";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
   type AcpAdapterV2SubagentUpdate,
-} from "@t4tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t4tools/provider-acp/server/runtimeModel";
+} from "@n9tools/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@n9tools/provider-acp/server/runtimeModel";
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 

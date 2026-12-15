@@ -2,7 +2,7 @@ import {
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
-} from "@t4tools/shared/mobileTheme";
+} from "@n9tools/shared/mobileTheme";
 import { Platform } from "nitro-ui-core";
 
 import { t4Platform } from "../platform/native.ts";

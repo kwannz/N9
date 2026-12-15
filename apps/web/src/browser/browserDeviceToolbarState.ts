@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting } from "@t4tools/contracts";
+import type { PreviewViewportSetting } from "@n9tools/contracts";
 
 export async function commitViewportAndAspectRatio(
   setting: PreviewViewportSetting,

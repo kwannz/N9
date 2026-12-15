@@ -1,4 +1,4 @@
-import type { ManagedPolicySummary } from "@t4tools/contracts";
+import type { ManagedPolicySummary } from "@n9tools/contracts";
 import { T, Var } from "gt-react";
 import { BuildingIcon } from "lucide-react";
 import type { ReactNode } from "react";

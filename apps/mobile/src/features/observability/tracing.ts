@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { type ReleaseChannel, releaseResourceAttributes } from "@t4tools/shared/releaseResource";
-import * as RelayTracing from "@t4tools/shared/relayTracing";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { type ReleaseChannel, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
+import * as RelayTracing from "@n9tools/shared/relayTracing";
 
 import { hasTracingPublicConfig, resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { connectionTracesEnabled } from "./diagnosticsSetting";

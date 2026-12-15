@@ -107,11 +107,11 @@ afterEach(async () => {
 });
 
 it("selects the native adapter without needing a portal or GNOME extension", async () => {
-  expect(await getLinuxCaptureSupport("com.t4tools.T4Code")).toEqual({
+  expect(await getLinuxCaptureSupport("com.n9tools.N9")).toEqual({
     linuxBackend: "niri",
     linuxFeedbackAvailable: false,
   });
-  const snapshot = await captureLinuxWindow("com.t4tools.T4Code");
+  const snapshot = await captureLinuxWindow("com.n9tools.N9");
   expect(snapshot?.png).toEqual(png);
   expect(snapshot?.window).toMatchObject({
     processId: 123,

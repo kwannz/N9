@@ -1,4 +1,4 @@
-import type { ModelSelection, ServerProvider } from "@t4tools/contracts";
+import type { ModelSelection, ServerProvider } from "@n9tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 

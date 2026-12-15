@@ -19,9 +19,9 @@ import {
   ThreadId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { AgentScope } from "@t4tools/shared/AgentScope";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { AgentScope } from "@n9tools/shared/AgentScope";
 import { MuseSettings } from "../settings.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -35,14 +35,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import type { ProviderUsageLimitsReport } from "@t4tools/provider-core/server/snapshot";
-import type * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import type { ProviderUsageLimitsReport } from "@n9tools/provider-core/server/snapshot";
+import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
 
 const testLayer = Layer.mergeAll(
@@ -418,7 +418,7 @@ describe("MuseAdapterV2", () => {
         });
         const turn = yield* fake.takeCall("turn/start");
         assert.match(JSON.stringify(turn.params.input), /t4_feedback/);
-        assert.equal(JSON.stringify(turn.params.input).includes("## T4 browser"), browser);
+        assert.equal(JSON.stringify(turn.params.input).includes("## N9 browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

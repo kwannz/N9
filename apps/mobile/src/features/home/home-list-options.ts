@@ -1,5 +1,5 @@
-import type { EnvironmentId, SidebarProjectGroupingMode } from "@t4tools/contracts";
-import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t4tools/contracts";
+import type { EnvironmentId, SidebarProjectGroupingMode } from "@n9tools/contracts";
+import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@n9tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";

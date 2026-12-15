@@ -1,5 +1,5 @@
-import type { VoiceInputState } from "@t4tools/client-runtime/voice-input";
-import type { ResolvedKeybindingsConfig } from "@t4tools/contracts";
+import type { VoiceInputState } from "@n9tools/client-runtime/voice-input";
+import type { ResolvedKeybindingsConfig } from "@n9tools/contracts";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";

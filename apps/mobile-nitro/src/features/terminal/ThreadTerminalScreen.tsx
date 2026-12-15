@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import type { KnownTerminalSession } from "@t4tools/client-runtime/state/terminal";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import type { KnownTerminalSession } from "@n9tools/client-runtime/state/terminal";
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
@@ -9,7 +9,7 @@ import {
   sessionGrantsScope,
   type TerminalWriteInput,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";

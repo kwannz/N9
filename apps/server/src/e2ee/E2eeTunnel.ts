@@ -7,13 +7,13 @@ import {
   MAX_OPEN_BINARY_CHANNELS,
   decodeBinaryChannelFrame,
   encodeBinaryChannelFrame,
-} from "@t4tools/shared/remoteE2ee/binaryChannel";
+} from "@n9tools/shared/remoteE2ee/binaryChannel";
 import {
   type AesGcmProvider,
   type E2eeKeyPair,
   type E2eeSession,
   acceptClientHello,
-} from "@t4tools/shared/remoteE2ee/session";
+} from "@n9tools/shared/remoteE2ee/session";
 import {
   E2EE_SOCKET_PATH,
   MAX_TUNNEL_CHUNK_BYTES,
@@ -21,7 +21,7 @@ import {
   type TunnelOpen,
   decodeTunnelMessage,
   encodeTunnelMessage,
-} from "@t4tools/shared/remoteE2ee/tunnel";
+} from "@n9tools/shared/remoteE2ee/tunnel";
 import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -79,7 +79,10 @@ const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "sec-websocket-version",
   "sec-websocket-extensions",
 ]);
-const STRIPPED_HEADERS: ReadonlySet<string> = new Set([...TRANSPORT_HEADERS, ...HOP_BY_HOP_HEADERS]);
+const STRIPPED_HEADERS: ReadonlySet<string> = new Set([
+  ...TRANSPORT_HEADERS,
+  ...HOP_BY_HOP_HEADERS,
+]);
 
 export const nodeAesGcm: AesGcmProvider = {
   seal: (key, iv, aad, plaintext) => {
@@ -249,7 +252,9 @@ function makeVirtualSocket(
     Effect.suspend(() => {
       if (closed) return Effect.fail(writeError(new Error("The tunneled WebSocket is closed.")));
       const payload = encodeTunnelMessage(
-        typeof chunk === "string" ? { kind: "ws-text", text: chunk } : { kind: "ws-binary", data: chunk },
+        typeof chunk === "string"
+          ? { kind: "ws-text", text: chunk }
+          : { kind: "ws-binary", data: chunk },
       );
       if (payload.length - 1 > MAX_TUNNEL_CHUNK_BYTES) {
         return close(MESSAGE_TOO_BIG, "Message too big").pipe(
@@ -312,9 +317,7 @@ const serveConnection = Effect.fnUntraced(function* (input: {
 
   const hello = yield* next.pipe(Effect.timeoutOption(HANDSHAKE_TIMEOUT));
   const accepted =
-    Option.isSome(hello) &&
-    typeof hello.value === "string" &&
-    hello.value.length <= MAX_HELLO_BYTES
+    Option.isSome(hello) && typeof hello.value === "string" && hello.value.length <= MAX_HELLO_BYTES
       ? acceptClientHello({
           hello: parseJson(hello.value),
           hostKeyPair: input.keyPair,
@@ -410,7 +413,8 @@ const serveConnection = Effect.fnUntraced(function* (input: {
       const body = yield* Queue.bounded<Uint8Array, Cause.Done>(CHANNEL_INBOX_CAPACITY);
       let ended = !hasBody;
       state.inbound = (message) => {
-        if (ended) return message.kind === "body" || message.kind === "end" ? Effect.void : abort(id);
+        if (ended)
+          return message.kind === "body" || message.kind === "end" ? Effect.void : abort(id);
         if (message.kind === "body") return Queue.offer(body, message.chunk).pipe(Effect.asVoid);
         if (message.kind === "end") {
           ended = true;
@@ -473,9 +477,14 @@ const serveConnection = Effect.fnUntraced(function* (input: {
       if (channels.size >= MAX_OPEN_BINARY_CHANNELS) {
         return yield* sendFrame(BinaryChannelOpcode.Close, id, NO_BYTES).pipe(Effect.ignore);
       }
-      const state: Channel = { inbound: () => Effect.void, fiber: undefined, closedByClient: false };
+      const state: Channel = {
+        inbound: () => Effect.void,
+        fiber: undefined,
+        closedByClient: false,
+      };
       channels.set(id, state);
-      const run = tunnelOpen.t === "http" ? runHttp(id, tunnelOpen, state) : runWs(id, tunnelOpen, state);
+      const run =
+        tunnelOpen.t === "http" ? runHttp(id, tunnelOpen, state) : runWs(id, tunnelOpen, state);
       state.fiber = yield* run.pipe(
         Effect.ignoreCause,
         Effect.ensuring(
@@ -542,7 +551,9 @@ const UPGRADE_REQUIRED_PATHS = /^\/(?:ws|api|oauth)(?:[/?]|$)/u;
 
 /** Paths whose plaintext requests from other machines `requireE2ee` refuses. */
 export const requiresE2ee = (url: string): boolean =>
-  UPGRADE_REQUIRED_PATHS.test(url) && !url.startsWith(`${E2EE_SOCKET_PATH}`) && !/^\/ws\//u.test(url);
+  UPGRADE_REQUIRED_PATHS.test(url) &&
+  !url.startsWith(`${E2EE_SOCKET_PATH}`) &&
+  !/^\/ws\//u.test(url);
 
 export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
@@ -562,7 +573,8 @@ export const layer = HttpRouter.use((router) =>
                 HttpServerResponse.jsonUnsafe(
                   {
                     code: "e2ee_required",
-                    message: "This server only accepts end-to-end encrypted connections from other devices.",
+                    message:
+                      "This server only accepts end-to-end encrypted connections from other devices.",
                   },
                   { status: 426, headers: { upgrade: "orca-mobile-e2ee" } },
                 ),
@@ -593,7 +605,10 @@ export const layer = HttpRouter.use((router) =>
           outer: { request, transport },
           keyPair: identity.keyPair,
           app: routerApp,
-        }).pipe(Effect.scoped, Effect.catchTag("SocketError", () => Effect.void));
+        }).pipe(
+          Effect.scoped,
+          Effect.catchTag("SocketError", () => Effect.void),
+        );
         return HttpServerResponse.empty();
       }),
     );

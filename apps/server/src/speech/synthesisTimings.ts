@@ -1,5 +1,5 @@
-import type { SpeechSynthesisLevel, SpeechSynthesisWord } from "@t4tools/contracts";
-import { READ_ALOUD_LEVEL_INTERVAL_MS, readAloudLevel } from "@t4tools/shared/read-aloud";
+import type { SpeechSynthesisLevel, SpeechSynthesisWord } from "@n9tools/contracts";
+import { READ_ALOUD_LEVEL_INTERVAL_MS, readAloudLevel } from "@n9tools/shared/read-aloud";
 
 /** Players keep lame's encoder delay at the start of each MP3 stream the PCM becomes. */
 export const MP3_ENCODER_DELAY_SAMPLES = 1105;

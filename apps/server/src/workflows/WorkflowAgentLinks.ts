@@ -1,4 +1,4 @@
-// Agent steps in a linked environment: the same three operations, as that environment's T4 tools.
+// Agent steps in a linked environment: the same three operations, as that environment's N9 tools.
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -6,12 +6,12 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   fileBasename,
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
-} from "@t4tools/shared/path";
+} from "@n9tools/shared/path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -35,7 +35,7 @@ import {
 // only ceiling on what it starts there is the access the link was paired with.
 const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as const;
 
-// T4 Connect's edge drops a request that is idle for about 100 s, and t4_thread_wait caps at 45 s.
+// N9 Connect's edge drops a request that is idle for about 100 s, and t4_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
 
 /** The link is gone or the thread is: asking again cannot help. */

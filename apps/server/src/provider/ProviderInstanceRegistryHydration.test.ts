@@ -6,7 +6,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

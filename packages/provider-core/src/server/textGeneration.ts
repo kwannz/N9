@@ -5,7 +5,7 @@ import type {
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 

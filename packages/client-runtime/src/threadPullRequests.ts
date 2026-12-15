@@ -1,24 +1,24 @@
-import type { ThreadPullRequestLink } from "@t4tools/contracts";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+import type { ThreadPullRequestLink } from "@n9tools/contracts";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
-} from "@t4tools/source-control-core/shared/threadPullRequests";
+} from "@n9tools/source-control-core/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 export {
   threadPullRequestSearchTerms,
   visibleThreadPullRequests,
-} from "@t4tools/shared/threadPullRequests";
+} from "@n9tools/shared/threadPullRequests";
 export {
   pullRequestListLines,
   type PullRequestListLine,
   type ThreadCurrentPullRequest,
   type ThreadPullRequestBadge,
   type ThreadPullRequestChain,
-} from "@t4tools/source-control-core/shared/threadPullRequests";
+} from "@n9tools/source-control-core/shared/threadPullRequests";
 
 export const {
   normalizeThreadPullRequestKey,

@@ -4,7 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { threadShellFromProjection } from "../../ProjectionStore.ts";
 import { Provider, Story, Thread } from "../Story.ts";

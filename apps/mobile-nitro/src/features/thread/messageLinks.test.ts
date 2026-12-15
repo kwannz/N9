@@ -1,4 +1,4 @@
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";

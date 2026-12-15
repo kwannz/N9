@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
-import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t4tools/contracts";
-import { executeAtomQuery } from "@t4tools/client-runtime/state/runtime";
-import { fileBasename } from "@t4tools/shared/path";
+import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@n9tools/contracts";
+import { executeAtomQuery } from "@n9tools/client-runtime/state/runtime";
+import { fileBasename } from "@n9tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

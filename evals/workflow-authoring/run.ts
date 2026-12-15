@@ -157,7 +157,7 @@ const runCli = async () => {
   const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
 
   const instructions = [
-    "You write workflow definitions files for T4. This is everything you know about them:",
+    "You write workflow definitions files for N9. This is everything you know about them:",
     "",
     "<skill>",
     skill,

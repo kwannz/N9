@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t4tools/contracts";
+import type { ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 

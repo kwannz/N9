@@ -1,4 +1,4 @@
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
   ChevronRightIcon,
@@ -17,7 +17,7 @@ import {
   connectReachabilityHelpUrl,
   formatConnectReachable,
   resolveEnvironmentMachineKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
@@ -26,7 +26,7 @@ import {
   environmentMcpUrl,
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -407,7 +407,7 @@ export function SavedBackendListRow({
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a T4 server inside sentences such as {serverLabel} updated",
+            context: "names an N9 server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
@@ -419,7 +419,7 @@ export function SavedBackendListRow({
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a T4 server inside sentences such as {serverLabel} updated",
+            context: "names an N9 server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
           installation={environment.serverConfig?.environment.capabilities.serverInstallation}

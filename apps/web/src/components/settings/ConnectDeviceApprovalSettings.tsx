@@ -1,9 +1,9 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import type { AuthConnectDevice, EnvironmentId } from "@t4tools/contracts";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import type { AuthConnectDevice, EnvironmentId } from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";

@@ -1,4 +1,4 @@
-import { idleCompactionModeLabel } from "@t4tools/client-runtime/contract-labels";
+import { idleCompactionModeLabel } from "@n9tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
@@ -8,7 +8,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerSettings,
   type WorktreeSubmodules,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";

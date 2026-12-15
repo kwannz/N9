@@ -4,15 +4,15 @@ import {
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
-} from "@t4tools/contracts";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t4tools/client-runtime/state/server";
-import { isT4McpServer } from "@t4tools/shared/agentTools";
+} from "@n9tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
+import { isT4McpServer } from "@n9tools/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

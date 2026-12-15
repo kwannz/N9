@@ -7,9 +7,9 @@ import {
   TextGeneratorError,
   type TextGeneratorModel,
   textGeneratorForSelection,
-} from "@t4tools/contracts";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+} from "@n9tools/contracts";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";

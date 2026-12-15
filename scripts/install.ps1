@@ -3,18 +3,25 @@
 #
 #   irm https://t4.codes/install.ps1 | iex
 #
-# Environment:
-#   T4CODE_CHANNEL           release train to follow: stable, nightly, or preview
-#                            (default: stable; preview is a maintainers' test train)
-#   T4CODE_VERSION           exact version to install (overrides T4CODE_CHANNEL)
-#   T4CODE_HOME              N9 home directory (default: ~\.t4)
-#   T4CODE_INSTALL_BIN_DIR   where t4.exe is linked (default: ~\.local\bin)
-#   T4CODE_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                            (default: https://t4.codes/t4; loopback allowed for local tests)
+# Environment (each N9_ name also accepts its legacy T4CODE_ spelling):
+#   N9_CHANNEL           release train to follow: stable, nightly, or preview
+#                        (default: stable; preview is a maintainers' test train)
+#   N9_VERSION           exact version to install (overrides N9_CHANNEL)
+#   N9_HOME              N9 home directory (default: ~\.n9, or an existing ~\.t4 until
+#                        N9 first starts and copies it to ~\.n9)
+#   N9_INSTALL_BIN_DIR   where t4.cmd and its n9.cmd alias go (default: ~\.local\bin)
+#   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
+#                        (default: https://t4.codes/t4; loopback allowed for local tests)
 #
-# The archive is unpacked into $T4CODE_HOME\runtime\versions\<version>, the
-# same layout `t4 service install` uses, so the service reuses this download.
+# The archive is unpacked into $N9_HOME\runtime\versions\<version>, the
+# same layout `n9 service install` uses, so the service reuses this download.
 $ErrorActionPreference = "Stop"
+
+# N9_<X> wins over the legacy T4CODE_<X>; the rest of this script reads only the legacy names.
+foreach ($suffix in "CHANNEL", "VERSION", "HOME", "INSTALL_BIN_DIR", "RELEASE_BASE_URL") {
+  $value = [Environment]::GetEnvironmentVariable("N9_$suffix")
+  if ($null -ne $value) { Set-Item -Path "Env:T4CODE_$suffix" -Value $value }
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "pingdotgg/t4code"
@@ -28,7 +35,10 @@ function Test-TrustedFeedUrl([string] $candidate) {
   if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
   return $false
 }
-$t4Home = if ($env:T4CODE_HOME) { $env:T4CODE_HOME } else { Join-Path $HOME ".t4" }
+# Never create ~\.n9 beside an unmigrated ~\.t4: N9 copies ~\.t4 only while ~\.n9 is absent.
+$t4Home = if ($env:T4CODE_HOME) { $env:T4CODE_HOME }
+  elseif (-not (Test-Path -LiteralPath (Join-Path $HOME ".n9")) -and (Test-Path -LiteralPath (Join-Path $HOME ".t4") -PathType Container)) { Join-Path $HOME ".t4" }
+  else { Join-Path $HOME ".n9" }
 $binDir = if ($env:T4CODE_INSTALL_BIN_DIR) { $env:T4CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
@@ -275,6 +285,11 @@ if (Test-Path -LiteralPath $shim) {
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
 [System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't4.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
+# `n9` is the new name: an alias that runs the t4.cmd beside it, never replacing another file.
+$n9Shim = Join-Path $binDir "n9.cmd"
+if (-not (Test-Path -LiteralPath $n9Shim)) {
+  [System.IO.File]::WriteAllText($n9Shim, "@echo off`r`n`"%~dp0t4.cmd`" %*", (New-Object System.Text.UTF8Encoding $false))
+}
 # Pruning keeps what this shim points at; a background service cannot see $binDir otherwise.
 $launchers = Join-Path $t4Home "runtime\launchers"
 $shimPath = (Resolve-Path -LiteralPath $shim).Path

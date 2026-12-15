@@ -1,9 +1,9 @@
-import { ConnectionOnboarding } from "@t4tools/client-runtime/connection";
+import { ConnectionOnboarding } from "@n9tools/client-runtime/connection";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
-} from "@t4tools/client-runtime/state/runtime";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "./runtime";

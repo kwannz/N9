@@ -1,6 +1,6 @@
 // 职责：t4_dynamic_workflow 的准入：Labs 开关、驱动类型与 C11 结论，以及 C11 结论的实例级缓存。
 // 边界：只读 provider 状态缓存目录；缓存路径、编解码与端点身份全部来自 provider-t4，本模块不重复实现。
-// 不变量：T4 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
+// 不变量：N9 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
 
 import {
   type ProviderDriverKind,
@@ -8,11 +8,11 @@ import {
   type ProviderInstanceId,
   type ServerSettings,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   admitDynamicWorkflow,
   type DynamicWorkflowProbeVerdict,
-} from "@t4tools/harness-core/conformance/dynamicWorkflow";
+} from "@n9tools/harness-core/conformance/dynamicWorkflow";
 import {
   readT4HarnessAdmissionEntry,
   t4HarnessAdmissionCachePath,
@@ -20,12 +20,12 @@ import {
   writeT4HarnessAdmissionEntry,
   type T4HarnessAdmissionCache,
   type T4HarnessAdmissionEntry,
-} from "@t4tools/provider-t4/server";
+} from "@n9tools/provider-t4/server";
 import {
   T4_HARNESS_DRIVER_KIND,
   T4_HARNESS_PI_PROVIDER_ID,
   T4HarnessSettings,
-} from "@t4tools/provider-t4/settings";
+} from "@n9tools/provider-t4/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -112,7 +112,7 @@ export interface DynamicWorkflowGateInput {
   readonly workflowsEnabled: boolean;
   /** 线程 provider 实例的驱动；未知时按拒绝处理。 */
   readonly driver: ProviderDriverKind | undefined;
-  /** T4 Harness 模型的 C11 结论；非 T4 Harness 驱动忽略。 */
+  /** N9 Harness 模型的 C11 结论；非 N9 Harness 驱动忽略。 */
   readonly verdict: DynamicWorkflowProbeVerdict | undefined;
 }
 
@@ -123,8 +123,8 @@ export interface DynamicWorkflowGate {
 }
 
 /**
- * 准入规则：Labs 关闭拒绝；未知驱动拒绝；非 T4 Harness 的 CLI 驱动没有探针，直接准入；
- * T4 Harness 驱动只认显式 C11 pass。所有驱动（含 Claude）走同一条规则（D14 覆写）。
+ * 准入规则：Labs 关闭拒绝；未知驱动拒绝；非 N9 Harness 的 CLI 驱动没有探针，直接准入；
+ * N9 Harness 驱动只认显式 C11 pass。所有驱动（含 Claude）走同一条规则（D14 覆写）。
  */
 export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWorkflowGate {
   if (!input.workflowsEnabled) {
@@ -177,7 +177,7 @@ export interface DynamicWorkflowThreadFacts {
   /** 线程当前选择的模型（可以是 `t4-harness/<slug>`）。 */
   readonly model: string;
   readonly instanceId: ProviderInstanceId;
-  /** provider 状态缓存目录；缺失时 T4 Harness 拿不到探针结论。 */
+  /** provider 状态缓存目录；缺失时 N9 Harness 拿不到探针结论。 */
   readonly providerStatusCacheDir: string | undefined;
 }
 

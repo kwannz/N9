@@ -4,12 +4,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import { IssueTrackerKind, SourceControlProviderKind } from "@t4tools/contracts";
+import { IssueTrackerKind, SourceControlProviderKind } from "@n9tools/contracts";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
-} from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
@@ -40,8 +40,8 @@ export function fromTrackers(
 
 /** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
 const STANDALONE_TRACKERS = new Map([
-  [IssueTrackerKind.make("linear"), () => import("@t4tools/issue-tracker-linear/server/driver")],
-  [IssueTrackerKind.make("jira"), () => import("@t4tools/issue-tracker-jira/server/driver")],
+  [IssueTrackerKind.make("linear"), () => import("@n9tools/issue-tracker-linear/server/driver")],
+  [IssueTrackerKind.make("jira"), () => import("@n9tools/issue-tracker-jira/server/driver")],
 ]);
 
 const make = Effect.gen(function* () {

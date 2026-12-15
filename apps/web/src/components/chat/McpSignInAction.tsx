@@ -3,10 +3,10 @@ import {
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { writeAgentMcpServerOff } from "@t4tools/client-runtime/state/server";
-import { isAgentMcpServerOff, isT4McpServer } from "@t4tools/shared/agentTools";
+import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
+import { isAgentMcpServerOff, isT4McpServer } from "@n9tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
@@ -22,7 +22,7 @@ const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagati
 
 /**
  * Signs an MCP server in from the notice that says it needs one. "Turn off" keeps the agent's
- * own server out of T4's sessions on this environment without editing its config; a server T4
+ * own server out of N9's sessions on this environment without editing its config; a server N9
  * gives agents offers "Don't ask again", which stops the notice until it is signed in.
  */
 export function McpSignInAction({
@@ -47,7 +47,7 @@ export function McpSignInAction({
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
-  // A server T4 gives agents is switched in Settings → Tools; the agent's own one is turned off.
+  // A server N9 gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer = settings != null && !isT4McpServer(settings, server) && !server.includes(".");
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);

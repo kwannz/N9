@@ -1,5 +1,5 @@
 /**
- * Translatable copies of the English labels in `@t4tools/contracts` helpers. Same ids, same
+ * Translatable copies of the English labels in `@n9tools/contracts` helpers. Same ids, same
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
 import {
@@ -16,8 +16,8 @@ import {
   type RuntimeMode,
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
-} from "@t4tools/contracts";
-import type { IdleCompactionMode } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import type { IdleCompactionMode } from "@n9tools/contracts/settings";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

@@ -1,5 +1,5 @@
-import { tokenizeCliArgs } from "@t4tools/shared/cliArgs";
-import { compareSemverVersions, parseSemver } from "@t4tools/shared/semver";
+import { tokenizeCliArgs } from "@n9tools/shared/cliArgs";
+import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 
 const T4CODE_CODEX_LAUNCH_ARGS_ENV = "T4CODE_CODEX_LAUNCH_ARGS";
 

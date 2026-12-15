@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t4tools/contracts";
+import type { ThreadId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -14,7 +14,7 @@ export class ProviderEventLoggers extends Context.Service<
     readonly native: EventNdjsonLogger | undefined;
     readonly canonical: EventNdjsonLogger | undefined;
   }
->()("@t4tools/provider-core/server/ProviderEventLoggers") {}
+>()("@n9tools/provider-core/server/ProviderEventLoggers") {}
 
 export const NoOpProviderEventLoggers: ProviderEventLoggers["Service"] = {
   native: undefined,

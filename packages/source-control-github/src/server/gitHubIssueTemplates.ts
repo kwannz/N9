@@ -3,8 +3,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { parse as parseYaml } from "yaml";
-import { IssueTrackerKind, TrimmedNonEmptyString, type IssueTemplate } from "@t4tools/contracts";
-import { IssueTrackerError } from "@t4tools/source-control-core/server/IssueTracker";
+import { IssueTrackerKind, TrimmedNonEmptyString, type IssueTemplate } from "@n9tools/contracts";
+import { IssueTrackerError } from "@n9tools/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
 import { toIssueTemplates } from "./gitHubIssueJson.ts";

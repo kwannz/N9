@@ -1,7 +1,7 @@
 // 职责：验证上下文详情面板纯逻辑：拆解行、缓存命中/写入与过期推导、compact/clear 指令载荷。
 // 边界：只调用纯函数与契约 fixture，不渲染组件或建立连接。
 // 不变量：缓存缺失值保持 null；过期时间只由 live 用量或 TTL 推导；空指令不发送。
-import { CommandId, ThreadId } from "@t4tools/contracts";
+import { CommandId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

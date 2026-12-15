@@ -5,17 +5,17 @@ import {
   type VcsRef,
   type ProjectId,
   type WorktreeSubmodules,
-} from "@t4tools/contracts";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import type { ThreadStructureRuntime } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/contracts";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import type { ThreadStructureRuntime } from "@n9tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { refSearchMatches, sanitizeNewRefName } from "@t4tools/shared/git";
-import { workspaceRelativeFilePath } from "@t4tools/shared/path";
-import { toSortableTimestamp } from "@t4tools/client-runtime/state/thread-sort";
+import { refSearchMatches, sanitizeNewRefName } from "@n9tools/shared/git";
+import { workspaceRelativeFilePath } from "@n9tools/shared/path";
+import { toSortableTimestamp } from "@n9tools/client-runtime/state/thread-sort";
 import { m, type MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
-export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t4tools/shared/git";
+export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@n9tools/shared/git";
 
 const isGitCommandError = Schema.is(GitCommandError);
 

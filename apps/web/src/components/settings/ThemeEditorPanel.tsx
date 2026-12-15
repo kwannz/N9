@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { foldSearchText } from "@t4tools/shared/path";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { foldSearchText } from "@n9tools/shared/path";
 import {
   MousePointer2Icon,
   PaintbrushIcon,

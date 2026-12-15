@@ -1,10 +1,10 @@
-import type { ComposerContextId, ComposerContextKind } from "@t4tools/contracts";
+import type { ComposerContextId, ComposerContextKind } from "@n9tools/contracts";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;

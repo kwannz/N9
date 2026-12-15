@@ -1,5 +1,5 @@
-import { providerClients } from "@t4tools/client-runtime/provider-clients";
-import type { EnvironmentId, UsageLimitsReport } from "@t4tools/contracts";
+import { providerClients } from "@n9tools/client-runtime/provider-clients";
+import type { EnvironmentId, UsageLimitsReport } from "@n9tools/contracts";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 

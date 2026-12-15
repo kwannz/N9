@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { closeTab, createTab, stopBrowserRecording } = vi.hoisted(() => ({

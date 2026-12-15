@@ -3,8 +3,8 @@ import {
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
-} from "@t4tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t4tools/contracts";
+} from "@n9tools/shared/hostClassification";
+import type { DesktopSshEnvironmentTarget } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -518,7 +518,7 @@ export function isRelayLearnedRoute(route: ConnectionRoute): boolean {
   );
 }
 
-/** A route that signs in through T4 Connect, so a code minted over it belongs to that account. */
+/** A route that signs in through N9 Connect, so a code minted over it belongs to that account. */
 export function signsInThroughConnect(route: ConnectionRoute | undefined): boolean {
   return (
     route !== undefined &&
@@ -532,7 +532,7 @@ export function isPairedOverConnect(route: ConnectionRoute): boolean {
 }
 
 /**
- * What a T4 Connect sign-out leaves: no Connect route, nothing learned through it, and no
+ * What an N9 Connect sign-out leaves: no Connect route, nothing learned through it, and no
  * address paired with a code minted over it, so the next account inherits none of them.
  */
 export function routesAfterSignOut(
@@ -548,7 +548,7 @@ export function routesAfterSignOut(
 
 /**
  * A learned route borrows the credential of the route it was learned over, so
- * it cannot outlive that route: removing T4 Connect also removes routes learned
+ * it cannot outlive that route: removing N9 Connect also removes routes learned
  * through it, and removing a paired address removes routes that borrow its
  * token.
  */
@@ -598,7 +598,7 @@ export function pendingRouteOrder(
   return pending.some((id, index) => id !== savedIds[index]) ? pending : null;
 }
 
-/** Whether a T4 Connect sign-out removes the whole environment. */
+/** Whether an N9 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterSignOut(connectionRoutes(entry)).length === 0;
 }

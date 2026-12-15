@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import { ProviderInstanceId } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";

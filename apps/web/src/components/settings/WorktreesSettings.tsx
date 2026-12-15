@@ -1,4 +1,4 @@
-import { DEFAULT_UNIFIED_SETTINGS } from "@t4tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@n9tools/contracts/settings";
 import { useGT } from "gt-react";
 
 import { AdvancedSettings } from "./AdvancedSettings";

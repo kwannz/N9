@@ -1,16 +1,16 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t4tools/contracts";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { ProviderDriverKind, type ProviderInstallState } from "@n9tools/contracts";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   CommandResolutionCache,
   resolveCommandPath,
   resolveSpawnCommand,
-} from "@t4tools/shared/shell";
+} from "@n9tools/shared/shell";
 import {
   type VendorCliInstallDriver,
   vendorCliBinary,
   vendorCliInstallCommand,
-} from "@t4tools/shared/vendorCliInstall";
+} from "@n9tools/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

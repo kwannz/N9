@@ -12,7 +12,7 @@ import {
   ThreadId,
   ThreadIssueLinkSource,
   TrimmedNonEmptyString,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -68,7 +68,7 @@ export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIn
   {},
 ) {
   override get message(): string {
-    return "Pass either url, or key (with projectId when not running inside a T4 thread).";
+    return "Pass either url, or key (with projectId when not running inside an N9 thread).";
   }
 }
 
@@ -77,7 +77,7 @@ export class IssueProjectRequiredError extends Schema.TaggedError<IssueProjectRe
   {},
 ) {
   override get message(): string {
-    return "Pass projectId: this MCP client is not running inside a T4 thread.";
+    return "Pass projectId: this MCP client is not running inside an N9 thread.";
   }
 }
 
@@ -86,7 +86,7 @@ export class IssueThreadRequiredError extends Schema.TaggedError<IssueThreadRequ
   {},
 ) {
   override get message(): string {
-    return "Pass threadId: this MCP client is not running inside a T4 thread.";
+    return "Pass threadId: this MCP client is not running inside an N9 thread.";
   }
 }
 
@@ -355,7 +355,7 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
 
 const LinkIssueTool = Tool.make("link_issue", {
   description:
-    "Link an issue to a thread so T4 shows it beside the thread. Link every issue you work on or file.",
+    "Link an issue to a thread so N9 shows it beside the thread. Link every issue you work on or file.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,

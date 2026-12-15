@@ -1,7 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@n9tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -10,17 +10,17 @@ import {
   type McpAppCallToolResult,
   type McpAppHost,
   type McpAppHostContext,
-} from "@t4tools/client-runtime/mcp-apps";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { CommandId, MessageId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/mcp-apps";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { CommandId, MessageId } from "@n9tools/contracts";
 import {
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
-} from "@t4tools/shared/mcpApp";
-import { parseThreadLinkHref } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/mcpApp";
+import { parseThreadLinkHref } from "@n9tools/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";

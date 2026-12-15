@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t4tools/shared/filePreview";
+import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@n9tools/shared/filePreview";
 import { readFilePreviewResponse } from "./filePreview.ts";
 
 describe("readFilePreviewResponse", () => {

@@ -6,7 +6,7 @@ import {
   type AuthEnvironmentScope,
   type EditorId,
   type ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -126,7 +126,7 @@ vi.mock(import("../state/environments"), async (original) => ({
     serverConfig: null,
   })) as never,
 }));
-vi.mock(import("@t4tools/client-runtime/change-request-links"), async (original) => ({
+vi.mock(import("@n9tools/client-runtime/change-request-links"), async (original) => ({
   ...(await original()),
   resolvePullRequestPreviewTarget: () => null,
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,

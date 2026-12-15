@@ -5,10 +5,10 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as AcpRegistryRuntimeCoordinator from "@t4tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t4tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
@@ -66,12 +66,12 @@ import {
   type VcsStatusRemoteResult,
   type VcsStatusStreamEvent,
   type WsSubscribeServerConfigRpc,
-} from "@t4tools/contracts";
-import * as FeatureFlags from "@t4tools/shared/FeatureFlags";
-import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t4tools/shared/keybindings";
-import * as PtyAdapter from "@t4tools/shared/PtyAdapter";
-import * as RelayClient from "@t4tools/shared/relayClient";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import * as FeatureFlags from "@n9tools/shared/FeatureFlags";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@n9tools/shared/keybindings";
+import * as PtyAdapter from "@n9tools/shared/PtyAdapter";
+import * as RelayClient from "@n9tools/shared/relayClient";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -120,7 +120,9 @@ import * as ServerHttp from "../src/http.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
 import * as RoomService from "../src/rooms/RoomService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
+import * as GlobalInstructions from "../src/globalInstructions/GlobalInstructions.ts";
 import * as Keybindings from "../src/keybindings.ts";
+import * as NoexpAccount from "../src/noexp/NoexpAccount.ts";
 import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
@@ -1535,6 +1537,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               scopes: [...AuthEnvironmentScope.literals],
             }),
         }),
+        Layer.mock(NoexpAccount.NoexpAccount)({}),
+        Layer.mock(GlobalInstructions.GlobalInstructions)({}),
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "wire-bench-session",
           legacyCookieName: undefined,

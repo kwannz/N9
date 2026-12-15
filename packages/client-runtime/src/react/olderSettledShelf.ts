@@ -1,7 +1,7 @@
 // 职责：Settled 旧线程分页货架的共享 hooks：计算可见范围、挂载分页并触发下一页加载。
 // 边界：不直接依赖 React 或 @effect/atom-react；各端绑定入口注入 Registry、线程原子与 React 原语。
 // 不变量：分页只在展开的 shelf 上挂载；frontier 单调约束列表；卸载时释放已挂载的线程行。
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentThreadShell } from "../state/models.ts";

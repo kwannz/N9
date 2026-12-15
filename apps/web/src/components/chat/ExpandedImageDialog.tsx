@@ -38,8 +38,8 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
-import { mediaReferenceFileName } from "@t4tools/client-runtime/media-reference";
-import { mediaMimeType, mediaMimeTypeFromExtension } from "@t4tools/shared/mediaPreview";
+import { mediaReferenceFileName } from "@n9tools/client-runtime/media-reference";
+import { mediaMimeType, mediaMimeTypeFromExtension } from "@n9tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ExpandedImageDialogProps {

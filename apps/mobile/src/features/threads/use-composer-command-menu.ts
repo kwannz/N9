@@ -1,4 +1,4 @@
-import { threadPullRequestKeyOf } from "@t4tools/client-runtime/thread-pull-requests";
+import { threadPullRequestKeyOf } from "@n9tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
@@ -6,15 +6,15 @@ import type {
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
-} from "@t4tools/client-runtime/composerThreadItems";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
+} from "@n9tools/client-runtime/composerThreadItems";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
@@ -25,13 +25,13 @@ const EMPTY_SAVED_WORKFLOWS: ReadonlyArray<{
   readonly scope: "project" | "personal";
 }> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t4tools/contracts";
+import { COMPOSER_CONTEXT_MAX_RECORDS } from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   isInsideMarkdownCode,
   threadContextRecord,
-} from "@t4tools/shared/composerContextReferences";
-import { pullRequestComposerContext } from "@t4tools/client-runtime/pull-request-agent-tasks";
+} from "@n9tools/shared/composerContextReferences";
+import { pullRequestComposerContext } from "@n9tools/client-runtime/pull-request-agent-tasks";
 import { environmentComposerContext } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -39,18 +39,18 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
-import { USAGE_LIMITS_COMMAND } from "@t4tools/shared/usageLimits";
+import { USAGE_LIMITS_COMMAND } from "@n9tools/shared/usageLimits";
 import {
   detectComposerTrigger,
   replaceTextRange,
   serializeComposerFileLink,
   type ComposerTrigger,
-} from "@t4tools/shared/composerTrigger";
+} from "@n9tools/shared/composerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
-} from "@t4tools/shared/searchRanking";
+} from "@n9tools/shared/searchRanking";
 import {
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
@@ -60,11 +60,11 @@ import {
   providerSkillSearchText,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
-} from "@t4tools/client-runtime/composer-model-mentions";
+} from "@n9tools/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";

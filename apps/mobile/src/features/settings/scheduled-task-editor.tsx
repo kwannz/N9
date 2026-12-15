@@ -1,7 +1,7 @@
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 
 import { useProjects, useServerConfigs, useThreadShell } from "../../state/entities";

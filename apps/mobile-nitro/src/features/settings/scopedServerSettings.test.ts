@@ -7,7 +7,7 @@ import {
   ProjectId,
   type ServerConfig,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   clampAutoSettleDays,

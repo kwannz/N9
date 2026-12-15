@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,7 +14,7 @@ import { installCli, offerCliInstall } from "./install.ts";
 
 const VERSION = packageJson.version;
 
-/** A standalone runtime in a temp T4 home, started by the npm launcher from an npx cache. */
+/** A standalone runtime in a temp N9 home, started by the npm launcher from an npx cache. */
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -47,7 +47,7 @@ const setup = Effect.gen(function* () {
   return { root, npmPackage, runtimeDir, executable, link: path.join(binDir, "t4"), provide };
 });
 
-it.layer(NodeServices.layer)("t4 install", (it) => {
+it.layer(NodeServices.layer)("n9 install", (it) => {
   it.effect("installs the running runtime, records it, and never replaces another t4", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -62,7 +62,7 @@ it.layer(NodeServices.layer)("t4 install", (it) => {
       assert.isFalse(installed.onPath);
       assert.include(installed.pathCommand, "$HOME/bin");
 
-      // A link written through a symlinked T4 home is still ours.
+      // A link written through a symlinked N9 home is still ours.
       const alias = path.join(root, "alias");
       yield* fs.symlink(path.join(root, ".t4"), alias);
       yield* fs.remove(link);
@@ -187,7 +187,7 @@ it.layer(NodeServices.layer)("t4 install", (it) => {
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
       // A PowerShell command for this window; the saved PATH is left to the user.
       assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
-      // A shim written through a junctioned T4 home is still ours.
+      // A shim written through a junctioned N9 home is still ours.
       const olderExe = path.join(runtimeDir, "versions/0.0.1/t4.exe");
       yield* fs.writeFileString(olderExe, "");
       const junction = path.join(root, "junction");
@@ -286,7 +286,7 @@ it.layer(NodeServices.layer)("t4 install", (it) => {
       assert.isFalse(yield* fs.exists(path.join(runtimeDir, "install-prompt-declined")));
       asked = 0;
 
-      // `service install` is not `t4 install`; it still leaves the command unlinked.
+      // `service install` is not `n9 install`; it still leaves the command unlinked.
       yield* offer(false, { args: ["service", "install"] });
       assert.equal(asked, 1);
       yield* offer(false);

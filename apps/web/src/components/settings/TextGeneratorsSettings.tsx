@@ -7,8 +7,8 @@ import {
   TextGeneratorConfig,
   type TextGeneratorModel,
   type TextGeneratorUpdate,
-} from "@t4tools/contracts";
-import { pickModelSelection } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { pickModelSelection } from "@n9tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

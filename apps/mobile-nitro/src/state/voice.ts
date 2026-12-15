@@ -1,5 +1,5 @@
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
-import { createRuntimeCommand } from "@t4tools/client-runtime/state/runtime";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
+import { createRuntimeCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   cancelEnvironmentSpeechModelDownload,
   getCloudSpeechKeys,
@@ -14,7 +14,7 @@ import {
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -23,8 +23,8 @@ import {
   type EnvironmentId,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
-} from "@t4tools/contracts";
-import { effectiveSpeechLanguage } from "@t4tools/shared/speech";
+} from "@n9tools/contracts";
+import { effectiveSpeechLanguage } from "@n9tools/shared/speech";
 import { T4Voice } from "app-t4voice";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";

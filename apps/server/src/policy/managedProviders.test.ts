@@ -14,7 +14,7 @@ import {
   type ProviderInstanceConfig,
   type RuntimeMode,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import * as Effect from "effect/Effect";
 
@@ -57,7 +57,7 @@ const providersFrom = (input: {
 };
 
 describe("maxRuntimeMode and unpinnable fields", () => {
-  it.effect("keeps a T4 instance's saved baseUrl instead of deleting it", () =>
+  it.effect("keeps an N9 instance's saved baseUrl instead of deleting it", () =>
     Effect.sync(() => {
       const settings = settingsWith({
         [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },

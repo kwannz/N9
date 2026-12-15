@@ -3,7 +3,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +24,7 @@ import {
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
 import { findWindowsShim } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
@@ -39,7 +39,7 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
 export interface UninstallPlan {
   readonly service: boolean;
   readonly otherHomeService: string | undefined;
-  /** The unit of an installed service whose T4 home could not be read. */
+  /** The unit of an installed service whose N9 home could not be read. */
   readonly unknownHomeService: string | undefined;
   readonly versionsDir: string;
   readonly launchers: ReadonlyArray<string>;
@@ -81,7 +81,7 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
         )
       : yield* readPosixLauncherTarget(launcher);
   // The link or script text keeps a pruned (dangling) target; the real path sees through a
-  // symlinked or junctioned T4 home.
+  // symlinked or junctioned N9 home.
   const targets = [
     ...(platform === "win32"
       ? []
@@ -106,7 +106,7 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
 });
 
 /**
- * Launchers recorded in `runtime/launchers` by the install scripts and `t4 install` that still
+ * Launchers recorded in `runtime/launchers` by the install scripts and `n9 install` that still
  * point into this home's runtime/versions. npx can run a different version than the installed
  * one, so the launcher this process started from does not always name them.
  */
@@ -137,7 +137,7 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
   const environment = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
   const candidates = [
-    // Resolved as `t4 install` resolves it.
+    // Resolved as `n9 install` resolves it.
     path.resolve(environment["T4CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
     // A relative PATH entry names a different folder in every working directory.
     ...(environment["PATH"] ?? environment["Path"] ?? "")
@@ -155,7 +155,7 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
 });
 
 // cmd.exe needs verbatim quoting and literal paths, with delayed expansion disabled. The shell
-// starts in System32 and runs ping from there, whatever directory `t4 uninstall` was run in.
+// starts in System32 and runs ping from there, whatever directory `n9 uninstall` was run in.
 // Detached, it has no console, so ping would open a window of its own without headless conhost.
 export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string) {
   const ping = windowsSystem32Path(environment, "ping.exe");

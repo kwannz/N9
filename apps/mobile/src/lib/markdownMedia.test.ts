@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMarkdownMediaPreview } from "./markdownMedia";

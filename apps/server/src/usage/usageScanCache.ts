@@ -1,9 +1,9 @@
-import type { UsageProviderKind } from "@t4tools/contracts";
+import type { UsageProviderKind } from "@n9tools/contracts";
 import type {
   TranscriptUsageFormat,
   UsageRecord,
   UsageSpeed,
-} from "@t4tools/provider-core/server/usage";
+} from "@n9tools/provider-core/server/usage";
 import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";

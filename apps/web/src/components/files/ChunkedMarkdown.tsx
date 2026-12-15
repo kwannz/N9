@@ -1,8 +1,8 @@
 // 职责：将大 Markdown 文件按块虚拟化渲染，并处理片段跳转、查找与复制。
 // 边界：只负责分块渲染与交互；分块规则在 markdownChunks，锚点片段扫描在 ChunkedMarkdown.fragments。
 // 不变量：文档内标题/HTML/脚注锚点跳转必须与整篇渲染一致，且不得在主线程同步编译全文件 wordsHast。
-import type { ScopedThreadRef } from "@t4tools/contracts";
-import { classifyMarkdownImageSource } from "@t4tools/client-runtime/markdown-images";
+import type { ScopedThreadRef } from "@n9tools/contracts";
+import { classifyMarkdownImageSource } from "@n9tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
@@ -21,15 +21,15 @@ import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview"
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t4tools/shared/fileLinks";
-import { maskMarkdownFrontmatter } from "@t4tools/shared/markdownFrontmatter";
-import { chatMarkdownImageSource } from "@t4tools/shared/markdownHast";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@n9tools/shared/fileLinks";
+import { maskMarkdownFrontmatter } from "@n9tools/shared/markdownFrontmatter";
+import { chatMarkdownImageSource } from "@n9tools/shared/markdownHast";
 import {
   isMarkdownFileLinkLabel,
   shouldRenderMarkdownImageAsFileLink,
-} from "@t4tools/shared/markdownLinks";
-import { mediaKindFromPath } from "@t4tools/shared/mediaPreview";
-import { THREAD_FIND_BLOCK_TAGS } from "@t4tools/shared/threadFindBlockTags";
+} from "@n9tools/shared/markdownLinks";
+import { mediaKindFromPath } from "@n9tools/shared/mediaPreview";
+import { THREAD_FIND_BLOCK_TAGS } from "@n9tools/shared/threadFindBlockTags";
 import { collectMarkdownFragments } from "./ChunkedMarkdown.fragments";
 import {
   buildMarkdownFootnotesSection,
@@ -40,7 +40,7 @@ import {
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
   prepareMarkdownChunk,
-} from "@t4tools/shared/markdownChunks";
+} from "@n9tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
 const HEADING_TAG = /^h[1-6]$/;

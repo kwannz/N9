@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t4tools/contracts";
-import { isAtomCommandInterrupted } from "@t4tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@n9tools/contracts";
+import { isAtomCommandInterrupted } from "@n9tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";

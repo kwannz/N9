@@ -8,15 +8,15 @@ import {
   type OrchestrationV2ThreadTextDelta,
   type PlanId,
   type TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { omitLocalVisibleTurnItems } from "@t4tools/shared/orchestrationV2BoundedSnapshot";
-import { dedupeSnapshotBodies } from "@t4tools/shared/orchestrationV2DedupedBodies";
+import { omitLocalVisibleTurnItems } from "@n9tools/shared/orchestrationV2BoundedSnapshot";
+import { dedupeSnapshotBodies } from "@n9tools/shared/orchestrationV2DedupedBodies";
 
 import {
   buildBoundedThreadProjection,

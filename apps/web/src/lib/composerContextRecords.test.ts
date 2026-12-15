@@ -5,7 +5,7 @@ import {
   ThreadId,
   type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

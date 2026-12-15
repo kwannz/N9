@@ -1,6 +1,6 @@
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t4tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { type SpeechStreamEvent } from "@t4tools/contracts";
+import { type SpeechStreamEvent } from "@n9tools/contracts";
 import { openSpeechStream } from "./stream.ts";
 
 class TestSocket extends EventTarget {

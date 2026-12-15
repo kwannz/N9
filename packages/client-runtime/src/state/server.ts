@@ -31,11 +31,11 @@ import {
   type UsageSummaryInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -2131,7 +2131,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:install-remove",
       tag: WS_METHODS.providerInstallRemove,
     }),
-    // Admission probes for one T4 Harness model; two clicks on the same selection share a run.
+    // Admission probes for one N9 Harness model; two clicks on the same selection share a run.
     runT4HarnessConformance: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:t4-harness-conformance",
       tag: WS_METHODS.t4HarnessConformanceRun,
@@ -2591,6 +2591,33 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.providerId}`,
       },
+    }),
+    noexpLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-login",
+      tag: WS_METHODS.serverNoexpLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    noexpLogout: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-logout",
+      tag: WS_METHODS.serverNoexpLogout,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** NOEXP balance and spend; the server caches each reading for a minute. */
+    noexpStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:noexp-status",
+      tag: WS_METHODS.serverNoexpStatus,
+      staleTimeMs: 60_000,
+      refreshIntervalMs: 5 * 60_000,
+    }),
+    /** The machine's global AGENTS.md and CLAUDE.md; refetched on each visit so an edit starts fresh. */
+    globalInstructions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:global-instructions",
+      tag: WS_METHODS.serverGetGlobalInstructions,
+      idleTtlMs: 0,
+    }),
+    writeGlobalInstructions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:global-instructions:write",
+      tag: WS_METHODS.serverWriteGlobalInstructions,
     }),
     logoutAcpRegistry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:logout",

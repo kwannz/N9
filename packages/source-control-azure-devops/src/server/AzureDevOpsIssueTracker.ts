@@ -17,11 +17,11 @@ import {
   type IssueInvolvement,
   type IssueLinkedPullRequest,
   type IssueViewerPermissions,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
-} from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/source-control-core/server/IssueTracker";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import {

@@ -1,12 +1,12 @@
-import { ProviderDriverKind, type CodexSettings } from "@t4tools/contracts";
+import { ProviderDriverKind, type CodexSettings } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
 
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";

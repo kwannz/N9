@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 
 import {
   T4_MCP_BEARER_ENV,
@@ -32,7 +32,7 @@ const mcpSession = {
   browserToolsAvailable: true,
 };
 
-describe("pi T4 MCP injection", () => {
+describe("pi N9 MCP injection", () => {
   it("always adds the permission bridge and configures MCP when available", () => {
     const resolvedArgs = resolvePiLaunchArgs(
       "--extension=/home/user/.pi/agent/extensions/demo.ts --session-dir=/tmp/pi-sessions --provider=anthropic --model=claude-sonnet --tools='' --name=-review --extension-flag=kept",
@@ -108,7 +108,7 @@ describe("pi T4 MCP injection", () => {
     );
   });
 
-  it("loads injected flavor extensions after the T4 bridge", () => {
+  it("loads injected flavor extensions after the N9 bridge", () => {
     const launch = buildPiRpcLaunch({
       launchArgs: [],
       environment: {},

@@ -8,7 +8,7 @@ import { LOCALES, localizedHref } from "../i18n/locales";
 import { buildLlmsFull } from "../pages/llms-full.txt";
 import { buildLlmsTxt } from "../pages/llms.txt";
 import { absoluteUrl, faqJsonLd, OFFICIAL_PROFILES } from "./seo";
-import { GITHUB_REPOSITORY_URL, SITE } from "./site";
+import { GITHUB_REPOSITORY_URL, NOEXP_URL, SITE } from "./site";
 
 const faqFor = (locale: (typeof LOCALES)[number]["code"]) => {
   const t = messagesFor(locale).faq;
@@ -51,7 +51,7 @@ it("puts every English answer and every localized FAQ link in llms-full.txt", ()
     expect(text).toContain(absoluteUrl(localizedHref(entry.code, "/faq")));
 });
 
-// 全称约束：AI 可见的输出只能出现本站域名、配置过的渠道与源码仓库，不得残留上游渠道或未定义值。
+// 全称约束：AI 可见的输出只能出现本站域名、配置过的渠道、源码仓库与 NOEXP 网关，不得残留上游渠道或未定义值。
 it("lists only configured channels in llms.txt, llms-full.txt, and sameAs", () => {
   const configured = Object.values(SITE.channels).filter(Boolean).join(" ");
   for (const text of [buildLlmsTxt(), buildLlmsFull()]) {
@@ -71,6 +71,7 @@ it("lists only configured channels in llms.txt, llms-full.txt, and sameAs", () =
       const allowed =
         host === new URL(SITE.origin).host ||
         url.startsWith(GITHUB_REPOSITORY_URL) ||
+        host === new URL(NOEXP_URL).host ||
         configured.includes(host);
       expect(allowed, url).toBe(true);
     }

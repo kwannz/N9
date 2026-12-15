@@ -1,6 +1,6 @@
-// 职责：T4 注入 Pi 的运行时扩展入口：审批、MCP 桥、技能展开、压缩与系统提示。
+// 职责：N9 注入 Pi 的运行时扩展入口：审批、MCP 桥、技能展开、压缩与系统提示。
 // 边界：构建期由 scripts/build-pi-extension.ts 打包成单文件；运行在用户 Pi 进程内，仅依赖 Pi 暴露的 ExtensionAPI。
-// 不变量：权限钩子先于其他扩展加载；未配置 MCP 时仍注册审批钩子；指令文本逐字来自 T4 常量。
+// 不变量：权限钩子先于其他扩展加载；未配置 MCP 时仍注册审批钩子；指令文本逐字来自 N9 常量。
 
 import type { ExtensionApi, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -52,7 +52,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   // permissions extension fails to load this time, this bridge must approve again (fail closed).
   delete (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL];
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
-  // replacement reruns this factory without project_trust, and T4 drops notices outside a turn,
+  // replacement reruns this factory without project_trust, and N9 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
   pi.on("before_agent_start", (_event, ctx) => {
@@ -105,7 +105,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     };
   });
 
-  // Pi has no service tier setting, so T4 sets one through this command before each turn.
+  // Pi has no service tier setting, so N9 sets one through this command before each turn.
   // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(PI_T4_SERVICE_TIER_COMMAND, {
@@ -115,7 +115,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     },
   });
 
-  // Off until T4 asks, so the status exists only while background compaction is on.
+  // Off until N9 asks, so the status exists only while background compaction is on.
   let reportsCompactionPoint = false;
   const reportCompactionPoint = (
     model: ExtensionContext["model"],
@@ -161,7 +161,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     },
   });
 
-  // A compaction T4 ran on a copy of this session while it worked. Pi keeps every entry from
+  // A compaction N9 ran on a copy of this session while it worked. Pi keeps every entry from
   // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
   // branch. A later context edit can replace or remove a message the summary already covers.
   type PreparedCompaction = {
@@ -336,7 +336,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     )
       return false;
     // A user extension may own the same name. Only our registered HTTP bridge
-    // may inherit the canonical T4 server's read-only annotation.
+    // may inherit the canonical N9 server's read-only annotation.
     return pi
       .getAllTools()
       .some(
@@ -348,7 +348,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    // The T4 Harness permissions extension owns approvals only once it has actually
+    // The N9 Harness permissions extension owns approvals only once it has actually
     // registered. An env flag would keep skipping approvals when that extension fails to load.
     if (t4HarnessPermissionsLoaded()) return;
     const mode = t4RuntimeMode();
@@ -409,7 +409,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
 
   const registerTools = () => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
-    // Pi's own MCP name for T4, reserves it against Pi's configured MCP servers.
+    // Pi's own MCP name for N9, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
     const prefixes = supportsExposure ? ["mcp__t4-code__", ALIAS_PREFIX] : ["mcp__t4-code__"];
     readOnlyMcpTools.clear();
@@ -425,7 +425,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
           label: name,
           // Pi records active declarations in the transcript even when hidden, and
           // estimates context from them. The model sees only the public schema;
-          // T4's server still validates the arguments.
+          // N9's server still validates the arguments.
           description: isAlias ? "Same as mcp__t4-code__" + name + "." : (tool.description ?? name),
           parameters: t4McpJsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
           ...(supportsExposure ? { outputSchema: t4McpOutputSchema(tool) } : {}),
@@ -490,7 +490,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   };
 
   // CLI extensions load before builtins, and Pi keeps the first registration
-  // of a tool name. Register now so the bridge owns the T4 namespace even when
+  // of a tool name. Register now so the bridge owns the N9 namespace even when
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
@@ -502,7 +502,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     deferOptionalTools = hasToolSearch;
     if (exposureChanged) registerTools();
     // Completion gateways can silently drop calls to undeclared tools named
-    // in history or guidance. Eagerly load T4 schemas, including after tree
+    // in history or guidance. Eagerly load N9 schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
     const eagerSchemas = ctx.model?.api === "openai-completions";

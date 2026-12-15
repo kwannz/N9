@@ -7,9 +7,9 @@ import {
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
-} from "@t4tools/contracts";
-import { encodeOAuthScope } from "@t4tools/shared/oauthScope";
-import { hashTelemetryId } from "@t4tools/shared/telemetryId";
+} from "@n9tools/contracts";
+import { encodeOAuthScope } from "@n9tools/shared/oauthScope";
+import { hashTelemetryId } from "@n9tools/shared/telemetryId";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -49,7 +49,7 @@ export interface ClientOwnerParams {
 }
 
 /**
- * Tells the environment, for analytics, which T4 Connect account and device
+ * Tells the environment, for analytics, which N9 Connect account and device
  * are connecting, so it can count the environment as theirs.
  */
 export const readClientOwnerParams = Effect.gen(function* () {

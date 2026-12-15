@@ -6,7 +6,7 @@ import {
   RoomAskInput,
   RoomTellInput,
   RoomToolResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

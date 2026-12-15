@@ -15,9 +15,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   t4Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
-  // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t4tools/shared/desktopBootstrapToken.
+  // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @n9tools/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),
-  // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready; see @t4tools/shared/desktopReadinessProof.
+  // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready; see @n9tools/shared/desktopReadinessProof.
   desktopReadinessSecret: Schema.optionalKey(Schema.String),
   // Absent means the backend must hydrate PATH, as WSL and older desktops require.
   shellEnvironmentPrepared: Schema.optionalKey(Schema.Boolean),

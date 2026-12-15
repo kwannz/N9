@@ -1,4 +1,4 @@
-import type { SourceControlIcon } from "@t4tools/source-control-core/shared/definition";
+import type { SourceControlIcon } from "@n9tools/source-control-core/shared/definition";
 
 // The view box starts at -6 to move the mark 6 units in, as the published artwork's group does.
 export const icon: SourceControlIcon = {

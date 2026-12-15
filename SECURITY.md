@@ -3,17 +3,17 @@
 This is a private personal build, so there is no external disclosure process. Keep reports to
 yourself.
 
-The rest of this file is for agents and maintainers auditing T4 or triaging
+The rest of this file is for agents and maintainers auditing N9 or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
 crosses, and what is intended. The reasoning behind each boundary lives in
 [environment auth](docs/internals/04_environment-auth.md),
-[T4 Connect](docs/internals/06_t4-connect.md), and
+[N9 Connect](docs/internals/06_t4-connect.md), and
 [remote environments](docs/internals/05_remote.md); read those before reporting
 in their area.
 
 ## The model in one paragraph
 
-An environment is a T4 server running as an OS user. It is not a sandbox: it
+An environment is an N9 server running as an OS user. It is not a sandbox: it
 intentionally runs agents and terminals with that user's privileges. Clients
 gain authority by pairing, which issues a scoped session. A full-scope session
 equals a shell as the server's OS user, because `terminal:operate` opens a PTY
@@ -26,15 +26,15 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Principal                                                                                        | How it gets in                                                           | What it may do                                                                                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
-| Full-scope client (desktop, paired browser or phone, `t4 auth session issue`, T4 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
+| Full-scope client (desktop, paired browser or phone, `t4 auth session issue`, N9 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
 | Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
 | Linked environment (peer link)                                                                   | OAuth client `t4code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
-| Agent run by T4                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
+| Agent run by N9                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
 | Guest link                                                                                       | HMAC token for one share                                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
 | Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
 | Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
-| T4 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
+| N9 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
 | Machine asking to join (host request)                                                            | `t4 connect --for`, proofs signed by its environment key                 | File, poll and cancel its own request. It becomes a linked environment only after someone signed in with the addressed, verified email approves its exact key. It never receives an account credential.                  |
 | Managed policy                                                                                   | Admin-deployed file, read at startup                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
@@ -119,7 +119,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   requires, or has its values treated as anything but untrusted data. Tokens in
   or around the request remain covered by 6.
 - The machine owner's own configuration. Whoever sets a provider's launch
-  arguments, an environment variable, a binary path, or the endpoint or file T4
+  arguments, an environment variable, a binary path, or the endpoint or file N9
   Code points at already holds the OS account, so a value weakening their own
   setup is their choice. It is a finding when a narrower principal can set it
   for them (a narrow client, an MCP client, an agent below full access,
@@ -127,7 +127,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.
-- A user-configured T4 Harness endpoint runs agent turns on the Pi runtime. The
+- A user-configured N9 Harness endpoint runs agent turns on the Pi runtime. The
   endpoint sees the prompts, tool definitions, and tool results it is sent, and
   its responses steer an agent with the user's authority; that is the chosen
   trade. It is a finding when the instance key reaches a different origin than
@@ -142,11 +142,11 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   is a path that delivers room text outside that envelope, wakes a member after
   the room stopped or its epoch changed, or lets a lower-mode author start a
   higher-mode target.
-- T4 Harness permissions. The T4-injected Pi extension evaluates every tool
+- N9 Harness permissions. The N9-injected Pi extension evaluates every tool
   call before it runs. The thread's runtime mode, capped by managed policy, is a
   hard ceiling: rules, hook verdicts, and classifier verdicts can add approvals
   but never remove one. Below Full access, automatic writes must resolve inside
-  the workspace and outside `.git/`, permission and hook files, and T4's home
+  the workspace and outside `.git/`, permission and hook files, and N9's home
   directory, with symlinks resolved first. Force-pushing a shared branch,
   deploying, deleting data, and sending external messages ask in every mode,
   Full access included. A project's `.pi/permissions.json` may only add ask or
@@ -159,7 +159,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   Loading a frontend without that choice, or accepting a different server
   identity at a saved address without approval, crosses that boundary.
 - An attacker already running code as the same OS user. That includes one whose
-  only move is to rewrite files that user owns outside a workspace: T4's
+  only move is to rewrite files that user owns outside a workspace: N9's
   data directory, its installed helpers, the user's own config. Another OS
   account on the same machine is not this attacker; neither is repository
   content or an agent below full access, which write inside a workspace without
@@ -175,8 +175,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - Turn-end acceptance gates: [`orchestration-v2/TurnEndGateService.ts`](apps/server/src/orchestration-v2/TurnEndGateService.ts)
 - Rooms: [`rooms/RoomService.ts`](apps/server/src/rooms/RoomService.ts). Routing is a server-side single writer; room epoch and persisted watermarks fence late wakes. Room MCP tools are listed only to member threads, bot text crosses members inside a random-tag data envelope, and a target running above the author's mode is a proposal (I7), never a wake. The room context block ([`rooms/roomContextBlock.ts`](apps/server/src/rooms/roomContextBlock.ts)) is derived only from stored state, wraps every person- or bot-written string in a deterministic data envelope, escapes forged closers, and only points at messages that exist in the room timeline. Persona and bot notes are server-managed rows ([`rooms/botNotes.ts`](apps/server/src/rooms/botNotes.ts)); a note can never raise a member's runtime mode, and no bot-folder Markdown is read.
-- T4 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
-- Dynamic workflows: [`dynamicWorkflows/DynamicWorkflowService.ts`](apps/server/src/dynamicWorkflows/DynamicWorkflowService.ts). Scripts run in the isolated `packages/dynamic-workflow` interpreter; the service caps every script agent at the initiating thread's runtime mode (I32), resolves `scriptPath` through `realpath` inside the project workspace or T4's managed folder so a symlink cannot escape (I34), and keys remembered approvals on project path, name and script digest (I33). A script-derived prompt is never a user request and cannot answer an approval.
+- N9 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
+- Dynamic workflows: [`dynamicWorkflows/DynamicWorkflowService.ts`](apps/server/src/dynamicWorkflows/DynamicWorkflowService.ts). Scripts run in the isolated `packages/dynamic-workflow` interpreter; the service caps every script agent at the initiating thread's runtime mode (I32), resolves `scriptPath` through `realpath` inside the project workspace or N9's managed folder so a symlink cannot escape (I34), and keys remembered approvals on project path, name and script digest (I33). A script-derived prompt is never a user request and cannot answer an approval.
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 
 ## How to audit and triage

@@ -2,21 +2,21 @@ import type {
   BrowserNavigationTarget,
   EnvironmentId,
   PreviewUrlResolution,
-} from "@t4tools/contracts";
-import { isLoopbackHost, normalizePreviewUrl } from "@t4tools/shared/preview";
+} from "@n9tools/contracts";
+import { isLoopbackHost, normalizePreviewUrl } from "@n9tools/shared/preview";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
   isWildcardHost,
-} from "@t4tools/shared/hostClassification";
+} from "@n9tools/shared/hostClassification";
 
-import type { ConnectionTarget } from "@t4tools/client-runtime/connection";
+import type { ConnectionTarget } from "@n9tools/client-runtime/connection";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { readPreparedConnection } from "~/state/session";
 
-export { normalizeHostname, isLocalLoopbackHost } from "@t4tools/shared/hostClassification";
+export { normalizeHostname, isLocalLoopbackHost } from "@n9tools/shared/hostClassification";
 
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);

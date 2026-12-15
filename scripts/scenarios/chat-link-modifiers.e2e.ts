@@ -6,7 +6,7 @@ import { test, WEB } from "./t4.ts";
 const MESSAGE = "See [the docs](https://example.com/) for details.";
 
 test(
-  "Shift-click and Alt-click on a chat link stay with the browser when links open in T4",
+  "Shift-click and Alt-click on a chat link stay with the browser when links open in N9",
   WEB,
   async ({ t4, app, browser, screen }) => {
     // The setting's control is desktop-only, so seed the stored web preference.

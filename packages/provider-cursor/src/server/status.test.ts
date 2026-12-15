@@ -6,8 +6,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import type { CursorSettings } from "../settings.ts";
 import { CursorSettings as CursorSettingsSchema } from "../settings.ts";
-import { createModelCapabilities } from "@t4tools/shared/model";
-import { COMPACT_SLASH_COMMAND } from "@t4tools/provider-core/server/snapshotProbe";
+import { createModelCapabilities } from "@n9tools/shared/model";
+import { COMPACT_SLASH_COMMAND } from "@n9tools/provider-core/server/snapshotProbe";
 
 import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";

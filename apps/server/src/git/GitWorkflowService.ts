@@ -28,9 +28,9 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsStatusResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import { trimAsciiWhitespace } from "@t4tools/contracts";
+import { trimAsciiWhitespace } from "@n9tools/contracts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";

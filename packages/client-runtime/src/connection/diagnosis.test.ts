@@ -1,12 +1,12 @@
 // 职责：验证连接诊断的降级分级与恢复动作映射覆盖所有失败原因和路径。
 // 边界：只调用纯诊断函数，不建立真实网络连接或依赖时钟。
 // 不变量：所有原因/跳点组合都产出合法级别与确定性动作 code。
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t4tools/contracts";
+import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
@@ -63,7 +63,7 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
-  it("tells a working tunnel apart from T4 not answering", () => {
+  it("tells a working tunnel apart from N9 not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       "Tunnel works, but N9 on Mac mini did not answer",
     );
@@ -75,7 +75,7 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
-  it("stops at T4 Connect when this device cannot reach the relay", () => {
+  it("stops at N9 Connect when this device cannot reach the relay", () => {
     const failure = mapManagedRelayError(
       new ManagedRelayRequestFailedError({
         action: "connect relay environment",

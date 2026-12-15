@@ -1,4 +1,4 @@
-import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t4tools/shared/paletteSearch";
+import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@n9tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -181,6 +181,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
+  ],
+  SettingsGlobalInstructions: [
+    "AGENTS.md",
+    "CLAUDE.md",
+    msg({ context: "settings search keyword" })`global rules`,
+    msg({ context: "settings search keyword" })`system prompt`,
   ],
   SettingsEnvironmentSourceControl: [
     "git",

@@ -1,5 +1,5 @@
-import { rankComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import type { ProviderInstanceId } from "@t4tools/contracts";
+import { rankComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
+import type { ProviderInstanceId } from "@n9tools/contracts";
 
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";

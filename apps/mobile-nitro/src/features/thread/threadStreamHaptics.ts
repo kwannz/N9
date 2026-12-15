@@ -1,6 +1,6 @@
-import { parseThreadKey, threadKey } from "@t4tools/client-runtime/state/entities";
-import type { EnvironmentThread } from "@t4tools/client-runtime/state/shell";
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import { parseThreadKey, threadKey } from "@n9tools/client-runtime/state/entities";
+import type { EnvironmentThread } from "@n9tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { preferencesAtom, preferencesLoadedAtom } from "../../state/preferences.ts";

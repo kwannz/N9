@@ -1,8 +1,8 @@
 // 职责：验证 Issue 写入的纯逻辑：token 解析去重与上限、可创建 scope 过滤、阻塞依赖增删。
 // 边界：只测纯函数与契约值，不发请求、不依赖 React。
 // 不变量：token 保序去重且不含空项；非法上限返回 invalid；依赖集合增删幂等且保留原顺序。
-import { IssueTrackerKind } from "@t4tools/contracts";
-import type { EnvironmentId, IssueListResult, ProjectId } from "@t4tools/contracts";
+import { IssueTrackerKind } from "@n9tools/contracts";
+import type { EnvironmentId, IssueListResult, ProjectId } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

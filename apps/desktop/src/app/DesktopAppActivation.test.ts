@@ -9,9 +9,9 @@ import {
   ThreadId,
   type DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t4tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t4tools/shared/desktopAppControl";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import { resolveDesktopAppControlAddress } from "@n9tools/shared/desktopAppControl";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";

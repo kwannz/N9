@@ -1,7 +1,7 @@
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewRecordingInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,

@@ -5,8 +5,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";

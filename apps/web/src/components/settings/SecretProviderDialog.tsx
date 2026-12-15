@@ -1,4 +1,4 @@
-import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t4tools/contracts";
+import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";

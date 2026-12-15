@@ -1,4 +1,4 @@
-import type { ServerProcessSignal } from "@t4tools/contracts";
+import type { ServerProcessSignal } from "@n9tools/contracts";
 import { T, useGT, Var } from "gt-react";
 
 import { InlineButton } from "../ui/button";

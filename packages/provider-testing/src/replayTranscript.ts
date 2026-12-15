@@ -3,7 +3,7 @@ import {
   ProviderReplayNdjsonRecord,
   ProviderReplayTranscript,
   type ProviderReplayTranscriptHeader,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

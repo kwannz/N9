@@ -4,7 +4,7 @@ import type {
   IssueListResult,
   IssueTrackerKind,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t4.ts";

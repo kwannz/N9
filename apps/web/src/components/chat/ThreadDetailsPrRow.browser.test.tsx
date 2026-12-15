@@ -1,4 +1,4 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
@@ -6,7 +6,7 @@ import {
   ThreadId,
   type PullRequestCheck,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

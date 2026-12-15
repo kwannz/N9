@@ -1,7 +1,7 @@
 // 职责：t4 CLI 自更新命令：解析受信 Generic Feed 版本、下载校验、服务预检与 launcher 切换。
 // 边界：受信 Feed 与本地 service/launcher；不改 RPC 契约，不发送 GitHub PAT 或接受任意镜像 URL。
 // 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；未显式 --allow-downgrade 时拒绝更旧版本。
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
@@ -17,7 +17,7 @@ import {
   resolveTrustedReleaseFeedUrl,
   updateFeedFileName,
   type CliReleaseChannel,
-} from "@t4tools/shared/cliRelease";
+} from "@n9tools/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -583,7 +583,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t4@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t4 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`n9 update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -670,7 +670,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t4 service restart` later.",
+        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `n9 service restart` later.",
       );
     }
   }
@@ -806,7 +806,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t4 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`n9 service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && status.installedBaseDir === undefined) {
     yield* Console.log(

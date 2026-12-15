@@ -1,5 +1,5 @@
-import { markdownFlowLineLookup } from "@t4tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t4tools/shared/markdownLinks";
+import { markdownFlowLineLookup } from "@n9tools/shared/markdownChunks";
+import { markdownLinkDestinationScanner } from "@n9tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";

@@ -1,4 +1,4 @@
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   ChevronLeftIcon,

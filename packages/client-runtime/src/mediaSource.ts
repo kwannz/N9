@@ -1,18 +1,18 @@
-import type { AssetResource, ThreadId } from "@t4tools/contracts";
+import type { AssetResource, ThreadId } from "@n9tools/contracts";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
   mediaMimeTypeFromExtension,
-} from "@t4tools/shared/mediaPreview";
+} from "@n9tools/shared/mediaPreview";
 
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
   type MarkdownImageSource,
 } from "./markdownImages.ts";
-import { fileBasename } from "@t4tools/shared/path";
-import { splitFilePathPosition } from "@t4tools/shared/fileLinks";
-import { splitMarkdownLinkSearchAndHash } from "@t4tools/shared/markdownLinks";
+import { fileBasename } from "@n9tools/shared/path";
+import { splitFilePathPosition } from "@n9tools/shared/fileLinks";
+import { splitMarkdownLinkSearchAndHash } from "@n9tools/shared/markdownLinks";
 import {
   mediaFileReference,
   mediaReferenceFileName,

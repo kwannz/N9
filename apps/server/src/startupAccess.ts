@@ -8,10 +8,10 @@ import {
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
-} from "@t4tools/shared/hostClassification";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { QrCode } from "@t4tools/shared/qrCode";
-import { buildPairingAppLink } from "@t4tools/shared/remote";
+} from "@n9tools/shared/hostClassification";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { QrCode } from "@n9tools/shared/qrCode";
+import { buildPairingAppLink } from "@n9tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -343,7 +343,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 });
 
 /**
- * What `t4 serve` prints once it is ready. A terminal gets pairing details. The background
+ * What `n9 serve` prints once it is ready. A terminal gets pairing details. The background
  * service's output is its log file, so it gets the address and the command that pairs a device.
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
@@ -361,7 +361,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   return [
     "N9 server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
-    "Run `t4 pair` on this machine to connect a device.",
+    "Run `n9 pair` on this machine to connect a device.",
     "",
   ].join("\n");
 });

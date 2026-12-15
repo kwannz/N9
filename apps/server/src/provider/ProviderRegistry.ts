@@ -8,7 +8,7 @@ import {
   type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -29,9 +29,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -49,12 +49,12 @@ import {
 import type {
   ProviderInstance,
   ProviderWorkspaceSnapshot,
-} from "@t4tools/provider-core/server/driver";
+} from "@n9tools/provider-core/server/driver";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
   latestProviderVersionCacheKeys,
-} from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/maintenanceResolver";
 import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
@@ -90,7 +90,7 @@ export class ProviderRegistry extends Context.Service<
       value: string,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
-    /** Runs each instance's `beforeUpdate` so nothing T4 keeps idle holds the binary being replaced. */
+    /** Runs each instance's `beforeUpdate` so nothing N9 keeps idle holds the binary being replaced. */
     readonly prepareUpdate: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
 
     /** Only refreshed instances can verify an update; the published list still includes every row. */
@@ -117,7 +117,7 @@ export class ProviderRegistry extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ProviderRuntimeModeLimit>>;
 
     /**
-     * Drop T4-owned model caches before an explicit model refresh. Pass the
+     * Drop N9-owned model caches before an explicit model refresh. Pass the
      * target of the refresh that follows. Background and ordinary refreshes
      * keep their cache timers and must not call this.
      */
@@ -827,7 +827,7 @@ export const layer = Layer.effect(
     });
 
     type RefreshAllCompletion = Deferred.Deferred<ReadonlyArray<ServerProvider>>;
-    // A refresh is how a user asks T4 to see a CLI installed since launch; a burst shares one probe.
+    // A refresh is how a user asks N9 to see a CLI installed since launch; a burst shares one probe.
     // Drivers copy the environment when built, so instances still missing their CLI are rebuilt
     // on the new PATH. They cannot have live sessions, and installed ones keep theirs.
     // Compared with the last PATH seen here, since other features re-read the login shell too.

@@ -1282,7 +1282,7 @@ class HybridT4UIKit : HybridT4UIKitSpec(), ActivityAttachment {
     @Volatile private var confirmColors: Pair<Int, Int>? = null
     private const val CAPTURE_KEY = "t4_uikit_camera_photo"
     @Volatile private var pendingCapture: PendingCapture? = null
-    private const val PERMS_PREFS = "com.t4tools.nitrotrial.permissions"
+    private const val PERMS_PREFS = "com.n9tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())

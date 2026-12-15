@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t4tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@n9tools/contracts";
 
 import {
   snapShotStatus,

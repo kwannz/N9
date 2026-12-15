@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { T, useGT } from "gt-react";

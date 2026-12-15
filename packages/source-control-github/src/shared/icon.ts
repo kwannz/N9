@@ -1,4 +1,4 @@
-import type { SourceControlIcon } from "@t4tools/source-control-core/shared/definition";
+import type { SourceControlIcon } from "@n9tools/source-control-core/shared/definition";
 
 export const icon: SourceControlIcon = {
   viewBox: "0 0 16 16",

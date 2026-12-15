@@ -3,7 +3,7 @@ import type { Preferences, PullRequestSavedView } from "../../persistence/mobile
 export {
   pullRequestViewMatches,
   type PullRequestSavedViewScope,
-} from "@t4tools/client-runtime/pull-request-list";
+} from "@n9tools/client-runtime/pull-request-list";
 
 /** Apply environment and controls in one preference write, retaining other environments' controls. */
 export function pullRequestSavedViewPreferences(current: Preferences, view: PullRequestSavedView) {

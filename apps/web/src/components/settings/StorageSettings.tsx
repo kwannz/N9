@@ -2,15 +2,15 @@ import type {
   StorageCleanupReport,
   StorageCleanupSettings,
   WorktreeCleanupRules,
-} from "@t4tools/contracts";
-import { resolvePastedPath } from "@t4tools/shared/path";
-import { resolveWorktreeCleanup } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolvePastedPath } from "@n9tools/shared/path";
+import { resolveWorktreeCleanup } from "@n9tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";

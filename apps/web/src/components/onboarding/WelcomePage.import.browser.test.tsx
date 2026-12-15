@@ -12,7 +12,7 @@ import {
   type AuthSessionState,
   type EnvironmentCloudLinkStateResult,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -58,7 +58,7 @@ vi.mock(import("../../commandPaletteBus"), () => ({
   openCommandPalette: state.openCommandPalette,
 }));
 
-vi.mock(import("@t4tools/client-runtime/state/session"), async (original) => {
+vi.mock(import("@n9tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,

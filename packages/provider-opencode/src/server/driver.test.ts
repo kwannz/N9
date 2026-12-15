@@ -6,9 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t4tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@n9tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -24,11 +24,11 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderMaintenance from "@t4tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderMaintenance from "@n9tools/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
 import {
@@ -36,7 +36,7 @@ import {
   OPENCODE_2_WORKSPACE_RESPONSES,
   replayOpenCodeServer,
 } from "./probeResponses.fixture.ts";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 
 const serverStarts: Array<string> = [];
 const reachedServer = (operation: string) =>

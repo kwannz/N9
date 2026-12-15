@@ -1,5 +1,5 @@
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import type { NativeAppIconReference } from "@t4tools/contracts";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import type { NativeAppIconReference } from "@n9tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -17,7 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as Hex from "effect/encoding/Hex";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 

@@ -2,7 +2,7 @@ import {
   AuthPreviewOperateScope,
   type BrowserLinkTarget,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 import { readEnvironmentScope } from "~/state/session";

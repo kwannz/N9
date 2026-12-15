@@ -4,7 +4,7 @@ import {
   REMOTE_CAPABLE_EDITOR_IDS,
   remoteSchemeForEditor,
   type SystemSettingsPane,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,7 @@ const REMOTE_EDITOR_PROTOCOLS = new Set(
   }),
 );
 
-// "Use T4 in another app" opens these apps (apps/web/src/components/mcp/mcpApps.ts). Match
+// "Use N9 in another app" opens these apps (apps/web/src/components/mcp/mcpApps.ts). Match
 // each exact link shape the wizard sends, never a whole scheme.
 const isAppLaunchUrl = (url: URL) =>
   url.protocol === "grokbot:" &&
@@ -81,7 +81,7 @@ export class ElectronShell extends Context.Service<
     readonly copyText: (text: string) => Effect.Effect<void>;
     readonly showItemInFolder: (path: string) => Effect.Effect<void>;
   }
->()("@t4tools/desktop/electron/ElectronShell") {}
+>()("@n9tools/desktop/electron/ElectronShell") {}
 
 /** @public */
 export const make = ElectronShell.of({

@@ -1,8 +1,8 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 
 import { reconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { pullRequestStatus } from "../pull-requests/pullRequestPresentation.ts";

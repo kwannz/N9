@@ -1,4 +1,4 @@
-import type { SpeechPcm } from "@t4tools/shared/speech";
+import type { SpeechPcm } from "@n9tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 

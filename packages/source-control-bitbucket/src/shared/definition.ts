@@ -3,7 +3,7 @@ import {
   SettingsSecretValue,
   SourceControlProviderKind,
   TrimmedString,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -16,8 +16,8 @@ import {
   parseCommitPath,
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
-} from "@t4tools/source-control-core/shared/definition";
-import { parseUrl } from "@t4tools/shared/url";
+} from "@n9tools/source-control-core/shared/definition";
+import { parseUrl } from "@n9tools/shared/url";
 import { icon } from "./icon.ts";
 
 const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;

@@ -1,16 +1,16 @@
-// 职责：T4 Harness 的回放夹具：OrchestratorV2 整轮回放，加上真实驱动的适配器级握手回放。
+// 职责：N9 Harness 的回放夹具：OrchestratorV2 整轮回放，加上真实驱动的适配器级握手回放。
 // 边界：驱动真实、帧是录制的；背景子代理与门控标签的录制不在本夹具覆盖范围。
 // 不变量：录制帧必须按序全部命中，请求 id 由适配器重新分配；漏帧、乱序或多发命令都判回放失败。
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t4tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import {
@@ -34,7 +34,7 @@ const readTranscript = Effect.gen(function* () {
   return yield* T4HarnessOrchestratorReplayHarness.decodeTranscript(recorded);
 });
 
-describe("T4 Harness replay fixtures", () => {
+describe("N9 Harness replay fixtures", () => {
   // PRE:A-6：整轮回放走 OrchestratorV2，事件、投影与命令都来自录制帧。
   itRunsReplayFixtures("t4", (input) =>
     runReplayFixture({ ...input, harness: T4HarnessOrchestratorReplayHarness }).pipe(

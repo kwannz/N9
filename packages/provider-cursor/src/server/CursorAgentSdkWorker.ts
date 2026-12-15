@@ -1,4 +1,4 @@
-import { stripAppImageRuntimeEnv } from "@t4tools/shared/appImageRuntimeEnv";
+import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

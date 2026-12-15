@@ -4,7 +4,7 @@ import {
   RelayJwtError,
   signRelayJwt,
   verifyRelayJwt,
-} from "@t4tools/shared/relayJwt";
+} from "@n9tools/shared/relayJwt";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import type * as Duration from "effect/Duration";

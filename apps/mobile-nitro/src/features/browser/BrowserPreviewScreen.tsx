@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t4tools/shared/preview";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { normalizePreviewUrl, previewPdfAssetUrl } from "@n9tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

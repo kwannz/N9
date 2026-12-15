@@ -1,8 +1,8 @@
 import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
-} from "@t4tools/contracts";
-import { foldSearchText } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { foldSearchText } from "@n9tools/shared/path";
 
 // Loaded rows retain the request state updated by mutations.
 export function mergeReviewerCandidates(

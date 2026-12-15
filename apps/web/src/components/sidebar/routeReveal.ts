@@ -5,7 +5,7 @@ import { observeResize } from "~/lib/observeResize";
 import {
   filterVisibleThreadListThreads,
   type VisibleThreadListThread,
-} from "@t4tools/client-runtime/state/thread-list";
+} from "@n9tools/client-runtime/state/thread-list";
 
 // AppSidebarLayout owns this so drawer and Settings remounts preserve the chosen project scope.
 // Only route changes may widen that scope; scroll position is lost on remount.

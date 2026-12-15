@@ -5,7 +5,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 const NAME_MAX_LENGTH = 80;
 

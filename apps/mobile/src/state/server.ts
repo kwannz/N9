@@ -1,9 +1,9 @@
-import { createServerEnvironmentAtoms } from "@t4tools/client-runtime/state/server";
+import { createServerEnvironmentAtoms } from "@n9tools/client-runtime/state/server";
 import {
   createOutdatedServerDescriptionCommand,
   createOutdatedServerUpdateCommand,
-} from "@t4tools/client-runtime/state/outdatedServerUpdate";
-import { createEnvironmentServerConfigsAtom } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/outdatedServerUpdate";
+import { createEnvironmentServerConfigsAtom } from "@n9tools/client-runtime/state/shell";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";

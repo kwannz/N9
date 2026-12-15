@@ -8,9 +8,9 @@ import {
   type CompactionSummarize,
   type OverflowErrorClass,
   runCompactionPipeline,
-} from "@t4tools/harness-core/compaction";
+} from "@n9tools/harness-core/compaction";
 
-import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@t4tools/provider-pi/extension/constants";
+import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@n9tools/provider-pi/extension/constants";
 
 /** Pi 扩展上下文里本绑定用到的模型查询能力；不引入 Pi 包类型，便于打包与纯逻辑测试。 */
 export interface T4HarnessCompactionModelRegistry {
@@ -99,7 +99,7 @@ export interface T4HarnessCompactionOptions {
   /** 覆盖通知通道；缺省用 Pi 的 `ctx.ui.notify`。 */
   readonly notify?: ((message: string, level: "info" | "warning" | "error") => void) | undefined;
   /**
-   * 适配层已向 Pi 递交了预制压缩时返回 true。预制压缩由 T4 在会话副本上生成，
+   * 适配层已向 Pi 递交了预制压缩时返回 true。预制压缩由 N9 在会话副本上生成，
    * 这里必须让路，否则本绑定会覆盖它。
    */
   readonly shouldDeferToPrepared?: (() => boolean) | undefined;
@@ -161,7 +161,7 @@ export function hostSummarizer(ctx: T4HarnessCompactionContext): CompactionSumma
   };
 }
 
-/** 可观测诊断：Pi 存在压缩条目 details 里，T4 据此核对摘要来源与前后 token。 */
+/** 可观测诊断：Pi 存在压缩条目 details 里，N9 据此核对摘要来源与前后 token。 */
 function compactionDetails(
   outcome: {
     readonly summarySource: "model" | "deterministic";
@@ -208,7 +208,7 @@ export function registerT4HarnessCompaction(
   options: T4HarnessCompactionOptions = {},
 ): void {
   pi.on("session_before_compact", async (event, ctx) => {
-    // 预制压缩由 T4 的会话副本生成，优先级高于本绑定；让路时交给 Pi 原生流程。
+    // 预制压缩由 N9 的会话副本生成，优先级高于本绑定；让路时交给 Pi 原生流程。
     const defer = options.shouldDeferToPrepared ?? preparedCompactionAccepted;
     if (defer() === true) return undefined;
     const contextWindow = ctx.model?.contextWindow ?? options.defaultContextWindow;

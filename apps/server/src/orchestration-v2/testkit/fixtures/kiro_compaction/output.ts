@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t4tools/contracts";
+import type { ProviderReplayTranscript } from "@n9tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -28,7 +28,7 @@ export function assertKiroCompactionOutput(
     outbound.filter((frame) => field(frame, "method") === "_kiro/session/compact"),
     1,
   );
-  // Compaction drops T4's instructions from Kiro's context, so the next prompt carries them again.
+  // Compaction drops N9's instructions from Kiro's context, so the next prompt carries them again.
   assert.deepEqual(
     prompts.map((frame) => promptText(frame).startsWith("<t4_code_instructions>")),
     [true, true],

@@ -1,6 +1,6 @@
-import { createPeerPairingCodeCommand } from "@t4tools/client-runtime/state/peerPairingCode";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId } from "@t4tools/contracts";
+import { createPeerPairingCodeCommand } from "@n9tools/client-runtime/state/peerPairingCode";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { AuthMcpClientAccess, EnvironmentId } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";

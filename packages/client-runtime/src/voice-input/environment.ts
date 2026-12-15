@@ -1,9 +1,9 @@
-import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@t4tools/contracts";
+import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@n9tools/contracts";
 import {
   encodeSpeechPcmRequest,
   speechPcm16ToFloat32,
   type SpeechPcm,
-} from "@t4tools/shared/speech";
+} from "@n9tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -13,7 +13,7 @@ import {
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -23,7 +23,7 @@ import type {
   SpeechModelUnloadTimeout,
   SpeechTranscriptionOptions,
   SpeechPostProcessingOptions,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";

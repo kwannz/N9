@@ -3,7 +3,7 @@ import {
   type ProviderApprovalOption,
   type ProviderRequestKind,
   type RuntimeRequestId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";

@@ -2,4 +2,4 @@ export {
   CodexAuthCallbackError,
   cancelCodexAuthCallback,
   receiveCodexAuthCallback,
-} from "@t4tools/shared/codexAuthCallback";
+} from "@n9tools/shared/codexAuthCallback";

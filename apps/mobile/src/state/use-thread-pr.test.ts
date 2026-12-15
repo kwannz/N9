@@ -1,9 +1,9 @@
-import { ProjectId, type ThreadPullRequestLink } from "@t4tools/contracts";
+import { ProjectId, type ThreadPullRequestLink } from "@n9tools/contracts";
 import {
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
   selectInlineLinkedPullRequests,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";

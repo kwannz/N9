@@ -1,4 +1,4 @@
-import type { DeviceHostSummary, DevicePlatform } from "@t4tools/contracts";
+import type { DeviceHostSummary, DevicePlatform } from "@n9tools/contracts";
 import {
   Camera,
   ChevronLeft,

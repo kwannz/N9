@@ -1,5 +1,5 @@
-import type { PreviewSessionSnapshot } from "@t4tools/contracts";
-import { isLoopbackHost } from "@t4tools/shared/preview";
+import type { PreviewSessionSnapshot } from "@n9tools/contracts";
+import { isLoopbackHost } from "@n9tools/shared/preview";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";

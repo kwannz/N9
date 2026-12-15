@@ -9,13 +9,13 @@ import {
   type SecretReference,
   SettingsSecretValue,
   type ServerProvider,
-} from "@t4tools/contracts";
-import type { AnyProviderDriver, ProviderInstance } from "@t4tools/provider-core/server/driver";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t4tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
-import { defineSecretProviderDriver } from "@t4tools/secret-provider-core/server/driver";
-import { defineSecretProvider } from "@t4tools/secret-provider-core/shared/definition";
+} from "@n9tools/contracts";
+import type { AnyProviderDriver, ProviderInstance } from "@n9tools/provider-core/server/driver";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@n9tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import { defineSecretProviderDriver } from "@n9tools/secret-provider-core/server/driver";
+import { defineSecretProvider } from "@n9tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";

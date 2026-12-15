@@ -1,5 +1,5 @@
 import { act, render, type Screen } from "../../test/render";
-import { EnvironmentId, type ProjectScript } from "@t4tools/contracts";
+import { EnvironmentId, type ProjectScript } from "@n9tools/contracts";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

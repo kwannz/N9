@@ -2,7 +2,7 @@ import {
   connectionErrorText,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

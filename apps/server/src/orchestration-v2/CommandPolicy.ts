@@ -9,9 +9,9 @@ import {
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
-import { isSlashCommand } from "@t4tools/shared/composerTrigger";
-import { latestExecutedRun } from "@t4tools/shared/orchestrationV2ThreadError";
+} from "@n9tools/contracts";
+import { isSlashCommand } from "@n9tools/shared/composerTrigger";
+import { latestExecutedRun } from "@n9tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,7 +74,7 @@ export function isProviderSignOutPrompt(message: {
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t4tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?: import("@n9tools/contracts").OrchestrationMessageContext | undefined;
 }): boolean {
   return (
     message.attachments.length === 0 &&

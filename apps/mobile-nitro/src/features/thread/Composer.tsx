@@ -1,24 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention } from "@t4tools/client-runtime/composer-model-mentions";
+import { formatComposerModelMention } from "@n9tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
-} from "@t4tools/client-runtime/state/composer-dispatch";
+} from "@n9tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
-} from "@t4tools/client-runtime/state/thread-requests";
-import { parseCodexFeedbackCommand } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/thread-requests";
+import { parseCodexFeedbackCommand } from "@n9tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
   replaceTextSelection,
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
-} from "@t4tools/client-runtime/text-paste";
+} from "@n9tools/client-runtime/text-paste";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -27,31 +27,31 @@ import {
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
-} from "@t4tools/shared/composerInlineTokens";
+} from "@n9tools/shared/composerInlineTokens";
 import {
   type ComposerTrigger,
   detectComposerTrigger,
   isClearComposerCommand,
   parseSideChatCommand,
   replaceTextRange,
-} from "@t4tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t4tools/shared/usageLimits";
-import { hasUltracodeKeyword, removeFirstUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
-import { trimMessageText } from "@t4tools/shared/model";
+} from "@n9tools/shared/composerTrigger";
+import { isUsageLimitsCommand } from "@n9tools/shared/usageLimits";
+import { hasUltracodeKeyword, removeFirstUltracodeKeyword } from "@n9tools/shared/ultracodeKeyword";
+import { trimMessageText } from "@n9tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

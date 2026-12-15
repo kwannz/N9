@@ -1,7 +1,7 @@
 import type { Clerk } from "@clerk/clerk-js";
 import { passkeys } from "@clerk/electron/passkeys";
 import { useAuth, useClerk } from "@clerk/react";
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { FingerprintPatternIcon, MailIcon } from "lucide-react";
@@ -73,7 +73,7 @@ function isCancelled(error: unknown) {
 }
 
 /**
- * The first step of desktop setup: an optional T4 Connect sign-in before agent setup. It shows
+ * The first step of desktop setup: an optional N9 Connect sign-in before agent setup. It shows
  * only while a fresh desktop install is signed out of a configured, allowed Connect. In every
  * other case, and after Skip or a sign-in, it renders `children` (agent setup).
  */

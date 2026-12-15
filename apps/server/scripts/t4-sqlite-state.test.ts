@@ -5,10 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import { runSqliteState } from "./t4-sqlite-state.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { symlinksSupported } from "@t4tools/shared/testing/symlinks";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 
 const createFixtureDatabase = Effect.fn("createSqliteStateFixtureDatabase")(function* (
   baseDir: string,

@@ -1,4 +1,4 @@
-import type { DevicePlatform, PreviewViewportSetting } from "@t4tools/contracts";
+import type { DevicePlatform, PreviewViewportSetting } from "@n9tools/contracts";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
 import {
@@ -7,7 +7,7 @@ import {
 } from "~/browser/browserViewportLayout";
 import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
 
-import type { DeviceScreenSize } from "@t4tools/client-runtime/device/stream";
+import type { DeviceScreenSize } from "@n9tools/client-runtime/device/stream";
 
 export const PREVIEW_MINI_PLAYER_EDGE_GAP = 12;
 export const PREVIEW_MINI_PLAYER_CORNER_RADIUS = 12;

@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t4tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@n9tools/contracts";
 import type { IncomingSharePayload } from "app-t4platform";
 
 export interface ParsedIncomingShare {

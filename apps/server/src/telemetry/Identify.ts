@@ -5,14 +5,14 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import { hashTelemetryId } from "@t4tools/shared/telemetryId";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { hashTelemetryId } from "@n9tools/shared/telemetryId";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 
 /**
- * Who an install belongs to, from strongest to weakest. `connect` is the T4
+ * Who an install belongs to, from strongest to weakest. `connect` is the N9
  * Connect account. `device` is a client device that connected.
  */
 export const TelemetryOwnerSource = Schema.Literals(["connect", "device"]);
@@ -145,7 +145,7 @@ export const getTelemetryIdentity = upsertAnonymousId.pipe(
 );
 
 /**
- * The owner the server can read without a client: the linked T4 Connect
+ * The owner the server can read without a client: the linked N9 Connect
  * account. Clients add `connect` and `device` owners when they connect.
  */
 export const getServerOwners = Effect.gen(function* () {

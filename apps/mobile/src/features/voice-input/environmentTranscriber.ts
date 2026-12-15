@@ -5,8 +5,8 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
-} from "@t4tools/client-runtime/voice-input";
-import type { SpeechPcm } from "@t4tools/shared/speech";
+} from "@n9tools/client-runtime/voice-input";
+import type { SpeechPcm } from "@n9tools/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;

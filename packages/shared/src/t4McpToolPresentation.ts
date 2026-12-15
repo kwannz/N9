@@ -110,7 +110,7 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "t4-code-direct" for T4 tools kept out of Code Mode.
+// Codex registers "t4-code-direct" for N9 tools kept out of Code Mode.
 const T4_MCP_SERVER_ALIASES = new Set([
   "t4-code",
   "t4_code",
@@ -515,7 +515,7 @@ function parseT4McpToolName(value: string): string | null {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  // The product's own display label prefixes a tool name as "N9 <tool>" or the legacy "T4 <tool>".
+  // The product's own display label prefixes a tool name as "N9 <tool>" or the legacy "N9 <tool>".
   const brandPrefixed = /^(?:n9|np|t4)\s+(?<tool>.+)$/i.exec(label);
   if (
     brandPrefixed?.groups?.tool !== undefined &&

@@ -1,8 +1,8 @@
 import {
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPhase,
-} from "@t4tools/contracts/relay";
-import { stableStringify } from "@t4tools/shared/relaySigning";
+} from "@n9tools/contracts/relay";
+import { stableStringify } from "@n9tools/shared/relaySigning";
 import * as Mac from "effect/crypto/Mac";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

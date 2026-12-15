@@ -527,7 +527,7 @@ class HybridT4Clerk : HybridT4ClerkSpec() {
 
   private fun oauthRedirectUrl(context: Context): String {
     val isDebug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    val scheme = if (isDebug) "t4nitro-dev" else "t4nitro"
+    val scheme = if (isDebug) "n9nitro-dev" else "n9nitro"
     return "$scheme://oauth-callback"
   }
 
@@ -915,8 +915,8 @@ private object ClerkClientState {
 
 private object ClerkTokenStore {
   private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-  private const val KEY_ALIAS = "com.t4tools.nitrotrial.clerk.v1"
-  private const val PREFS_NAME = "com.t4tools.nitrotrial.clerk"
+  private const val KEY_ALIAS = "com.n9tools.nitrotrial.clerk.v1"
+  private const val PREFS_NAME = "com.n9tools.nitrotrial.clerk"
   private const val KEY_CLIENT_TOKEN = "client_token"
   private const val AES_GCM = "AES/GCM/NoPadding"
   private const val IV_BYTES = 12

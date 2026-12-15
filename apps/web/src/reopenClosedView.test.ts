@@ -2,7 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

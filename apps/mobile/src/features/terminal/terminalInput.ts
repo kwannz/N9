@@ -1,4 +1,4 @@
-import type { ExecutionEnvironmentPlatformOs } from "@t4tools/contracts";
+import type { ExecutionEnvironmentPlatformOs } from "@n9tools/contracts";
 
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";

@@ -1,5 +1,5 @@
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   cancelEnvironmentSpeechModelDownload,
@@ -13,8 +13,8 @@ import {
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
-} from "@t4tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
 import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
@@ -31,17 +31,17 @@ import {
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
   type VoiceShortcutMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Option from "effect/Option";
-import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
-import { resolveSpeechPostProcessingModelSelection } from "@t4tools/shared/serverSettings";
+import { createModelSelection, pickModelSelection } from "@n9tools/shared/model";
+import { resolveSpeechPostProcessingModelSelection } from "@n9tools/shared/serverSettings";
 import {
   cloudSpeechLanguages,
   chooseSetupSpeechModel,
   recommendSpeechModels,
   speechModelDownloadPercent,
   type SpeechRecommendationRole,
-} from "@t4tools/shared/speech";
+} from "@n9tools/shared/speech";
 import {
   AudioLinesIcon,
   CheckIcon,

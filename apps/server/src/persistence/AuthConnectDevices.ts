@@ -1,12 +1,12 @@
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { AuthClientMetadata } from "@t4tools/contracts";
+import { AuthClientMetadata } from "@n9tools/contracts";
 
 import { type AuthPairingLinkRepositoryError, PersistenceSqlError } from "./Errors.ts";
 
@@ -34,7 +34,7 @@ const RemoveAllExceptInput = Schema.Struct({
   keepProofKeyThumbprint: Schema.NullOr(Schema.String),
 });
 
-/** T4 Connect device keys this environment lets in without asking. A key leaves when revoked. */
+/** N9 Connect device keys this environment lets in without asking. A key leaves when revoked. */
 export class AuthConnectDeviceRepository extends Context.Service<
   AuthConnectDeviceRepository,
   {

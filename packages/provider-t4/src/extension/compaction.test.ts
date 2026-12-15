@@ -7,9 +7,9 @@ import {
   isRecord,
   type AgentMessageLike,
   type BranchEntryLike,
-} from "@t4tools/harness-core/compaction";
+} from "@n9tools/harness-core/compaction";
 
-import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@t4tools/provider-pi/extension/constants";
+import { T4_PREPARED_COMPACTION_USED_GLOBAL } from "@n9tools/provider-pi/extension/constants";
 
 import t4HarnessCompactionExtension, {
   type T4HarnessCompactionContext,

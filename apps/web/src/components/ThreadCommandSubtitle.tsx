@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t4tools/contracts";
+import type { ProviderDriverKind } from "@n9tools/contracts";
 import { T } from "gt-react";
 import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";

@@ -8,10 +8,10 @@ import {
   type ProjectId,
   type ProviderDriverKind,
   type ProviderInstanceId,
-} from "@t4tools/contracts";
-import * as AcpRegistryRuntimeCoordinator from "@t4tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+} from "@n9tools/contracts";
+import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -55,7 +55,7 @@ export class AcpRegistrySessions extends Context.Service<
       readonly sessionId: string;
     }) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
     /**
-     * Binds a native ACP session to a T4 thread and copies its history in. Importing a
+     * Binds a native ACP session to an N9 thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
      */
     readonly importSession: (

@@ -1,30 +1,30 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryName,
   getCloneDirectoryPath,
-} from "@t4tools/client-runtime/operations/projects";
+} from "@n9tools/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
-} from "@t4tools/client-runtime/prompt-links";
+} from "@n9tools/client-runtime/prompt-links";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import {
   type NewThreadLink,
   type PromptLinkRepository,
   promptLinkRepositoryName,
-} from "@t4tools/shared/promptLinks";
+} from "@n9tools/shared/promptLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";

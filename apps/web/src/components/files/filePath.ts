@@ -1,5 +1,5 @@
-import type { ProjectEntry } from "@t4tools/contracts";
-import { isWindowsAbsolutePath, isHostPath } from "@t4tools/shared/path";
+import type { ProjectEntry } from "@n9tools/contracts";
+import { isWindowsAbsolutePath, isHostPath } from "@n9tools/shared/path";
 
 export interface FileBreadcrumb {
   label: string;

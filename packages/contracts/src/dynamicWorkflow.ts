@@ -229,7 +229,7 @@ export const DynamicWorkflowListResult = Schema.Struct({
 });
 export type DynamicWorkflowListResult = typeof DynamicWorkflowListResult.Type;
 
-/** 保存的位置：项目级 `.claude/workflows/`，个人级 T4 主目录的 `dynamic-workflows/`（D13）。 */
+/** 保存的位置：项目级 `.claude/workflows/`，个人级 N9 主目录的 `dynamic-workflows/`（D13）。 */
 export const DynamicWorkflowSavedScope = Schema.Literals(["project", "personal"]);
 export type DynamicWorkflowSavedScope = typeof DynamicWorkflowSavedScope.Type;
 

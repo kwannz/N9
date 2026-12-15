@@ -2,14 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   resolveOverviewSubagentStopTarget,
   type OverviewSubagentStopTarget,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 

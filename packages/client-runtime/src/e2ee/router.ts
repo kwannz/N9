@@ -4,8 +4,8 @@
 
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
-import type { AesGcmProvider, RandomBytes } from "@t4tools/shared/remoteE2ee/session";
-import { decodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+import type { AesGcmProvider, RandomBytes } from "@n9tools/shared/remoteE2ee/session";
+import { decodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
 
 import type { ConnectionRoute } from "../connection/catalog.ts";
 import {
@@ -28,7 +28,7 @@ export interface E2eePlatformHooks {
 }
 
 export class E2eePlatform extends Context.Reference<E2eePlatformHooks>(
-  "@t4tools/client-runtime/e2ee/E2eePlatform",
+  "@n9tools/client-runtime/e2ee/E2eePlatform",
   { defaultValue: () => ({}) },
 ) {}
 
@@ -233,6 +233,6 @@ function failedConnection(error: Error, refused: boolean): E2eeConnection {
 export const defaultE2eeRouter = new E2eeRouter();
 
 export class CurrentE2eeRouter extends Context.Reference<E2eeRouter>(
-  "@t4tools/client-runtime/e2ee/CurrentE2eeRouter",
+  "@n9tools/client-runtime/e2ee/CurrentE2eeRouter",
   { defaultValue: () => defaultE2eeRouter },
 ) {}

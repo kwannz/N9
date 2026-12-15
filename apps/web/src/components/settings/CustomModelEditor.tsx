@@ -1,7 +1,7 @@
 import { PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, type SetStateAction } from "react";
-import type { ProviderDriverKind, ServerProviderModel } from "@t4tools/contracts";
+import type { ProviderDriverKind, ServerProviderModel } from "@n9tools/contracts";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";

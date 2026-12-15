@@ -10,8 +10,8 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type ThreadId,
-} from "@t4tools/contracts";
-import { isSlashCommand } from "@t4tools/shared/composerTrigger";
+} from "@n9tools/contracts";
+import { isSlashCommand } from "@n9tools/shared/composerTrigger";
 import * as Effect from "effect/Effect";
 
 import type { ProcessClassifier } from "./classifier.ts";

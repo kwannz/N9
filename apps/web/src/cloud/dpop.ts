@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
-import { DpopProof } from "@t4tools/client-runtime/relay";
-import { computeDpopJwkThumbprint, DpopPublicJwk } from "@t4tools/shared/dpop";
+import { DpopProof } from "@n9tools/client-runtime/relay";
+import { computeDpopJwkThumbprint, DpopPublicJwk } from "@n9tools/shared/dpop";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";

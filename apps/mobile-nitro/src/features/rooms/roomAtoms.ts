@@ -1,15 +1,15 @@
 /**
  * 职责：把 client-runtime 的房间读模型/命令、上下文面板查询、删置顶与增量时间线接到 Nitro 客户端。
- * 边界：只做实例化与串行化；RPC 形状与刷新时机由 @t4tools/client-runtime 与契约决定。
+ * 边界：只做实例化与串行化；RPC 形状与刷新时机由 @n9tools/client-runtime 与契约决定。
  * 核心不变量：手机端只有这一份房间 atom 家族；任何写成功后刷新对应读模型；增量读不写查询缓存。
  */
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t4tools/client-runtime/state/runtime";
-import { createRoomEnvironmentAtoms } from "@t4tools/client-runtime/state/rooms";
-import { WS_METHODS, type EnvironmentId, type RoomId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import { createRoomEnvironmentAtoms } from "@n9tools/client-runtime/state/rooms";
+import { WS_METHODS, type EnvironmentId, type RoomId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import type { AtomRegistry } from "effect/reactivity";
 

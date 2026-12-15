@@ -2,24 +2,24 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
-} from "@t4tools/client-runtime/state/models";
+} from "@n9tools/client-runtime/state/models";
 import {
   threadCanStartHandoff,
   threadHandoffClosesComposer,
-} from "@t4tools/client-runtime/state/peerLinks";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { resolveProjectDisplayTitle } from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/peerLinks";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { resolveProjectDisplayTitle } from "@n9tools/client-runtime/state/project-grouping";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
@@ -28,12 +28,12 @@ import {
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
-} from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
-} from "@t4tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t4tools/client-runtime/state/turn-item-presentation";
+} from "@n9tools/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@n9tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -44,15 +44,15 @@ import {
   type ThreadFeedEntry,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
-} from "@t4tools/contracts";
-import { formatModelSlugName } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { formatModelSlugName } from "@n9tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -84,7 +84,7 @@ import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   readEnvironmentScope,

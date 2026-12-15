@@ -25,9 +25,9 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Queue from "effect/Queue";
 import * as Cause from "effect/Cause";
@@ -62,7 +62,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";

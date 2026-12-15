@@ -1,5 +1,5 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as SharedObservability from "@t4tools/shared/observability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as SharedObservability from "@n9tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

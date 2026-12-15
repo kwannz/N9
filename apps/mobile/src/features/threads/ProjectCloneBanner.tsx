@@ -1,6 +1,6 @@
 import { Button } from "../../components/ui/Button";
-import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t4tools/contracts";
-import { projectCloneProgressSummary } from "@t4tools/client-runtime/contract-labels";
+import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@n9tools/contracts";
+import { projectCloneProgressSummary } from "@n9tools/client-runtime/contract-labels";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { View } from "react-native";
 

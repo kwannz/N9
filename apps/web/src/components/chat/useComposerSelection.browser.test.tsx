@@ -1,6 +1,6 @@
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { AtomCommandResult } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -8,9 +8,9 @@ import {
   RunId,
   ThreadId,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t4tools/contracts/settings";
-import { createModelSelection } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@n9tools/contracts/settings";
+import { createModelSelection } from "@n9tools/shared/model";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

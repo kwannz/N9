@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
@@ -6,14 +6,14 @@ import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentSpeechModel,
   type SpeechBenchmarkTier,
-} from "@t4tools/contracts";
-import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t4tools/shared/speech";
+} from "@n9tools/contracts";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@n9tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
@@ -28,7 +28,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "@t4tools/shared/formatBytes";
+import { formatBytes } from "@n9tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,

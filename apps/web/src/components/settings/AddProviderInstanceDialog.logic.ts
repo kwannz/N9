@@ -1,5 +1,5 @@
 // 职责：添加提供方向导的纯逻辑：驱动筛选、单屏第三方预设切换、模型/环境一步组装与导航校验。
-// 边界：只依赖 @t4tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
+// 边界：只依赖 @n9tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设不改写 autoCompactWindow；空输入不污染实例结构。
 import {
   isManagedDriverAllowed,
@@ -8,7 +8,7 @@ import {
   type DiscoveredRelayModel,
   type ManagedPolicySummary,
   type ProviderInstanceEnvironmentVariable,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-react";
 
 import {

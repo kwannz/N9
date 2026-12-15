@@ -1,9 +1,9 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,4 +1,4 @@
-import { normalizeHost } from "@t4tools/source-control-core/server/pullRequestUtils";
+import { normalizeHost } from "@n9tools/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -12,15 +12,15 @@ import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t4tools/source-control-core/shared/definition";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@n9tools/source-control-core/shared/definition";
 import {
   requireSettingsSecretLiteral,
   type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -50,7 +50,7 @@ const SETTINGS = "Settings → Source control & issues";
 
 /**
  * Follows the access hint in errors an agent reads. Without it an agent that gets the work done
- * through gh in a shell says nothing, and the repository stays unreachable from T4.
+ * through gh in a shell says nothing, and the repository stays unreachable from N9.
  */
 export const ACCESS_HINT_STAKES =
   "Until then N9's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
@@ -154,7 +154,7 @@ export class GitHubCredentials extends Context.Service<
     readonly fingerprint: (host: string, token: string) => Effect.Effect<string>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
   }
->()("@t4tools/source-control-github/server/GitHubCredentials") {}
+>()("@n9tools/source-control-github/server/GitHubCredentials") {}
 
 const HOSTNAME =
   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/;

@@ -4,12 +4,12 @@
 // 只读权限或提交中时禁用输入与按钮；无活跃问题时返回 null。
 
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   selectThreadWorkflowQuestions,
   type ThreadWorkflowQuestionItem,
   type WorkflowQuestionChoice,
-} from "@t4tools/client-runtime/workflows";
+} from "@n9tools/client-runtime/workflows";
 import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";

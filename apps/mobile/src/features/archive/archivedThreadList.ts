@@ -1,18 +1,18 @@
-import type { ArchivedSnapshotEntry } from "@t4tools/client-runtime/state/threads";
+import type { ArchivedSnapshotEntry } from "@n9tools/client-runtime/state/threads";
 import {
   scopeProject,
   scopeThreadShell,
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import { threadSearchSubject } from "@t4tools/client-runtime/state/thread-search";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/shell";
+import { threadSearchSubject } from "@n9tools/client-runtime/state/thread-search";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   foldSearchQuery,
   projectSearchPathTerm,
   rankSearchItems,
   scoreThreadSearch,
-} from "@t4tools/shared/paletteSearch";
+} from "@n9tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

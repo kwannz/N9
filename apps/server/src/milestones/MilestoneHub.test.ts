@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { type MilestoneEvent, MilestoneId, ProjectId, RunId, ThreadId } from "@t4tools/contracts";
+import { type MilestoneEvent, MilestoneId, ProjectId, RunId, ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

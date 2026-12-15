@@ -1,4 +1,4 @@
-import { ProjectId, TaskFolder, TaskFolderError, TaskFolderRepository } from "@t4tools/contracts";
+import { ProjectId, TaskFolder, TaskFolderError, TaskFolderRepository } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a

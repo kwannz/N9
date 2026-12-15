@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 
 import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 

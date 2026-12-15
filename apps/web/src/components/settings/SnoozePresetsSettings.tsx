@@ -5,12 +5,12 @@ import {
   MAX_SNOOZE_PRESETS,
   SnoozePresetDay,
   type SnoozePresetSetting,
-} from "@t4tools/contracts/settings";
+} from "@n9tools/contracts/settings";
 import {
   resolveSnoozePreset,
   resolveSnoozePresets,
   snoozePresetId,
-} from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";

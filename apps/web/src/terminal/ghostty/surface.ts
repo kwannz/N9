@@ -1,8 +1,8 @@
-import { resolveEventKeys } from "@t4tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@n9tools/shared/keybindingMatching";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
-} from "@t4tools/shared/threadSearch";
+} from "@n9tools/shared/threadSearch";
 import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {

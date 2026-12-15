@@ -1,11 +1,11 @@
-import { Connection } from "@t4tools/client-runtime/connection";
-import { layerRemoteHttpClient } from "@t4tools/client-runtime/rpc";
-import { PullRequestDiffLoader } from "@t4tools/client-runtime/state/pull-requests";
-import { ShellSnapshotLoader } from "@t4tools/client-runtime/state/shell";
+import { Connection } from "@n9tools/client-runtime/connection";
+import { layerRemoteHttpClient } from "@n9tools/client-runtime/rpc";
+import { PullRequestDiffLoader } from "@n9tools/client-runtime/state/pull-requests";
+import { ShellSnapshotLoader } from "@n9tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";

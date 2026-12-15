@@ -5,8 +5,8 @@ import {
   type VcsRefreshStatusResponse,
   type VcsStatusResult,
   WS_METHODS,
-} from "@t4tools/contracts";
-import { applyGitStatusStreamEvent } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { applyGitStatusStreamEvent } from "@n9tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -620,7 +620,7 @@ export async function readRefExists<E>(
           cwd: target.cwd,
           query: target.name.slice(0, 256),
           includeMatchingRemoteRefs: true,
-          // Only a refresh confirms a ref created outside T4 since the last listing.
+          // Only a refresh confirms a ref created outside N9 since the last listing.
           refresh: cursor === undefined,
           ...(cursor === undefined ? {} : { cursor }),
         },

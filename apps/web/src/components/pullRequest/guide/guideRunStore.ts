@@ -1,4 +1,4 @@
-import type { EnvironmentId, PullRequestRef } from "@t4tools/contracts";
+import type { EnvironmentId, PullRequestRef } from "@n9tools/contracts";
 import { create } from "zustand";
 
 import type { PullRequestDetailTab } from "~/rightPanelStore";

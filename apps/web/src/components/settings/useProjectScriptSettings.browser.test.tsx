@@ -7,8 +7,8 @@ import {
   type ResolvedKeybindingsConfig,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+} from "@n9tools/contracts";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

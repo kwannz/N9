@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canShareWithGuest } from "@t4tools/client-runtime/state/guest-share";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { canShareWithGuest } from "@n9tools/client-runtime/state/guest-share";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 

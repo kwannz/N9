@@ -1,6 +1,6 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { EnvironmentShellStatus } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { EnvironmentShellStatus } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

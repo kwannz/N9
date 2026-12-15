@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import {
   STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
   THEME_PREVIEW_RENDER_SPECS,
-} from "@t4tools/shared/themePreview";
+} from "@n9tools/shared/themePreview";
 import { cn } from "../../lib/utils";
 import {
   getThemeColorsForMode,

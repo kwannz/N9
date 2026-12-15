@@ -106,7 +106,7 @@ export function generateSpeechCatalog(
         size: file.size,
         sha256: file.sha256,
         license: model.license,
-        // T4 selects base languages; the engine's prompt dictionary accepts their short aliases.
+        // N9 selects base languages; the engine's prompt dictionary accepts their short aliases.
         languages,
         benchmark: {
           accuracy,

@@ -1,15 +1,15 @@
 import type {
   ConnectionRouteKind,
   EnvironmentConnectionPhase,
-} from "@t4tools/client-runtime/connection";
-import { linkBackOffer } from "@t4tools/client-runtime/link-batch";
-import { peerLinkHealth, type PeerLinkHealth } from "@t4tools/client-runtime/state/peerLinks";
+} from "@n9tools/client-runtime/connection";
+import { linkBackOffer } from "@n9tools/client-runtime/link-batch";
+import { peerLinkHealth, type PeerLinkHealth } from "@n9tools/client-runtime/state/peerLinks";
 import {
   AuthMcpClientAccess,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type PeerLinkSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
 import { normalizeSearchText } from "~/lib/utils";
@@ -54,7 +54,7 @@ export interface FleetEnvironmentInput {
   readonly hasLinkAddress: boolean;
 }
 
-/** A machine on the user's T4 Connect account that this client has not saved. */
+/** A machine on the user's N9 Connect account that this client has not saved. */
 export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -75,7 +75,7 @@ export type FleetRouteState =
   /** Not dialled: the environment is switched off, or needs an update first. */
   | "idle"
   | "refused"
-  /** A T4 Connect machine this client could add; no route is saved yet. */
+  /** An N9 Connect machine this client could add; no route is saved yet. */
   | "offered";
 
 /** Why an environment can or cannot be the source of a new link. */
@@ -177,7 +177,7 @@ function linking(environment: FleetEnvironmentInput): FleetLinking {
 
 /**
  * One node per machine however often it is named: an environment listed twice, a link repeated
- * in a list, a T4 Connect machine the client also saved, and a link to a machine the client
+ * in a list, an N9 Connect machine the client also saved, and a link to a machine the client
  * knows all land on the same node. Each saved route is its own edge from the client.
  */
 export function buildFleetGraph(input: {

@@ -1,4 +1,5 @@
 import { useAuth } from "@clerk/react";
+import { turnedOnInstance } from "@n9tools/client-runtime/state/local-agents";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
@@ -8,14 +9,14 @@ import type {
   ScopedProjectRef,
   ServerConfig,
   ServerProvider,
-} from "@t4tools/contracts";
-import { vendorCliInstallCommand } from "@t4tools/shared/vendorCliInstall";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { resolveProviderInstanceDisplayName as agentName } from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/contracts";
+import { vendorCliInstallCommand } from "@n9tools/shared/vendorCliInstall";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { resolveProviderInstanceDisplayName as agentName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AgentSessionSource,
   AuthProvidersManageScope,
@@ -28,7 +29,7 @@ import {
   ProviderDriverKind,
   ThreadId,
   withProviderUsageAccess,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
@@ -68,7 +69,6 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
-  turnedOnInstance,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -102,6 +102,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
+import { NoexpAccountCard } from "../settings/NoexpAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -509,7 +510,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, firstClass, found, available } =
+  const { serverConfig, checking, readyCount, noexp, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -531,7 +532,13 @@ function AgentsSection({
 
   // Opened once the finished checks find nothing, since adding an agent is then the task. A first
   // status can be wrong, so this waits for the checks, and a later check never closes it.
-  if (moreOpen === null && !checking && found.length === 0 && firstClass.length === 0) {
+  if (
+    moreOpen === null &&
+    !checking &&
+    noexp.length === 0 &&
+    found.length === 0 &&
+    firstClass.length === 0
+  ) {
     setMoreOpen(true);
   }
   const showMore = moreOpen ?? false;
@@ -737,7 +744,44 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
+        {/* NOEXP leads: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
+        <WelcomeSection title="NOEXP">
+          <div className="space-y-2 py-1">
+            <p className="text-sm text-foreground">
+              <T>Sign in to NOEXP to start chatting right away.</T>{" "}
+              <a
+                href="https://ai.noexp.net"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                <T>Create a NOEXP account</T>
+              </a>
+            </p>
+            {canManageProviders ? (
+              <NoexpAccountCard
+                environmentId={environmentId}
+                onConfigured={() => void refreshProviders({ environmentId, input: {} })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {gt`This connection cannot manage agents.`}
+              </p>
+            )}
+            {noexp.map((provider) => (
+              <AgentRow
+                key={provider.instanceId}
+                provider={provider}
+                state={stateOf(provider)}
+                action={settingsAction(provider, gt`Details`)}
+              />
+            ))}
+          </div>
+        </WelcomeSection>
         <WelcomeSection title={gt`Agents`}>
+          <p className="text-sm leading-10 text-muted-foreground">
+            <T>Or use agents already on this computer</T>
+          </p>
           {firstClass.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
@@ -1613,7 +1657,7 @@ function useProjectImport({
       })),
     ),
   );
-  // Projects already in T4 stay in the list, but reopening the page does not import their
+  // Projects already in N9 stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);

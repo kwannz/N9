@@ -1,11 +1,11 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import type { PullRequestDetail, PullRequestMergeMethod } from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import type { PullRequestDetail, PullRequestMergeMethod } from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { useRef, useState } from "react";

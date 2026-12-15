@@ -1,5 +1,5 @@
-import type { UsageProviderKind } from "@t4tools/contracts";
-import type { DailyTotals } from "@t4tools/shared/usageMerge";
+import type { UsageProviderKind } from "@n9tools/contracts";
+import type { DailyTotals } from "@n9tools/shared/usageMerge";
 
 import { PROVIDER_ORDER } from "./usageProviders";
 

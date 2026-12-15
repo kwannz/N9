@@ -10,7 +10,7 @@ import {
   ThreadId,
   type OrchestrationV2Subagent,
   type OrchestrationV2WorkflowAgent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 export const WORKFLOW_BENCHMARK_THREAD_ID = ThreadId.make("bench-workflow-thread");

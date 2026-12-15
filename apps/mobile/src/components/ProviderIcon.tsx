@@ -5,11 +5,11 @@ import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
-} from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
 
-export { providerInstanceNameLabel } from "@t4tools/client-runtime/state/thread-provider-instance";
-import { resolveOfficialAcpRegistryIconUrl } from "@t4tools/contracts";
+export { providerInstanceNameLabel } from "@n9tools/client-runtime/state/thread-provider-instance";
+import { resolveOfficialAcpRegistryIconUrl } from "@n9tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
@@ -18,7 +18,7 @@ import {
   getProviderClient,
   openRouterIcon,
   xaiIcon,
-} from "@t4tools/client-runtime/provider-clients";
+} from "@n9tools/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;

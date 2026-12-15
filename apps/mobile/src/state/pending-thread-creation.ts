@@ -1,8 +1,8 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import type { LocalThreadMessage } from "@t4tools/client-runtime/work-log/thread-feed";
-import { threadKey } from "@t4tools/client-runtime/state/entities";
-import { asLaunchingThread } from "@t4tools/client-runtime/state/thread-inbox";
-import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t4tools/client-runtime/state/thread-outbox";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import type { LocalThreadMessage } from "@n9tools/client-runtime/work-log/thread-feed";
+import { threadKey } from "@n9tools/client-runtime/state/entities";
+import { asLaunchingThread } from "@n9tools/client-runtime/state/thread-inbox";
+import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@n9tools/client-runtime/state/thread-outbox";
 import { Atom } from "effect/reactivity";
 
 import { m, type MessageResolver } from "../i18n/messages";

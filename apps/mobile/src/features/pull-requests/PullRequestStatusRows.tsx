@@ -1,9 +1,9 @@
-import { parsePullRequestAnchor } from "@t4tools/shared/pullRequestAnchor";
+import { parsePullRequestAnchor } from "@n9tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t4tools/contracts";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import type { PullRequestAction, PullRequestDetail } from "@n9tools/contracts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
 import { PR_ROW_LAYOUT, PR_DISCLOSURE_ENTER, PR_ROW_EXIT } from "./pullRequestAnimations";

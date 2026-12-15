@@ -1,5 +1,5 @@
-import { mediaReferenceFileName } from "@t4tools/client-runtime/media-reference";
-import type { PullRequestBodySegment } from "@t4tools/client-runtime/pull-request-markdown";
+import { mediaReferenceFileName } from "@n9tools/client-runtime/media-reference";
+import type { PullRequestBodySegment } from "@n9tools/client-runtime/pull-request-markdown";
 import { msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
 import { m, type MessageResolver } from "../../i18n/messages";

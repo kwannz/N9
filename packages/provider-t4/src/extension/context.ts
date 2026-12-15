@@ -15,6 +15,7 @@ import {
   type CacheObservationLog,
   type FrozenStaticPrefix,
   type InstructionDiagnostic,
+  type InstructionEntry,
   type InstructionReader,
   type InstructionRoots,
   type InstructionSection,
@@ -24,14 +25,16 @@ import {
   type StaticPrefixParts,
   type TurnCacheRecord,
   type TurnCacheUsage,
-} from "@t4tools/harness-core/context";
+} from "@n9tools/harness-core/context";
 
 export interface T4ContextBindingOptions {
   readonly workspaceRoot: string;
   readonly userInstructionRoots?: readonly string[] | undefined;
   readonly staticPrefix?: StaticPrefixParts | undefined;
   /** 入口指令文件（绝对路径）；其 @path 引用按 I6 递归加载。 */
-  readonly entryInstructionPaths?: readonly string[] | undefined;
+  readonly entryInstructionPaths?: readonly (string | InstructionEntry)[] | undefined;
+  /** `@~/x` 引用的展开目录。 */
+  readonly homeDir?: string | undefined;
   /** 路径门控规则；只有已读文件命中时才会读取规则正文。 */
   readonly ruleSources?: readonly PathGatedRuleSource[] | undefined;
   readonly reader: InstructionReader;
@@ -59,7 +62,8 @@ export class T4ContextBinding {
   readonly prefix: FrozenStaticPrefix;
   private readonly roots: InstructionRoots;
   private readonly reader: InstructionReader;
-  private readonly entryInstructionPaths: readonly string[];
+  private readonly entryInstructionPaths: readonly (string | InstructionEntry)[];
+  private readonly homeDir: string | undefined;
   private readonly initialRuleSources: readonly PathGatedRuleSource[];
   private pendingSources: PathGatedRuleSource[];
   private instructionSections: readonly InstructionSection[] = [];
@@ -80,6 +84,7 @@ export class T4ContextBinding {
     };
     this.reader = options.reader;
     this.entryInstructionPaths = options.entryInstructionPaths ?? [];
+    this.homeDir = options.homeDir;
     this.initialRuleSources = [...(options.ruleSources ?? [])];
     this.pendingSources = [...this.initialRuleSources];
   }
@@ -106,7 +111,12 @@ export class T4ContextBinding {
   }
 
   async loadInstructions(): Promise<readonly InstructionDiagnostic[]> {
-    const loaded = await loadInstructionTree(this.reader, this.roots, this.entryInstructionPaths);
+    const loaded = await loadInstructionTree(
+      this.reader,
+      this.roots,
+      this.entryInstructionPaths,
+      this.homeDir === undefined ? {} : { homeDir: this.homeDir },
+    );
     this.instructionSections = loaded.sections;
     this.diagnostics.push(...loaded.diagnostics);
     return loaded.diagnostics;

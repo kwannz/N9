@@ -30,7 +30,7 @@ export interface SiteConfig {
   installScripts: boolean;
 }
 
-// TODO(上线前)：以下均为占位值。`.example` 是 RFC 2606 保留域名，不会解析到任何真实站点。
+// 以下均为占位值，上线前替换。`.example` 是 RFC 2606 保留域名，不会解析到任何真实站点。
 export const SITE = {
   origin: "https://n9.example",
   name: "N9",
@@ -60,3 +60,10 @@ export const NPM_PACKAGE_URL = SITE.channels.npmPackage
   ? `https://www.npmjs.com/package/${SITE.channels.npmPackage}`
   : undefined;
 export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_URL);
+
+export const NOEXP_URL = "https://ai.noexp.net";
+export const NOEXP_LEGAL = {
+  terms: `${NOEXP_URL}/legal/terms.html`,
+  privacy: `${NOEXP_URL}/legal/privacy.html`,
+  refunds: `${NOEXP_URL}/legal/refunds.html`,
+} as const;

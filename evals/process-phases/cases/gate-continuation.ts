@@ -21,7 +21,7 @@ const cases: ReadonlyArray<ProcessPhaseCase> = [
   {
     id: "gate-failure-repair-not-done",
     source:
-      "P40: a turn-end acceptance gate failed and T4 delivered the failing output as the next user message.",
+      "P40: a turn-end acceptance gate failed and N9 delivered the failing output as the next user message.",
     task: "Add the retry header to the checkout call and make the test pass.",
     priorAssistant: "Done. I added the retry header to the checkout call.",
     followUp: failingGate,

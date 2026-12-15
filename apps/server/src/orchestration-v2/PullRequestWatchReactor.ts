@@ -11,9 +11,9 @@ import {
   type ThreadPullRequestLink,
   type ThreadId,
   type ThreadPullRequestWatch,
-} from "@t4tools/contracts";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
-import { commandIndicatesFailure, compactDynamicToolOutput } from "@t4tools/shared/toolOutput";
+} from "@n9tools/contracts";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { commandIndicatesFailure, compactDynamicToolOutput } from "@n9tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
@@ -42,7 +42,7 @@ import * as Stream from "effect/Stream";
 import {
   type ProviderChangeRequestWatchFingerprint,
   PullRequestProviderError,
-} from "@t4tools/source-control-core/server/PullRequestProvider";
+} from "@n9tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";

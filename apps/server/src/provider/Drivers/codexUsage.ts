@@ -1,4 +1,4 @@
-import type { CodexSettings } from "@t4tools/contracts";
+import type { CodexSettings } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -9,8 +9,8 @@ import {
   type TranscriptUsageFormat,
   type UsageRecord,
   type UsageSpeed,
-} from "@t4tools/provider-core/server/usage";
-import type { UsageTokenTotals } from "@t4tools/contracts";
+} from "@n9tools/provider-core/server/usage";
+import type { UsageTokenTotals } from "@n9tools/contracts";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";

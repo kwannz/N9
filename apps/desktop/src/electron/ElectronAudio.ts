@@ -2,7 +2,7 @@
 import * as NodeProcess from "node:process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { app, type Details, type Event } from "electron";
 
 class AudioServiceRestartError extends Schema.TaggedError<AudioServiceRestartError>()(

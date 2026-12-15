@@ -5,8 +5,8 @@ import {
   duoHoldOrientation,
   type DuoCommand,
   type DuoControlState,
-} from "@t4tools/client-runtime/device/duo-control";
-import type { DeviceScreenSize } from "@t4tools/client-runtime/device/stream";
+} from "@n9tools/client-runtime/device/duo-control";
+import type { DeviceScreenSize } from "@n9tools/client-runtime/device/stream";
 import { DeviceDuoGlyph } from "./DeviceDuoGlyph";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";

@@ -1,8 +1,8 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as HttpObservability from "@t4tools/shared/httpObservability";
-import { makeLocalFileTracer, makeTraceSink } from "@t4tools/shared/observability";
-import * as SharedObservability from "@t4tools/shared/observability";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as HttpObservability from "@n9tools/shared/httpObservability";
+import { makeLocalFileTracer, makeTraceSink } from "@n9tools/shared/observability";
+import * as SharedObservability from "@n9tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";

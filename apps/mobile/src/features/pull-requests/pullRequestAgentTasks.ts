@@ -1,7 +1,7 @@
-import type { PullRequestAgentTask } from "@t4tools/client-runtime/pull-request-agent-tasks";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import type { PullRequestAgentTask } from "@n9tools/client-runtime/pull-request-agent-tasks";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
-import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@t4tools/contracts";
+import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@n9tools/contracts";
 import { msg, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

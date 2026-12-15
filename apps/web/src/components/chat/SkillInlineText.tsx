@@ -1,9 +1,9 @@
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t4tools/contracts";
-import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
+import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@n9tools/contracts";
+import { formatProviderSkillDisplayName } from "@n9tools/shared/inlineSkills";
 import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
-import { matchInlineSkills } from "@t4tools/shared/inlineSkills";
+import { matchInlineSkills } from "@n9tools/shared/inlineSkills";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";

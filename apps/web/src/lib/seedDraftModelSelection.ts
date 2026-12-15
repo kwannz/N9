@@ -1,6 +1,6 @@
-import type { ScopedProjectRef } from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t4tools/shared/usageLimits";
+import type { ScopedProjectRef } from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";

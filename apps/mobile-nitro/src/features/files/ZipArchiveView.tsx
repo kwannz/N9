@@ -1,18 +1,18 @@
-import { filePreviewResponseSize, readFilePreviewSize } from "@t4tools/client-runtime/file-preview";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+import { filePreviewResponseSize, readFilePreviewSize } from "@n9tools/client-runtime/file-preview";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
   boundedZip,
-} from "@t4tools/client-runtime/zip/bounded-zip";
-import { isZipError } from "@t4tools/client-runtime/zip/error";
-import { zipErrorText } from "@t4tools/client-runtime/zip/error-messages";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
+} from "@n9tools/client-runtime/zip/bounded-zip";
+import { isZipError } from "@n9tools/client-runtime/zip/error";
+import { zipErrorText } from "@n9tools/client-runtime/zip/error-messages";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@n9tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
-} from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";

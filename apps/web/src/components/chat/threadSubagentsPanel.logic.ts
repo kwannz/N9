@@ -1,13 +1,13 @@
-import type { ThreadStructure } from "@t4tools/client-runtime/state/models";
-import type { RuntimeSubagent } from "@t4tools/client-runtime/state/subagentRuntime";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/models";
+import type { RuntimeSubagent } from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   isSubagentShellActive,
   resolveOverviewSubagentStopTarget,
   resolveShellReconciledSubagentTiming,
   type OverviewSubagentStopTarget,
   type SubagentShellTimingSource,
-} from "@t4tools/client-runtime/state/thread-subagents";
-import { resolveActiveThreadRun } from "@t4tools/client-runtime/state/thread-workflows";
+} from "@n9tools/client-runtime/state/thread-subagents";
+import { resolveActiveThreadRun } from "@n9tools/client-runtime/state/thread-workflows";
 import {
   isOrchestrationV2WorkActive,
   type NodeId,
@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;

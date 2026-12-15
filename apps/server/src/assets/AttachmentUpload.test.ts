@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t4tools/contracts";
+import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

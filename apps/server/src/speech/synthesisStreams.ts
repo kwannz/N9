@@ -7,7 +7,7 @@ import {
   type SpeechSynthesisRequest,
   type SpeechSynthesisTimings,
   type SpeechSynthesisWord,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

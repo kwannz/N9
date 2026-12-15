@@ -6,8 +6,8 @@ import {
   type PullRequestSummary,
   type ThreadId,
   type ThreadLinkedPullRequest,
-} from "@t4tools/contracts";
-import { makeDrainableWorker } from "@t4tools/shared/DrainableWorker";
+} from "@n9tools/contracts";
+import { makeDrainableWorker } from "@n9tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -2,7 +2,7 @@ import * as NodeModule from "node:module";
 import * as React from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({

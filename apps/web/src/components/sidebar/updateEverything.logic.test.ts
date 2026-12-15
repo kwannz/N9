@@ -1,4 +1,4 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t4tools/contracts";
+import { EnvironmentId, type ServerSelfUpdateCapability } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

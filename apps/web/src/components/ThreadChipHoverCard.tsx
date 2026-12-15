@@ -1,5 +1,5 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 

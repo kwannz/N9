@@ -37,24 +37,24 @@ import {
   ProviderInstanceId,
   type RunId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   AgentOutcome,
   AgentPort,
   AgentRequest,
   JsonValue,
-} from "@t4tools/dynamic-workflow/hooks";
-import type { JournalEntry } from "@t4tools/dynamic-workflow/journal";
+} from "@n9tools/dynamic-workflow/hooks";
+import type { JournalEntry } from "@n9tools/dynamic-workflow/journal";
 import {
   computeDefaultConcurrency,
   MAX_AGENT_CALLS_PER_RUN,
-} from "@t4tools/dynamic-workflow/limits";
-import { preflight } from "@t4tools/dynamic-workflow/preflight";
+} from "@n9tools/dynamic-workflow/limits";
+import { preflight } from "@n9tools/dynamic-workflow/preflight";
 import {
   startWorkflow,
   type DynamicWorkflowRun as RuntimeRun,
   type DynamicWorkflowRunResult,
-} from "@t4tools/dynamic-workflow/runtime";
+} from "@n9tools/dynamic-workflow/runtime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -626,7 +626,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const store = makeStore(sql);
   const managedRoot = NodePath.join(config.stateDir, "dynamic-workflows");
-  // D13：个人级写在 T4 主目录的 dynamic-workflows/；~/.claude/workflows/ 只读兼容。
+  // D13：个人级写在 N9 主目录的 dynamic-workflows/；~/.claude/workflows/ 只读兼容。
   const personalRoot = personalWorkflowDirectory(
     config.baseDir ?? NodePath.dirname(config.stateDir),
   );
@@ -920,7 +920,7 @@ const make = Effect.gen(function* () {
     },
   });
 
-  /** 项目位置在前，个人 T4 与 `~/.claude` 在后；同名时项目级优先。 */
+  /** 项目位置在前，个人 N9 与 `~/.claude` 在后；同名时项目级优先。 */
   const savedLocationsFor = Effect.fn("DynamicWorkflowService.savedLocationsFor")(function* (
     projectRoot: string,
     workingDirectory: string,

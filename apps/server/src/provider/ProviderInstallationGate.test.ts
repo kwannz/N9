@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId } from "@n9tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

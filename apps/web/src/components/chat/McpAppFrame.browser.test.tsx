@@ -1,11 +1,11 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   injectMcpAppDocumentBootstrap,
   MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_DOCUMENT_TIMEOUT_MS,
-} from "@t4tools/shared/mcpApp";
+} from "@n9tools/shared/mcpApp";
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";

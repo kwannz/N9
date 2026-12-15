@@ -1,5 +1,5 @@
-import type { IssueCandidatesTarget } from "@t4tools/client-runtime/state/issues";
-import type { DefaultBranchConfirmableAction } from "@t4tools/client-runtime/state/vcs";
+import type { IssueCandidatesTarget } from "@n9tools/client-runtime/state/issues";
+import type { DefaultBranchConfirmableAction } from "@n9tools/client-runtime/state/vcs";
 import type {
   AssetResource,
   EnvironmentId,
@@ -11,7 +11,7 @@ import type {
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -333,6 +333,7 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  GlobalInstructions: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

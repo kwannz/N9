@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { EnvironmentId } from "@t4tools/contracts";
-import type { RelayHostRequestStatus } from "@t4tools/contracts/relay";
-import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP, verifyRelayJwt } from "@t4tools/shared/relayJwt";
+import type { EnvironmentId } from "@n9tools/contracts";
+import type { RelayHostRequestStatus } from "@n9tools/contracts/relay";
+import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP, verifyRelayJwt } from "@n9tools/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -109,7 +109,7 @@ it.effect("needs a fresh request when the approval was spent without a local lin
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
     const failed = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(failed?.status, "failed");
-    assert.include(failed?.lastError ?? "", "t4 connect --for");
+    assert.include(failed?.lastError ?? "", "n9 connect --for");
 
     // A link made another way withdraws a still-open request instead of linking twice.
     relay.state.status = "pending";

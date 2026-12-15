@@ -4,8 +4,8 @@ import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   type EnvironmentId,
   type ThreadId,
-} from "@t4tools/contracts";
-import { formatComposerContextReference } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/contracts";
+import { formatComposerContextReference } from "@n9tools/shared/composerContextReferences";
 import { msg, T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";

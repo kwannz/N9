@@ -5,8 +5,8 @@ import {
   createReadAloudController,
   type SpeechPlayback,
   type SpokenWord,
-} from "@t4tools/client-runtime/read-aloud";
-import { spokenWordAt } from "@t4tools/shared/read-aloud";
+} from "@n9tools/client-runtime/read-aloud";
+import { spokenWordAt } from "@n9tools/shared/read-aloud";
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";

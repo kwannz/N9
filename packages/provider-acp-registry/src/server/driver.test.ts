@@ -5,11 +5,11 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
   type ServerProvider,
-} from "@t4tools/contracts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+} from "@n9tools/contracts";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

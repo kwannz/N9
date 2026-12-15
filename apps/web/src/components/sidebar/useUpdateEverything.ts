@@ -1,7 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionErrorText } from "@t4tools/client-runtime/connection";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
+import { connectionErrorText } from "@n9tools/client-runtime/connection";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 

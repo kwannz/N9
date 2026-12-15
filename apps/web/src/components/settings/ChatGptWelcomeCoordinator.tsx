@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { usesChatGptSharing } from "@t4tools/shared/usageLimits";
+import { usesChatGptSharing } from "@n9tools/shared/usageLimits";
 import { T, Var } from "gt-react";
 import { useState } from "react";
 import { environmentPresentations } from "../../state/presentation";

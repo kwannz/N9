@@ -4,21 +4,21 @@
  * 核心不变量：无可写目标不渲染表单；blocker 恒去自环去重；成功后刷新列表再返回。
  */
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
   type ProjectId as ProjectIdType,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   initialCreateTarget,
   localCreateTargets,
   parseBlockerKeyText,
   toggleBlockerKey,
   type LocalCreateTarget,
-} from "@t4tools/shared/issueDependencies";
+} from "@n9tools/shared/issueDependencies";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

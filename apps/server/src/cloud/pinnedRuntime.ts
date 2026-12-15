@@ -27,13 +27,13 @@ import {
   parseChecksums,
   resolveConfiguredReleaseFeedUrl,
   resolveTrustedReleaseFeedUrl,
-} from "@t4tools/shared/cliRelease";
+} from "@n9tools/shared/cliRelease";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as HttpObservability from "@t4tools/shared/httpObservability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as HttpObservability from "@n9tools/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { windowsPowerShellPath } from "@t4tools/shared/windowsSystem";
+import { windowsPowerShellPath } from "@n9tools/shared/windowsSystem";
 import {
   isExactServiceVersion,
   parseServiceState,
@@ -697,7 +697,7 @@ export const resolveLauncherPath = Effect.gen(function* () {
 });
 
 /**
- * `t4 update` repoints the launcher it was started through, which may be on neither PATH nor the
+ * `n9 update` repoints the launcher it was started through, which may be on neither PATH nor the
  * default bin dir. Unrecorded, the next prune would remove the runtime it now points at.
  */
 export const recordPinnedRuntimeLauncher = Effect.fn("cloud.pinned_runtime.record_launcher")(
@@ -728,7 +728,7 @@ export function isVersionExecutable(
   return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]t4(?:\.exe)?$/i.test(relative);
 }
 
-/** The executable a `t4.cmd` shim written by the install script or `t4 update` runs. */
+/** The executable a `t4.cmd` shim written by the install script or `n9 update` runs. */
 export const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
 
 /** Like {@link windowsShimTarget}, but only for a shim exactly as written; never a user's wrapper. */
@@ -736,7 +736,7 @@ export const generatedWindowsShimTarget = (contents: string) =>
   /^@echo off\r?\n"([^"]+)" %\*\s*$/.exec(contents)?.[1];
 
 /**
- * The `t4` script the install scripts and `t4 update` write on macOS and Linux. Exec by absolute
+ * The `t4` script the install scripts and `n9 update` write on macOS and Linux. Exec by absolute
  * path: through a symlink, argv0 is the link, and the Cursor SDK looks for its helpers beside it.
  */
 export const posixLauncherScript = (executable: string) =>
@@ -775,7 +775,7 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
     if (Option.isSome(linkTarget)) {
       const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      // The link and the T4 home may name the same directory through different symlinks.
+      // The link and the N9 home may name the same directory through different symlinks.
       const realDir = yield* realPath(path.dirname(resolved));
       const intoVersionsDir =
         isVersionExecutable(path, input.versionsDir, resolved) ||
@@ -852,7 +852,7 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
   Effect.scoped,
 );
 
-/** Where the `t4` launchers written by the install scripts and `t4 update` point. */
+/** Where the `t4` launchers written by the install scripts and `n9 update` point. */
 const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targets")(function* (
   baseDir: string,
 ) {
@@ -886,7 +886,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
       platform === "win32"
         ? yield* fs.readFileString(launcher).pipe(
             Effect.map(windowsShimTarget),
-            // The shim may name the T4 home through a junction; process lists name the real path.
+            // The shim may name the N9 home through a junction; process lists name the real path.
             Effect.flatMap((shimTarget) =>
               shimTarget === undefined
                 ? Effect.undefined
@@ -894,7 +894,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
             ),
             Effect.orElseSucceed(() => undefined),
           )
-        : // Fully resolved, through chained links and a symlinked T4 home alike.
+        : // Fully resolved, through chained links and a symlinked N9 home alike.
           yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined));
     if (resolved === undefined) continue;
     const scriptTarget =
@@ -930,7 +930,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
 
 /**
  * Resolved executables rather than command lines: a server started through the `t4` symlink
- * shows up as `t4 serve`, possibly from another T4 home that runs this home's runtimes. Windows
+ * shows up as `n9 serve`, possibly from another N9 home that runs this home's runtimes. Windows
  * has no symlink launcher, and its `t4.cmd` shim runs the absolute path, so command lines do there.
  */
 const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")(function* () {
@@ -1055,7 +1055,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     ...(yield* shellLauncherTargets(input.baseDir)),
     ...input.references,
   ].map(foldCase);
-  // Process executables are resolved, so they name the real path of a symlinked T4 home.
+  // Process executables are resolved, so they name the real path of a symlinked N9 home.
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));

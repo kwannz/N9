@@ -9,7 +9,7 @@ import {
   type RoomTellHandoff,
   type RoomTimelineItem,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 /** 一次渲染的条目上限：房间很长时只画最新的一段，避免长列表拖慢首屏。 */
 export const ROOM_TIMELINE_RENDER_LIMIT = 300;

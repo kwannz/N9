@@ -18,13 +18,13 @@ import * as Schema from "effect/Schema";
 import {
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
-} from "@t4tools/contracts";
-import * as NetService from "@t4tools/shared/Net";
-import { DEFAULT_SIGNAL_EXPORT } from "@t4tools/shared/observability";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
+} from "@n9tools/contracts";
+import * as NetService from "@n9tools/shared/Net";
+import { DEFAULT_SIGNAL_EXPORT } from "@n9tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import packageJson from "../../package.json" with { type: "json" };
 import { ServiceLauncherHostProcess } from "../cloud/serviceLauncherClient.ts";
 import {
@@ -179,7 +179,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Effect.result,
     );
 
-  it.effect("refuses a manual web launch while a lock-aware server owns the T4 home", () =>
+  it.effect("refuses a manual web launch while a lock-aware server owns the N9 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -624,7 +624,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         privateNetworkOnly: true,
       });
       // Without the launcher's IPC channel the context was inherited, e.g. by
-      // `t4 serve` started from an agent inside the service.
+      // `n9 serve` started from an agent inside the service.
       expect(yield* resolveHost({ connected: false })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,

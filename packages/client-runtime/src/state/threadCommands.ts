@@ -1,4 +1,4 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t4tools/contracts";
+import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@n9tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import {

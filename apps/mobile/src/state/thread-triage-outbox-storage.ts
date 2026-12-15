@@ -1,7 +1,7 @@
 import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStorageError,
-} from "@t4tools/client-runtime/platform";
+} from "@n9tools/client-runtime/platform";
 import * as Effect from "effect/Effect";
 
 import { writeFileAtomically } from "../lib/atomic-file";

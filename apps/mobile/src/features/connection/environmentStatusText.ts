@@ -2,8 +2,8 @@ import {
   connectionErrorText,
   connectionStatusText,
   type EnvironmentConnectionPresentation,
-} from "@t4tools/client-runtime/connection";
-import type { MarkedText } from "@t4tools/client-runtime/errors";
+} from "@n9tools/client-runtime/connection";
+import type { MarkedText } from "@n9tools/client-runtime/errors";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 

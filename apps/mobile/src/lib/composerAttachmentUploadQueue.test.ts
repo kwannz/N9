@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));

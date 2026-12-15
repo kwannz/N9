@@ -1,20 +1,20 @@
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t4tools/contracts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@n9tools/contracts";
 import {
   makeLocalFileTracer,
   makeTraceSink,
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
   type SignalExport,
-} from "@t4tools/shared/observability";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as SharedObservability from "@t4tools/shared/observability";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { releaseChannelOf, releaseResourceAttributes } from "@t4tools/shared/releaseResource";
+} from "@n9tools/shared/observability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as SharedObservability from "@n9tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { releaseChannelOf, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
 import {
   parsePersistedServerObservabilitySettings,
   type PersistedServerObservabilitySettings,
-} from "@t4tools/shared/serverSettings";
+} from "@n9tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -65,7 +65,7 @@ export class DesktopBackendOutputLogFactory extends Context.Service<
   {
     readonly forInstance: (id: string) => Effect.Effect<DesktopBackendOutputLogShape>;
   }
->()("@t4tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
+>()("@n9tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
 const textEncoder = new TextEncoder();
 

@@ -9,14 +9,14 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   initialCreateTarget,
   localCreateTargets,
   parseBlockerKeyText,
   toggleBlockerKey,
   type LocalCreateTarget,
-} from "@t4tools/shared/issueDependencies";
+} from "@n9tools/shared/issueDependencies";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

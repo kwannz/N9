@@ -5,10 +5,10 @@ import {
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
-} from "@t4tools/contracts";
-import { RelayOkResponse } from "@t4tools/contracts/relay";
-import * as RelayClient from "@t4tools/shared/relayClient";
-import { withRelayClientTracing } from "@t4tools/shared/relayTracing";
+} from "@n9tools/contracts";
+import { RelayOkResponse } from "@n9tools/contracts/relay";
+import * as RelayClient from "@n9tools/shared/relayClient";
+import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -333,7 +333,7 @@ const CLOUD_CLI_REACHABILITY_TIMEOUT = Duration.seconds(30);
 const CLOUD_CLI_REACHABILITY_WAIT = Duration.seconds(60);
 const CLOUD_CLI_REACHABILITY_RETRY = Duration.seconds(5);
 
-/** Asks the running server to check T4 Connect now. `null` when no server answers. */
+/** Asks the running server to check N9 Connect now. `null` when no server answers. */
 const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
@@ -361,7 +361,7 @@ function formatAlertBox(text: string): string {
 }
 
 /**
- * Waits for the server that `t4 connect` just started to prove other devices
+ * Waits for the server that `n9 connect` just started to prove other devices
  * can reach it, so a broken tunnel fails setup instead of looking green.
  */
 export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(function* () {
@@ -381,7 +381,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check N9 Connect\n  The N9 server on this machine did not answer.\n  Fix: run `t4 service status`, then `t4 connect status`."
+        ? "✕ Could not check N9 Connect\n  The N9 server on this machine did not answer.\n  Fix: run `n9 service status`, then `n9 connect status`."
         : formatReachabilityFailure(last),
     ),
   );
@@ -438,7 +438,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
 /**
  * Prints the local disconnect outcome, then whether the relay record was revoked.
  * A missing CLI login or a failed relay DELETE leaves that record registered, so
- * those outcomes warn to deregister it from the T4 Connect account page.
+ * those outcomes warn to deregister it from the N9 Connect account page.
  */
 const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_results")(
   function* (input: {
@@ -474,11 +474,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : "Could not revoke the relay-side environment record yet.\nRun `t4 connect unlink` again when the relay is reachable, or deregister it from the N9 Connect page of your N9 account.",
+          : "Could not revoke the relay-side environment record yet.\nRun `n9 connect unlink` again when the relay is reachable, or deregister it from the N9 Connect page of your N9 account.",
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        "The relay-side environment record was not revoked.\nDeregister it from the N9 Connect page of your N9 account, or run `t4 connect login` and retry.",
+        "The relay-side environment record was not revoked.\nDeregister it from the N9 Connect page of your N9 account, or run `n9 connect login` and retry.",
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -519,7 +519,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 
   if (options.clearAuthorization) {
     yield* Console.log(
-      "Signed out of N9 Connect locally.\nThe background service is managed separately with `t4 service`.",
+      "Signed out of N9 Connect locally.\nThe background service is managed separately with `n9 service`.",
     );
   }
   return liveResult;
@@ -586,7 +586,7 @@ function formatRelayClientReady(version: string): string {
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
-  /** For `t4 up`, where the user already chose T4 Connect: install it quietly, without asking. */
+  /** For `n9 up`, where the user already chose N9 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
@@ -833,7 +833,7 @@ const connectLogoutCommand = Command.make("logout", {
   ),
 );
 
-// `t4 connect` itself is `t4 up --connect`, in up.ts.
+// `n9 connect` itself is `n9 up --connect`, in up.ts.
 export const connectSubcommands = [
   connectLoginCommand,
   connectLinkCommand,

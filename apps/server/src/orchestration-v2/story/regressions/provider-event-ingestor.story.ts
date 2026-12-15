@@ -5,8 +5,8 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
-} from "@t4tools/contracts";
-import { toolOutputImages } from "@t4tools/shared/toolOutput";
+} from "@n9tools/contracts";
+import { toolOutputImages } from "@n9tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +24,7 @@ const layerGit = GitVcsDriver.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-/** A real git worktree on `branch`, as T4 creates for a thread before renaming its branch. */
+/** A real git worktree on `branch`, as N9 creates for a thread before renaming its branch. */
 const makeWorktree = Effect.fn("ProviderEventIngestorRegressions.makeWorktree")(function* (
   branch: string,
 ) {
@@ -310,7 +310,7 @@ describe("Regressions: Provider Event Ingestion", () => {
       const child = Thread.ref(`worktree-child-${renamed ? "renamed" : "kept"}`);
       const branch = renamed ? "t4/abcd1234" : "child-feature";
       const worktree = yield* makeWorktree(branch);
-      // T4 renamed the temporary branch before this child's creation committed.
+      // N9 renamed the temporary branch before this child's creation committed.
       if (renamed) yield* worktree.renameBranch("generated-branch");
       return yield* story(
         Story.when(Thread.create(parent, { branch, worktreePath: worktree.worktreePath })),

@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@t4tools/contracts";
+import type { DesktopBridge } from "@n9tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

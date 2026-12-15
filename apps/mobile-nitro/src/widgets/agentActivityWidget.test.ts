@@ -1,5 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t4tools/contracts/relay";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import type { RelayAgentActivityAggregateState } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "vite-plus/test";
 import {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,

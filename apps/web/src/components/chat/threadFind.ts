@@ -3,7 +3,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;

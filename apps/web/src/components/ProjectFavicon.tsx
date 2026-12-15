@@ -1,8 +1,8 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
-} from "@t4tools/shared/projectFavicon";
+} from "@n9tools/shared/projectFavicon";
 import { FolderCodeIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";

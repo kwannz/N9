@@ -6,9 +6,9 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
-} from "@t4tools/client-runtime/state/thread-requests";
-import type { ProviderApprovalDecision, RuntimeRequestId } from "@t4tools/contracts";
-import { createHitstopGate, type HitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
+} from "@n9tools/client-runtime/state/thread-requests";
+import type { ProviderApprovalDecision, RuntimeRequestId } from "@n9tools/contracts";
+import { createHitstopGate, type HitstopGate } from "@n9tools/client-runtime/ux/hitstopGate";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import {
@@ -89,7 +89,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   useEffect(() => () => noteRowCollapsed(), []);
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   const collapsible = isLongCommandApproval(approval);
-  // T4's own question reads as the app asking: a plain sentence, then what it names.
+  // N9's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";

@@ -7,8 +7,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t4tools/contracts";
-import { VcsUnsupportedOperationError } from "@t4tools/contracts";
+import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@n9tools/contracts";
+import { VcsUnsupportedOperationError } from "@n9tools/contracts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";

@@ -5,16 +5,16 @@ import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { safeErrorLogAttributes } from "@t4tools/client-runtime/errors";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadStructure } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/runtime";
+import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadStructure } from "@n9tools/client-runtime/state/shell";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
   type RunId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -48,7 +48,7 @@ import {
   branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
-} from "@t4tools/client-runtime/state/revisionedQuery";
+} from "@n9tools/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import {
@@ -61,9 +61,9 @@ import {
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { isTestChangedFile } from "@t4tools/shared/changedFileKind";
-import { workspaceRelativeFilePath } from "@t4tools/shared/path";
-import { isWorkspaceImagePreviewPath } from "@t4tools/shared/mediaPreview";
+import { isTestChangedFile } from "@n9tools/shared/changedFileKind";
+import { workspaceRelativeFilePath } from "@n9tools/shared/path";
+import { isWorkspaceImagePreviewPath } from "@n9tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
 import { workspaceAssetResource } from "./files/filePreviewMode";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
@@ -141,7 +141,7 @@ import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { FileSurfaceOversizedNotice } from "./files/fileSurfaceChrome";
-import { projectCommitUrl } from "@t4tools/client-runtime/change-request-links";
+import { projectCommitUrl } from "@n9tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
@@ -149,7 +149,7 @@ import {
   threadGitRepositories,
   turnDiffSections,
   type TurnDiffSection,
-} from "@t4tools/client-runtime/state/thread-repositories";
+} from "@n9tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
 
 type DiffThemeType = "light" | "dark";
@@ -952,7 +952,7 @@ export default function DiffPanel({
   const refreshBranchDiffPreview = refreshPreviewQuery;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
 
-  // The panel stays mounted while hidden, and edits made outside T4 bump no mutation id, so
+  // The panel stays mounted while hidden, and edits made outside N9 bump no mutation id, so
   // showing it revalidates the diff; that also stands in for focus events missed while hidden.
   // A git diff is too costly to repeat on a timer nobody asked for. A diff read within the floor,
   // such as a mutation's refetch while hidden, already counts as that revalidation.

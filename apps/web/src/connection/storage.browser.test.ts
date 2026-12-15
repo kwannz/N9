@@ -1,6 +1,6 @@
-import { Persistence } from "@t4tools/client-runtime/platform";
-import { EnvironmentQueryStore } from "@t4tools/client-runtime/state/query-persistence";
-import { EnvironmentId } from "@t4tools/contracts";
+import { Persistence } from "@n9tools/client-runtime/platform";
+import { EnvironmentQueryStore } from "@n9tools/client-runtime/state/query-persistence";
+import { EnvironmentId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

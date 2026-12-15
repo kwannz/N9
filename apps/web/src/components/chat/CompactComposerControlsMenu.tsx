@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@t4tools/contracts";
+import type { RuntimeMode } from "@n9tools/contracts";
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";

@@ -4,12 +4,12 @@
 
 ## What works
 
-- `vp run dev` (open the printed pairing URL through the forwarded web port; in browser Codespaces, pass the forwarded origin via `T4CODE_DEV_ALLOWED_ORIGINS` if rejected).
+- `vp run dev` (open the printed pairing URL through the forwarded web port; in browser Codespaces, pass the forwarded origin via `N9_DEV_ALLOWED_ORIGINS` if rejected).
 - Linux CI checks: focused `vp test run <files>`, `vp run check <paths>`, `vp run build:desktop`, and the resource-monitor Cargo build and tests.
 
 ## State and caching
 
-`T4CODE_HOME` points at the workspace's gitignored `.t4`. Named Docker volumes hold the pnpm store and root `node_modules` so container rebuilds stay fast and off slow host bind mounts. The host sees an empty `node_modules`; run tooling inside the container.
+`N9_HOME` points at the workspace's gitignored `.t4`. Named Docker volumes hold the pnpm store and root `node_modules` so container rebuilds stay fast and off slow host bind mounts. The host sees an empty `node_modules`; run tooling inside the container.
 
 ## Out of scope
 

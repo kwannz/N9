@@ -1,4 +1,4 @@
-import type { DesktopDiscoveredSshHost } from "@t4tools/contracts";
+import type { DesktopDiscoveredSshHost } from "@n9tools/contracts";
 
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

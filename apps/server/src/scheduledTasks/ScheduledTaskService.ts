@@ -27,7 +27,7 @@ import {
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -35,9 +35,9 @@ import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
@@ -65,8 +65,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
-import { backgroundWorkHoldsCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestRootProviderFailure } from "@t4tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { latestRootProviderFailure } from "@n9tools/shared/orchestrationV2ThreadError";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
@@ -90,8 +90,8 @@ import {
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
-import { withLocalTracing } from "@t4tools/shared/relayTracing";
-import { routineSpan } from "@t4tools/shared/observability";
+import { withLocalTracing } from "@n9tools/shared/relayTracing";
+import { routineSpan } from "@n9tools/shared/observability";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 

@@ -1,5 +1,5 @@
-import type { ThreadStructure } from "@t4tools/client-runtime/state/shell";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   EnvironmentId,
   ChatAttachmentId,
@@ -9,13 +9,13 @@ import {
   RunId,
   ThreadId,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";

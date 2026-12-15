@@ -5,7 +5,7 @@ import type {
   AdvertisedEndpointReachability,
   AdvertisedEndpointSource,
   AdvertisedEndpointStatus,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface CreateAdvertisedEndpointInput {
   readonly id: string;

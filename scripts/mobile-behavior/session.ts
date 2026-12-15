@@ -7,7 +7,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { ThreadId } from "@t4tools/contracts";
+import type { ThreadId } from "@n9tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";

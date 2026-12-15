@@ -1,18 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
-import { cliArchiveTarCommand } from "@t4tools/shared/cliRelease";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+import { cliArchiveTarCommand } from "@n9tools/shared/cliRelease";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import {
   ProviderDriverKind,
   TrimmedNonEmptyString,
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t4tools/shared/nodeRuntime";
-import { resolveCommandPath, resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@n9tools/shared/nodeRuntime";
+import { resolveCommandPath, resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

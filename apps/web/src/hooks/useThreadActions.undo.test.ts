@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";

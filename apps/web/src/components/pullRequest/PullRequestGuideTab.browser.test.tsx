@@ -3,7 +3,7 @@ import {
   ProjectId,
   type PullRequestRef,
   type PullRequestReviewGuide,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

@@ -19,7 +19,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -33,7 +33,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
-import { AgentScope } from "@t4tools/shared/AgentScope";
+import { AgentScope } from "@n9tools/shared/AgentScope";
 import {
   registerActiveRun,
   registerPersistedSubagentStopper,
@@ -46,7 +46,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";

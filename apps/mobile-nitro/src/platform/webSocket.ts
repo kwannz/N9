@@ -1,7 +1,7 @@
 import { T4WebSocket } from "app-t4platform";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t4tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@n9tools/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
 import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 

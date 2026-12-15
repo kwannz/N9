@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { InstructionReader, PathGatedRuleSource } from "@t4tools/harness-core/context";
+import type { InstructionReader, PathGatedRuleSource } from "@n9tools/harness-core/context";
 
 import { createT4ContextBinding } from "./context.ts";
 import {
@@ -49,7 +49,7 @@ const makeBinding = (reader: InstructionReader) =>
     reader,
   });
 
-describe("T4 context binding", () => {
+describe("N9 context binding", () => {
   it("freezes the static prefix once and loads entry instructions", async () => {
     const reader = new MapReader();
     reader.files.set("/ws/AGENTS.md", "root rules");

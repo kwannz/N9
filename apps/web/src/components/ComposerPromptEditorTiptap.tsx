@@ -2,11 +2,11 @@
 // 边界：只负责编辑器交互与内容序列化；草稿存储、查询与撤销缓存在独立模块。
 // 不变量：模式类型从轻量缓存模块导入，避免欢迎页路径一并加载重型编辑器代码。
 import { useNativeFileDrag } from "../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import { isProviderSkillUserInvocable } from "@t4tools/client-runtime/providerSkills";
-import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
+import { isProviderSkillUserInvocable } from "@n9tools/client-runtime/providerSkills";
+import { formatProviderSkillDisplayName } from "@n9tools/shared/inlineSkills";
 import {
   Extension,
   findChildren,
@@ -44,15 +44,15 @@ import {
   type AssistantCitation,
   type ComposerContextClipboardFragment,
   type ServerProviderSkill,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import {
   createContext,
   use,
@@ -138,7 +138,7 @@ import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { fileDisplayName } from "@t4tools/shared/path";
+import { fileDisplayName } from "@n9tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";

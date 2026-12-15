@@ -27,17 +27,17 @@ export interface RelayClientTracingResource {
 }
 
 export class RelayClientTracer extends Context.Reference(
-  "@t4tools/shared/relayTracing/RelayClientTracer",
+  "@n9tools/shared/relayTracing/RelayClientTracer",
   {
     defaultValue: () => Option.none<Tracer.Tracer>(),
   },
 ) {}
 
-class LocalTracer extends Context.Reference("@t4tools/shared/relayTracing/LocalTracer", {
+class LocalTracer extends Context.Reference("@n9tools/shared/relayTracing/LocalTracer", {
   defaultValue: () => Option.none<Tracer.Tracer>(),
 }) {}
 
-/** Export only T4 Connect spans; wrap local work with {@link withLocalTracing}. */
+/** Export only N9 Connect spans; wrap local work with {@link withLocalTracing}. */
 export const withRelayClientTracing = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>

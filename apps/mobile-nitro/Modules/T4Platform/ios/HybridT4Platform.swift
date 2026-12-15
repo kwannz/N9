@@ -10,7 +10,7 @@ internal import UIKit
 internal import UserNotifications
 
 final class HybridT4Platform: HybridT4PlatformSpec {
-  private static let launchLog = OSLog(subsystem: "com.t4tools.nitrotrial", category: .pointsOfInterest)
+  private static let launchLog = OSLog(subsystem: "com.n9tools.nitrotrial", category: .pointsOfInterest)
 
   func markStartupPhase(phase: String) throws {
     os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", phase)
@@ -46,7 +46,7 @@ final class HybridT4Platform: HybridT4PlatformSpec {
     DeviceSignals.shared.networkPathListener = listener
   }
 
-  private static let keychainService = "com.t4tools.nitrotrial.secure-store"
+  private static let keychainService = "com.n9tools.nitrotrial.secure-store"
 
   func randomBytes(length: Double) throws -> ArrayBuffer {
     var bytes = Data(count: Int(length))

@@ -1,16 +1,16 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl } from "@t4tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { connectionCatalogDisplayUrl } from "@n9tools/client-runtime/connection";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   configuredSecretSources,
   secretRequestReference,
-} from "@t4tools/client-runtime/secret-request";
+} from "@n9tools/client-runtime/secret-request";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommand,
-} from "@t4tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t4tools/client-runtime/state/server";
+} from "@n9tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -26,10 +26,10 @@ import {
   type SecretProviderId,
   type SettingsSecretValue,
   type SpeechBenchmarkTier,
-} from "@t4tools/contracts";
-import { formatBytes } from "@t4tools/shared/formatBytes";
-import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t4tools/shared/speech";
-import { cloudSpeechDisclosure } from "@t4tools/shared/speechCopy";
+} from "@n9tools/contracts";
+import { formatBytes } from "@n9tools/shared/formatBytes";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@n9tools/shared/speech";
+import { cloudSpeechDisclosure } from "@n9tools/shared/speechCopy";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";

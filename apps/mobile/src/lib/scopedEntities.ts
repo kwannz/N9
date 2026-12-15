@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
 
 export function scopedProjectKey(environmentId: EnvironmentId, projectId: ProjectId): string {
   return `${environmentId}:${projectId}`;

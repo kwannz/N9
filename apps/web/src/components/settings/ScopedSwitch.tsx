@@ -1,4 +1,4 @@
-import type { ServerSettings } from "@t4tools/contracts";
+import type { ServerSettings } from "@n9tools/contracts";
 import type { ComponentProps } from "react";
 
 import { Switch } from "../ui/switch";

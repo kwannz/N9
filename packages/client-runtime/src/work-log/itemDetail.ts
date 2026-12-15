@@ -2,24 +2,24 @@ import type {
   AssetResource,
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { commandItemOutput } from "@t4tools/shared/commandOutput";
-import { MCP_APP_OUTPUT_KEY } from "@t4tools/shared/mcpApp";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
+} from "@n9tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { commandItemOutput } from "@n9tools/shared/commandOutput";
+import { MCP_APP_OUTPUT_KEY } from "@n9tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
 import {
   collectToolFilePaths,
   isJavaScriptReplTool,
   truncatedCommandNotificationPrefix,
-} from "@t4tools/shared/toolActivity";
+} from "@n9tools/shared/toolActivity";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   toolOutputImageBlocks,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
-import { replaceThreadLinks, threadLinkCandidates } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/toolOutput";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@n9tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;

@@ -1,21 +1,21 @@
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { trimMessageText } from "@t4tools/shared/model";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { trimMessageText } from "@n9tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   type AtomCommand,
   type AtomCommandResult,
   awaitAtomResult,
   reportAtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import { threadFamilyRead, type ThreadFamilyRead } from "@t4tools/client-runtime/state/threads";
-import { deriveThreadTitleSeed } from "@t4tools/client-runtime/operations";
-import { managedRuntimeModeDenial } from "@t4tools/client-runtime/contract-labels";
+} from "@n9tools/client-runtime/state/runtime";
+import { threadFamilyRead, type ThreadFamilyRead } from "@n9tools/client-runtime/state/threads";
+import { deriveThreadTitleSeed } from "@n9tools/client-runtime/operations";
+import { managedRuntimeModeDenial } from "@n9tools/client-runtime/contract-labels";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -24,8 +24,8 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
-} from "@t4tools/contracts";
-import { buildTemporaryWorktreeBranchName } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { buildTemporaryWorktreeBranchName } from "@n9tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

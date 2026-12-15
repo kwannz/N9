@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
@@ -20,7 +20,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type SidebarProjectGroupingMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
@@ -31,14 +31,14 @@ import {
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
-} from "@t4tools/contracts/settings";
+} from "@n9tools/contracts/settings";
 import {
   managedUpdatesDenial,
   managedUpdatesMessage,
-} from "@t4tools/client-runtime/contract-labels";
-import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
-import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
-import { resolvePastedPath } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/contract-labels";
+import { desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import { createModelSelection, pickModelSelection } from "@n9tools/shared/model";
+import { resolvePastedPath } from "@n9tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -130,7 +130,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t4tools/client-runtime/locales";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@n9tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";

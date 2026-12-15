@@ -2,8 +2,8 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesMessage,
   type ManagedPolicyDocument,
-} from "@t4tools/contracts";
-import type { CliReleaseChannel } from "@t4tools/shared/cliRelease";
+} from "@n9tools/contracts";
+import type { CliReleaseChannel } from "@n9tools/shared/cliRelease";
 
 /**
  * The update mirror the policy sends updates to, or `undefined` for the public releases. It wins

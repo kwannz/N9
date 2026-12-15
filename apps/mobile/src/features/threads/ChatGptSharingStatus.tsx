@@ -1,6 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
-import type { ServerProvider } from "@t4tools/contracts";
-import { CHATGPT_USAGE_URL, usesChatGptSharing } from "@t4tools/shared/usageLimits";
+import type { ServerProvider } from "@n9tools/contracts";
+import { CHATGPT_USAGE_URL, usesChatGptSharing } from "@n9tools/shared/usageLimits";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";

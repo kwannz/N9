@@ -1,5 +1,5 @@
-import type { ProjectEntry } from "@t4tools/contracts";
-import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t4tools/shared/searchRanking";
+import type { ProjectEntry } from "@n9tools/contracts";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@n9tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 

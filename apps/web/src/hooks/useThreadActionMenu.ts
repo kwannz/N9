@@ -4,8 +4,8 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -13,14 +13,14 @@ import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { canSnooze, effectiveSnoozed } from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/runtime";
+import { canSnooze, effectiveSnoozed } from "@n9tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -40,8 +40,8 @@ import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { m } from "../i18n/messages";
-import { threadChipCopyTarget } from "@t4tools/client-runtime/thread-reference";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { threadChipCopyTarget } from "@n9tools/client-runtime/thread-reference";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { threadEnvironment } from "../state/threads";
@@ -61,9 +61,9 @@ import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
-import { threadRuntimeCanArchive } from "@t4tools/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@n9tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";

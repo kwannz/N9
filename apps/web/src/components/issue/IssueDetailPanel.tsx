@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { issueEventSentence, issueWriteAccess } from "@t4tools/client-runtime/issue-presentation";
-import { createIssueCommentPager } from "@t4tools/client-runtime/state/issues";
+import { issueEventSentence, issueWriteAccess } from "@n9tools/client-runtime/issue-presentation";
+import { createIssueCommentPager } from "@n9tools/client-runtime/state/issues";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -11,9 +11,9 @@ import {
   issueWriteAfterPicks,
   matchingIssueLabels,
   noIssuePicks,
-} from "@t4tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t4tools/client-runtime/pull-request-selection";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@n9tools/client-runtime/pull-request-selection";
+import { executeAtomQuery, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   IssueAssigneeCandidate,
@@ -28,7 +28,7 @@ import type {
   IssueRef,
   PullRequestRef,
   ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   CheckCircle2Icon,
   CheckIcon,

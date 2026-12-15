@@ -1,5 +1,5 @@
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t4tools/contracts";
-import { recommendSpeechModels } from "@t4tools/shared/speech";
+import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@n9tools/contracts";
+import { recommendSpeechModels } from "@n9tools/shared/speech";
 
 export type SpeechModelSort = "recommended" | "size" | "accuracy" | "speed";
 

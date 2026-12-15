@@ -1,4 +1,4 @@
-// 职责：T4 Harness 的服务端入口：驱动、模型配置、准入探针与 C11 准入缓存的公共出口。
+// 职责：N9 Harness 的服务端入口：驱动、模型配置、准入探针与 C11 准入缓存的公共出口。
 // 边界：modelsConfig 与 settings 的细节留在各自模块；调用方不直接写实例目录。
 // 不变量：驱动 kind 固定为 t4，且与 client 定义使用同一个常量；准入缓存只有一个读写实现。
 export { T4HarnessDriver, type T4HarnessDriverEnv } from "./server/driver.ts";

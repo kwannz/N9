@@ -1,4 +1,4 @@
-import type { WorkflowRunsSnapshot } from "@t4tools/contracts";
+import type { WorkflowRunsSnapshot } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -1,6 +1,6 @@
-import type { PullRequestActivity, PullRequestDetail } from "@t4tools/contracts";
-import type { ReviewGuideGenerationInput } from "@t4tools/provider-core/server/textGeneration";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+import type { PullRequestActivity, PullRequestDetail } from "@n9tools/contracts";
+import type { ReviewGuideGenerationInput } from "@n9tools/provider-core/server/textGeneration";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 
 const SETTLED_REMARK_CHARS = 200;
 

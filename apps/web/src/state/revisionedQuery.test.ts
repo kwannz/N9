@@ -1,6 +1,6 @@
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
-import { revisionedQuery } from "@t4tools/client-runtime/state/revisionedQuery";
+import { revisionedQuery } from "@n9tools/client-runtime/state/revisionedQuery";
 
 // A stand-in query that counts its fetches.
 function setup(readQuery: (cache: Atom.Atom<number>) => Atom.Atom<number> = (cache) => cache) {

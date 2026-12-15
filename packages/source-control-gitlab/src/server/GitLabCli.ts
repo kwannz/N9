@@ -16,18 +16,18 @@ import {
   type SourceControlRepositoryVisibility,
   type VcsError,
   type VcsProcessExitFailureKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { parseGitRemoteHost } from "@t4tools/source-control-core/shared/definition";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { parseGitRemoteHost } from "@n9tools/source-control-core/shared/definition";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
 import {
   decodeGitLabMergeRequestJson,
   decodeGitLabMergeRequestListJson,
   type NormalizedGitLabMergeRequestRecord,
   withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
@@ -363,7 +363,7 @@ export class GitLabCli extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<void, GitLabCliError>;
   }
->()("@t4tools/source-control-gitlab/server/GitLabCli") {}
+>()("@n9tools/source-control-gitlab/server/GitLabCli") {}
 
 // The create-MR endpoint has no draft attribute; GitLab reads the draft marker from the title.
 // Same markers and case rule as glab's `EnsureTitlePrefix`.

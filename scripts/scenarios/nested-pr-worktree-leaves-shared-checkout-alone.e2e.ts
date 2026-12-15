@@ -1,4 +1,4 @@
-import { writeFakeCli } from "@t4tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@n9tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
 import { T4_HOME } from "../e2e.config.ts";

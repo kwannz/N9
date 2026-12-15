@@ -1,9 +1,9 @@
-import type { EnvironmentCloudLinkStateResult } from "@t4tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@n9tools/contracts";
 import type {
   RelayManagedEndpoint,
   RelayManagedEndpointProviderKind,
-} from "@t4tools/contracts/relay";
-import { parseUrl } from "@t4tools/shared/url";
+} from "@n9tools/contracts/relay";
+import { parseUrl } from "@n9tools/shared/url";
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(
@@ -39,8 +39,8 @@ export function cloudChangeReplacesLink(
 const TUNNEL_HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 /**
- * An environment's MCP URL on its T4 Connect tunnel, or null. This machine reports its own
- * tunnel hostname; a saved machine's comes from T4 Connect, and only a tunnel counts there,
+ * An environment's MCP URL on its N9 Connect tunnel, or null. This machine reports its own
+ * tunnel hostname; a saved machine's comes from N9 Connect, and only a tunnel counts there,
  * since a publish-only link registers its local address as `manual`.
  */
 export function t4ConnectMcpUrl(input: {
@@ -58,7 +58,7 @@ export function t4ConnectMcpUrl(input: {
     : null;
 }
 
-/** Where T4 Connect can be turned on for an environment: from here, only by policy, or on its host. */
+/** Where N9 Connect can be turned on for an environment: from here, only by policy, or on its host. */
 export type T4ConnectTurnOn =
   | { readonly kind: "here" }
   | { readonly kind: "policy"; readonly reason: string }

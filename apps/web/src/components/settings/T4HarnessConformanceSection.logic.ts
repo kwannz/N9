@@ -1,4 +1,4 @@
-// 职责：T4 Harness 准入测试区间的纯逻辑：模型选项、按钮状态与结果摘要。
+// 职责：N9 Harness 准入测试区间的纯逻辑：模型选项、按钮状态与结果摘要。
 // 边界：不读运行时、不发请求；组件只按这里返回的布尔值与数据渲染。
 // 不变量：无权限、无模型或运行中一律禁用；C11 单独运行时档位为 null，不伪装成 A/B/C。
 
@@ -7,8 +7,8 @@ import {
   type ProviderInstanceConfig,
   type T4HarnessConformanceProbeId,
   type T4HarnessConformanceRunResult,
-} from "@t4tools/contracts";
-import { readCustomModelEntries } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { readCustomModelEntries } from "@n9tools/shared/model";
 
 export type ConformanceActionKind = "all" | "c11";
 

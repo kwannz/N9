@@ -9,7 +9,7 @@ internal import os
 final class HitchMonitor: NSObject {
   static let shared = HitchMonitor()
   private static let enabledKey = "t4.hitchMonitor.enabled"
-  private static let traceLog = OSLog(subsystem: "com.t4tools.nitrotrial", category: .pointsOfInterest)
+  private static let traceLog = OSLog(subsystem: "com.n9tools.nitrotrial", category: .pointsOfInterest)
 
   private struct Hitch {
     let at: CFTimeInterval

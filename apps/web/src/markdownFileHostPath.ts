@@ -1,6 +1,6 @@
-import { formatFilePathPosition, resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
+import { formatFilePathPosition, resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
 
-import { workspaceRelativeFilePath } from "@t4tools/shared/path";
+import { workspaceRelativeFilePath } from "@n9tools/shared/path";
 import type { MarkdownFileLinkMeta } from "./markdown-links";
 
 interface MarkdownFileHostPath {

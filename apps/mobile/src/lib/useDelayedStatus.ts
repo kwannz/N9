@@ -2,7 +2,7 @@ import {
   delayedStatusDeadline,
   shownDelayedStatus,
   stepDelayedStatus,
-} from "@t4tools/client-runtime/delayed-status";
+} from "@n9tools/client-runtime/delayed-status";
 import { useState } from "react";
 
 import { useDeadlinePassed } from "./clock";

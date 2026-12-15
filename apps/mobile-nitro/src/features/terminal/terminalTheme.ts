@@ -3,7 +3,7 @@ import {
   getMobileThemeVariables,
   themeColorToNativeColor,
   type MobileThemeId,
-} from "@t4tools/shared/mobileTheme";
+} from "@n9tools/shared/mobileTheme";
 
 export type TerminalAppearanceScheme = "light" | "dark";
 

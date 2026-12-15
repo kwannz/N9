@@ -1,5 +1,5 @@
-import { mediaKindFromPath } from "@t4tools/shared/mediaPreview";
-import { mediaUrlReference } from "@t4tools/client-runtime/media-reference";
+import { mediaKindFromPath } from "@n9tools/shared/mediaPreview";
+import { mediaUrlReference } from "@n9tools/client-runtime/media-reference";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";

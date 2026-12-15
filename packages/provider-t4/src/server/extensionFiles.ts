@@ -1,4 +1,4 @@
-// 职责：把构建期打包的 T4 Harness 扩展物化到实例隔离目录，供 Pi 以 --extension 加载。
+// 职责：把构建期打包的 N9 Harness 扩展物化到实例隔离目录，供 Pi 以 --extension 加载。
 // 边界：只写 agentDir 下固定文件名的 .mjs 产物；内容来自 harnessExtensions.generated.ts。
 // 不变量：同名文件内容与构建产物逐字节一致时才复用，否则重写；返回顺序即 Pi 加载顺序。
 import * as Effect from "effect/Effect";

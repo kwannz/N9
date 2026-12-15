@@ -3,7 +3,7 @@ import {
   type SpeechCustomWords,
   type SpeechBenchmarkTier,
   SpeechTranscriptionOptions,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
 
@@ -192,7 +192,7 @@ export function resolveSpeechVocabulary(input: {
   // A hint that is already a dictionary entry keeps that entry and its aliases in place.
   const speechHints = (input.hints ?? []).flatMap((hint) => {
     // A phrase hint steers nothing: the recognition word lists are single terms, so take the
-    // first word of a name like "T4 Code" instead of a phrase they cannot use.
+    // first word of a name like "N9 Code" instead of a phrase they cannot use.
     const term = hint.replace(/\s+/g, " ").trim().split(" ", 1)[0] ?? "";
     if (term.length === 0 || term.length > 50 || known.has(vocabularyKey(term))) return [];
     known.add(vocabularyKey(term));

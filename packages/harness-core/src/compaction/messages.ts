@@ -134,12 +134,12 @@ export interface ResultBudgetOutcome {
 
 function truncateToolResult(message: AgentMessageLike, budgetTokens: number): AgentMessageLike {
   const text = messageText(message);
-  const marker = `\n\n[... ${text.length} chars elided by T4 result budget ...]\n\n`;
+  const marker = `\n\n[... ${text.length} chars elided by N9 result budget ...]\n\n`;
   // NaN/Infinity 会污染所有重量比较；有限预算下也把 0..4 token 的边界收敛到保留 marker。
   const finiteBudget = Number.isFinite(budgetTokens) ? budgetTokens : 0;
   const availableWeight = (finiteBudget - MESSAGE_OVERHEAD_TOKENS) * 4;
   const markerWeight = tokenWeight(marker);
-  const fallback = "[T4 result budget: content elided]";
+  const fallback = "[N9 result budget: content elided]";
   let truncated: string;
   if (!Number.isFinite(availableWeight) || availableWeight <= 0) {
     truncated = fallback;
@@ -224,7 +224,7 @@ export function microcompactMessages(
       content: [
         {
           type: "text",
-          text: `[T4 microcompaction: folded result of ${toolResultName(message)} (~${tokens} tokens)]`,
+          text: `[N9 microcompaction: folded result of ${toolResultName(message)} (~${tokens} tokens)]`,
         },
       ],
     };

@@ -1,5 +1,5 @@
-import type { VoiceInputState } from "@t4tools/client-runtime/voice-input";
-import { speechModelDownloadPercent } from "@t4tools/shared/speech";
+import type { VoiceInputState } from "@n9tools/client-runtime/voice-input";
+import { speechModelDownloadPercent } from "@n9tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, type PointerEvent } from "react";

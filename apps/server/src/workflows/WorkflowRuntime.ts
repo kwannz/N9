@@ -16,7 +16,7 @@ import {
   type WorkflowDefinitionChangeResult,
   type WorkflowDefinitionFiles,
   type WorkflowDefinitionProblem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -36,7 +36,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
-import { randomUuidV4 } from "@t4tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@n9tools/provider-core/server/randomUuid";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -47,7 +47,7 @@ import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
-/** A folder of definition files, or one file, in place of the folder in the T4 home. */
+/** A folder of definition files, or one file, in place of the folder in the N9 home. */
 const definitionsOverride = Config.String("T4CODE_WORKFLOWS").pipe(Config.option);
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
@@ -1198,7 +1198,7 @@ const makeWorkflowProjectBridgeLayer = (
 
 /**
  * The workflow service for this server, and its definition files: those in the `workflows`
- * folder of the T4 home, or wherever `T4CODE_WORKFLOWS` points instead. A file that does not
+ * folder of the N9 home, or wherever `T4CODE_WORKFLOWS` points instead. A file that does not
  * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
  */
 export const layer = Layer.effectContext(

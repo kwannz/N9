@@ -5,4 +5,5 @@
 export * from "./staticPrefix.ts";
 export * from "./reminder.ts";
 export * from "./instructions.ts";
+export * from "./globalInstructions.ts";
 export * from "./cacheObservation.ts";

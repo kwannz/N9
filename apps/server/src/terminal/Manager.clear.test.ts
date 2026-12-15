@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@t4tools/contracts";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+import { DEFAULT_TERMINAL_ID, ThreadId } from "@n9tools/contracts";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

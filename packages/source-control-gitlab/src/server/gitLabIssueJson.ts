@@ -20,9 +20,9 @@ import type {
   IssueState,
   IssueTemplate,
   PullRequestState,
-} from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import type { TrackerIssueSummary } from "@n9tools/source-control-core/server/IssueTracker";
 
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
 export const PAGE_SIZE = 100;

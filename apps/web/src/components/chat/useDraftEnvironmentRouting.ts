@@ -1,5 +1,5 @@
 import { msg, useGT } from "gt-react";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -12,17 +12,17 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ScopedProjectRef,
   type ThreadContextRecord,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t4tools/shared/triagePrompt";
+} from "@n9tools/client-runtime/state/runtime";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@n9tools/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
@@ -30,7 +30,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
@@ -202,7 +202,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               query: branch.slice(0, 256),
               cursor,
               includeMatchingRemoteRefs: true,
-              // Only a refresh confirms a base created outside T4 since the last listing.
+              // Only a refresh confirms a base created outside N9 since the last listing.
               refresh: cursor === undefined,
             },
           },

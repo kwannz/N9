@@ -6,11 +6,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
-import { responsePayloads } from "@t4tools/shared/mcpResponsePayloads";
+import { responsePayloads } from "@n9tools/shared/mcpResponsePayloads";
 import {
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
-} from "@t4tools/provider-core/server/mcpSession";
+} from "@n9tools/provider-core/server/mcpSession";
 
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;

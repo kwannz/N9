@@ -1,4 +1,4 @@
-// 职责：T4 Harness 准入探针的运行与缓存：按（实例，模型）把报告写进 provider 状态缓存目录。
+// 职责：N9 Harness 准入探针的运行与缓存：按（实例，模型）把报告写进 provider 状态缓存目录。
 // 边界：探针逻辑与分档在 harness-core；本文件只做传输注入、缓存编解码与端点失效判断。
 // 不变量：缓存只在实例、端点与模型都匹配时复用；报告不含密钥；C 档由 tiering 统一拒绝。
 
@@ -6,10 +6,10 @@ import {
   type ConformanceReport,
   profileFromReport,
   tierFromResults,
-} from "@t4tools/harness-core/conformance/tiering";
-import type { ProbeId, ProbeResult } from "@t4tools/harness-core/conformance/probes";
-import { evaluateProbe, PROBES, PROBE_IDS } from "@t4tools/harness-core/conformance/probes";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+} from "@n9tools/harness-core/conformance/tiering";
+import type { ProbeId, ProbeResult } from "@n9tools/harness-core/conformance/probes";
+import { evaluateProbe, PROBES, PROBE_IDS } from "@n9tools/harness-core/conformance/probes";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

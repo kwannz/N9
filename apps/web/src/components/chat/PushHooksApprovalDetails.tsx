@@ -1,5 +1,5 @@
-import { pushHooksApprovalRows } from "@t4tools/client-runtime/state/thread-requests";
-import type { ProviderApprovalPushHooks } from "@t4tools/contracts";
+import { pushHooksApprovalRows } from "@n9tools/client-runtime/state/thread-requests";
+import type { ProviderApprovalPushHooks } from "@n9tools/contracts";
 import { useMessages } from "gt-react";
 
 /** The branch and hooks a push hooks approval names, under its question. */

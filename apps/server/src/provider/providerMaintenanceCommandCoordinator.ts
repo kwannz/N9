@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import { lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -32,7 +32,7 @@ const machineLockFile = (lockKey: string) =>
     NodeCrypto.createHash("sha256").update(lockKey).digest("hex").slice(0, 32),
   );
 
-// Other T4 servers on this machine can run the same installation's updater; one replacing its own
+// Other N9 servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
 const withMachineLock = <A, E, R>(
   lockKey: string,

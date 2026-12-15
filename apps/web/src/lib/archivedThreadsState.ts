@@ -4,13 +4,13 @@ import {
   scopeProject,
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
-} from "@t4tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/threads";
+import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { orchestrationEnvironment } from "../state/orchestration";

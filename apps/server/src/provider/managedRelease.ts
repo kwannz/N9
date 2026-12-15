@@ -1,4 +1,4 @@
-import { compareSemverVersions, parseSemver } from "@t4tools/shared/semver";
+import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 
 // A non-semver installed version counts any other release as an update.
 const isNewer = (candidate: string, current: string) =>
@@ -8,7 +8,7 @@ const isNewer = (candidate: string, current: string) =>
 
 /**
  * Picks the release a managed installation's `start` downloads. A fresh install
- * gets T4's pinned release; an existing one moves to the newest known
+ * gets N9's pinned release; an existing one moves to the newest known
  * release above it. Null means nothing newer is known, so `start` re-checks the
  * installed runtime instead of downgrading it.
  */

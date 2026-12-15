@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

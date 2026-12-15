@@ -3,16 +3,16 @@ import {
   PrimaryConnectionTarget,
   type EnvironmentPresentation,
   type NetworkStatus,
-} from "@t4tools/client-runtime/connection";
-import type { EnvironmentCatalogState } from "@t4tools/client-runtime/state/connections";
-import type { EnvironmentShellSummary } from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId, type ServerConfig } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@n9tools/client-runtime/state/connections";
+import type { EnvironmentShellSummary } from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId, type ServerConfig } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
 import { projectWorkspaceState } from "./workspaceModel";
-import { projectEnvironmentConnectionSummary as projectWorkspaceEnvironment } from "@t4tools/client-runtime/state/presentation";
+import { projectEnvironmentConnectionSummary as projectWorkspaceEnvironment } from "@n9tools/client-runtime/state/presentation";
 
 const ID = EnvironmentId.make("environment-1");
 function presentation(): EnvironmentPresentation {

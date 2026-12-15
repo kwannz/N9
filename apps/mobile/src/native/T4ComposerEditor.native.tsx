@@ -1,8 +1,8 @@
-import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t4tools/client-runtime/text-paste";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t4tools/contracts";
-import { collectComposerInlineTokens } from "@t4tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
-import { fileDisplayName } from "@t4tools/shared/path";
+import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@n9tools/client-runtime/text-paste";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@n9tools/contracts";
+import { collectComposerInlineTokens } from "@n9tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
+import { fileDisplayName } from "@n9tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";

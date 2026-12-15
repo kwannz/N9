@@ -1,4 +1,4 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -64,7 +64,7 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
     if (!explicitPath && (!(yield* fs.exists(cwd)) || (yield* fs.stat(cwd)).type !== "Directory")) {
       return yield* new CliError.UserError({
         cause: cwd,
-        userMessage: `Unknown command ${yield* encodeCommand(cwd)}. Use "t4 --help" for commands or an explicit path such as "t4 ./my-project" for a new directory.`,
+        userMessage: `Unknown command ${yield* encodeCommand(cwd)}. Use "n9 --help" for commands or an explicit path such as "t4 ./my-project" for a new directory.`,
       });
     }
   }
@@ -83,7 +83,7 @@ const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCom
 export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   Command.withShortDescription("Run N9 in this terminal, with no browser."),
   Command.withDescription(
-    "Run N9 in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t4 pair`. To set up access from your other devices, run `t4 up`.",
+    "Run N9 in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `n9 pair`. To set up access from your other devices, run `n9 up`.",
   ),
   Command.withHandler((flags) =>
     runServerCommand(

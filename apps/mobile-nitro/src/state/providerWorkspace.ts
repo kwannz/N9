@@ -1,4 +1,4 @@
-import { createProviderWorkspaceSnapshotRefreshAtomFamily } from "@t4tools/client-runtime/providerSkills";
+import { createProviderWorkspaceSnapshotRefreshAtomFamily } from "@n9tools/client-runtime/providerSkills";
 
 import { serverEnvironment } from "./server.ts";
 

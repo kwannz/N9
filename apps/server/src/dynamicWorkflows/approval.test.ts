@@ -3,8 +3,8 @@
 // 不变量：Full access 永不询问；只有 Auto 会被精确三元组的「始终」放行；其余模式每次都问。
 
 import { assert, it } from "@effect/vitest";
-import { isRuntimeModeAbove, RuntimeMode } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { isRuntimeModeAbove, RuntimeMode } from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";

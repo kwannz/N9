@@ -15,8 +15,8 @@ import {
   ProviderInstanceId,
   type ServerSettings as ContractServerSettings,
   ThreadId,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -631,7 +631,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes the home directory, temporary root, and T4 data directory", () =>
+    it.effect("excludes the home directory, temporary root, and N9 data directory", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t4code-claude-home-");
@@ -658,7 +658,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes T4-managed worktree sandboxes", () =>
+    it.effect("excludes N9-managed worktree sandboxes", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t4code-claude-home-");
@@ -731,7 +731,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         );
 
         // Not offered: the config is unreadable, so the repository could be bare; and
-        // the main checkout is reached through a symlink into T4's own state.
+        // the main checkout is reached through a symlink into N9's own state.
         const configBaseDir = yield* fileSystem.realPath(
           yield* makeTempDir("t4code-scanner-base-"),
         );

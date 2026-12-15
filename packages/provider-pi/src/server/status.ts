@@ -1,18 +1,18 @@
-import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
+import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
 import {
   ProviderDriverKind,
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { PiSettings } from "../settings.ts";
-import { causeErrorTag } from "@t4tools/shared/observability";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { causeErrorTag } from "@n9tools/shared/observability";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t4tools/provider-core/server/compatibility";
+} from "@n9tools/provider-core/server/compatibility";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -34,7 +34,7 @@ import {
   piRecordField as recordField,
   piRecordString as recordString,
 } from "./rpc.ts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
 import {
   buildServerProvider,
   DEFAULT_TIMEOUT_MS,
@@ -44,11 +44,11 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
   type ServerProviderDraft,
-} from "@t4tools/provider-core/server/snapshotProbe";
+} from "@n9tools/provider-core/server/snapshotProbe";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
 import {
   parsePiDiscoveredCommands,

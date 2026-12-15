@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPayload } from "@t4tools/contracts";
+import type { PreviewAnnotationPayload } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {

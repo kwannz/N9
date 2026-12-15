@@ -1,11 +1,11 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import {
   defineSourceControl,
   isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   type ParsedChangeRequestUrl,
   projectChangeRequestHost,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 /** Origin's git host; its browser pages live under `cursor.com/codebase` instead. */

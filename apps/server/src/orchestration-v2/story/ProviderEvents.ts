@@ -17,8 +17,8 @@ import {
   type ProviderInstanceId,
   type ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/contracts";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -566,14 +566,14 @@ export const ProviderEvents = {
   streamEnded: (threadId: ThreadId) =>
     builder(threadId, "event stream ended", () => Effect.succeed({ events: [], end: "eof" })),
 
-  /** The event stream fails; `raisedByT3` marks a release T4 started, not a dead process. */
+  /** The event stream fails; `raisedByT3` marks a release N9 started, not a dead process. */
   streamFailed: (
     threadId: ThreadId,
     input: { readonly cause: string; readonly raisedByT3?: boolean },
   ) =>
     builder(
       threadId,
-      `event stream failed (${input.raisedByT3 === true ? "released by T4" : input.cause})`,
+      `event stream failed (${input.raisedByT3 === true ? "released by N9" : input.cause})`,
       (turn) =>
         Effect.succeed({
           events: [],

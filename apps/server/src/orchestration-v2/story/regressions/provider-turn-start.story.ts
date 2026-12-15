@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { ThreadId } from "@t4tools/contracts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type { ThreadId } from "@n9tools/contracts";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 
 import { Provider, Story, Thread } from "../Story.ts";

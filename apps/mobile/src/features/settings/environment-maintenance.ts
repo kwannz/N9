@@ -4,14 +4,14 @@ import {
   type AuthSessionState,
   type ExecutionEnvironmentCapabilities,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
-} from "@t4tools/shared/cliRelease";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+} from "@n9tools/shared/cliRelease";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import { msg } from "gt-react-native";
 import * as Schema from "effect/Schema";
 

@@ -23,13 +23,13 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { boundedSnapshotProjection } from "@t4tools/shared/orchestrationV2BoundedSnapshot";
+import { boundedSnapshotProjection } from "@n9tools/shared/orchestrationV2BoundedSnapshot";
 
 import {
   applyOrchestrationV2ProjectionEvent,

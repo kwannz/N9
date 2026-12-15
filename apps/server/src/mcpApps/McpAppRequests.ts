@@ -10,9 +10,9 @@ import {
   type OrchestrationV2AppThread,
   type ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import { mcpAppToolCallableByApp, type McpAppReference } from "@t4tools/shared/mcpApp";
-import { mcpAppFromToolItem } from "@t4tools/shared/toolOutput";
+} from "@n9tools/contracts";
+import { mcpAppToolCallableByApp, type McpAppReference } from "@n9tools/shared/mcpApp";
+import { mcpAppFromToolItem } from "@n9tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";

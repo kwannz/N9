@@ -5,10 +5,10 @@ import {
   jumpReadAloudOnClick,
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
-import { shouldPreserveAssistantLineBreaks } from "@t4tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t4tools/contracts";
-import { canForkProjectedAssistantItem } from "@t4tools/client-runtime/state/thread-workflows";
-import { agentWorkingDirectories } from "@t4tools/client-runtime/workspace-basename-lookup";
+import { shouldPreserveAssistantLineBreaks } from "@n9tools/shared/assistantInsights";
+import { MessageId, type TurnItemId } from "@n9tools/contracts";
+import { canForkProjectedAssistantItem } from "@n9tools/client-runtime/state/thread-workflows";
+import { agentWorkingDirectories } from "@n9tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";

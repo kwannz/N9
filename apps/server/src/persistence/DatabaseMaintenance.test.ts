@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

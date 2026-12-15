@@ -1,4 +1,4 @@
-import type { PullRequestCheck, PullRequestChecks, PullRequestDetail } from "@t4tools/contracts";
+import type { PullRequestCheck, PullRequestChecks, PullRequestDetail } from "@n9tools/contracts";
 
 export function resolvePullRequestDetailChecks(
   detail: PullRequestDetail | null,

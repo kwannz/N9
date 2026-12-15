@@ -1,15 +1,15 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
-} from "@t4tools/client-runtime/model-traits";
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/client-runtime/model-traits";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ManagedPolicySummary,
   type ProviderOptionDescriptor,
   type RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

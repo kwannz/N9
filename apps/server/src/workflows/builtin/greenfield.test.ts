@@ -5,8 +5,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { T4_PROJECT_FILE_SCHEMA_URL } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { T4_PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -694,7 +694,7 @@ it.effect("updates a stale spec on the integration branch without touching works
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("probes a T4 template repo needing bootstrap and leaves project repos alone", () =>
+it.effect("probes an N9 template repo needing bootstrap and leaves project repos alone", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-probe-")),
@@ -751,7 +751,7 @@ it.effect("probes a T4 template repo needing bootstrap and leaves project repos 
 );
 
 it.effect(
-  "bootstrap on a T4 template repo keeps the existing branch and does not re-init git",
+  "bootstrap on an N9 template repo keeps the existing branch and does not re-init git",
   () =>
     Effect.gen(function* () {
       const tempRoot = yield* Effect.sync(() =>

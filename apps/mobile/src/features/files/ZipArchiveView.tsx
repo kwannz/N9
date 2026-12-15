@@ -1,22 +1,22 @@
-import { filePreviewResponseSize, readFilePreviewSize } from "@t4tools/client-runtime/file-preview";
+import { filePreviewResponseSize, readFilePreviewSize } from "@n9tools/client-runtime/file-preview";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { errorDisplayMessage, Marked } from "@t4tools/client-runtime/errors";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+import { errorDisplayMessage, Marked } from "@n9tools/client-runtime/errors";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
   boundedZip,
-} from "@t4tools/client-runtime/zip/bounded-zip";
-import { isZipError } from "@t4tools/client-runtime/zip/error";
-import { zipErrorText } from "@t4tools/client-runtime/zip/error-messages";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
+} from "@n9tools/client-runtime/zip/bounded-zip";
+import { isZipError } from "@n9tools/client-runtime/zip/error";
+import { zipErrorText } from "@n9tools/client-runtime/zip/error-messages";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@n9tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
-} from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/filePreview";
 import { LegendList } from "@legendapp/list/react-native";
 import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";

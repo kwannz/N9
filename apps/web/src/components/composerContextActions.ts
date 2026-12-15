@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {

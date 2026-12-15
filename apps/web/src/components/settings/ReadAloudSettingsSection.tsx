@@ -9,8 +9,8 @@ import {
   getSpeechSynthesisModels,
   linkSpeechSynthesisModels,
   removeSpeechSynthesisModel,
-} from "@t4tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
 import {
   CloudSpeechSynthesisProvider,
   AuthFilesystemReadScope,
@@ -25,7 +25,7 @@ import {
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisProvider,
   WORD_TIMING_MODEL_ID,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   getClientSettings,
   useClientSettings,

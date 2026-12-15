@@ -11,8 +11,8 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { fromJsonStringPretty } from "@t4tools/shared/schemaJson";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { fromJsonStringPretty } from "@n9tools/shared/schemaJson";
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
@@ -36,7 +36,7 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     version,
     description:
       "N9 CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
-    bin: { t4: "./bin/t4.mjs" },
+    bin: { n9: "./bin/t4.mjs", t4: "./bin/t4.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
     t4code: { databaseMigration },

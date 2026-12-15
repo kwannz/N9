@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { CommandAvailability, WindowsShellEnvironment } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { CommandAvailability, WindowsShellEnvironment } from "@n9tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Observe the existing synchronous shell probe without launching the user's login shell.

@@ -16,9 +16,9 @@ import type {
   IssueReaction,
   IssueReactionContent,
   IssueState,
-} from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import type { TrackerIssueSummary } from "@n9tools/source-control-core/server/IssueTracker";
 
 /** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
 export type ClosedStates = ReadonlySet<string>;

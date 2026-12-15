@@ -1,4 +1,4 @@
-import type { RelayAgentActivityAggregateState } from "@t4tools/contracts/relay";
+import type { RelayAgentActivityAggregateState } from "@n9tools/contracts/relay";
 import { msg, part, plural } from "gt-i18n";
 
 import { m, type MessageResolver } from "../i18n/messages.ts";

@@ -14,8 +14,8 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as NetService from "@t4tools/shared/Net";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -138,7 +138,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
 
   // The service launcher loads outside the embedded CLI; without T4CODE_HOME it exits right away.
   const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
-  if (launcher.exitCode !== 1 || !launcher.stderr.includes("T4CODE_HOME is required")) {
+  if (launcher.exitCode !== 1 || !launcher.stderr.includes("N9_HOME is required")) {
     return yield* new CliArchiveSmokeError({
       step: "running __service-launcher",
       detail: `exit ${String(launcher.exitCode)}\n${launcher.stdout}${launcher.stderr}`,

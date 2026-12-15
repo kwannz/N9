@@ -1,11 +1,11 @@
 import { msg } from "gt-react";
-import { errorDisplayMessage, thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
-import { formatFilePathForClipboard } from "@t4tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
+import { formatFilePathForClipboard } from "@n9tools/client-runtime/media-actions";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -13,16 +13,16 @@ import {
   type ScopedThreadRef,
   type PreviewSessionSnapshot,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { sideThreadComposer, sideThreadKindOf } from "@t4tools/client-runtime/side-thread";
+} from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { sideThreadComposer, sideThreadKindOf } from "@n9tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { useEffect } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {

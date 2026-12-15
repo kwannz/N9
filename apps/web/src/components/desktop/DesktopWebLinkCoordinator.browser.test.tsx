@@ -1,6 +1,6 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

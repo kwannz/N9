@@ -1,6 +1,6 @@
-import type { EnvironmentId, UsageLimitsReport } from "@t4tools/contracts";
-import type { TimestampFormat } from "@t4tools/contracts/settings";
-import { limitsNotice } from "@t4tools/shared/usageLimitsCopy";
+import type { EnvironmentId, UsageLimitsReport } from "@n9tools/contracts";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
+import { limitsNotice } from "@n9tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 

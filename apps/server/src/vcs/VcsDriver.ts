@@ -7,8 +7,8 @@ import type {
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@t4tools/contracts";
-import { CheckpointRef } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { CheckpointRef } from "@n9tools/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t4/orchestration-v2/checkpoints";

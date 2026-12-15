@@ -39,9 +39,10 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 ## Running dev servers
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
-- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave T4 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
+- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave N9 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t4code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t4/userdata` (outranking `T4CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t4/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T4CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t4/dev`. Never point a dev server at `~/.t4/userdata`. Read actual ports from `[dev-runner]` output (`T4CODE_PORT_OFFSET` / `T4CODE_DEV_INSTANCE` override).
+- **State and ports:** Linked worktrees default to `<worktree>/.t4/userdata` (outranking `N9_HOME`) and seed on first start from a read-only snapshot of `~/.n9/userdata/statev2.sqlite` (or a legacy `~/.t4/userdata/statev2.sqlite`) when it is at most 500 MiB (`--no-seed` or `N9_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.n9/dev`. Never point a dev server at `~/.n9/userdata` or `~/.t4/userdata`.
+- **Names:** Environment variables are documented as `N9_*`. The legacy `T4CODE_*` spelling still works; when both are set, `N9_*` wins (`@n9tools/shared/n9Env`, applied once at each process entry). Build and CI variables read by release scripts keep `T4CODE_*`. The default home is `~/.n9`; an install from before the rename keeps using `~/.t4` in place until `~/.n9` exists (nothing is copied, since a running server may still be writing `~/.t4`). The worktree-local dev directory stays `.t4`. Read actual ports from `[dev-runner]` output (`N9_PORT_OFFSET` / `N9_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t4/startup-profiles/<timestamp>`.
@@ -56,7 +57,7 @@ Only use this on a hostname where you trust every service (browsers share cookie
 
 ```sh
 openssl rand -hex 32
-# Add to .env: T4CODE_DEV_AUTH_TOKEN=<value>
+# Add to .env: N9_DEV_AUTH_TOKEN=<value>
 ```
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).

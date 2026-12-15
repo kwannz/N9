@@ -1,8 +1,8 @@
 // 职责：线程/侧栏/草稿菜单的纯构建逻辑：标签解析、权限禁用、快捷键与删除影响范围预标。
 // 边界：只处理菜单状态与消息解析器；不执行菜单动作、不读全局状态、不依赖 React。
 // 不变量：Delete 仅在传入 worktree/子线程线索时预标范围；两者全缺省保持 detail 为空。
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t4tools/contracts";
-import type { SnoozePreset } from "@t4tools/client-runtime/state/thread-settled";
+import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@n9tools/contracts";
+import type { SnoozePreset } from "@n9tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";

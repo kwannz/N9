@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
@@ -240,7 +240,7 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
 
 /**
  * The ids as written. Thread ids can hold percent escapes of their own, so they are not decoded,
- * except in a hosted link, which escapes them itself. `appOrigins` are origins serving T4
+ * except in a hosted link, which escapes them itself. `appOrigins` are origins serving N9
  * (the page's own, a self-hosted server's), whose thread routes are hosted links too.
  */
 export function parseThreadLinkHref(
@@ -363,7 +363,7 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
   return cleaned ? `[${cleaned}](${destination})` : `<${href}>`;
 }
 
-/** What a person copies out of T4: a Markdown link that opens the thread anywhere. */
+/** What a person copies out of N9: a Markdown link that opens the thread anywhere. */
 export function formatHostedThreadLink(
   ref: ScopedThreadRef,
   label: string,

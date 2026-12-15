@@ -8,9 +8,9 @@ import {
   type ProviderInstanceId,
   ProviderSetupError,
   type ProviderSetupInput,
-} from "@t4tools/contracts";
-import { resolveCommandPath } from "@t4tools/shared/shell";
-import type { VendorCliInstallDriver } from "@t4tools/shared/vendorCliInstall";
+} from "@n9tools/contracts";
+import { resolveCommandPath } from "@n9tools/shared/shell";
+import type { VendorCliInstallDriver } from "@n9tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
+} from "@n9tools/provider-core/server/instanceEnvironment";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -65,7 +65,7 @@ type InstallationError =
   | CodexInstallation.CodexInstallationError
   | VendorCliInstallation.VendorCliInstallationError;
 
-/** One instance's installer: T4's managed download, or the vendor's own script. */
+/** One instance's installer: N9's managed download, or the vendor's own script. */
 interface InstallRoute {
   readonly start: Effect.Effect<ProviderInstallState, InstallationError>;
   readonly cancel: (operationId: string) => Effect.Effect<ProviderInstallState, InstallationError>;
@@ -235,7 +235,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       if (refuseCustomExecutable && binaryPath && binaryPath !== "codex") {
         return yield* customExecutable();
       }
-      // Managed setup keeps T4's private download; any other Codex uses OpenAI's script.
+      // Managed setup keeps N9's private download; any other Codex uses OpenAI's script.
       return config.setupMode === "managed"
         ? { driver, route: managedRoute(codexInstallation) }
         : { driver, route: vendorRoute("codex", env) };

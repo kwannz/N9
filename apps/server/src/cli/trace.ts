@@ -1,4 +1,4 @@
-import { PositiveInt } from "@t4tools/contracts";
+import { PositiveInt } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";

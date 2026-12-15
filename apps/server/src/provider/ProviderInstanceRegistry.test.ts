@@ -19,10 +19,10 @@ import {
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
-} from "@t4tools/contracts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -44,7 +44,7 @@ import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -52,8 +52,8 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
-import type { AnyProviderDriver, ProviderInstance } from "@t4tools/provider-core/server/driver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import type { AnyProviderDriver, ProviderInstance } from "@n9tools/provider-core/server/driver";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 

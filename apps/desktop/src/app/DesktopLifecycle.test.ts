@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import type * as Electron from "electron";
 
@@ -269,6 +269,7 @@ describe("DesktopLifecycle", () => {
           "--no-sandbox",
           "T4CODE://pair?token=spent",
           "t4code://new?prompt=hello",
+          "N9://threads/env-1/thread-1",
         ]),
       );
 

@@ -8,32 +8,32 @@ import {
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
   type ThreadId,
-} from "@t4tools/contracts";
-import type { ToolCallVisibility } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import type { ToolCallVisibility } from "@n9tools/contracts/settings";
 import {
   resolveT4McpSummaryAction,
   resolveT4McpToolDefinition,
   type T4McpToolDefinition,
   type T4McpToolSummaryAction,
-} from "@t4tools/shared/t4McpToolPresentation";
-import { classifyMarkdownImageSource } from "@t4tools/client-runtime/markdown-images";
-import { resolveMediaSource } from "@t4tools/client-runtime/media-source";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/shared/t4McpToolPresentation";
+import { classifyMarkdownImageSource } from "@n9tools/client-runtime/markdown-images";
+import { resolveMediaSource } from "@n9tools/client-runtime/media-source";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
   formatSearchToolLabel,
-} from "@t4tools/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolActivity";
+import { toolOutputIndicatesFailure } from "@n9tools/shared/toolOutput";
 
 import {
   summarizeT4ToolCalls,
   t4ToolOutcomeLabel,
   t4ToolResultIndicatesFailure,
   type T4ToolSummaryCall,
-} from "@t4tools/client-runtime/t4ToolSummary";
+} from "@n9tools/client-runtime/t4ToolSummary";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import { t4ToolSentence } from "./t4ToolSentences.ts";
 import type { M } from "gt-i18n";
@@ -91,7 +91,7 @@ export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = m
 }
 
 export interface WorkLogPresentationEntry {
-  readonly questionAnswer?: import("@t4tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@n9tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly label: string;

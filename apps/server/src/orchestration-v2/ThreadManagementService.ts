@@ -4,7 +4,7 @@
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -50,12 +50,12 @@ import {
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import { delegatedTaskProgress } from "@t4tools/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
-import { threadTranscriptHeader } from "@t4tools/shared/threadTranscript";
-import { AgentScope } from "@t4tools/shared/AgentScope";
+} from "@n9tools/contracts";
+import { delegatedTaskProgress } from "@n9tools/provider-core/server/subagentProjection";
+import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { latestUnheldRun, runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
+import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
+import { AgentScope } from "@n9tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -90,7 +90,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
-import { routineSpan } from "@t4tools/shared/observability";
+import { routineSpan } from "@n9tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 

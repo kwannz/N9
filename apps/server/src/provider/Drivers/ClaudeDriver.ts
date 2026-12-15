@@ -1,4 +1,4 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t4tools/contracts";
+import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@n9tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -14,14 +14,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { makeUnavailableUsageLimits } from "@t4tools/provider-core/server/usageLimits";
+import { makeUnavailableUsageLimits } from "@n9tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import {
   createClaudeAdapterV2,
   resolveClaudeModeAvailability,
@@ -39,8 +39,8 @@ import {
   probeClaudeWorkspaceSnapshot,
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
-import { makeManagedServerProvider } from "@t4tools/provider-core/server/managedProvider";
-import * as ModelCatalog from "@t4tools/provider-core/server/ModelCatalog";
+import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
+import * as ModelCatalog from "@n9tools/provider-core/server/ModelCatalog";
 import {
   resolveClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
@@ -53,14 +53,14 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t4tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t4tools/provider-core/server/instanceIdentity";
-import { enrichProviderSnapshotWithVersionAdvisory } from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/driver";
+import { withInstanceIdentity } from "@n9tools/provider-core/server/instanceIdentity";
+import { enrichProviderSnapshotWithVersionAdvisory } from "@n9tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t4tools/provider-core/server/snapshotSettings";
+} from "@n9tools/provider-core/server/snapshotSettings";
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
@@ -69,7 +69,7 @@ import {
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
@@ -229,7 +229,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T4 reads only with usage access.
+    // The organization ID comes from Claude's sign-in file, which N9 reads only with usage access.
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
@@ -309,7 +309,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               stateDir,
               catalog,
               scopedLimitNames,
-              // Reset credits need Claude's sign-in token, which T4 reads only with usage access.
+              // Reset credits need Claude's sign-in token, which N9 reads only with usage access.
               (version) =>
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
@@ -387,7 +387,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         response: capabilities.usage,
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
-      // Reset credits need Claude's sign-in token, which T4 reads only with usage access.
+      // Reset credits need Claude's sign-in token, which N9 reads only with usage access.
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)

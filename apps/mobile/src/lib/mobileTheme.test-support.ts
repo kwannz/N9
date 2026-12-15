@@ -7,7 +7,7 @@ import {
   type MobileThemeVariables,
 } from "./mobileTheme";
 
-import { T4_CHAT_THEME } from "@t4tools/shared/themePalettes";
+import { T4_CHAT_THEME } from "@n9tools/shared/themePalettes";
 
 const MOBILE_THEME_VARIABLE_NAMES = Object.keys(
   createMobileThemeVariables(T4_CHAT_THEME.colors, "light"),

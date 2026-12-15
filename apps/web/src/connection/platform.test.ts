@@ -4,7 +4,7 @@ import {
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,7 +12,7 @@ import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,

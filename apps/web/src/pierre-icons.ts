@@ -3,8 +3,8 @@ import {
   getBuiltInSpriteSheet,
   type FileTreeIcons,
 } from "@pierre/trees";
-import { VIDEO_FILE_EXTENSIONS } from "@t4tools/shared/video";
-import { fileIconPathForMimeType } from "@t4tools/shared/mediaPreview";
+import { VIDEO_FILE_EXTENSIONS } from "@n9tools/shared/video";
+import { fileIconPathForMimeType } from "@n9tools/shared/mediaPreview";
 
 import type { ContextChipAccentKind } from "~/lib/contextChipAccents";
 

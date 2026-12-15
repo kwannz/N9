@@ -1,16 +1,16 @@
 import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
-import type { PhoneViewer } from "@t4tools/client-runtime/device/phone-viewer";
+import type { PhoneViewer } from "@n9tools/client-runtime/device/phone-viewer";
 import type {
   DeviceAccessorySource,
   DeviceModelSource,
-} from "@t4tools/client-runtime/device/model";
-import type { DeviceShapeProfile } from "@t4tools/client-runtime/device/shape-profile";
-import type { createPhoneInteraction } from "@t4tools/client-runtime/device/phone-interaction";
-import type { DeviceScreenSize, DeviceStreamClient } from "@t4tools/client-runtime/device/stream";
+} from "@n9tools/client-runtime/device/model";
+import type { DeviceShapeProfile } from "@n9tools/client-runtime/device/shape-profile";
+import type { createPhoneInteraction } from "@n9tools/client-runtime/device/phone-interaction";
+import type { DeviceScreenSize, DeviceStreamClient } from "@n9tools/client-runtime/device/stream";
 import { mountDeviceViewer } from "./mountDeviceViewer";
 
-const loadPhoneViewer = () => import("@t4tools/client-runtime/device/phone-viewer");
+const loadPhoneViewer = () => import("@n9tools/client-runtime/device/phone-viewer");
 
 export function DevicePhoneViewport(props: {
   readonly profile: DeviceShapeProfile;

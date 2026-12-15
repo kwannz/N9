@@ -1,8 +1,8 @@
-// 职责：守护 T4 Harness 的协议夹具一致性与 models.json 的密钥边界（I1/I2 的配置侧）。
+// 职责：守护 N9 Harness 的协议夹具一致性与 models.json 的密钥边界（I1/I2 的配置侧）。
 // 边界：不启动 Pi；端点级回放在 replay.live.test.ts，真实密钥永不进入本文件。
 // 不变量：下拉协议集合等于磁盘夹具集合；密钥只出现在 provider.apiKey 一个位置。
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -17,7 +17,7 @@ import {
   T4_HARNESS_SELECTABLE_PROTOCOLS,
   T4HarnessSettings,
 } from "../settings.ts";
-import { resolveSelectableModel } from "@t4tools/shared/model";
+import { resolveSelectableModel } from "@n9tools/shared/model";
 import { t4HarnessSnapshotModels } from "./driver.ts";
 import {
   buildT4HarnessModelsConfig,
@@ -77,7 +77,7 @@ function collectStrings(value: unknown, at: string, out: Array<[string, string]>
   }
 }
 
-describe("T4 Harness models config", () => {
+describe("N9 Harness models config", () => {
   it.effect("offers only protocols that have a checked-in fixture", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

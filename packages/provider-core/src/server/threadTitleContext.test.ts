@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ChatAttachmentId } from "@t4tools/contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t4tools/shared/composerContextReferences";
+import { ChatAttachmentId } from "@n9tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@n9tools/shared/composerContextReferences";
 import { formatThreadTitleContext } from "./threadTitleContext.ts";
 
 describe("thread title context", () => {

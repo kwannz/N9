@@ -12,15 +12,15 @@ import {
   type UsageLimitSourceSnapshot,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
-} from "@t4tools/contracts";
-import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t4tools/shared/keybindings";
+} from "@n9tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@n9tools/shared/keybindings";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_BYTE_WINDOWED_STREAMS,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
-} from "@t4tools/shared/socketFrameParts";
+} from "@n9tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -202,7 +202,7 @@ export class RpcSessionFactory extends Context.Service<
       connection: PreparedConnection,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
   }
->()("@t4tools/client-runtime/rpc/session/RpcSessionFactory") {}
+>()("@n9tools/client-runtime/rpc/session/RpcSessionFactory") {}
 
 type InitialConfigError = Effect.Error<
   ReturnType<WsRpcProtocolClient[typeof WS_METHODS.serverGetConfig]>
@@ -300,7 +300,7 @@ function mapSessionRpcError(
   }
 }
 
-/** Over T4 Connect the relay already reached the host, so a socket that drops failed between this device and the tunnel. */
+/** Over N9 Connect the relay already reached the host, so a socket that drops failed between this device and the tunnel. */
 function socketFailureLocation(via: "relay" | "direct") {
   return { hop: via === "relay" ? "tunnel" : "server", via } as const;
 }

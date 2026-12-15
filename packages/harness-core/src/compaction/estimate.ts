@@ -1,5 +1,5 @@
 // 职责：压缩管线的确定性令牌估算、UTF-16 安全切片与共享 tokenEstimate 口径适配。
-// 边界：纯字符串与数值逻辑；复用 @t4tools/shared/tokenEstimate 的实现，不依赖 Node 或模型分词器。
+// 边界：纯字符串与数值逻辑；复用 @n9tools/shared/tokenEstimate 的实现，不依赖 Node 或模型分词器。
 // 不变量：相同输入得到相同估算；空内容为 0；切片不劈断 UTF-16 代理对；估算只用于比较与预算。
 
 import { estimateTokens as sharedEstimateTokens } from "../../../shared/src/tokenEstimate.ts";

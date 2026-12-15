@@ -8,8 +8,8 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
   type ThreadId,
-} from "@t4tools/contracts";
-import { copySorted } from "@t4tools/shared/Array";
+} from "@n9tools/contracts";
+import { copySorted } from "@n9tools/shared/Array";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";

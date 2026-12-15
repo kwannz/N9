@@ -12,9 +12,9 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-} from "@t4tools/contracts";
-import { pendingBackgroundTurnItems } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
-import { resolveSelfInvocation, selfInvocationArgs } from "@t4tools/shared/nodeRuntime";
+} from "@n9tools/contracts";
+import { pendingBackgroundTurnItems } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
+import { resolveSelfInvocation, selfInvocationArgs } from "@n9tools/shared/nodeRuntime";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as DateTime from "effect/DateTime";
@@ -32,35 +32,35 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import {
   makeProviderReplayGate,
   type ProviderReplayGate,
-} from "@t4tools/provider-testing/replayGate";
-import type { ProviderContinuationRequest } from "@t4tools/provider-core/server/ProviderContinuationRequests";
+} from "@n9tools/provider-testing/replayGate";
+import type { ProviderContinuationRequest } from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import * as ServerSettings from "../../serverSettings.ts";
-import type { AcpRegistryLiveConfiguration } from "@t4tools/provider-acp-registry/testing";
-import * as AcpRegistrySupport from "@t4tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as AcpRegistryRuntimeCoordinator from "@t4tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import { ACP_SESSION_MODE_OPTION_ID } from "@t4tools/provider-acp/server/sessionConfig";
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { t4AcpPromptWithInstructions } from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import type { AcpRegistryLiveConfiguration } from "@n9tools/provider-acp-registry/testing";
+import * as AcpRegistrySupport from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import { ACP_SESSION_MODE_OPTION_ID } from "@n9tools/provider-acp/server/sessionConfig";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { t4AcpPromptWithInstructions } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
   makeTurnInput,
 } from "./AcpAdapterV2.testkit.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { AcpRegistryAdapterV2Driver } from "@t4tools/provider-acp-registry/server";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { AcpRegistryAdapterV2Driver } from "@n9tools/provider-acp-registry/server";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapterV2,
-} from "@t4tools/provider-acp-registry/testing";
+} from "@n9tools/provider-acp-registry/testing";
 
 const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(
   AcpRegistryAdapterV2Driver.configSchema,
@@ -1370,7 +1370,7 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("gives HTTP-capable agents T4's MCP server over HTTP", () =>
+  it.effect("gives HTTP-capable agents N9's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
@@ -1536,7 +1536,7 @@ describe("AcpRegistryAdapterV2", () => {
         expectedAgyStdio,
       );
       // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
-      // cmd.exe, which splits the unquoted T4 executable path at the space.
+      // cmd.exe, which splits the unquoted N9 executable path at the space.
       const commandCode = {
         source: "local",
         commandPath: "C:\\tools\\cmdc.exe",
@@ -1582,7 +1582,7 @@ describe("AcpRegistryAdapterV2", () => {
       });
       // Several agents can run from one directory at once; the spawn env is how
       // a process the agent starts (an MCP server, a shell tool) finds its own
-      // T4 thread, the same way Claude and Codex sessions do.
+      // N9 thread, the same way Claude and Codex sessions do.
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawnEnvironments: Array<Record<string, unknown> | undefined> = [];
       const capturingSpawner = ChildProcessSpawner.make((command) =>

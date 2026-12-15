@@ -1,8 +1,8 @@
-// T4 ingest retains events and deduplicates retries by UUID.
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { isCiEnvironment, isDoNotTrackSet } from "@t4tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import type { ClientOs } from "@t4tools/contracts";
+// N9 ingest retains events and deduplicates retries by UUID.
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { isCiEnvironment, isDoNotTrackSet } from "@n9tools/shared/otelEnvironment";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import type { ClientOs } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -69,7 +69,7 @@ function retryDelayMs(failures: number, random: number): number {
 }
 
 const TelemetryEnvConfig = Config.all({
-  // No T4 ingest target is baked into this build; there is nothing to send to by default.
+  // No N9 ingest target is baked into this build; there is nothing to send to by default.
   ingestKey: Config.String("T4CODE_TELEMETRY_KEY").pipe(Config.withDefault("")),
   ingestHost: Config.String("T4CODE_TELEMETRY_HOST").pipe(Config.withDefault("")),
   enabled: Config.Boolean("T4CODE_TELEMETRY_ENABLED").pipe(Config.option),

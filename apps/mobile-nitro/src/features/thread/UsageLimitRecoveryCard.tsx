@@ -1,14 +1,14 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t4tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { limitRecoveryOwnsSnooze } from "@n9tools/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

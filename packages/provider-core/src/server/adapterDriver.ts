@@ -1,11 +1,11 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import type { ProviderDriverCreateInput } from "./driver.ts";
 export type { ProviderDriverCreateInput as ProviderAdapterDriverCreateInput } from "./driver.ts";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 export class ProviderAdapterDriverCreateError extends Schema.TaggedError<ProviderAdapterDriverCreateError>()(
   "ProviderAdapterDriverCreateError",

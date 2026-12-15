@@ -1,5 +1,5 @@
-import { usesChatGptSharing } from "@t4tools/shared/usageLimits";
-import type { ServerProvider } from "@t4tools/contracts";
+import { usesChatGptSharing } from "@n9tools/shared/usageLimits";
+import type { ServerProvider } from "@n9tools/contracts";
 import { T, useGT } from "gt-react";
 import { useId } from "react";
 import { OpenAI } from "../Icons";

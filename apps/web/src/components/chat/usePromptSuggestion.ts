@@ -1,11 +1,11 @@
-import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t4tools/contracts";
+import type { EnvironmentId, OrchestrationV2Run, RunId } from "@n9tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { offeredPromptSuggestion } from "@t4tools/client-runtime/state/thread-activity-announcement";
+import { offeredPromptSuggestion } from "@n9tools/client-runtime/state/thread-activity-announcement";
 
 // Dismissed suggestions, keyed by environment and run, shared by every mounted composer and kept
 // across remounts. Run ids derive from thread ids, which can repeat across environments.

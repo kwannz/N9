@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { PullRequestDiffResult } from "@t4tools/contracts";
+import type { PullRequestDiffResult } from "@n9tools/contracts";
 import type { ReviewParsedDiff } from "../review/reviewModel";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import {
   combinePullRequestDiffPages,
   retainPullRequestDiffPage,

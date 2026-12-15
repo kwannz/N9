@@ -1,9 +1,9 @@
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
-} from "@t4tools/client-runtime/connection";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { ConnectionCatalogDocument, Persistence } from "@t4tools/client-runtime/platform";
+} from "@n9tools/client-runtime/connection";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { ConnectionCatalogDocument, Persistence } from "@n9tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";

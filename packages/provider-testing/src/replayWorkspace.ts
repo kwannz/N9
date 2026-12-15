@@ -6,8 +6,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { unsetInheritedGitRepositoryEnv } from "@t4tools/shared/testing/gitRepositoryEnv";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { unsetInheritedGitRepositoryEnv } from "@n9tools/shared/testing/gitRepositoryEnv";
 
 class ReplayFixtureGitCommandError extends Schema.TaggedError<ReplayFixtureGitCommandError>()(
   "ReplayFixtureGitCommandError",
@@ -64,7 +64,7 @@ const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(funct
     prefix: `t4-orchestrator-v2-${fixtureName}-`,
   });
   yield* runGit(cwd, ["init"]);
-  yield* runGit(cwd, ["config", "user.name", "T4 Test"]);
+  yield* runGit(cwd, ["config", "user.name", "N9 Test"]);
   yield* runGit(cwd, ["config", "user.email", "t4code-test@example.com"]);
   yield* fs.writeFileString(path.join(cwd, "README.md"), `# ${fixtureName}\n`);
   for (const [relativePath, contents] of Object.entries(files)) {

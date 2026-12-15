@@ -9,10 +9,10 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t4tools/shared/toolActivity";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { formatReadToolLabel, formatSearchToolLabel } from "@n9tools/shared/toolActivity";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   isOrchestrationV2WorkActive,
   defaultInstanceIdForDriver,
@@ -34,7 +34,7 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -47,12 +47,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { backgroundWorkNotification } from "@t4tools/provider-core/server/notification";
-import { mcpToolPresentation } from "@t4tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { backgroundWorkNotification } from "@n9tools/provider-core/server/notification";
+import { mcpToolPresentation } from "@n9tools/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import { cursorContextWindowTokens, cursorSdkModelSelection } from "./sdkModel.ts";
 import {
@@ -63,21 +63,21 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t4OrchestrationPrompt } from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
+import { t4OrchestrationPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t4tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
+} from "@n9tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
@@ -355,7 +355,7 @@ export function makeCursorAgentOptions(input: {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
-    name: `T4 ${input.threadId}`,
+    name: `N9 ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
@@ -1051,7 +1051,7 @@ interface ActiveCursorTurn {
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t4_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T4 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
+  'To wait for a background shell you started (tests, a build), call `t4_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and N9 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
@@ -3140,7 +3140,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
-              // A replay resends the stopped request as written, T4 instructions included.
+              // A replay resends the stopped request as written, N9 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
                   ? {

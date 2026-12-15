@@ -1,15 +1,15 @@
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { cloudSpeechDisclosure } from "@t4tools/shared/speechCopy";
-import { setCloudSpeechKey } from "@t4tools/client-runtime/voice-input";
+import { cloudSpeechDisclosure } from "@n9tools/shared/speechCopy";
+import { setCloudSpeechKey } from "@n9tools/client-runtime/voice-input";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
-import { hasFeatureFlag } from "@t4tools/client-runtime/state/server";
+import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
 import {
   configuredSecretSources,
   secretRequestReference,
-} from "@t4tools/client-runtime/secret-request";
+} from "@n9tools/client-runtime/secret-request";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -24,7 +24,7 @@ import {
   type SecretProviderId,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useState } from "react";

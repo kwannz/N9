@@ -1,4 +1,4 @@
-// 职责：T4 Harness 实例设置里的准入测试区间：选模型、跑全部探针或只跑 C11，并展示档位与失败项。
+// 职责：N9 Harness 实例设置里的准入测试区间：选模型、跑全部探针或只跑 C11，并展示档位与失败项。
 // 边界：只经 serverEnvironment.runT4HarnessConformance 调用服务端；显示逻辑在 *.logic.ts。
 // 不变量：运行中禁用两个入口；无 operate 权限或只读时不发请求；失败时显示原因而不是静默。
 
@@ -6,12 +6,12 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ProviderInstanceId,
-} from "@t4tools/contracts";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+} from "@n9tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 

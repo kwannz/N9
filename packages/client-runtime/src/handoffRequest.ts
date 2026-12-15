@@ -4,7 +4,7 @@ import type {
   AuthMcpClientAccess,
   EnvironmentId,
   OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
 

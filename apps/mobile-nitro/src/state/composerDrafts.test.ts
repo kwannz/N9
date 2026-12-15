@@ -1,8 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

@@ -1,7 +1,7 @@
-import { type ServerProviderSkill, type ServerProviderSlashCommand } from "@t4tools/contracts";
+import { type ServerProviderSkill, type ServerProviderSlashCommand } from "@n9tools/contracts";
 import * as Predicate from "effect/Predicate";
 
-// Pi RPC get_commands omits TUI builtins. Advertise /compact so T4 can map it to RPC compact.
+// Pi RPC get_commands omits TUI builtins. Advertise /compact so N9 can map it to RPC compact.
 const PI_COMPACT_SLASH_COMMAND: ServerProviderSlashCommand = {
   name: "compact",
   description: "Summarize the conversation and reduce context usage",

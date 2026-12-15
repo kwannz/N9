@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t4tools/contracts";
+import type { ProviderDriverKind } from "@n9tools/contracts";
 import type * as Effect from "effect/Effect";
 
 export interface ProviderMaintenanceCapabilities {
@@ -19,9 +19,9 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
-  /** Displayed for manual updates; never executed by T4. */
+  /** Displayed for manual updates; never executed by N9. */
   readonly manualCommand?: string;
-  /** Updates a runtime T4 installed itself, used when there is no `update` command. */
+  /** Updates a runtime N9 installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
 

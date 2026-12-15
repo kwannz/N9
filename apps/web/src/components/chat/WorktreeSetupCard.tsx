@@ -1,8 +1,8 @@
 import { T, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
-import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t4tools/contracts";
-import { worktreeSetupStageLabel } from "@t4tools/client-runtime/contract-labels";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@n9tools/contracts";
+import { worktreeSetupStageLabel } from "@n9tools/client-runtime/contract-labels";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import {
   CheckIcon,
   CircleAlertIcon,

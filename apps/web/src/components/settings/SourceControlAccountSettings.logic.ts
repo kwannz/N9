@@ -1,5 +1,5 @@
-import type { SourceControlProviderAuth } from "@t4tools/contracts";
-import type { HostCredentialSettings } from "@t4tools/client-runtime/source-control-clients";
+import type { SourceControlProviderAuth } from "@n9tools/contracts";
+import type { HostCredentialSettings } from "@n9tools/client-runtime/source-control-clients";
 
 export type DiscoveredAccount = NonNullable<SourceControlProviderAuth["accounts"]>[number];
 

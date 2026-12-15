@@ -1,7 +1,7 @@
-import { routineSpan } from "@t4tools/shared/routineSpan";
+import { routineSpan } from "@n9tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -114,7 +114,7 @@ export class EnvironmentRegistry extends Context.Service<
     readonly start: Effect.Effect<void>;
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T4 Connect listing: it skips an environment saved or removed here, or a
+     * `relayGeneration` of an N9 Connect listing: it skips an environment saved or removed here, or a
      * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
      * route takes the registration's label, the name its server reported.
      */
@@ -122,7 +122,7 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
-    /** Counts sign-out cleanups, each of which ends the T4 Connect listings before it. */
+    /** Counts sign-out cleanups, each of which ends the N9 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
@@ -229,7 +229,7 @@ export class EnvironmentRegistry extends Context.Service<
       stream: Stream.Stream<A, E, R>,
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
->()("@t4tools/client-runtime/connection/registry/EnvironmentRegistry") {}
+>()("@n9tools/client-runtime/connection/registry/EnvironmentRegistry") {}
 
 interface EnvironmentServiceScope {
   readonly entry: ConnectionCatalogEntry;

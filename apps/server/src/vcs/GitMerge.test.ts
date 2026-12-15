@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import type { GitCommandError } from "@t4tools/contracts";
+import type { GitCommandError } from "@n9tools/contracts";
 import * as ServerConfig from "../config.ts";
 import { git as workflowGit, makeWorkflowGit, WorkflowGit } from "../workflows/gitApi.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";

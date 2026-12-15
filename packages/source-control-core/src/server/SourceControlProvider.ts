@@ -10,7 +10,7 @@ import type {
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -177,7 +177,7 @@ export class SourceControlProvider extends Context.Service<
       readonly repository: string | null;
     }) => Effect.Effect<boolean>;
     /**
-     * Told when T4 records `baseBranch`, a branch name on the host, as the base `branch` was cut
+     * Told when N9 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
      */
     readonly recordBranchBase?: (input: {
@@ -254,4 +254,4 @@ export class SourceControlProvider extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<void, SourceControlProviderError>;
   }
->()("@t4tools/source-control-core/server/SourceControlProvider") {}
+>()("@n9tools/source-control-core/server/SourceControlProvider") {}

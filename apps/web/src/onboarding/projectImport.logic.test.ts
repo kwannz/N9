@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, type AgentSessionProjectCandidate } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, type AgentSessionProjectCandidate } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

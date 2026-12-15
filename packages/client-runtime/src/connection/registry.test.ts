@@ -5,7 +5,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -72,7 +72,7 @@ import {
   watchDiscoveredCompatibility,
 } from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
-import type { RelayEnvironmentStatusResponse } from "@t4tools/contracts/relay";
+import type { RelayEnvironmentStatusResponse } from "@n9tools/contracts/relay";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -791,7 +791,7 @@ describe("EnvironmentRegistry", () => {
   );
 
   it.effect(
-    "wakes a backed-off T4 Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
+    "wakes a backed-off N9 Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
     () =>
       Effect.gen(function* () {
         const environmentId = RELAY_TARGET.environmentId;
@@ -987,7 +987,7 @@ describe("EnvironmentRegistry", () => {
           expect((yield* entry(first))?.target).toEqual(
             new RelayConnectionTarget({ environmentId: first, label: first }),
           );
-          // A machine saved over another route gets no T4 Connect route, and an unchecked one waits.
+          // A machine saved over another route gets no N9 Connect route, and an unchecked one waits.
           expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toHaveLength(1);
           expect(yield* entry(second)).toBeUndefined();
 
@@ -1878,7 +1878,7 @@ describe("EnvironmentRegistry routes", () => {
   const lanRegistration = (target = LAN_TARGET, profile = LAN_PROFILE) =>
     new BearerConnectionRegistration({ target, profile, credential: BEARER_CREDENTIAL });
 
-  it.effect("adds a paired LAN route ahead of T4 Connect instead of replacing it", () =>
+  it.effect("adds a paired LAN route ahead of N9 Connect instead of replacing it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([RELAY_TARGET]);
       yield* Effect.gen(function* () {
@@ -1924,7 +1924,7 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
-  it.effect("signing out of T4 Connect keeps an environment that still has a LAN route", () =>
+  it.effect("signing out of N9 Connect keeps an environment that still has a LAN route", () =>
     Effect.gen(function* () {
       // Paired with a code minted over Connect, so it belongs to the signed-in account.
       const pairedOverConnect = new BearerConnectionTarget({

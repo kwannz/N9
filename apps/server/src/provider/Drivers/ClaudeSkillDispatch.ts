@@ -1,5 +1,5 @@
-import type { ServerProviderSkill } from "@t4tools/contracts";
-import { SKILL_MENTION_PATTERN } from "@t4tools/shared/composerInlineTokens";
+import type { ServerProviderSkill } from "@n9tools/contracts";
+import { SKILL_MENTION_PATTERN } from "@n9tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.

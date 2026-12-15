@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@n9tools/contracts";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -148,7 +148,7 @@ describe("Regressions: Run Execution", () => {
   }> = [
     { name: "[#37290] a dead provider fails it", raisedByT3: false, expected: "failed" },
     {
-      name: "[#40724] a release T4 started leaves it to Stop",
+      name: "[#40724] a release N9 started leaves it to Stop",
       raisedByT3: true,
       expected: "running",
     },

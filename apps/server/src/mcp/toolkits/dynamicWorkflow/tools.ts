@@ -9,7 +9,7 @@ import {
   OrchestratorMcpFailure,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";

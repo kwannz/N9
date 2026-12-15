@@ -1,4 +1,4 @@
-import type { ScreenReaderAnnouncements } from "@t4tools/contracts";
+import type { ScreenReaderAnnouncements } from "@n9tools/contracts";
 import { memo, useEffect, useRef } from "react";
 
 import { useLiveRegion } from "../../hooks/useLiveRegion";
@@ -9,7 +9,7 @@ import {
   nextThreadAnnouncement,
   type ThreadActivitySnapshot,
   type ThreadAnnouncementMemory,
-} from "@t4tools/client-runtime/state/thread-activity-announcement";
+} from "@n9tools/client-runtime/state/thread-activity-announcement";
 import {
   nextTurnDetailAnnouncement,
   NO_TURN_DETAIL,

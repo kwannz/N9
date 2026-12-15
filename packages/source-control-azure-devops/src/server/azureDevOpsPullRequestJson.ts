@@ -1,7 +1,7 @@
 import {
   trimOptionalString as trimmed,
   normalizeRefName,
-} from "@t4tools/source-control-core/server/pullRequestUtils";
+} from "@n9tools/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
@@ -14,9 +14,9 @@ import type {
   PullRequestMergeMethod,
   PullRequestMergeability,
   PullRequestState,
-} from "@t4tools/contracts";
-import { GitRefName, TrimmedNonEmptyString } from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
+} from "@n9tools/contracts";
+import { GitRefName, TrimmedNonEmptyString } from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";
 

@@ -1,4 +1,4 @@
-import { minuteTick } from "@t4tools/client-runtime/clock";
+import { minuteTick } from "@n9tools/client-runtime/clock";
 import { useSyncExternalStore } from "react";
 
 export function useNowMinute(): string {

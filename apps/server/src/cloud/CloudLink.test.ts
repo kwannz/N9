@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t4tools/contracts";
-import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t4tools/shared/relayJwt";
+import { EnvironmentId } from "@n9tools/contracts";
+import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@n9tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -225,7 +225,7 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
   ),
 );
 
-it.effect("mints a T4 Connect credential under the host's device approval setting", () =>
+it.effect("mints an N9 Connect credential under the host's device approval setting", () =>
   withService({}, ({ mintCredential, connectCredentialRequests, stored }) =>
     Effect.gen(function* () {
       const before = new Set(stored.keys());
@@ -330,7 +330,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
       onHttpRequest: (url, stored) => {
         seenUrls.push(url);
         if (url.endsWith("/link")) {
-          // Simulate CLI `t4 connect unlink` removing the request while `/link` is in flight.
+          // Simulate CLI `n9 connect unlink` removing the request while `/link` is in flight.
           stored.delete(CLOUD_HOST_REQUEST_SECRET);
           return Response.json({
             ok: true,

@@ -1,7 +1,7 @@
-import { assistantCitationsToPlainText } from "@t4tools/shared/assistantCitations";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t4tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner } from "@t4tools/shared/markdownLinks";
-import { INDEX_DROPPED_ACCENTS } from "@t4tools/shared/paletteSearch";
+import { assistantCitationsToPlainText } from "@n9tools/shared/assistantCitations";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@n9tools/shared/composerContextReferences";
+import { markdownLinkDestinationScanner } from "@n9tools/shared/markdownLinks";
+import { INDEX_DROPPED_ACCENTS } from "@n9tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -289,7 +289,7 @@ export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
 
 // What the index stores: a message's readable text with apostrophes folded.
 // Migrations 69 and 74 create the triggers before migration 81 adds
-// search_text, and `t4 doctor` can rebuild a database that has not migrated,
+// search_text, and `n9 doctor` can rebuild a database that has not migrated,
 // so those fall back to the stored text.
 const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
   sql: SqlClient.SqlClient,

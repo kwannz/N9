@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { sentMessageFromToolItem } from "@t4tools/shared/toolOutput";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { sentMessageFromToolItem } from "@n9tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";

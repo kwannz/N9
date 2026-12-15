@@ -1,4 +1,4 @@
-import { fileDisplayName } from "@t4tools/shared/path";
+import { fileDisplayName } from "@n9tools/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";

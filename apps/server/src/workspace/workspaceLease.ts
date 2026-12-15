@@ -1,4 +1,4 @@
-import * as Quiescence from "@t4tools/shared/Quiescence";
+import * as Quiescence from "@n9tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";

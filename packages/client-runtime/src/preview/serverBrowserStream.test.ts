@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t4tools/contracts";
+import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@n9tools/contracts";
 
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
@@ -222,7 +222,7 @@ describe("preview stream downloads", () => {
         onUnavailable,
       });
       const socket = FakeSocket.current;
-      const reason = "T4 is installing its headless browser (unpacking). Try again in a minute.";
+      const reason = "N9 is installing its headless browser (unpacking). Try again in a minute.";
       socket.message(JSON.stringify({ type: "unavailable", message: reason }));
       socket.dispatchEvent(
         Object.assign(new Event("close"), {

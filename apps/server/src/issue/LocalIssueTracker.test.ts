@@ -6,9 +6,9 @@ import * as fc from "fast-check";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import type { IssueState } from "@t4tools/contracts";
-import type { IssueTrackerApi } from "@t4tools/source-control-core/server/IssueTracker";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import type { IssueState } from "@n9tools/contracts";
+import type { IssueTrackerApi } from "@n9tools/source-control-core/server/IssueTracker";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import {

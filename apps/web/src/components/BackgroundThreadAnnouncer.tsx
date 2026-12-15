@@ -1,6 +1,6 @@
-import { scopeThreadRef, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { effectiveSnoozed } from "@t4tools/client-runtime/state/thread-settled";
-import { isListedThreadLineage } from "@t4tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { effectiveSnoozed } from "@n9tools/client-runtime/state/thread-settled";
+import { isListedThreadLineage } from "@n9tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 

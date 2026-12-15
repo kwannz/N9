@@ -1,4 +1,4 @@
-import { ThreadId, type AuthEnvironmentScope } from "@t4tools/contracts";
+import { ThreadId, type AuthEnvironmentScope } from "@n9tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

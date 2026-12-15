@@ -44,7 +44,7 @@ export default defineConfig({
   },
   // Mirrors the t4.codes footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
-    copyright: `© ${new Date().getFullYear()} T4 Inc · MIT licensed`,
+    copyright: `© ${new Date().getFullYear()} N9 Inc · MIT licensed`,
     links: [
       { label: "GitHub", href: "https://github.com/pingdotgg/t4code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },

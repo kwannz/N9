@@ -1,6 +1,6 @@
 # Deep research
 
-Measures T4's built-in `/deep-research` workflow on questions with known answers: whether a real
+Measures N9's built-in `/deep-research` workflow on questions with known answers: whether a real
 model, given a fixed offline source pack, verifies each claim independently, keeps refuted claims
 out of the report body, cites only captured sources, and files what it cannot confirm under
 **Unverified**.

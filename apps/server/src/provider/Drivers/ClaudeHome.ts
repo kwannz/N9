@@ -1,4 +1,4 @@
-import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t4tools/contracts";
+import type { ClaudeSettings, ProviderInstanceEnvironment } from "@n9tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- cache keys hash endpoint credentials without exposing them.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
@@ -9,9 +9,9 @@ import * as Schema from "effect/Schema";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { customClaudeApiEndpointHost, readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -51,7 +51,7 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   };
 });
 
-// A Claude Code session that launched T4 exports these. A claude spawned with them acts as part of
+// A Claude Code session that launched N9 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
 const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDECODE",
@@ -76,8 +76,8 @@ function lastClaudeInstanceEnvEntry(
 }
 
 /**
- * Base env for the Claude processes T4 runs, before `makeClaudeEnvironment`.
- * Claude Code reads its entrypoint from the process env, not its settings `env`, so T4 applies that override itself.
+ * Base env for the Claude processes N9 runs, before `makeClaudeEnvironment`.
+ * Claude Code reads its entrypoint from the process env, not its settings `env`, so N9 applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
   config: Pick<ClaudeSettings, "homePath" | "enabled">,
@@ -90,7 +90,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
-  // an Electron app they start (T4 itself, VS Code) would run as Node and exit.
+  // an Electron app they start (N9 itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
   const authTokenEntry = lastClaudeInstanceEnvEntry(instanceEnvironment, "ANTHROPIC_AUTH_TOKEN");
   const baseUrlEntry = lastClaudeInstanceEnvEntry(instanceEnvironment, "ANTHROPIC_BASE_URL");

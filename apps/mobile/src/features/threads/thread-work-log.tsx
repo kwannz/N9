@@ -18,7 +18,7 @@ import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command
 import {
   getQuestionAnswerHistory,
   userInputRequestQuestions,
-} from "@t4tools/client-runtime/work-log/user-input";
+} from "@n9tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { Image } from "expo-image";
@@ -56,24 +56,24 @@ import {
   type ThreadId,
   MessageId,
   type ToolActivityIcon,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { workspacePreparationRetryRunIds } from "@t4tools/client-runtime/state/turn-item-presentation";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { workspacePreparationRetryRunIds } from "@n9tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { toolActivityFaviconUrl } from "@t4tools/shared/favicon";
-import { isAgentMcpServerOff } from "@t4tools/shared/agentTools";
+import { toolActivityFaviconUrl } from "@n9tools/shared/favicon";
+import { isAgentMcpServerOff } from "@n9tools/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
-} from "@t4tools/client-runtime/work-log/command-label";
+} from "@n9tools/client-runtime/work-log/command-label";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { T4Wordmark } from "../../components/T4Wordmark";
@@ -87,7 +87,7 @@ import {
   type ThreadFeedActivity,
   type WorkRowCopyRequest,
   workEntryRowLabel,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import {
   isJsonToolText,
   threadReadTarget,
@@ -95,7 +95,7 @@ import {
   toolCallLines,
   turnItemOutputImages,
   turnItemOutputText,
-} from "@t4tools/client-runtime/work-log/item-detail";
+} from "@n9tools/client-runtime/work-log/item-detail";
 import { useTurnItemDetail } from "../../state/queries";
 import {
   resolveThreadWorkGroupInitialScroll,
@@ -106,8 +106,8 @@ import {
   toolGroupAction,
   type ToolGroupSummaryKind,
   workEntryViewedImagePath,
-} from "@t4tools/client-runtime/work-log/presentation";
-import { notificationChildThreadId } from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/work-log/presentation";
+import { notificationChildThreadId } from "@n9tools/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -1648,7 +1648,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly summaryKind: ToolGroupSummaryKind;
   readonly summaryToolIcon?: "browser" | "device" | "t4-code" | "pull-request" | "brain";
   readonly themeAppearance: "light" | "dark";
-  readonly toolSurface?: import("@t4tools/contracts").ToolActivitySurface;
+  readonly toolSurface?: import("@n9tools/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   /** The group's tool source, for an icon N9 found that the provider didn't send. */
   readonly toolSourceKey?: string | undefined;

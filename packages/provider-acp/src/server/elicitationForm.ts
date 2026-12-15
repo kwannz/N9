@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2UserInputQuestion,
   ProviderUserInputAnswers,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { unknownRecord } from "./clientPolicy.ts";

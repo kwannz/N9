@@ -1,5 +1,5 @@
-import type { ResponseStreamingMode } from "@t4tools/contracts";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type { ResponseStreamingMode } from "@n9tools/contracts";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.

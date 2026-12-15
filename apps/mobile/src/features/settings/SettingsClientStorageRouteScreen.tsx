@@ -3,7 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { type EnvironmentMachineKind, resolveEnvironmentMachineKind } from "@t4tools/contracts";
+import { type EnvironmentMachineKind, resolveEnvironmentMachineKind } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 import { View } from "react-native";
@@ -22,7 +22,7 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { formatBytes } from "@t4tools/shared/formatBytes";
+import { formatBytes } from "@n9tools/shared/formatBytes";
 
 export function SettingsClientStorageRouteScreen() {
   const gt = useGT();

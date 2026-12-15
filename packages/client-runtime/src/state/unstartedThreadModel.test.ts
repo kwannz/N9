@@ -1,4 +1,4 @@
-import { ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import { ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUnstartedThreadModelSelection } from "./unstartedThreadModel.ts";

@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/harness-core",
+  "name": "@n9tools/harness-core",
   "private": true,
   "type": "module",
   "exports": {

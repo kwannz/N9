@@ -1,7 +1,7 @@
-import { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,

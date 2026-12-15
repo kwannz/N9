@@ -1,4 +1,4 @@
-import { DeviceOperationError } from "@t4tools/contracts";
+import { DeviceOperationError } from "@n9tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -5,15 +5,15 @@ import type {
   ProviderInstanceId,
   ServerProvider,
   ServerSettings,
-} from "@t4tools/contracts";
-import { resolveProviderInstanceDisplayName as agentName } from "@t4tools/client-runtime/state/provider-instance-display";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+} from "@n9tools/contracts";
+import { resolveProviderInstanceDisplayName as agentName } from "@n9tools/client-runtime/state/provider-instance-display";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import { vendorCliInstallCommand } from "@t4tools/shared/vendorCliInstall";
+} from "@n9tools/client-runtime/state/runtime";
+import { vendorCliInstallCommand } from "@n9tools/shared/vendorCliInstall";
 import type { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";

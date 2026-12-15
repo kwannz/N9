@@ -14,8 +14,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+} from "@n9tools/contracts";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -422,7 +422,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
       for (const secret of ["first", "client-secret", upstream.base, "X-Team"]) {
         assert.notInclude(config, secret);
       }
-      // Servers T4 holds no sign-in for keep their own; stdio servers stay direct.
+      // Servers N9 holds no sign-in for keep their own; stdio servers stay direct.
       const docs = tools.servers.find((server) => server.name === "docs")?.transport;
       assert.strictEqual(docs?.type === "http" ? docs.url : undefined, `${upstream.base}/mcp`);
       assert.strictEqual(
@@ -430,7 +430,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
         "stdio",
       );
     }
-    // A server T4 hasn't signed in to keeps its client, but never the secret from settings.
+    // A server N9 hasn't signed in to keeps its client, but never the secret from settings.
     const unrouted = yield* gateway.route({
       enabled: true,
       providerInstanceId: claude,
@@ -454,7 +454,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
       ),
     });
     assert.notInclude(JSON.stringify(unrouted), "mail-secret");
-    // Nor one T4 can't relay at all, such as plain HTTP off this machine.
+    // Nor one N9 can't relay at all, such as plain HTTP off this machine.
     const unrelayable = yield* gateway.route({
       enabled: true,
       providerInstanceId: claude,
@@ -483,7 +483,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("relays a routed session to its upstream with T4's token added only there", () =>
+it.live("relays a routed session to its upstream with N9's token added only there", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;
     yield* route();
@@ -740,7 +740,7 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
       mcpSignIn: { server: "logs" },
     });
 
-    // Signing in again through T4 serves the same routed session on its next request.
+    // Signing in again through N9 serves the same routed session on its next request.
     upstream.refused.clear();
     yield* signIn(logs).pipe(Effect.provide(services));
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });

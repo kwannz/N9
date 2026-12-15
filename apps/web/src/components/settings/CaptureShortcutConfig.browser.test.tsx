@@ -2,7 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   type DesktopCaptureConfigPreview,
   type DesktopSnapShotState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 

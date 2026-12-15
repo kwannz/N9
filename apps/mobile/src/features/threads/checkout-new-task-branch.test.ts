@@ -3,8 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { EnvironmentId, VcsListRefsInput } from "@t4tools/contracts";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { EnvironmentId, VcsListRefsInput } from "@n9tools/contracts";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 

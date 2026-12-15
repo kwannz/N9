@@ -4,12 +4,12 @@
 // 不变量：Workflows 关闭时不显示模式开关；显示值只来自服务端已投影的运行数据与设置。
 
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { processStartPlan, selectThreadWorkflowQuestions } from "@t4tools/client-runtime/workflows";
+} from "@n9tools/client-runtime/state/runtime";
+import { processStartPlan, selectThreadWorkflowQuestions } from "@n9tools/client-runtime/workflows";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon, WorkflowIcon } from "lucide-react";

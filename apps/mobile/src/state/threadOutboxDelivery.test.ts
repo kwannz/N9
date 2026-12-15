@@ -10,7 +10,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 

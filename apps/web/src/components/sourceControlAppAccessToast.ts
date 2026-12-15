@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t4tools/contracts";
-import { appSignInTargetForRemote } from "@t4tools/client-runtime/source-control-clients";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { appSignInTargetForRemote } from "@n9tools/client-runtime/source-control-clients";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";

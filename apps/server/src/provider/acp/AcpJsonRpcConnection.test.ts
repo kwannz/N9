@@ -18,8 +18,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { AgentScope } from "@t4tools/shared/AgentScope";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { AgentScope } from "@n9tools/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));

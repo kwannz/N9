@@ -1,4 +1,4 @@
-import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t4tools/contracts";
+import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@n9tools/contracts";
 import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

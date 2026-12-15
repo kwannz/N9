@@ -8,7 +8,7 @@ import {
   type FeedbackRequestItem,
   feedbackTraceLines,
   feedbackTraceSummary,
-} from "@t4tools/client-runtime/feedback-request";
+} from "@n9tools/client-runtime/feedback-request";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -21,26 +21,26 @@ import {
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
-} from "@t4tools/client-runtime/secret-request";
+} from "@n9tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import {
   type AgentFeedbackPreview,
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

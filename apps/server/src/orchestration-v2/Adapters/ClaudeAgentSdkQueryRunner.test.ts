@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t4tools/contracts";
+import { ProviderSessionId, ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -19,11 +19,11 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { ProviderEventLoggers } from "@t4tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { ProviderEventLoggers } from "@n9tools/provider-core/server/ProviderEventLoggers";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import {
   ClaudeAgentSdkQueryRunner,

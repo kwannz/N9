@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import type { AppShortcutItem } from "app-t4platform";
 import { msg } from "gt-i18n";
 

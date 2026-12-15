@@ -1,4 +1,4 @@
-import "@t4tools/client-runtime/highlighting-extensions";
+import "@n9tools/client-runtime/highlighting-extensions";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 
 import { HIGHLIGHTS_LANGUAGE_IDS } from "./highlights.generated.ts";

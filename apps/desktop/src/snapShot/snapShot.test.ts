@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t4tools/shared/keybindings";
+import { parseKeybindingShortcut } from "@n9tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

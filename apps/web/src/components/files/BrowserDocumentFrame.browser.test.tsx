@@ -3,9 +3,9 @@ import {
   HTML_RENDER_ESCAPE_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
-} from "@t4tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/shared/htmlRender";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -28,7 +28,7 @@ vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueL
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t4tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@n9tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
   ]);

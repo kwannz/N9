@@ -1,9 +1,9 @@
 import {
   resolveDefaultBranchActionDialogCopy,
   type DefaultBranchConfirmableAction,
-} from "@t4tools/client-runtime/state/vcs";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { resolveAutoFeatureBranchName } from "@t4tools/shared/git";
+} from "@n9tools/client-runtime/state/vcs";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { resolveAutoFeatureBranchName } from "@n9tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo } from "react";

@@ -2,7 +2,7 @@
 // 边界：只经 workflow/agent/ask/step 与 Effect 平台服务；不直接启动引擎，也不写流程状态机逻辑。
 // 核心不变量：提示词不含时间戳或机器路径；写规格目标必须位于 workspaceRoot 之下；journal 键由状态机保证唯一。
 
-import type { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

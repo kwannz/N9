@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t4tools/contracts";
+import { ProviderDriverKind } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -11,9 +11,9 @@ import {
   readWrapperScript,
   type ProviderMaintenanceCapabilitiesResolver,
   type ProviderMaintenanceResolutionContext,
-} from "@t4tools/provider-core/server/maintenanceResolver";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/maintenanceResolver";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import { piHome } from "./usage.ts";
 

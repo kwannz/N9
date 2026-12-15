@@ -187,7 +187,7 @@ const anthropicToolCall = (name: string, args: unknown, thinking: string) => ({
   ],
 });
 
-describe("T4 Harness endpoint transport", () => {
+describe("N9 Harness endpoint transport", () => {
   it.effect("keeps anthropic max_tokens strictly above the thinking budget", () => {
     const bodies: Array<Record<string, unknown>> = [];
     const upstream = scriptedUpstream(bodies, [{ content: [{ type: "text", text: "ok" }] }]);
@@ -357,7 +357,7 @@ describe("T4 Harness endpoint transport", () => {
   );
 });
 
-describe("T4 Harness endpoint transport safety boundaries", () => {
+describe("N9 Harness endpoint transport safety boundaries", () => {
   const runObserve = (
     input: T4HarnessEndpointTarget,
     request: { readonly probe: "C1" | "C2" | "C4" | "C6" | "C9"; readonly prompt?: string },

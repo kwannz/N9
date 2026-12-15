@@ -1,8 +1,8 @@
-import type { OrchestrationV2RunStatus, RunId } from "@t4tools/contracts";
+import type { OrchestrationV2RunStatus, RunId } from "@n9tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
-} from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { msg } from "gt-react";
 
@@ -11,7 +11,7 @@ import type { SidebarThreadSummary } from "../types";
 import {
   runOutcomeText,
   THREAD_STATUS_TEXT,
-} from "@t4tools/client-runtime/state/thread-activity-announcement";
+} from "@n9tools/client-runtime/state/thread-activity-announcement";
 
 export interface BackgroundThreadSnapshot {
   readonly key: string;

@@ -11,11 +11,11 @@ import {
   type RoomPendingDelivery,
   type RoomTellHandoff,
   type RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   mergeRoomTimelineIncrement,
   roomTimelineAfterSequence,
-} from "@t4tools/client-runtime/state/rooms";
+} from "@n9tools/client-runtime/state/rooms";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

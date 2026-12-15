@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t4tools/contracts";
+import type { ProviderDriverKind } from "@n9tools/contracts";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {

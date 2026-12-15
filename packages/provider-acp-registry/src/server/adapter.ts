@@ -18,11 +18,11 @@ import {
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
-import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t4tools/contracts";
-import { readCustomModelEntries } from "@t4tools/shared/model";
+import { defaultInstanceIdForDriver, ProviderDriverKind } from "@n9tools/contracts";
+import { readCustomModelEntries } from "@n9tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t4tools/shared/nodeRuntime";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation, type SelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,9 +35,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import {
   acpRegistryLiveCatalogKey,
   normalizeAcpRegistryCommands,
@@ -46,24 +46,24 @@ import {
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpNativeLoggerFactory } from "@t4tools/provider-acp/server/nativeLogging";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t4tools/provider-core/server/failure";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import { makeAcpNativeLoggerFactory } from "@n9tools/provider-acp/server/nativeLogging";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
+} from "@n9tools/provider-core/server/adapterDriver";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2ExtensionContext,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-} from "@t4tools/provider-acp/server/adapter";
+} from "@n9tools/provider-acp/server/adapter";
 
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
@@ -260,7 +260,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
-  // the unquoted "T4 (Beta).exe" path). Both take T4's MCP endpoint over ACP HTTP.
+  // the unquoted "T4 (Beta).exe" path). Both take N9's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
   const flavor: AcpAdapterV2Flavor = {

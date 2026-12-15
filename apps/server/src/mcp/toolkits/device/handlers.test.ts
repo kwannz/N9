@@ -1,4 +1,4 @@
-import type { DeviceHostSummary } from "@t4tools/contracts";
+import type { DeviceHostSummary } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 

@@ -1,6 +1,6 @@
-import type { OrchestrationV2FileSearchResult } from "@t4tools/contracts";
-import { groupFileSearchResults } from "@t4tools/client-runtime/work-log/item-detail";
-import { splitSearchText, type SearchRange } from "@t4tools/shared/paletteSearch";
+import type { OrchestrationV2FileSearchResult } from "@n9tools/contracts";
+import { groupFileSearchResults } from "@n9tools/client-runtime/work-log/item-detail";
+import { splitSearchText, type SearchRange } from "@n9tools/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";

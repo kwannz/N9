@@ -6,7 +6,7 @@ import {
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -26,10 +26,10 @@ import type {
   DesktopPreviewTabDefaults,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { matchesKeybindingShortcut } from "@t4tools/shared/keybindings";
-import { normalizePreviewUrl } from "@t4tools/shared/preview";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { matchesKeybindingShortcut } from "@n9tools/shared/keybindings";
+import { normalizePreviewUrl } from "@n9tools/shared/preview";
 import {
   BrowserWindow,
   ClipboardItem,
@@ -4251,7 +4251,7 @@ export class PreviewManager extends Context.Service<
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t4tools/desktop/preview/Manager/PreviewManager") {}
+>()("@n9tools/desktop/preview/Manager/PreviewManager") {}
 
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {

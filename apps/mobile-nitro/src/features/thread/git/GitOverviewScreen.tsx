@@ -1,9 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   buildMenuItems,
   type GitActionMenuItem,
   getGitActionDisabledReason,
-} from "@t4tools/client-runtime/state/vcs";
+} from "@n9tools/client-runtime/state/vcs";
 import { msg, plural, part, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

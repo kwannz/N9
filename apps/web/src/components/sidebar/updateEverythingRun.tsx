@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AVAILABLE_CONNECTION_STATE } from "@t4tools/client-runtime/connection";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { AVAILABLE_CONNECTION_STATE } from "@n9tools/client-runtime/connection";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   ServerUpdateTerminalError,
   nudgeReconnectDuringUpdateRestart,
   serverUpdateStateAtom,
-} from "@t4tools/client-runtime/state/server";
-import { EnvironmentId, type ServerConfig } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/server";
+import { EnvironmentId, type ServerConfig } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

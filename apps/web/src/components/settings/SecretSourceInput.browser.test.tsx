@@ -1,4 +1,4 @@
-import { SecretProviderId, SecretProviderKind } from "@t4tools/contracts";
+import { SecretProviderId, SecretProviderKind } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

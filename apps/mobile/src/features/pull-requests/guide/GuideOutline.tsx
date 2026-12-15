@@ -1,6 +1,6 @@
 import { Button } from "../../../components/ui/Button";
-import type { PullRequestReviewGuide } from "@t4tools/contracts";
-import { stopFilePaths } from "@t4tools/client-runtime/review-guide-tour";
+import type { PullRequestReviewGuide } from "@n9tools/contracts";
+import { stopFilePaths } from "@n9tools/client-runtime/review-guide-tour";
 import { useGT, plural, part } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";

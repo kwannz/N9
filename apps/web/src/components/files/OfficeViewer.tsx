@@ -1,8 +1,8 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import type { OfficePreviewKind } from "@t4tools/shared/filePreview";
+import type { OfficePreviewKind } from "@n9tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";

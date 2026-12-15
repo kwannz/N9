@@ -1,8 +1,8 @@
 // 职责：Git 动作控制条：Commit、Push、PR 快捷动作、提交确认弹窗与落锤反馈。
 // 边界：只读 git status / 动作命令状态并调用注入的 vcs 命令；不直接操作仓库，工作树清理在别处。
 // 不变量：Commit 确认有微顿防重入；只有 commit.status === "created" 才递增 ImpactFrame nonce。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { sourceControlInstallHintText } from "@t4tools/client-runtime/contract-labels";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { sourceControlInstallHintText } from "@n9tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -15,11 +15,11 @@ import {
   type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import type {
   GitStackedAction,
   SourceControlCloneProtocol,
@@ -27,11 +27,11 @@ import type {
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryVisibility,
   VcsStatusResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { createHitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
+import { createHitstopGate } from "@n9tools/client-runtime/ux/hitstopGate";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -113,7 +113,7 @@ import { reviewEnvironment } from "~/state/review";
 import {
   branchChangesStatusRevision,
   revisionedQuery,
-} from "@t4tools/client-runtime/state/revisionedQuery";
+} from "@n9tools/client-runtime/state/revisionedQuery";
 import {
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
@@ -139,10 +139,10 @@ import { getSourceControlPresentation, sourceControlIcon } from "~/sourceControl
 import {
   isSourceControlProviderOffered,
   type OfferedSourceControlProviders,
-} from "@t4tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import { formatDiffCount } from "@t4tools/client-runtime/diff-count";
+} from "@n9tools/client-runtime/operations/projects";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import { formatDiffCount } from "@n9tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
 

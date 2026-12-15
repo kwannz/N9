@@ -1,7 +1,7 @@
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentShellStatus } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentThreadState } from "@t4tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentShellStatus } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentThreadState } from "@n9tools/client-runtime/state/threads";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import type { DraftId } from "./composerDraftStore";
 

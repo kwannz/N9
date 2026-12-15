@@ -9,8 +9,8 @@ import {
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { ProjectId, ScopedThreadRef } from "@t4tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { ProjectId, ScopedThreadRef } from "@n9tools/contracts";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";

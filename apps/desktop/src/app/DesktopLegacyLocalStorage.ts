@@ -18,7 +18,7 @@ export class DesktopLegacyLocalStorage extends Context.Service<
     readonly take: Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     readonly complete: Effect.Effect<void>;
   }
->()("@t4tools/desktop/app/DesktopLegacyLocalStorage") {}
+>()("@n9tools/desktop/app/DesktopLegacyLocalStorage") {}
 
 const MARKER_FILE_NAME = "v1-local-storage-imported";
 const V1_PROFILE_NAMES = ["T4 (Alpha)", "t4code"];

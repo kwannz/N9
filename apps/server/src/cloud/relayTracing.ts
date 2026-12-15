@@ -1,12 +1,12 @@
-import type { ManagedPolicySummary } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import type { ManagedPolicySummary } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
-} from "@t4tools/shared/observability";
-import { isRelayTracingEnabled } from "@t4tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import * as RelayTracing from "@t4tools/shared/relayTracing";
+} from "@n9tools/shared/observability";
+import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import * as RelayTracing from "@n9tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -28,7 +28,7 @@ export const allowedFor = (
   env.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
   isRelayTracingEnabled(env);
 
-/** Relay traces leave the machine for T4 Connect, so a policy with `telemetry: false` stops them. */
+/** Relay traces leave the machine for N9 Connect, so a policy with `telemetry: false` stops them. */
 export const relayLayer = (
   resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">,
   tracingConfig = relayClientTracingConfig,

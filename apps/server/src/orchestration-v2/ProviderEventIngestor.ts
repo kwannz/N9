@@ -19,7 +19,7 @@ import {
   RunId,
   type RuntimeRequestId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,8 +27,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -38,9 +38,9 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { makeProviderFailureTurnItem } from "@t4tools/provider-core/server/failure";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailureTurnItem } from "@n9tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";

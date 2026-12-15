@@ -4,20 +4,20 @@ import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
-} from "@t4tools/contracts";
-import { resolveWorktreeT4Home } from "@t4tools/shared/devHome";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t4tools/shared/hostClassification";
-import { DEFAULT_SIGNAL_EXPORT } from "@t4tools/shared/observability";
-import { buildPairingAppLink } from "@t4tools/shared/remote";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
+} from "@n9tools/contracts";
+import { resolveWorktreeT4Home } from "@n9tools/shared/devHome";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { formatHostForUrl, isWildcardHost } from "@n9tools/shared/hostClassification";
+import { DEFAULT_SIGNAL_EXPORT } from "@n9tools/shared/observability";
+import { buildPairingAppLink } from "@n9tools/shared/remote";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
   readTailscaleServeRootHolder,
   readTailscaleStatus,
-} from "@t4tools/tailscale";
+} from "@n9tools/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -586,7 +586,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, run `t4 up`, or re-run with --tailscale.",
+            "This URL is only reachable from this machine. To reach it from your other devices, run `n9 up`, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(

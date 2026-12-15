@@ -1,4 +1,4 @@
-import { RelayProtectedError } from "@t4tools/contracts/relay";
+import { RelayProtectedError } from "@n9tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -71,7 +71,7 @@ function recoveryHint(error: RelayProtectedError): string {
     case "RelayEnvironmentLinkLimitExceededError":
       return "Unlink an unused environment in N9 Connect, then restart N9 on this machine.";
     case "RelayAuthInvalidError":
-      return "Run `t4 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t4 connect logout`, then run `t4 connect` again. Restart N9 after signing in.";
+      return "Run `n9 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `n9 connect logout`, then run `n9 connect` again. Restart N9 after signing in.";
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
         return "N9 Connect already has this environment linked with a different key. Unlink it in N9 Connect, then restart N9 on this machine.";

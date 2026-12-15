@@ -1,6 +1,6 @@
-import type { CommandOutputView } from "@t4tools/client-runtime/state/command-output";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t4tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t4tools/shared/terminalOutput";
+import type { CommandOutputView } from "@n9tools/client-runtime/state/command-output";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@n9tools/contracts";
+import { TERMINAL_PALETTES, terminalOutputSpans } from "@n9tools/shared/terminalOutput";
 import { T, Var } from "gt-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { InlineButton } from "../ui/button";

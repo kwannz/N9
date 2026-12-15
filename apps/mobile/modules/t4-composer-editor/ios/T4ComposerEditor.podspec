@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version        = '1.0.0'
   s.summary        = 'Native attributed composer editor for N9 mobile.'
   s.description    = 'UIKit-backed rich text composer with atomic skill and file tokens.'
-  s.author         = 'T4'
+  s.author         = 'N9'
   s.homepage       = 'https://t4tools.com'
   s.platforms      = {
     :ios => '16.4',

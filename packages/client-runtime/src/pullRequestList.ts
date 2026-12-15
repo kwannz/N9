@@ -6,8 +6,8 @@ import {
   type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@t4tools/contracts";
-import { foldPullRequestCompletionSearch } from "@t4tools/shared/pullRequestComposerTrigger";
+} from "@n9tools/contracts";
+import { foldPullRequestCompletionSearch } from "@n9tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";

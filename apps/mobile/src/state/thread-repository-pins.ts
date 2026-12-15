@@ -3,8 +3,8 @@ import {
   pinThreadRepository,
   unpinThreadRepository,
   type PinnedThreadRepository,
-} from "@t4tools/client-runtime/state/thread-repositories";
-import type { ScopedThreadRef } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-repositories";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";

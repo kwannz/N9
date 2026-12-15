@@ -1,4 +1,4 @@
-package com.t4tools.nitrotrial
+package com.n9tools.nitrotrial
 
 import android.content.Intent
 import android.os.Bundle
@@ -68,18 +68,14 @@ class MainActivity : NitroActivity() {
     val url = intent.dataString
     if (url != null) {
       if (
-        (url.startsWith("t4nitro://") || url.startsWith("t4nitro-dev://")) &&
+        NITRO_SCHEMES.any { url.startsWith("$it://") } &&
         HybridT4Clerk.handleOAuthCallback(url)
       ) {
         clearNavigationIntent()
         return
       }
       if (
-        url.startsWith("t4nitro://") ||
-        url.startsWith("t4nitro-dev://") ||
-        url.startsWith("t4code://") ||
-        url.startsWith("t4code-dev://") ||
-        url.startsWith("t4code-preview://") ||
+        APP_LINK_SCHEMES.any { url.startsWith("$it://") } ||
         url.startsWith("https://app.t4.codes")
       ) {
         HybridT4Platform.handleOpenURL(url)
@@ -112,3 +108,10 @@ class MainActivity : NitroActivity() {
     }.toString()
   }
 }
+
+/** This app's own schemes; `t4nitro*` stays so links minted before the N9 rename still open. */
+private val NITRO_SCHEMES = listOf("n9nitro", "n9nitro-dev", "t4nitro", "t4nitro-dev")
+
+/** Schemes routed into the app, including the RN app's (`n9*`, legacy `t4code*`). */
+private val APP_LINK_SCHEMES =
+  NITRO_SCHEMES + listOf("n9", "n9-dev", "n9-preview", "t4code", "t4code-dev", "t4code-preview")

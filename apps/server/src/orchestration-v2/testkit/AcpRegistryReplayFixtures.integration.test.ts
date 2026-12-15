@@ -5,7 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderReplayTranscript,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,8 +13,8 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { checkpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
 import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";

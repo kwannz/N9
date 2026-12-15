@@ -15,8 +15,8 @@ import {
   UsageLimitSourceId,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t4tools/contracts";
-import { createModelSelection } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelSelection } from "@n9tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -34,8 +34,8 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import { redactConfiguredUrl } from "@t4tools/shared/httpObservability";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";

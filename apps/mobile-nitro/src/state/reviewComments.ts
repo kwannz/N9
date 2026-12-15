@@ -3,17 +3,17 @@ import {
   type OrchestrationMessageContext,
   ReviewCommentContextRecord,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   reidentifyComposerContext,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   buildReviewCommentContextRecord,
   relocateReviewComment,
   type ReviewCommentLine,
   type ReviewCommentTarget,
-} from "@t4tools/shared/reviewCommentFormat";
+} from "@n9tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 

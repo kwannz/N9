@@ -1,4 +1,4 @@
-import { BUILT_IN_THEMES } from "@t4tools/shared/themePalettes";
+import { BUILT_IN_THEMES } from "@n9tools/shared/themePalettes";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
 

@@ -1,8 +1,8 @@
 import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { isOrchestrationV2WorkActive } from "@n9tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";

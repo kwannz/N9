@@ -1,6 +1,6 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { splitMarkdown } from "@t4tools/shared/markdownChunks";
-import { readAloudText } from "@t4tools/shared/read-aloud";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { splitMarkdown } from "@n9tools/shared/markdownChunks";
+import { readAloudText } from "@n9tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -11,7 +11,7 @@ import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
-import { setMarkdownTaskChecked } from "@t4tools/shared/markdownTaskEdits";
+import { setMarkdownTaskChecked } from "@n9tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -75,7 +75,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t4tools/contracts");
+  const { AuthStandardClientScopes } = await import("@n9tools/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -162,7 +162,7 @@ const readAloudMath = vi.hoisted(() => ({
   words: undefined as ((tex: string) => string | undefined) | undefined,
 }));
 vi.mock(import("../speech/readAloud"), async () => {
-  const { createReadAloudController } = await import("@t4tools/client-runtime/read-aloud");
+  const { createReadAloudController } = await import("@n9tools/client-runtime/read-aloud");
   return {
     warmReadAloud: () => {},
     readAloudController: createReadAloudController(

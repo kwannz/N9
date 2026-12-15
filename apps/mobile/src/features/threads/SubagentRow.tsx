@@ -1,12 +1,12 @@
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "@t4tools/client-runtime/state/provider-instance-display";
-import { resolveSubagentMetadata } from "@t4tools/client-runtime/state/subagent-display";
-import { formatSubagentEffort } from "@t4tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/provider-instance-display";
+import { resolveSubagentMetadata } from "@n9tools/client-runtime/state/subagent-display";
+import { formatSubagentEffort } from "@n9tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2Subagent } from "@n9tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";

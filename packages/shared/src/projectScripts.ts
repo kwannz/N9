@@ -1,4 +1,4 @@
-import type { ProjectId, ProjectScript, ServerSettings } from "@t4tools/contracts";
+import type { ProjectId, ProjectScript, ServerSettings } from "@n9tools/contracts";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,

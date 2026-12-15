@@ -3,7 +3,7 @@
 // 核心不变量：无 command 的发现丢弃；重跑未复现的计入 Dropped；没有评审者完成或存在验证
 // 缺口时 INCONCLUSIVE；只有单一厂商时照常按存活发现裁决并标注（D17）。
 
-import { ProviderOptionSelection, RuntimeMode } from "@t4tools/contracts";
+import { ProviderOptionSelection, RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

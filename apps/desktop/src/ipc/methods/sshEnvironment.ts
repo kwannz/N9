@@ -3,8 +3,8 @@ import {
   fetchRemoteSessionState,
   RemoteEnvironmentAuthUndeclaredStatusError,
   type RemoteEnvironmentAuthError,
-} from "@t4tools/client-runtime/authorization";
-import { fetchRemoteEnvironmentDescriptor } from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/authorization";
+import { fetchRemoteEnvironmentDescriptor } from "@n9tools/client-runtime/environment";
 import {
   EnvironmentAuthInvalidError,
   DesktopDiscoveredSshHostSchema,
@@ -23,9 +23,9 @@ import {
   EnvironmentScopeRequiredError,
   AuthAccessTokenResult,
   AuthSessionState,
-} from "@t4tools/contracts";
-import { SshHttpBridgeError } from "@t4tools/ssh/errors";
-import { resolveLoopbackSshHttpBaseUrl } from "@t4tools/ssh/tunnel";
+} from "@n9tools/contracts";
+import { SshHttpBridgeError } from "@n9tools/ssh/errors";
+import { resolveLoopbackSshHttpBaseUrl } from "@n9tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";

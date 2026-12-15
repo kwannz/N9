@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@t4tools/contracts";
+import type { UsageProviderKind } from "@n9tools/contracts";
 
 export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKind, string> {
   return {

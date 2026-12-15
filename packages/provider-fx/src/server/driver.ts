@@ -1,6 +1,6 @@
-import { TextGenerationError } from "@t4tools/contracts";
+import { TextGenerationError } from "@n9tools/contracts";
 import { FxSettings } from "../settings.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,37 +9,37 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
 import { type FxAdapterV2DriverEnv, makeFxAdapterV2Driver } from "./adapter.ts";
-import { ProviderDriverError } from "@t4tools/provider-core/server/errors";
+import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
   checkFxProviderStatus,
   readFxDefaultChoice,
 } from "./status.ts";
-import { makeManagedServerProvider } from "@t4tools/provider-core/server/managedProvider";
+import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t4tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t4tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+} from "@n9tools/provider-core/server/driver";
+import { withInstanceIdentity } from "@n9tools/provider-core/server/instanceIdentity";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import { discoverFxSkills } from "./skills.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
-} from "@t4tools/provider-core/server/maintenanceResolver";
+} from "@n9tools/provider-core/server/maintenanceResolver";
 import { fetchLatestFxVersion, makeFxMaintenance } from "./maintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t4tools/provider-core/server/snapshotSettings";
-import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
+} from "@n9tools/provider-core/server/snapshotSettings";
+import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 import { FX_DRIVER_KIND } from "./acpSupport.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);

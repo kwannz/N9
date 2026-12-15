@@ -12,7 +12,7 @@ import {
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

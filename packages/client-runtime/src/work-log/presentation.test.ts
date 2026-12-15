@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t4tools/contracts";
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@n9tools/contracts";
 import {
   T4_MCP_TOOL_NAMES,
   resolveT4McpToolDefinition,
-} from "@t4tools/shared/t4McpToolPresentation";
+} from "@n9tools/shared/t4McpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import { mFallback, type M } from "gt-i18n";
 

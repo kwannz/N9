@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useState } from "react";
 
 interface TerminalLocationLike {

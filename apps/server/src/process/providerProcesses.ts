@@ -4,8 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,4 @@
-import type { DevicePlatform } from "@t4tools/contracts";
+import type { DevicePlatform } from "@n9tools/contracts";
 
 export type DeviceModelId = "iphone-18-pro" | "iphone-18-pro-max" | "ipad-pro-13-m5" | "iphone-duo";
 

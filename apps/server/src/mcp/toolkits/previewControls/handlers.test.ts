@@ -7,8 +7,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

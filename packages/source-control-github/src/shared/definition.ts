@@ -1,4 +1,4 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t4tools/contracts";
+import { makeProviderSettingsSchema, SourceControlProviderKind } from "@n9tools/contracts";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -13,7 +13,7 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
   type SourceControlAppSignIn,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 
 import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
@@ -47,7 +47,7 @@ function isRepositoryPath(repository: string): boolean {
   );
 }
 
-/** Signing in through the T4 for GitHub app lifts the per-user API rate limit to the app's. */
+/** Signing in through the N9 for GitHub app lifts the per-user API rate limit to the app's. */
 export const APP_SIGN_IN: SourceControlAppSignIn = {
   appName: "N9 for GitHub",
   hosts: ["github.com"],

@@ -1,4 +1,4 @@
-import type { TimestampFormat } from "@t4tools/contracts/settings";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
 import { msg, T, Var, plural, part } from "gt-react";
 
 import { useClientSettings } from "../hooks/useSettings";

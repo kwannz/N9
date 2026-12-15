@@ -1,6 +1,6 @@
-import type { ServerProviderUsageWindow } from "@t4tools/contracts";
-import { resetCountdown } from "@t4tools/shared/usageLimits";
-import { formatDuration } from "@t4tools/shared/usageLimitsCopy";
+import type { ServerProviderUsageWindow } from "@n9tools/contracts";
+import { resetCountdown } from "@n9tools/shared/usageLimits";
+import { formatDuration } from "@n9tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

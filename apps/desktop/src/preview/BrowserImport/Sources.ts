@@ -1,6 +1,6 @@
-import type { BrowserImportSourceId, BrowserImportSourceProfile } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import type { BrowserImportSourceId, BrowserImportSourceProfile } from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

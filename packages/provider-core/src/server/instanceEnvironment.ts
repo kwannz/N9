@@ -1,13 +1,13 @@
-import type { ProviderInstanceEnvironment } from "@t4tools/contracts";
-import { stripAppImageRuntimeEnv } from "@t4tools/shared/appImageRuntimeEnv";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { vendorCliInstallDirectories } from "@t4tools/shared/vendorCliInstall";
+import type { ProviderInstanceEnvironment } from "@n9tools/contracts";
+import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { vendorCliInstallDirectories } from "@n9tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
- * Appends the vendor CLI install folders after PATH's own entries, so a CLI T4 just installed
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI N9 just installed
  * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
  * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
  */

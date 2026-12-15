@@ -6,13 +6,13 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
-import { foldSearchQuery, rankMessageMatches } from "@t4tools/shared/paletteSearch";
+} from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
+import { foldSearchQuery, rankMessageMatches } from "@n9tools/shared/paletteSearch";
 import { useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

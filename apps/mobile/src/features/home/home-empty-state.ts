@@ -1,9 +1,9 @@
-import * as Workspace from "@t4tools/client-runtime/state/workspace";
+import * as Workspace from "@n9tools/client-runtime/state/workspace";
 
 import { m } from "../../i18n/messages";
 import type { WorkspaceState } from "../../state/workspaceModel";
 
-export type { HomeEmptyState } from "@t4tools/client-runtime/state/workspace";
+export type { HomeEmptyState } from "@n9tools/client-runtime/state/workspace";
 
 export function deriveHomeEmptyState(
   catalogState: WorkspaceState,

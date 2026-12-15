@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 

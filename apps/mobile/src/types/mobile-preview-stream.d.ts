@@ -1,4 +1,4 @@
-declare module "@t4tools/mobile-preview-stream" {
+declare module "@n9tools/mobile-preview-stream" {
   const script: string;
   export default script;
 }

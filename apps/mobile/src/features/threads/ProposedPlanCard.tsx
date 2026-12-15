@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t4tools/shared/proposedPlanText";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@n9tools/shared/proposedPlanText";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";

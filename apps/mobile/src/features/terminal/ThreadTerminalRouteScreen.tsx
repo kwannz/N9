@@ -9,8 +9,8 @@ import {
   EnvironmentId,
   ThreadId,
   sessionGrantsScope,
-} from "@t4tools/contracts";
-import { type KnownTerminalSession } from "@t4tools/client-runtime/state/terminal";
+} from "@n9tools/contracts";
+import { type KnownTerminalSession } from "@n9tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";

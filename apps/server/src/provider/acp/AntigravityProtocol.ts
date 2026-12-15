@@ -2,13 +2,13 @@ import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
   UserInputQuestion,
-} from "@t4tools/contracts";
-import { isWorkspaceImagePreviewPath } from "@t4tools/shared/filePreview";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
+} from "@n9tools/contracts";
+import { isWorkspaceImagePreviewPath } from "@n9tools/shared/filePreview";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -18,19 +18,19 @@ import * as AcpWireSchema from "effect-acp/schema-v1";
 import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
-} from "@t4tools/provider-acp/server/clientPolicy";
+} from "@n9tools/provider-acp/server/clientPolicy";
 import type {
   AcpAdapterV2Flavor,
   AcpApprovalPresentation,
   AcpPromptSteerBoundary,
-} from "@t4tools/provider-acp/server/adapter";
-import { parseElicitationForm } from "@t4tools/provider-acp/server/elicitationForm";
+} from "@n9tools/provider-acp/server/adapter";
+import { parseElicitationForm } from "@n9tools/provider-acp/server/elicitationForm";
 import {
   extractMcpToolCallIdentity,
   extractPermissionFilePaths,
   type AcpPermissionRequest,
   type AcpToolCallState,
-} from "@t4tools/provider-acp/server/runtimeModel";
+} from "@n9tools/provider-acp/server/runtimeModel";
 
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
@@ -424,7 +424,7 @@ function antigravityClientReadPath(update: {
 
 /**
  * The agent never completes a subagent's `client_view_file` call, then fails every open call
- * with the next unrelated step error. Report reads T4 served as completed instead.
+ * with the next unrelated step error. Report reads N9 served as completed instead.
  */
 export function makeAntigravityReadRepair() {
   type Outcome = "served" | "refused";
@@ -442,7 +442,7 @@ export function makeAntigravityReadRepair() {
     },
     /**
      * Each `fs/read_text_file` request answers the oldest open read of its path, in order.
-     * Returns the call a served read completes, so T4 can report it without waiting.
+     * Returns the call a served read completes, so N9 can report it without waiting.
      */
     attempted: (path: string, served: boolean) => {
       const outcome = served ? "served" : "refused";
@@ -523,9 +523,9 @@ function stripAntigravityToolSummary(value: unknown): unknown {
 }
 
 /**
- * agy adds its own `toolSummary` to MCP call arguments. T4 records its MCP results under the
+ * agy adds its own `toolSummary` to MCP call arguments. N9 records its MCP results under the
  * arguments it received, so the summary is dropped before the shared adapter matches them.
- * Untitled updates cannot be identified and are stripped too; titled non-T4 calls keep it.
+ * Untitled updates cannot be identified and are stripped too; titled non-N9 calls keep it.
  */
 function withoutT4McpToolSummary(
   update: Extract<

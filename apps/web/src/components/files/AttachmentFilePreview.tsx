@@ -1,18 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { filePreviewDelimiter } from "@t4tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
-import { readFilePreviewResponse } from "@t4tools/client-runtime/file-preview";
-import { settlePromise } from "@t4tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { filePreviewDelimiter } from "@n9tools/shared/delimitedPreview";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
+import { readFilePreviewResponse } from "@n9tools/client-runtime/file-preview";
+import { settlePromise } from "@n9tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
   filePreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
-} from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/filePreview";
 import {
   ChevronRightIcon,
   DownloadIcon,
@@ -35,7 +35,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { maskMarkdownFrontmatter } from "@t4tools/shared/markdownFrontmatter";
+import { maskMarkdownFrontmatter } from "@n9tools/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";

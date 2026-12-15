@@ -1,7 +1,7 @@
 // 职责：房间输入框：发送人类发言，并在 @ 后只列出房间里的 bot 成员与 @everyone。
 // 边界：只调用 rooms.postMessage；点名解析与投递由服务端负责，客户端不做本地路由。
 // 不变量：点发送即乐观上屏并清空输入；RPC 失败时回滚乐观消息、恢复草稿并显示原因；成功时通知回收本地乐观消息；同一时刻至多一个发送请求。
-import type { EnvironmentId, RoomId, RoomMember } from "@t4tools/contracts";
+import type { EnvironmentId, RoomId, RoomMember } from "@n9tools/contracts";
 import { T, useGT } from "gt-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 

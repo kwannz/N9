@@ -1,11 +1,11 @@
-import { ConnectionOnboarding } from "@t4tools/client-runtime/connection";
-import { createEnvironmentPresentationAtoms } from "@t4tools/client-runtime/state/presentation";
-import { createRuntimeCommand } from "@t4tools/client-runtime/state/runtime";
+import { ConnectionOnboarding } from "@n9tools/client-runtime/connection";
+import { createEnvironmentPresentationAtoms } from "@n9tools/client-runtime/state/presentation";
+import { createRuntimeCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
-} from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

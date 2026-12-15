@@ -7,10 +7,10 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type T4HarnessConformanceProbeId } from "@t4tools/contracts";
-import { checkC11Result } from "@t4tools/harness-core/conformance/dynamicWorkflow";
-import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
-import { validateJsonSchema } from "@t4tools/dynamic-workflow/schemaCheck";
+import { ProviderInstanceId, type T4HarnessConformanceProbeId } from "@n9tools/contracts";
+import { checkC11Result } from "@n9tools/harness-core/conformance/dynamicWorkflow";
+import { runWorkflow } from "@n9tools/dynamic-workflow/runtime";
+import { validateJsonSchema } from "@n9tools/dynamic-workflow/schemaCheck";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as fc from "fast-check";
@@ -43,7 +43,7 @@ const scriptReturning = (value: unknown): string =>
 await agent("Audit src/routes/getUser.ts")
 return ${JSON.stringify(value)}`;
 
-describe("production T4 Harness probe runner", () => {
+describe("production N9 Harness probe runner", () => {
   const target = {
     instanceId: ProviderInstanceId.make("instance-harness"),
     baseUrl: "https://api.example.com",
@@ -83,7 +83,7 @@ describe("production T4 Harness probe runner", () => {
   });
 });
 
-describe("T4 Harness C11 script extraction", () => {
+describe("N9 Harness C11 script extraction", () => {
   it("takes the first fenced JavaScript block", () => {
     expect(extractT4HarnessC11Script("Here:\n```js\nreturn 1\n```\ntrailing")).toBe("return 1");
     expect(extractT4HarnessC11Script("```javascript\nreturn 2\n```")).toBe("return 2");
@@ -97,7 +97,7 @@ describe("T4 Harness C11 script extraction", () => {
   });
 });
 
-describe("T4 Harness C11 grading", () => {
+describe("N9 Harness C11 grading", () => {
   it("passes a script that calls agents and returns the requested findings", async () => {
     const graded = await gradeT4HarnessC11Script(VALID_SCRIPT);
     expect(graded.observation.preflightOk).toBe(true);
@@ -241,7 +241,7 @@ const invalidC11Result: fc.Arbitrary<unknown> = fc.oneof(
 const INVALID_RUNS = 40;
 const VALID_RUNS = 20;
 
-describe("T4 Harness C11 deep validation", () => {
+describe("N9 Harness C11 deep validation", () => {
   it("never passes a generated return that breaks the findings contract", async () => {
     let invalidSamples = 0;
     const details = await fc.check(
@@ -294,7 +294,7 @@ describe("T4 Harness C11 deep validation", () => {
   });
 });
 
-describe("T4 Harness C11 safety and schema stand-ins", () => {
+describe("N9 Harness C11 safety and schema stand-ins", () => {
   const target = {
     instanceId: ProviderInstanceId.make("instance-harness"),
     baseUrl: "https://api.example.com",
@@ -383,7 +383,7 @@ throw new Error(${JSON.stringify(`failed ${apiKey} ${encodeURIComponent(apiKey)}
   });
 });
 
-describe("T4 Harness probe DNS SSRF hardening", () => {
+describe("N9 Harness probe DNS SSRF hardening", () => {
   const target = {
     instanceId: ProviderInstanceId.make("instance-harness"),
     baseUrl: "https://probe.example.test/v1",

@@ -1,11 +1,11 @@
-import { BearerConnectionTarget } from "@t4tools/client-runtime/connection";
-import { VoiceInputController } from "@t4tools/client-runtime/voice-input";
+import { BearerConnectionTarget } from "@n9tools/client-runtime/connection";
+import { VoiceInputController } from "@n9tools/client-runtime/voice-input";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
   type EnvironmentSpeechStatus,
-} from "@t4tools/contracts";
-import { decodeSpeechPcmRequest } from "@t4tools/shared/speech";
+} from "@n9tools/contracts";
+import { decodeSpeechPcmRequest } from "@n9tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../test/render";
@@ -15,7 +15,7 @@ import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 vi.mock("../connection/runtime", async () => {
   const [{ Atom }, { layerRemoteHttpClient }] = await Promise.all([
     import("effect/reactivity"),
-    import("@t4tools/client-runtime/rpc"),
+    import("@n9tools/client-runtime/rpc"),
   ]);
   return {
     connectionAtomRuntime: Atom.runtime(

@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t4tools/contracts";
+import type { ProviderReplayTranscript } from "@n9tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -53,5 +53,5 @@ export function assertToolCallReadOnlyOnRequestFxOutput(
     };
     return frame.method === "session/request_permission" ? [frame.params?.toolCall?.kind] : [];
   });
-  assert.deepEqual(permissionKinds, ["edit"], "fx must ask T4 before its own write");
+  assert.deepEqual(permissionKinds, ["edit"], "fx must ask N9 before its own write");
 }

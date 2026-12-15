@@ -1,9 +1,9 @@
-import type { ModelSelection, ProviderDriverKind } from "@t4tools/contracts";
+import type { ModelSelection, ProviderDriverKind } from "@n9tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
-} from "@t4tools/client-runtime/model-traits";
+} from "@n9tools/client-runtime/model-traits";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";

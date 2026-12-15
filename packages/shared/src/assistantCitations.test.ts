@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t4tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@n9tools/contracts";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,

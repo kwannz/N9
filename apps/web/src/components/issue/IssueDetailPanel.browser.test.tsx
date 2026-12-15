@@ -1,4 +1,4 @@
-import { EnvironmentId, type IssueDetail } from "@t4tools/contracts";
+import { EnvironmentId, type IssueDetail } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";

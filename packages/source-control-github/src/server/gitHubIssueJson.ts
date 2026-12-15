@@ -1,6 +1,6 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "@t4tools/contracts";
+import { TrimmedNonEmptyString } from "@n9tools/contracts";
 import type {
   IssueActor,
   IssueComment,
@@ -11,9 +11,9 @@ import type {
   IssueTemplate,
   IssueViewerPermissions,
   PullRequestState,
-} from "@t4tools/contracts";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t4tools/source-control-core/server/IssueTracker";
+} from "@n9tools/contracts";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import type { TrackerIssueSummary } from "@n9tools/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
 import { toReactions } from "./gitHubPullRequestJson.ts";

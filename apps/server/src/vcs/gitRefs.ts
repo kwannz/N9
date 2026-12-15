@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace } from "@t4tools/contracts";
+import { trimAsciiWhitespace } from "@n9tools/contracts";
 
 // `--short` and `--abbrev-ref` print `heads/<name>` when a tag shares the branch's name, so
 // branch reads take the full ref and strip the prefix themselves.

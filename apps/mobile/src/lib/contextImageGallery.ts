@@ -1,5 +1,5 @@
-import type { ComposerContextRecord, EnvironmentId } from "@t4tools/contracts";
-import { imageMimeType } from "@t4tools/shared/image";
+import type { ComposerContextRecord, EnvironmentId } from "@n9tools/contracts";
+import { imageMimeType } from "@n9tools/shared/image";
 import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
 import { composerImageGallery } from "./composerImageGallery";
 import type { DraftComposerAttachment } from "./composerImages";

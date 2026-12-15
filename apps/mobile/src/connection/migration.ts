@@ -5,13 +5,13 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
   BearerConnectionTarget,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   type ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   registerConnectionInCatalog,
-} from "@t4tools/client-runtime/platform";
-import { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/platform";
+import { EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

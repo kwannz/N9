@@ -1,4 +1,5 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveDefaultN9Home } from "@n9tools/shared/n9Home";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -11,7 +12,7 @@ import {
   resolveWindowsEnvironment,
   setWindowsPath,
   WindowsShellEnvironment,
-} from "@t4tools/shared/shell";
+} from "@n9tools/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -299,10 +300,11 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
+/** An unset home is `~/.n9`, or a pre-rename `~/.t4` kept in place. */
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
-  const { join, resolve } = yield* Path.Path;
+  const { resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t4");
+    return yield* resolveDefaultN9Home({ homeDirectory: yield* HostProcess.HomeDirectory });
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

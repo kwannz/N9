@@ -3,8 +3,8 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { graphemeCutIndex } from "@t4tools/shared/String";
+} from "@n9tools/contracts";
+import { graphemeCutIndex } from "@n9tools/shared/String";
 
 function humanizeSlug(slug: string): string {
   return slug

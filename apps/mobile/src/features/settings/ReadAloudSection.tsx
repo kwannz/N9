@@ -15,7 +15,7 @@ import {
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   WORD_TIMING_MODEL_ID,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   cancelSpeechSynthesisModelDownload,
   downloadSpeechSynthesisModel,
@@ -23,7 +23,7 @@ import {
   getSpeechSynthesisModels,
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
-} from "@t4tools/client-runtime/voice-input";
+} from "@n9tools/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";

@@ -1,5 +1,5 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/models";
-import type { EnvironmentConnectionSummary } from "@t4tools/client-runtime/state/presentation";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/models";
+import type { EnvironmentConnectionSummary } from "@n9tools/client-runtime/state/presentation";
 
 export type PullRequestEnvironmentTarget = {
   readonly environmentId: string;

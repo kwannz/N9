@@ -1,4 +1,4 @@
-import { managedRelaySessionAtom } from "@t4tools/client-runtime/relay";
+import { managedRelaySessionAtom } from "@n9tools/client-runtime/relay";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

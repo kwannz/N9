@@ -6,9 +6,9 @@ import type {
   RelayAgentActivityPublishProofPayload,
   RelayAgentActivityPublishRequest,
   RelayAgentActivityState,
-} from "@t4tools/contracts/relay";
-import { RELAY_ACTIVITY_PUBLISH_TYP } from "@t4tools/shared/relayJwt";
-import { stableStringify } from "@t4tools/shared/relaySigning";
+} from "@n9tools/contracts/relay";
+import { RELAY_ACTIVITY_PUBLISH_TYP } from "@n9tools/shared/relayJwt";
+import { stableStringify } from "@n9tools/shared/relaySigning";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

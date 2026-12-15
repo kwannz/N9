@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { ScopedThreadRef, SnapShotSource } from "@t4tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { ScopedThreadRef, SnapShotSource } from "@n9tools/contracts";
 
 import type { DraftId } from "../composerDraftStore";
 import { getDesktopSnapShotBridge } from "./desktopSnapShot";

@@ -1,4 +1,4 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -6,7 +6,7 @@ import {
   MessageId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 

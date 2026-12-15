@@ -2,7 +2,7 @@
 // 边界：模型/文件/入队/子工作流都走可注入执行器或 workflow 原语；集成 worktree 仅创建在工作区父目录。
 // 核心不变量：Spec 取消时零 git 副作用；未合入时保留已验证的 worktree 与分支；仅合入成功后安全删分支。
 
-import { type RuntimeMode, T4_PROJECT_FILE_SCHEMA_URL } from "@t4tools/contracts";
+import { type RuntimeMode, T4_PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -233,7 +233,7 @@ export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): strin
     "You are bootstrapping a brand-new project from its approved specification.",
     "Create a minimal compilable and testable project skeleton in the workspace root.",
     "The specification and t4.json are already written in the workspace root; keep them intact.",
-    "Do not commit or change git history; T4 commits the baseline after verifying the approved scripts.",
+    "Do not commit or change git history; N9 commits the baseline after verifying the approved scripts.",
     "Run every approved script in the workspace root and return structured results with passed and each script's id, command, exitCode, and summary.",
     "passed must be true only when every approved script exited 0.",
     "",
@@ -824,7 +824,7 @@ export const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(fun
       const committed = yield* runGit(
         [
           "-c",
-          "user.name=T4",
+          "user.name=N9",
           "-c",
           "user.email=t4@t4.codes",
           "commit",
@@ -908,7 +908,7 @@ export const ensureGreenfieldIntegrationSpec = Effect.fn(
   const committed = yield* runGit(
     [
       "-c",
-      "user.name=T4",
+      "user.name=N9",
       "-c",
       "user.email=t4@t4.codes",
       "commit",

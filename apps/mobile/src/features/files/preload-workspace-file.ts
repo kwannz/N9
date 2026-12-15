@@ -1,11 +1,11 @@
-import { AuthFilesystemReadScope } from "@t4tools/contracts";
+import { AuthFilesystemReadScope } from "@n9tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
-import { executeAtomQuery } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { executeAtomQuery } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
-} from "@t4tools/shared/filePreview";
+} from "@n9tools/shared/filePreview";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";

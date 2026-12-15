@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { offeredPromptSuggestion } from "@t4tools/client-runtime/state/thread-activity-announcement";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
+import { offeredPromptSuggestion } from "@n9tools/client-runtime/state/thread-activity-announcement";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
 import type {
   EnvironmentId,
   OrchestrationV2PromptSuggestion,
   OrchestrationV2Run,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentPresentations } from "../../state/environments.ts";

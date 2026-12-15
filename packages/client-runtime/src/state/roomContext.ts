@@ -6,7 +6,7 @@ import type {
   RoomTimelineItem,
   RoomWorkItem,
   RoomWorkLedger,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 /** 与服务端 botNotes.ts 的 BOT_NOTE_MAX_CHARS 保持一致；超出由服务端截断，界面先提示。 */
 export const BOT_NOTE_MAX_CHARS = 2_000;

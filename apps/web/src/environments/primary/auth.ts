@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type {
   AuthBrowserSessionResult,
   AuthClientMetadata,
@@ -7,14 +7,14 @@ import type {
   ServerAuthSessionMethod,
   AuthSessionId,
   AuthSessionState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   AuthRelayConfigureScope,
   EnvironmentHttpCommonError,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   sessionGrantsScope,
-} from "@t4tools/contracts";
-import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClientError } from "effect/http";
@@ -22,7 +22,7 @@ import { HttpClientError } from "effect/http";
 import {
   getPairingTokenFromUrl,
   stripPairingTokenFromUrl as stripPairingTokenUrl,
-} from "@t4tools/shared/remote";
+} from "@n9tools/shared/remote";
 
 import * as PrimaryEnvironmentHttpClient from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";

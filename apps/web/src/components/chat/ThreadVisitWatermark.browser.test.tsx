@@ -1,4 +1,4 @@
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

@@ -1,9 +1,9 @@
-import { managedRuntimeModeDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedRuntimeModeDenial } from "@n9tools/client-runtime/contract-labels";
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
   type RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 

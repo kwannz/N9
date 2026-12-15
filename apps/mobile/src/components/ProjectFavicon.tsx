@@ -4,13 +4,13 @@ import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
 import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { View } from "react-native";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectIconOverride } from "@t4tools/contracts";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/models";
+import type { EnvironmentId, ProjectIconOverride } from "@n9tools/contracts";
 import {
   getProjectFaviconCacheKey,
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
-} from "@t4tools/shared/projectFavicon";
+} from "@n9tools/shared/projectFavicon";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
@@ -23,7 +23,7 @@ import {
   resolveProjectIconSymbol,
   type ProjectIconGlyph,
 } from "../lib/projectIcon";
-import { resolveProjectFaviconColorScheme } from "@t4tools/shared/projectFaviconColorScheme";
+import { resolveProjectFaviconColorScheme } from "@n9tools/shared/projectFaviconColorScheme";
 
 import {
   beginProjectFaviconRequest,

@@ -1,6 +1,6 @@
-import type { RunId, ScreenReaderAnnouncements } from "@t4tools/contracts";
+import type { RunId, ScreenReaderAnnouncements } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { searchToolLabelParts } from "@t4tools/shared/toolActivity";
+import { searchToolLabelParts } from "@n9tools/shared/toolActivity";
 import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";

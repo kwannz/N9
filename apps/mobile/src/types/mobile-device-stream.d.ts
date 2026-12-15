@@ -1,4 +1,4 @@
-declare module "@t4tools/mobile-device-stream" {
+declare module "@n9tools/mobile-device-stream" {
   const script: string;
   export default script;
 }

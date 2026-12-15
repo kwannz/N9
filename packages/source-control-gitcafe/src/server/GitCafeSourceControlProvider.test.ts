@@ -1,6 +1,6 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import { GitCommandError } from "@t4tools/contracts";
+import { GitCommandError } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,8 +9,8 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ChildProcessSpawner } from "effect/process";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";

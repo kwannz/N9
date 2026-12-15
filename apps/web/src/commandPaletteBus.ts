@@ -1,4 +1,4 @@
-import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t4tools/contracts";
+import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@n9tools/contracts";
 
 import type { DraftId } from "./composerDraftStore";
 import {

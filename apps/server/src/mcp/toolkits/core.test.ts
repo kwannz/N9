@@ -17,8 +17,8 @@ import {
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+} from "@n9tools/contracts";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -70,7 +70,7 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
-import { htmlRenderFromToolItem } from "@t4tools/shared/toolOutput";
+import { htmlRenderFromToolItem } from "@n9tools/shared/toolOutput";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
@@ -891,7 +891,7 @@ it.effect.each([
 );
 
 it.effect(
-  "t4_background_wait marks work from a turn Claude started before T4 started its run and reports unmatched tasks as task_not_found",
+  "t4_background_wait marks work from a turn Claude started before N9 started its run and reports unmatched tasks as task_not_found",
   () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;

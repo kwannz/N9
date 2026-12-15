@@ -1,3 +1,4 @@
+import { LEGACY_HOME_DIRNAME, N9_HOME_DIRNAME, pickN9Home } from "@n9tools/shared/n9Home";
 import * as Option from "effect/Option";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
@@ -14,10 +15,19 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t4Home: Option.Option<string>;
+  readonly pathExists?: (path: string) => boolean;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t4Home), () =>
-    input.joinPath(input.homeDirectory, ".t4"),
-  );
+  return Option.getOrElse(normalizeConfiguredBaseDir(input.t4Home), () => {
+    const n9Home = input.joinPath(input.homeDirectory, N9_HOME_DIRNAME);
+    const legacyHome = input.joinPath(input.homeDirectory, LEGACY_HOME_DIRNAME);
+    const exists = input.pathExists ?? (() => false);
+    return pickN9Home({
+      n9Home,
+      legacyHome,
+      n9Exists: exists(n9Home),
+      legacyExists: exists(legacyHome),
+    });
+  });
 }
 
 export function resolveDesktopStateDir(input: {

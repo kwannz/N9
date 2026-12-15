@@ -3,8 +3,8 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-} from "@t4tools/contracts";
-import { type RelayEnvironmentConnectResponse } from "@t4tools/contracts/relay";
+} from "@n9tools/contracts";
+import { type RelayEnvironmentConnectResponse } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -236,7 +236,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
           ClientCapabilities.ClientPresentation,
           ClientCapabilities.ClientPresentation.of({
             metadata: {
-              label: "T4 Test",
+              label: "N9 Test",
               deviceType: "mobile",
               os: "test",
             },
@@ -721,7 +721,7 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
-  it.effect("uses the T4 Connect token on a learned direct address without the relay", () =>
+  it.effect("uses the N9 Connect token on a learned direct address without the relay", () =>
     Effect.gen(function* () {
       const cached = new TokenStore.RemoteDpopAccessToken({
         environmentId: ENVIRONMENT_ID,
@@ -897,7 +897,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         for (const [, init] of exchanges) {
           expect(Object.fromEntries(tokenFields(init))).toMatchObject({
             subject_token: BOOTSTRAP.credential,
-            client_label: "T4 Test",
+            client_label: "N9 Test",
             client_device_type: "mobile",
             client_os: "test",
           });

@@ -36,14 +36,14 @@ import {
   type ServerProviderUpdateState,
   type ServerProviderVersionAdvisoryStatus,
   type ServerSettings as ContractServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { WindowsShellEnvironment } from "@t4tools/shared/shell";
-import { deepMerge } from "@t4tools/shared/Struct";
-import { createModelCapabilities } from "@t4tools/shared/model";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { WindowsShellEnvironment } from "@n9tools/shared/shell";
+import { deepMerge } from "@n9tools/shared/Struct";
+import { createModelCapabilities } from "@n9tools/shared/model";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 
 import {
   checkCodexProviderStatus,
@@ -61,11 +61,11 @@ import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as OpenCodeRuntime from "@t4tools/provider-opencode/server/OpenCodeRuntime";
-import * as OpenCodeServerLedger from "@t4tools/provider-opencode/server/OpenCodeServerLedger";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as OpenCodeRuntime from "@n9tools/provider-opencode/server/OpenCodeRuntime";
+import * as OpenCodeServerLedger from "@n9tools/provider-opencode/server/OpenCodeServerLedger";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistryHydration from "./ProviderInstanceRegistryHydration.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -77,19 +77,19 @@ import {
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
-import { COMPACT_SLASH_COMMAND } from "@t4tools/provider-core/server/snapshotProbe";
+import { COMPACT_SLASH_COMMAND } from "@n9tools/provider-core/server/snapshotProbe";
 import type {
   AnyProviderDriver,
   ProviderInstance,
   ProviderWorkspaceSnapshot,
-} from "@t4tools/provider-core/server/driver";
+} from "@n9tools/provider-core/server/driver";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
-import { ProviderDriverError } from "@t4tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t4tools/provider-core/server/maintenanceResolver";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@n9tools/provider-core/server/maintenanceResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";

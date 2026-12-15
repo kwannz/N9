@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { PullRequestComment } from "@t4tools/contracts";
+import type { PullRequestComment } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, select } from "gt-react-native";
 import { useRef, useState } from "react";

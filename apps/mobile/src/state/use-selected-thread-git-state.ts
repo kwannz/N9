@@ -1,8 +1,8 @@
-import { vcsActionLabelText } from "@t4tools/client-runtime/state/vcs";
+import { vcsActionLabelText } from "@n9tools/client-runtime/state/vcs";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
 
-import { dedupeRemoteBranchesWithLocalMatches } from "@t4tools/shared/git";
+import { dedupeRemoteBranchesWithLocalMatches } from "@n9tools/shared/git";
 
 import { useBranches } from "./queries";
 import { useEnvironmentQuery } from "./query";

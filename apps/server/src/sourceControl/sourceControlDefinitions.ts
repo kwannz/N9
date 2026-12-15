@@ -1,4 +1,4 @@
-import { builtInSourceControlDefinitions } from "@t4tools/source-control-definitions/registry";
+import { builtInSourceControlDefinitions } from "@n9tools/source-control-definitions/registry";
 export const sourceControlDefinitions = builtInSourceControlDefinitions;
 
 /** A host CLI command that merges or closes a change request, such as `gh pr merge`. */

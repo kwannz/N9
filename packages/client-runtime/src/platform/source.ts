@@ -11,4 +11,4 @@ export class PlatformConnectionSource extends Context.Service<
     // alongside it).
     readonly registrations: Stream.Stream<ReadonlyArray<PlatformConnectionRegistration>>;
   }
->()("@t4tools/client-runtime/platform/source/PlatformConnectionSource") {}
+>()("@n9tools/client-runtime/platform/source/PlatformConnectionSource") {}

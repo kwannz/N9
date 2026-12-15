@@ -1,7 +1,7 @@
-import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
-import { ServerProviderModel } from "@t4tools/contracts";
+import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
+import { ServerProviderModel } from "@n9tools/contracts";
 import { MuseSettings } from "../settings.ts";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -25,7 +25,7 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
   type ProviderProbeResult,
-} from "@t4tools/provider-core/server/snapshotProbe";
+} from "@n9tools/provider-core/server/snapshotProbe";
 
 const MUSE_PRESENTATION = {
   displayName: "Muse Code",
@@ -124,7 +124,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       version,
       status: "error",
       auth: { status: "unknown" },
-      // T4 runs Muse with MUSE_NO_AUTO_UPDATE=1, so a launcher whose runtime was never fetched
+      // N9 runs Muse with MUSE_NO_AUTO_UPDATE=1, so a launcher whose runtime was never fetched
       // (common after a mise upgrade) refuses to install it; a manual run completes setup.
       message: versionOutput.stderr.includes("installed binary is missing")
         ? "Muse Code has not finished installing. Run `muse --version` on this N9 server host, then refresh its status."

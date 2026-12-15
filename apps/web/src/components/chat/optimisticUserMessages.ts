@@ -1,5 +1,5 @@
-import type { MessageId, ThreadId } from "@t4tools/contracts";
-import { parseUrl } from "@t4tools/shared/url";
+import type { MessageId, ThreadId } from "@n9tools/contracts";
+import { parseUrl } from "@n9tools/shared/url";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";

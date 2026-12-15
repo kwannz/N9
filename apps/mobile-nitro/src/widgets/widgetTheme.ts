@@ -2,7 +2,7 @@ import {
   flattenThemeColor,
   themeColorWithAlpha,
   type MobileThemeVariables,
-} from "@t4tools/shared/mobileTheme";
+} from "@n9tools/shared/mobileTheme";
 
 import type { ThemePreference } from "../state/preferences.logic.ts";
 

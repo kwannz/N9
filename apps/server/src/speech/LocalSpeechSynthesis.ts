@@ -5,14 +5,14 @@ import {
   type SpeechSynthesisCatalog,
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisRequest,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   AUDIO_CPP_ESPEAK_DATA,
   AUDIO_CPP_VERSION,
   audioCppRuntime,
   type AudioCppRuntime,
-} from "@t4tools/audio-cpp";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/audio-cpp";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

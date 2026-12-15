@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@n9tools/contracts";
 
 import {
   useSidebarPendingFileDropStore,

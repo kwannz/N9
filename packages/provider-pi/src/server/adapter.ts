@@ -1,16 +1,17 @@
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { getModelSelectionStringOptionValue } from "@t4tools/shared/model";
-import { readToolOutputImage } from "@t4tools/shared/toolOutput";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { getModelSelectionStringOptionValue } from "@n9tools/shared/model";
+import { readToolOutputImage } from "@n9tools/shared/toolOutput";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
@@ -26,7 +27,7 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -45,25 +46,30 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { providerMessageTextWithAttachmentPaths } from "@t4tools/provider-core/server/attachmentPrompt";
-import { mcpToolPresentation } from "@t4tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { providerMessageTextWithAttachmentPaths } from "@n9tools/provider-core/server/attachmentPrompt";
+import { mcpToolPresentation } from "@n9tools/provider-core/server/mcpToolPresentation";
+import {
+  hasTodoList,
+  todoListPlanStatus,
+  todoListSteps,
+} from "@n9tools/provider-core/server/todoList";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
-import { mergeProviderInstanceEnvironment } from "@t4tools/provider-core/server/instanceEnvironment";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
+} from "@n9tools/provider-core/server/adapterDriver";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
-} from "@t4tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
+} from "@n9tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import {
   findReportedPiModel,
   makePiRpcConnection,
@@ -212,7 +218,7 @@ const PiProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-/** Per-section capability overrides a Pi flavor (T4 Harness) may declare. */
+/** Per-section capability overrides a Pi flavor (N9 Harness) may declare. */
 export type PiAdapterCapabilityOverrides = {
   readonly [K in keyof OrchestrationV2ProviderCapabilities]?: Partial<
     OrchestrationV2ProviderCapabilities[K]
@@ -223,9 +229,9 @@ export type PiAdapterCapabilityOverrides = {
 export interface PiAdapterV2Injection<TSettings = PiSettings> {
   /** Maps the flavor's settings onto the Pi settings the runtime consumes. */
   readonly mapSettings?: (settings: TSettings) => PiSettings;
-  /** Extra extension entry points loaded after T4's bridge on full sessions. */
+  /** Extra extension entry points loaded after N9's bridge on full sessions. */
   readonly extensions?: ReadonlyArray<string>;
-  /** Extra environment for every Pi launch; T4-owned variables still win. */
+  /** Extra environment for every Pi launch; N9-owned variables still win. */
   readonly environment?: NodeJS.ProcessEnv;
   /** Isolated Pi agent directory, exported as PI_CODING_AGENT_DIR. */
   readonly agentDir?: string;
@@ -737,6 +743,9 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       const openTools = new Map<string, ActivePiTurn>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
+      // todo_write calls keep one plan each; a newer call supersedes the thread's previous list.
+      const todoPlanIds = new Map<string, OrchestrationV2PlanArtifact["id"]>();
+      const latestTodoPlanByThread = new Map<string, OrchestrationV2PlanArtifact>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -831,7 +840,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
       let nativeCompacting = false;
-      // Whether T4's extension may hold a prepared summary. Extension commands run even
+      // Whether N9's extension may hold a prepared summary. Extension commands run even
       // mid-compaction, so clears wait for compaction_end, which clears any summary: the
       // scheduler forgets its copy on every compaction, and a failed one leaves it installed.
       let preparedMayBeInstalled = false;
@@ -1550,6 +1559,93 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           });
         });
 
+      // Mirrors Claude's TodoWrite projection so the composer shows the same task list.
+      const emitTodoListPlan = Effect.fnUntraced(function* (
+        turn: ActivePiTurn,
+        toolCallId: string,
+        args: unknown,
+      ) {
+        const { threadId, runId, rootNodeId } = turn.turnInput;
+        const updatedAt = yield* DateTime.now;
+        const projectionNativeItemId = `todo_list:${toolCallId}`;
+        const planId =
+          todoPlanIds.get(toolCallId) ??
+          (yield* idAllocator.allocate.plan({ threadId, runId, driver }).pipe(Effect.orDie));
+        todoPlanIds.set(toolCallId, planId);
+        const nodeId = idAllocator.derive.nodeFromProviderItem({
+          driver,
+          nativeItemId: projectionNativeItemId,
+        });
+        const nativeItemRef = providerRef(driver, toolCallId);
+        const steps = todoListSteps(args);
+        const plan: OrchestrationV2PlanArtifact = {
+          id: planId,
+          threadId,
+          runId,
+          nodeId,
+          kind: "todo_list",
+          status: todoListPlanStatus(steps),
+          steps,
+        };
+        const previousPlan = latestTodoPlanByThread.get(threadId);
+        if (previousPlan !== undefined && previousPlan.id !== plan.id) {
+          yield* emit({
+            type: "plan.updated",
+            driver,
+            plan: { ...previousPlan, status: "superseded" },
+          });
+        }
+        yield* emit({
+          type: "node.updated",
+          driver,
+          node: {
+            id: nodeId,
+            threadId,
+            runId,
+            parentNodeId: rootNodeId,
+            rootNodeId,
+            kind: "todo_list",
+            status: "completed",
+            countsForRun: false,
+            providerThreadId: turn.turnInput.providerThread.id,
+            providerTurnId: turn.providerTurn.id,
+            nativeItemRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: updatedAt,
+            completedAt: updatedAt,
+          },
+        });
+        yield* emit({ type: "plan.updated", driver, plan });
+        yield* emit({
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver,
+              nativeItemId: projectionNativeItemId,
+            }),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: turn.turnInput.providerThread.id,
+            providerTurnId: turn.providerTurn.id,
+            nativeItemRef,
+            parentItemId: null,
+            ordinal: itemOrdinal(turn, projectionNativeItemId),
+            status: "completed",
+            title: null,
+            startedAt: updatedAt,
+            completedAt: updatedAt,
+            updatedAt,
+            type: "todo_list",
+            planId,
+            steps: plan.steps,
+          },
+        });
+        latestTodoPlanByThread.set(threadId, plan);
+      });
+
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
@@ -1573,6 +1669,14 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           turn.toolArgs.set(toolCallId, event["args"]);
         }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
+        if (options.capabilities.planning.emitsTodoList && toolName === "todo_write") {
+          // Pi sends the arguments with the start; a later phase reprojects only if it carries them.
+          // Malformed args (no todos array) must not replace the visible list with an empty one.
+          if (hasTodoList(args) && (phase === "start" || event["args"] !== undefined)) {
+            yield* emitTodoListPlan(turn, toolCallId, args);
+          }
+          if (phase === "end") todoPlanIds.delete(toolCallId);
+        }
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);
@@ -3337,7 +3441,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           : handPreparedCompaction(undefined).pipe(Effect.ignore),
       );
 
-      // Pi's own compaction on a copy of the session, handed to T4's extension in the live Pi,
+      // Pi's own compaction on a copy of the session, handed to N9's extension in the live Pi,
       // which uses it the next time Pi compacts. The live session keeps working meanwhile.
       const prepareCompaction = Effect.fn("PiAdapter.prepareCompaction")(
         function* (prepareInput: {
@@ -3934,7 +4038,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           );
           return;
         }
-        // Turned off since: nothing T4 handed over may outlive the setting.
+        // Turned off since: nothing N9 handed over may outlive the setting.
         yield* clearPreparedCompaction;
         if (!compactionPointReporting) return;
         yield* request({ type: "prompt", message: `/${PI_T4_COMPACTION_POINT_COMMAND} off` }).pipe(
@@ -5038,7 +5142,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
 });
 
 /**
- * Builds a Pi adapter, optionally as a flavor (T4 Harness): `injection` maps another
+ * Builds a Pi adapter, optionally as a flavor (N9 Harness): `injection` maps another
  * driver's settings onto Pi settings and adds extensions, environment, agent directory,
  * or capability overrides. Without it, behavior is exactly the Pi driver's.
  */
@@ -5285,7 +5389,7 @@ function piForkEntry<E>(
 }
 
 /**
- * Pi shares the server clock. An adopted wake can precede its T4 turn, so search from the target
+ * Pi shares the server clock. An adopted wake can precede its N9 turn, so search from the target
  * turn's end through the boundary turn's end. A boundary turn still running has no end yet, so
  * the window stays open through the tree read. At thread start, use the earlier of thread
  * creation and turn start to include adopted wakes while preserving inherited session history.

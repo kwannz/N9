@@ -275,7 +275,7 @@ describe("PreviewPasskeys", () => {
         Effect.provide(
           layerFor({
             t4codeWebAuthn: {
-              touchIdKeychainAccessGroup: "ABC1234567.com.t4tools.t4code.webauthn",
+              touchIdKeychainAccessGroup: "ABC1234567.com.n9tools.n9.webauthn",
               browserPasskeys: false,
             },
           }),
@@ -283,7 +283,7 @@ describe("PreviewPasskeys", () => {
       );
       yield* entitled.configure;
       assert.deepStrictEqual(electron.configureWebAuthn.mock.calls, [
-        [{ touchID: { keychainAccessGroup: "ABC1234567.com.t4tools.t4code.webauthn" } }],
+        [{ touchID: { keychainAccessGroup: "ABC1234567.com.n9tools.n9.webauthn" } }],
       ]);
       assert.isFalse(entitled.bridgeEnabled);
       const { guest, handlers } = makeGuest();

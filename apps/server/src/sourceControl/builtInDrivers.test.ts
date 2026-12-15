@@ -2,12 +2,12 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderKind } from "@t4tools/contracts";
-import type { SourceControlDriverInstance } from "@t4tools/source-control-core/server/driver";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
-import { fakeSourceControlDriverInstance } from "@t4tools/source-control-testing/fakeSourceControlDriver";
-import * as FeatureFlags from "@t4tools/shared/FeatureFlags";
+import { SourceControlProviderKind } from "@n9tools/contracts";
+import type { SourceControlDriverInstance } from "@n9tools/source-control-core/server/driver";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
+import { fakeSourceControlDriverInstance } from "@n9tools/source-control-testing/fakeSourceControlDriver";
+import * as FeatureFlags from "@n9tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -28,11 +28,11 @@ const mock = vi.hoisted(() => ({
       >)
     | undefined,
 }));
-vi.mock("@t4tools/source-control-github/server/driver", async () => {
+vi.mock("@n9tools/source-control-github/server/driver", async () => {
   const Effect = await import("effect/Effect");
   return { driver: { make: Effect.suspend(() => mock.make!("github")) } };
 });
-vi.mock("@t4tools/source-control-gitlab/server/driver", async () => {
+vi.mock("@n9tools/source-control-gitlab/server/driver", async () => {
   const Effect = await import("effect/Effect");
   return { driver: { make: Effect.suspend(() => mock.make!("gitlab")) } };
 });

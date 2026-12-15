@@ -3,13 +3,13 @@
  * 边界：只依赖传入的 SqlClient 与本模块的数据形状；不执行脚本、不接触线程服务。
  * 不变量：seq 按运行单调写入；活跃登记只用于停止与卡住判断，进程重启后由数据库状态兜底。
  */
-import { NodeId } from "@t4tools/contracts";
+import { NodeId } from "@n9tools/contracts";
 import type {
   DynamicWorkflowAgentControlInput,
   DynamicWorkflowApproval,
   DynamicWorkflowJournalEntry,
   DynamicWorkflowRunStatus,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

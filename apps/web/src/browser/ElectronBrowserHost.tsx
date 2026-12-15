@@ -1,13 +1,13 @@
-import { parseScopedThreadKey } from "@t4tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   AuthPreviewOperateScope,
   type DesktopPreviewBridge,
   type DesktopPreviewOpenLinkEvent,
   type EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";

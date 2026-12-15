@@ -1,9 +1,9 @@
-import { createRuntimeCommand } from "@t4tools/client-runtime/state/runtime";
+import { createRuntimeCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
-} from "@t4tools/shared/cliRelease";
+} from "@n9tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Schema from "effect/Schema";

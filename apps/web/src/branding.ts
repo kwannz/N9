@@ -1,4 +1,4 @@
-import type { DesktopAppBranding } from "@t4tools/contracts";
+import type { DesktopAppBranding } from "@n9tools/contracts";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,

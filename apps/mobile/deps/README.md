@@ -4,7 +4,7 @@ Change a tarball in this directory through its fork, never with a pnpm patch: `.
 
 ## `react-native-screens`
 
-Built from the [T4 Screens fork](https://github.com/pingdotgg/react-native-screens) (`t4/main`, version `5.0.0-t4.N`). Each tarball includes compiled JS, declarations, native source, and `t4-fork.json` recording its version, source commit, and upstream base.
+Built from the [N9 Screens fork](https://github.com/pingdotgg/react-native-screens) (`t4/main`, version `5.0.0-t4.N`). Each tarball includes compiled JS, declarations, native source, and `t4-fork.json` recording its version, source commit, and upstream base.
 
 To update, sync `main` with upstream, merge it and required branches into `t4/main`, bump `5.0.0-t4.N`, pin `t4Fork.upstreamCommit`, commit, tag `t4-v<version>`, and pack from a clean checkout with Node 24 and the fork's pinned Yarn:
 

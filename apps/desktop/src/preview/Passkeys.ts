@@ -48,7 +48,7 @@ export class PreviewPasskeys extends Context.Service<
     readonly installSessionHandlers: (session: Session) => void;
     readonly attachGuest: (guest: WebContents) => () => void;
   }
->()("@t4tools/desktop/preview/Passkeys/PreviewPasskeys") {}
+>()("@n9tools/desktop/preview/Passkeys/PreviewPasskeys") {}
 
 const notAllowed: PasskeyCeremonyResult = { success: false, error: "NotAllowedError" };
 

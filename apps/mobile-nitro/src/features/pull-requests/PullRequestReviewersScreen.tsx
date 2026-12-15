@@ -3,19 +3,19 @@ import {
   hostReviewerQuery,
   reviewerCandidateView,
   type ReviewerTruncation,
-} from "@t4tools/client-runtime/pull-request-reviewers";
+} from "@n9tools/client-runtime/pull-request-reviewers";
 import {
   changeBatches,
   emptySelection,
   isSelected,
   selectionChanges,
   toggleSelection,
-} from "@t4tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

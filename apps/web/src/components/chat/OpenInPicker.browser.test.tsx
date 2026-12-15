@@ -1,5 +1,5 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t4tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t4tools/shared/keybindings";
+import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@n9tools/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n9tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

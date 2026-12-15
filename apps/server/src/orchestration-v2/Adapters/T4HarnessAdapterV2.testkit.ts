@@ -11,7 +11,7 @@ import {
   ProviderReplayEntry,
   type ProviderReplayTranscript,
   type ResolvedProviderInstanceEnvironment,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -20,11 +20,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { ProviderDriverError } from "@t4tools/provider-core/server/errors";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import { T4HarnessDriver } from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import { T4HarnessDriver } from "@n9tools/provider-t4/server";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 
@@ -53,7 +53,7 @@ class T4HarnessReplayTranscriptDecodeError extends Schema.TaggedError<T4HarnessR
   },
 ) {
   override get message(): string {
-    return `Failed to decode the T4 Harness replay transcript for scenario ${this.scenario ?? "<unknown>"}.`;
+    return `Failed to decode the N9 Harness replay transcript for scenario ${this.scenario ?? "<unknown>"}.`;
   }
 }
 
@@ -67,7 +67,7 @@ class T4HarnessReplayMismatchError extends Schema.TaggedError<T4HarnessReplayMis
   },
 ) {
   override get message(): string {
-    return `T4 Harness replay frame mismatch at cursor ${this.cursor} in scenario ${this.scenario}.`;
+    return `N9 Harness replay frame mismatch at cursor ${this.cursor} in scenario ${this.scenario}.`;
   }
 }
 
@@ -80,7 +80,7 @@ class T4HarnessReplayIncompleteError extends Schema.TaggedError<T4HarnessReplayI
   },
 ) {
   override get message(): string {
-    return `T4 Harness replay ended with ${this.remaining} unconsumed entries at cursor ${this.cursor} in scenario ${this.scenario}.`;
+    return `N9 Harness replay ended with ${this.remaining} unconsumed entries at cursor ${this.cursor} in scenario ${this.scenario}.`;
   }
 }
 

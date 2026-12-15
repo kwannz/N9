@@ -1,10 +1,10 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t4tools/contracts";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@n9tools/contracts";
 import {
   collectAssistantCitations,
   formatAssistantCitationHref,
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 
 type AssistantCitationCommentDismissal =
   | { kind: "commit"; comment: string }

@@ -8,13 +8,13 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
-import { backgroundWorkNeedsUserAction } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/contracts";
+import { backgroundWorkNeedsUserAction } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";

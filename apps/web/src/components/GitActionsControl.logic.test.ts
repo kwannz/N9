@@ -1,5 +1,5 @@
-import { type VcsStatusResult } from "@t4tools/contracts";
-import { resolveAutoFeatureBranchName } from "@t4tools/shared/git";
+import { type VcsStatusResult } from "@n9tools/contracts";
+import { resolveAutoFeatureBranchName } from "@n9tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,

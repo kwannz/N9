@@ -1,6 +1,6 @@
-import { EnvironmentId, type ServerConfig } from "@t4tools/contracts";
-import { clampFileAttachmentUploadBytes } from "@t4tools/client-runtime/state/attachments";
-import type { AttachmentUploadStatus } from "@t4tools/client-runtime/state/attachment-uploads";
+import { EnvironmentId, type ServerConfig } from "@n9tools/contracts";
+import { clampFileAttachmentUploadBytes } from "@n9tools/client-runtime/state/attachments";
+import type { AttachmentUploadStatus } from "@n9tools/client-runtime/state/attachment-uploads";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 

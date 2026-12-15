@@ -1,5 +1,5 @@
-import type { DeviceScreenSize } from "@t4tools/client-runtime/device/stream";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { DeviceScreenSize } from "@n9tools/client-runtime/device/stream";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 export const deviceScreenKey = (environmentId: EnvironmentId, hostId: string, deviceId: string) =>

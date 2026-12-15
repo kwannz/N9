@@ -8,7 +8,7 @@ VENDOR_DIR="${MODULE_DIR}/../../../../native/libghostty-vt"
 PATCH_DIR="${SCRIPT_DIR}/libghostty-android-patches"
 
 GHOSTTY_REVISION="${GHOSTTY_REVISION:-573c4a21e02311ae87844af26b6a7a179f82858e}"
-GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/t4code/ghostty-${GHOSTTY_REVISION:0:8}}"
+GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/n9/ghostty-${GHOSTTY_REVISION:0:8}}"
 GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
 ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-}"
@@ -50,7 +50,7 @@ ensure_zig() {
     *) die "unsupported host architecture for Zig download: ${host_arch}" ;;
   esac
 
-  cache_dir="${HOME}/.cache/t4code/zig-${GHOSTTY_ZIG_VERSION}"
+  cache_dir="${HOME}/.cache/n9/zig-${GHOSTTY_ZIG_VERSION}"
   GHOSTTY_ZIG="${cache_dir}/zig"
   if [[ -x "${GHOSTTY_ZIG}" ]]; then
     return

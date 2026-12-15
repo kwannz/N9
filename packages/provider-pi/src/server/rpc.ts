@@ -11,15 +11,15 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,

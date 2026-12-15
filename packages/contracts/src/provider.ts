@@ -82,13 +82,13 @@ export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignIn
   }
 }
 
-// ── Labs MCP gateway: sign-ins T4 holds for the environment's servers ──
+// ── Labs MCP gateway: sign-ins N9 holds for the environment's servers ──
 
 /**
  * Why the gateway can't serve a server. `turned-off`: switched off in settings, which still
  * lists it so a sign-in it holds can be signed out; `labs-off`: the MCP gateway Labs setting is off;
  * `runs-locally`: a command server, which agents start themselves; `insecure-address`: plain
- * HTTP to another machine, where T4 won't send a credential.
+ * HTTP to another machine, where N9 won't send a credential.
  */
 export const McpGatewayUnavailableReason = Schema.Literals([
   "turned-off",
@@ -103,12 +103,12 @@ export const McpGatewayServer = Schema.Struct({
   name: McpServerName,
   /** Its URL or command line, never a secret. */
   summary: Schema.String,
-  /** Absent when agents reach it through the gateway once T4 signs it in. */
+  /** Absent when agents reach it through the gateway once N9 signs it in. */
   unavailable: Schema.optionalKey(McpGatewayUnavailableReason),
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
   icon: Schema.optionalKey(Schema.String),
   /**
-   * T4's own sign-in: `no-sign-in` when the server answers but offers no OAuth sign-in (or runs as
+   * N9's own sign-in: `no-sign-in` when the server answers but offers no OAuth sign-in (or runs as
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),

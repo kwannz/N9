@@ -15,10 +15,10 @@ const devBundleIdSuffix = NodePath.basename(repoRoot)
   .replaceAll(/[^a-z0-9]+/g, "");
 const APP_DISPLAY_NAME = isDevelopment ? "N9 (Dev)" : "N9 (Beta)";
 const APP_BUNDLE_ID = isDevelopment
-  ? `com.t4tools.t4code.dev.${devBundleIdSuffix || "local"}`
-  : "com.t4tools.t4code";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t4code-dev"] : ["t4code"];
-const LAUNCHER_VERSION = 20;
+  ? `com.n9tools.n9.dev.${devBundleIdSuffix || "local"}`
+  : "com.n9tools.n9";
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["n9-dev", "t4code-dev"] : ["n9", "t4code"];
+const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

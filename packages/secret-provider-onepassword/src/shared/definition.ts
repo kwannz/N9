@@ -1,5 +1,5 @@
-import { SecretProviderKind } from "@t4tools/contracts";
-import { defineSecretProvider } from "@t4tools/secret-provider-core/shared/definition";
+import { SecretProviderKind } from "@n9tools/contracts";
+import { defineSecretProvider } from "@n9tools/secret-provider-core/shared/definition";
 import * as Schema from "effect/Schema";
 
 const ACCOUNT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

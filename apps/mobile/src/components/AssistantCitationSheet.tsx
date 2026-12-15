@@ -1,5 +1,5 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";

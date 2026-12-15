@@ -15,14 +15,14 @@ import {
   type RuntimeMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
   threadLinkCandidates,
   threadLinkRefs,
-} from "@t4tools/shared/threadLinks";
-import { hasPendingBackgroundSubagent } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/shared/threadLinks";
+import { hasPendingBackgroundSubagent } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
@@ -310,7 +310,7 @@ export const resolveProjectId = (context: Caller, projectId: ProjectId | undefin
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T4 thread.",
+            message: "Pass projectId: this MCP client is not running inside an N9 thread.",
           }),
         );
 
@@ -322,7 +322,7 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T4 thread.",
+            message: "Pass threadId: this MCP client is not running inside an N9 thread.",
           }),
         );
 
@@ -358,7 +358,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   return { ...context, projection };
 });
 
-// Return recoverable handles before common MCP client timeouts and T4 Connect's ~100 s idle drop.
+// Return recoverable handles before common MCP client timeouts and N9 Connect's ~100 s idle drop.
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 

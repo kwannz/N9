@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t4tools/shared/path";
+import { foldSearchText } from "@n9tools/shared/path";
 
 const VISIBLE_CHOICES = 30;
 

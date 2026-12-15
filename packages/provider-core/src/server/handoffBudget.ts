@@ -1,5 +1,5 @@
 // 职责：提供上下文 handoff 的 token/字节预算、历史选择与摘要/历史渲染。
-// 边界与依赖：纯计算模块，依赖 contracts 类型与 @t4tools/shared/tokenEstimate，不执行 I/O。
+// 边界与依赖：纯计算模块，依赖 contracts 类型与 @n9tools/shared/tokenEstimate，不执行 I/O。
 // 核心不变量：估算统一用保守 token 单位，预算非负且不超过字节上限，fork 摘要按 UTF-8/grapheme 严格有界。
 
 import type {
@@ -11,9 +11,9 @@ import type {
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
-import { withMessageSenderNote } from "@t4tools/contracts";
-import { estimateTokens } from "@t4tools/shared/tokenEstimate";
+} from "@n9tools/contracts";
+import { withMessageSenderNote } from "@n9tools/contracts";
+import { estimateTokens } from "@n9tools/shared/tokenEstimate";
 
 import * as Config from "effect/Config";
 

@@ -1,12 +1,12 @@
 // 职责：新建本地 Issue 的对话框：选择可创建的 scope，填写标题、正文、标签、负责人与阻塞依赖。
 // 边界：只调用 issues.create 并刷新列表；scope 的可创建性由列表结果的 tracker 能力决定。
 // 不变量：空标题或非法 token 不提交；提交中禁用；成功后关闭并把焦点交给新 Issue。
-import type { IssueCreateResult } from "@t4tools/contracts";
+import type { IssueCreateResult } from "@n9tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";

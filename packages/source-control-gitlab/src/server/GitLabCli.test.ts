@@ -6,9 +6,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();

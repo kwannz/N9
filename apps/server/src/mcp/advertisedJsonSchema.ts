@@ -143,7 +143,7 @@ const compact = (
 };
 
 /**
- * The input schema T4 advertises for a tool, without JSON noise every thread pays for. Optional
+ * The input schema N9 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */

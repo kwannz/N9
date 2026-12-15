@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t4tools/contracts";
+import type { ServerProvider } from "@n9tools/contracts";
 
 const CHECKED_AT_ONLY_KEYS = new Set(["usageLimits", "versionAdvisory"]);
 

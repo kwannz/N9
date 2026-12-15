@@ -1,5 +1,5 @@
-import type { ConnectionTarget } from "@t4tools/client-runtime/connection";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { ConnectionTarget } from "@n9tools/client-runtime/connection";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { isLoopbackHostname } from "../environments/primary/target";

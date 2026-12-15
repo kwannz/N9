@@ -1,9 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t4tools/client-runtime/issue-presentation";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { createIssueCommentPager } from "@t4tools/client-runtime/state/issues";
-import { visibleLinkedThreads } from "@t4tools/client-runtime/state/threads";
+import { issueEventSentence } from "@n9tools/client-runtime/issue-presentation";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { createIssueCommentPager } from "@n9tools/client-runtime/state/issues";
+import { visibleLinkedThreads } from "@n9tools/client-runtime/state/threads";
 import type {
   IssueBlocker,
   IssueComment,
@@ -14,7 +14,7 @@ import type {
   IssueReaction,
   IssueState,
   IssueSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";

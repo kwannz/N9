@@ -5,7 +5,7 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   nextTerminalAttachSeedState,
-} from "@t4tools/client-runtime/state/terminal";
+} from "@n9tools/client-runtime/state/terminal";
 
 import { synchronizeTerminalOutput } from "./ThreadTerminalDrawer";
 

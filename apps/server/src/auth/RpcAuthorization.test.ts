@@ -17,6 +17,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+  CLIENT_GUARDED_RPC_SCOPES,
+  clientRpcRequiredScopes,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
@@ -25,8 +27,9 @@ import {
   RunId,
   WS_METHODS,
   WsRpcGroup,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -113,6 +116,26 @@ describe("RPC authorization scopes", () => {
     for (const method of [WS_METHODS.roomsRebuildSummary, WS_METHODS.roomsRotateMemberSession]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
+  });
+
+  it("guards reading global instructions with the scope clients check before writing them", () => {
+    // Clients skip the read when the write's permissionAtom is false, so the scopes must match.
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverGetGlobalInstructions)).toBe(
+      AuthProvidersManageScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.serverWriteGlobalInstructions, undefined)).toEqual([
+      requiredScopeForRpcMethod(WS_METHODS.serverGetGlobalInstructions),
+    ]);
+  });
+
+  it("never lets a client-guarded method require a different scope on the server", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...Object.keys(CLIENT_GUARDED_RPC_SCOPES)), (method) => {
+        expect(clientRpcRequiredScopes(method, undefined)).toContain(
+          requiredScopeForRpcMethod(method),
+        );
+      }),
+    );
   });
 
   it("still lets readers load settings the way installed Swift clients ask", () => {
@@ -505,7 +528,7 @@ describe("settings mutation authorization", () => {
   );
 
   it.effect(
-    "does not let a settings grant manage providers or turn off T4 Connect device approval",
+    "does not let a settings grant manage providers or turn off N9 Connect device approval",
     () =>
       Effect.gen(function* () {
         let handled = false;

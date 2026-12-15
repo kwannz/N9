@@ -1,5 +1,5 @@
-import type { ScopedProjectRef, ScopedThreadRef } from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";

@@ -3,7 +3,7 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   type PullRequestListControls,
   type PullRequestSavedView,
-} from "@t4tools/client-runtime/pull-request-list";
+} from "@n9tools/client-runtime/pull-request-list";
 
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 

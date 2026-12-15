@@ -15,10 +15,10 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type ThreadId,
-} from "@t4tools/contracts";
-import type { AgentOptions, AgentOutcome } from "@t4tools/dynamic-workflow/hooks";
-import { agentSignature } from "@t4tools/dynamic-workflow/journal";
-import { graphemeCutIndex } from "@t4tools/shared/String";
+} from "@n9tools/contracts";
+import type { AgentOptions, AgentOutcome } from "@n9tools/dynamic-workflow/hooks";
+import { agentSignature } from "@n9tools/dynamic-workflow/journal";
+import { graphemeCutIndex } from "@n9tools/shared/String";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

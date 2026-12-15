@@ -3,10 +3,10 @@ import {
   ChatAttachmentId,
   getProviderAttachmentLimitError,
   type ChatAttachment,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { isSvgAttachment } from "@t4tools/shared/image";
+import { isSvgAttachment } from "@n9tools/shared/image";
 
 import {
   parseThreadSegmentFromAttachmentId,

@@ -1,5 +1,5 @@
-import { projectComposerContextForProvider } from "@t4tools/shared/composerContextReferences";
-import { Quiescence } from "@t4tools/shared/Quiescence";
+import { projectComposerContextForProvider } from "@n9tools/shared/composerContextReferences";
+import { Quiescence } from "@n9tools/shared/Quiescence";
 import {
   MessageId,
   type ModelSelection,
@@ -10,7 +10,7 @@ import {
   RunAttemptId,
   ThreadId,
   withMessageSenderNote,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";

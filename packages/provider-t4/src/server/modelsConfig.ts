@@ -1,11 +1,11 @@
-// 职责：把 T4 Harness 的端点设置映射成 Pi 的 models.json，并按实例隔离目录写入。
+// 职责：把 N9 Harness 的端点设置映射成 Pi 的 models.json，并按实例隔离目录写入。
 // 边界：只产出一个自定义 provider（t4-harness）；不读取进程环境，也不把密钥写进 URL/headers。
 // 不变量：models.json 除 provider.apiKey 外任何字段不含密钥；不安全密钥拒绝写入；
 // POSIX 下文件权限恒为 0600/目录 0700，Windows 跳过不支持的 POSIX chmod。
-import { isSecretReference } from "@t4tools/contracts";
-import { DEFAULT_MODEL_PROFILES } from "@t4tools/harness-core/modelProfile";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { normalizeCustomModelSlug, readCustomModelEntries } from "@t4tools/shared/model";
+import { isSecretReference } from "@n9tools/contracts";
+import { DEFAULT_MODEL_PROFILES } from "@n9tools/harness-core/modelProfile";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { normalizeCustomModelSlug, readCustomModelEntries } from "@n9tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

@@ -1,4 +1,4 @@
-import { providerAuthReturnUrl } from "@t4tools/shared/providerAuthReturnUrl";
+import { providerAuthReturnUrl } from "@n9tools/shared/providerAuthReturnUrl";
 
 export const codexAuthReturnUrl = providerAuthReturnUrl;
 

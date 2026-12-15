@@ -1,6 +1,6 @@
 import type { HighlightScheme } from "../../lib/highlights";
 
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 

@@ -1,7 +1,7 @@
 // 职责：从路由状态确定性推导每个成员的工作账本：未回答的提问与未回应的移交。
 // 边界：纯函数，只读 RoomRouteState，不访问数据库、线程或模型输出；账本不单独落库，是状态的派生视图。
 // 不变量：欠答复数恰等于 openAsks 数；收到的移交数恰等于 openTells 数；同一工作项只出现一次（I38）。
-import type { RoomWorkItem, RoomWorkLedger } from "@t4tools/contracts";
+import type { RoomWorkItem, RoomWorkLedger } from "@n9tools/contracts";
 import type { RoomRouteState } from "./roomRouter.ts";
 
 /** One unfinished item per unanswered ask (both sides) and per unresponded handoff. */

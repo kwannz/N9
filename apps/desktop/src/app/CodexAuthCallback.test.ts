@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the real native loopback listener without an OpenAI account.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "vite-plus/test";
-import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t4tools/shared/codexAuthHandoff";
-import { EnvironmentId, ProviderInstanceId } from "@t4tools/contracts";
+import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@n9tools/shared/codexAuthHandoff";
+import { EnvironmentId, ProviderInstanceId } from "@n9tools/contracts";
 import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
 
 // Holds every probe socket until all ports are read, so one call never returns the same port twice.

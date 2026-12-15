@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@n9tools/contracts";
 import { mFallback, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -76,7 +76,7 @@ const repositoryIdentity = {
   provider: SourceControlProviderKind.make("github"),
   owner: "t4tools",
   name: "t4code",
-  displayName: "T4",
+  displayName: "N9",
 };
 
 function makeProject(

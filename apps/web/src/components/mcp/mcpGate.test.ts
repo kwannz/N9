@@ -1,4 +1,4 @@
-import type { EnvironmentCloudLinkStateResult } from "@t4tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMcpGate } from "./mcpGate";
@@ -50,12 +50,12 @@ describe("resolveMcpGate", () => {
       kind: "open",
       mcpUrl: "https://prod-a1.t4coderelay.com/mcp",
     });
-    // A saved machine's address comes from T4 Connect, not from what it reports itself.
+    // A saved machine's address comes from N9 Connect, not from what it reports itself.
     expect(resolveMcpGate(saved)).toEqual({
       kind: "open",
       mcpUrl: "https://prod-b2.t4coderelay.com/mcp",
     });
-    // A disconnected saved machine follows T4 Connect's list. Offline or an unreadable list keeps
+    // A disconnected saved machine follows N9 Connect's list. Offline or an unreadable list keeps
     // a retry; only a list showing nothing wrong asks to reconnect.
     const away = { ...saved, connected: false };
     const listed = (
@@ -72,7 +72,7 @@ describe("resolveMcpGate", () => {
     expect(resolveMcpGate(listed("checking")).kind).toBe("checking");
     expect(resolveMcpGate(listed("offline"))).toEqual({ kind: "disconnected", relay: "offline" });
     expect(resolveMcpGate(listed("error"))).toEqual({ kind: "disconnected", relay: "failed" });
-    // T4 Connect refuses to check a publish-only link, so that failure says nothing.
+    // N9 Connect refuses to check a publish-only link, so that failure says nothing.
     expect(resolveMcpGate(listed("error", "manual"))).toEqual({
       kind: "disconnected",
       relay: null,

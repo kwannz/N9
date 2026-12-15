@@ -1,7 +1,7 @@
-import type { RelayManagedEndpointRuntimeConfig } from "@t4tools/contracts/relay";
-import { RotatingFileSink, RotatingFileSinkError } from "@t4tools/shared/logging";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as RelayClient from "@t4tools/shared/relayClient";
+import type { RelayManagedEndpointRuntimeConfig } from "@n9tools/contracts/relay";
+import { RotatingFileSink, RotatingFileSinkError } from "@n9tools/shared/logging";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as RelayClient from "@n9tools/shared/relayClient";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -255,7 +255,7 @@ export const make = Effect.gen(function* () {
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
-  // Without T4 Connect no connector ever runs, whoever asks for one.
+  // Without N9 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);

@@ -3,11 +3,11 @@ import type {
   ProviderDriverKind,
   ProviderInteractionMode,
   RuntimeMode,
-} from "@t4tools/contracts";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
 
-import type { ProviderContinuationIdentity } from "@t4tools/provider-core/server/driver";
-import type { ProviderSelectionTransitionPlan } from "@t4tools/provider-core/server/selectionTransition";
+import type { ProviderContinuationIdentity } from "@n9tools/provider-core/server/driver";
+import type { ProviderSelectionTransitionPlan } from "@n9tools/provider-core/server/selectionTransition";
 
 export type ProviderSessionTransition =
   | { readonly type: "reuse" }

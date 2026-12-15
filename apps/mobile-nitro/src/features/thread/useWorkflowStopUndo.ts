@@ -1,16 +1,16 @@
 /**
  * 职责：运行 Stop 的 3.5s 撤回条：先原地暂停，撤回则放开，超时或「Stop now」才真停。
- * 边界：只调 orchestration 的 pause/resumePaused/stop 与 `@t4tools/shared/coyoteUndo` 状态机。
+ * 边界：只调 orchestration 的 pause/resumePaused/stop 与 `@n9tools/shared/coyoteUndo` 状态机。
  * 核心不变量：状态只由 advanceWorkflowStop 推进；过期计时器读到 resumed/stopped 后不再提交。
  */
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, NodeId, ThreadId } from "@t4tools/contracts";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, NodeId, ThreadId } from "@n9tools/contracts";
 import {
   advanceWorkflowStop,
   runningWorkflowStop,
   type WorkflowStopEvent,
   type WorkflowStopState,
-} from "@t4tools/shared/coyoteUndo";
+} from "@n9tools/shared/coyoteUndo";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 

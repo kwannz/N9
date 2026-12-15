@@ -1,11 +1,11 @@
-import { ThreadId, TurnItemId } from "@t4tools/contracts";
+import { ThreadId, TurnItemId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 
 import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 

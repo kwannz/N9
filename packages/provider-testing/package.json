@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/provider-testing",
+  "name": "@n9tools/provider-testing",
   "private": true,
   "type": "module",
   "exports": {
@@ -29,9 +29,9 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

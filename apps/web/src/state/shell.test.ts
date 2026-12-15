@@ -3,10 +3,10 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type SupervisorConnectionState,
-} from "@t4tools/client-runtime/connection";
-import type { EnvironmentCatalogState } from "@t4tools/client-runtime/state/connections";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@n9tools/client-runtime/state/connections";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";

@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
-import type { RunId } from "@t4tools/contracts";
-import type { ToolCallVisibility } from "@t4tools/contracts/settings";
+import type { RunId } from "@n9tools/contracts";
+import type { ToolCallVisibility } from "@n9tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
 import {
   timelineTurnFoldRunIdsByEntryId,

@@ -3,7 +3,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 /** An environment variable or header being edited. */
@@ -31,7 +31,7 @@ export interface McpServerDraft {
 }
 
 export interface McpOAuthDraft {
-  /** Manual registration: the user's own client. Off, T4 registers one itself. */
+  /** Manual registration: the user's own client. Off, N9 registers one itself. */
   readonly manual: boolean;
   readonly clientId: string;
   /** Typed here; empty keeps a saved one. */
@@ -177,7 +177,7 @@ function variableOf(serverName: string, variable: McpVariableDraft): McpServerVa
   };
 }
 
-/** The registered client, or none: T4 then registers one itself when the server allows it. */
+/** The registered client, or none: N9 then registers one itself when the server allows it. */
 function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
   const clientId = oauth.clientId.trim();
   if (!oauth.manual || clientId.length === 0) return undefined;

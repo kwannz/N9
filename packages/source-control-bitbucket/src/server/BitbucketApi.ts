@@ -21,11 +21,11 @@ import {
   type SourceControlProviderInfo,
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryVisibility,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { sanitizeBranchFragment } from "@t4tools/shared/git";
-import { isSshRemoteUrl } from "@t4tools/shared/sourceControl";
-import { recognizeRemoteWith } from "@t4tools/source-control-core/shared/definition";
+import { sanitizeBranchFragment } from "@n9tools/shared/git";
+import { isSshRemoteUrl } from "@n9tools/shared/sourceControl";
+import { recognizeRemoteWith } from "@n9tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
 
 import {
@@ -34,13 +34,13 @@ import {
   normalizeBitbucketPullRequestRecord,
   type NormalizedBitbucketPullRequestRecord,
 } from "./bitbucketPullRequests.ts";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t4tools/source-control-core/shared/definition";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@n9tools/source-control-core/shared/definition";
 
 import * as BitbucketClient from "../shared/definition.ts";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
 
 const DEFAULT_API_BASE_URL = "https://api.bitbucket.org/2.0";
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -397,7 +397,7 @@ export class BitbucketApi extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<void, BitbucketApiError>;
   }
->()("@t4tools/source-control-bitbucket/server/BitbucketApi") {}
+>()("@n9tools/source-control-bitbucket/server/BitbucketApi") {}
 
 function nonEmpty(value: string | undefined): Option.Option<string> {
   const trimmed = value?.trim();

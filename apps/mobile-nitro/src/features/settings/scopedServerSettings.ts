@@ -1,8 +1,8 @@
 import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
-} from "@t4tools/client-runtime/connection";
-import { supportsSharedSettingsSync } from "@t4tools/client-runtime/state/shared-settings";
+} from "@n9tools/client-runtime/connection";
+import { supportsSharedSettingsSync } from "@n9tools/client-runtime/state/shared-settings";
 import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
@@ -14,11 +14,11 @@ import {
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
-} from "@t4tools/shared/projectSettings";
+} from "@n9tools/shared/projectSettings";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

@@ -19,9 +19,9 @@ import {
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import { chatMarkdownImageSources } from "@t4tools/shared/markdownPipeline";
-import { htmlRenderFromToolItem } from "@t4tools/shared/toolOutput";
+} from "@n9tools/contracts";
+import { chatMarkdownImageSources } from "@n9tools/shared/markdownPipeline";
+import { htmlRenderFromToolItem } from "@n9tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -646,7 +646,7 @@ const make = Effect.gen(function* () {
         }),
       ),
       Stream.takeUntil((event) => event.type === "ended"),
-      // Unlinking T4 Connect closes it quietly, so a tunnel that comes back on the same host
+      // Unlinking N9 Connect closes it quietly, so a tunnel that comes back on the same host
       // keeps the guest in. Turning the beta off closes it the same way. Closing and expiry end
       // it above, with `ended`.
       Stream.interruptWhen(

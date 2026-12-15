@@ -1,5 +1,5 @@
-import { CommandId, type ThreadId } from "@t4tools/contracts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import { CommandId, type ThreadId } from "@n9tools/contracts";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,8 +14,8 @@ export class McpSignInNotices extends Context.Service<
   McpSignInNotices,
   {
     /**
-     * Shows the thread a Sign in notice for a server T4 holds no usable grant for. The agent's
-     * own client never sees the upstream, so only T4 can ask; once per run, and never for a
+     * Shows the thread a Sign in notice for a server N9 holds no usable grant for. The agent's
+     * own client never sees the upstream, so only N9 can ask; once per run, and never for a
      * server whose notice the user turned off. `requested` marks the sign-in that finishes a
      * server an agent just added for the user, which always shows.
      */
@@ -77,7 +77,7 @@ const make = Effect.gen(function* () {
               type: "system_notice",
               message: requested
                 ? `Sign in to ${server} to finish setting it up.`
-                : `Sign in to ${server} in T4 for the agent to use it.`,
+                : `Sign in to ${server} in N9 for the agent to use it.`,
               mcpSignIn: requested ? { server, requested: true } : { server },
             },
           },

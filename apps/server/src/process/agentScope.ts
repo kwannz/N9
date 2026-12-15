@@ -8,9 +8,9 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
-} from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveCommandPath } from "@t4tools/shared/shell";
+} from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveCommandPath } from "@n9tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

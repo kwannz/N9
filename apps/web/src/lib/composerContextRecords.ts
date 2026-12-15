@@ -1,7 +1,7 @@
 import {
   capitalizeTerm,
   sourceControlClients,
-} from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/client-runtime/source-control-clients";
 import {
   COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
@@ -11,7 +11,7 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -31,22 +31,22 @@ import type {
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
-import { upgradeLegacyContextMessage } from "@t4tools/shared/composerContextLegacy";
-import { graphemeCutIndex, trimCutPrefix } from "@t4tools/shared/String";
-import { encodeComposerContextFragment } from "@t4tools/shared/composerContextClipboard";
+import { upgradeLegacyContextMessage } from "@n9tools/shared/composerContextLegacy";
+import { graphemeCutIndex, trimCutPrefix } from "@n9tools/shared/String";
+import { encodeComposerContextFragment } from "@n9tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   clampReviewCommentFenceLanguage,
   clampReviewCommentSectionId,
   clampReviewCommentShortString,
   clampReviewCommentText,
-} from "@t4tools/shared/reviewCommentFormat";
+} from "@n9tools/shared/reviewCommentFormat";
 
 import {
   type ComposerContextReference,

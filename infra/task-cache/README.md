@@ -45,7 +45,7 @@ Our repository’s CI explicitly installs the Vite+ hook. Same-repository PRs ta
 
 ```sh
 node infra/task-cache/scripts/smoke.ts
-vp run --filter @t4tools/task-cache test
+vp run --filter @n9tools/task-cache test
 vp run check
 ```
 

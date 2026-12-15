@@ -1,11 +1,11 @@
-import { parseNewThreadLink } from "@t4tools/client-runtime/prompt-links";
+import { parseNewThreadLink } from "@n9tools/client-runtime/prompt-links";
 import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
   promptLinkRepositoryName,
-} from "@t4tools/shared/promptLinks";
-import { parseThreadLinkPrompt } from "@t4tools/shared/promptLinksCopy";
+} from "@n9tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@n9tools/shared/promptLinksCopy";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";

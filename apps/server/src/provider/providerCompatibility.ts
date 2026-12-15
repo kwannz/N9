@@ -6,9 +6,9 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderCompatibilityAdvisory,
-} from "@t4tools/contracts";
-import { brokenVersionDetail } from "@t4tools/provider-core/server/compatibility";
-import { satisfiesSemverRange } from "@t4tools/shared/semver";
+} from "@n9tools/contracts";
+import { brokenVersionDetail } from "@n9tools/provider-core/server/compatibility";
+import { satisfiesSemverRange } from "@n9tools/shared/semver";
 import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 

@@ -1,4 +1,4 @@
-import { presentThreadShell } from "@t4tools/client-runtime/state/shell";
+import { presentThreadShell } from "@n9tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   ThreadId,
@@ -6,7 +6,7 @@ import type {
   ModelSelection,
   RuntimeMode,
   ProviderInteractionMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react-native";
 

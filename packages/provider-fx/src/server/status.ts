@@ -2,10 +2,10 @@ import {
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderSubProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { FxSettings } from "../settings.ts";
-import { createModelCapabilities } from "@t4tools/shared/model";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { createModelCapabilities } from "@n9tools/shared/model";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +38,7 @@ import {
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
-} from "@t4tools/provider-core/server/snapshotProbe";
+} from "@n9tools/provider-core/server/snapshotProbe";
 
 const fxPresentation = (fullAccess: boolean) => ({
   displayName: "fx",

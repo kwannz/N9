@@ -5,16 +5,16 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
-import * as FeatureFlags from "@t4tools/shared/FeatureFlags";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as HttpObservability from "@t4tools/shared/httpObservability";
+import * as FeatureFlags from "@n9tools/shared/FeatureFlags";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as HttpObservability from "@n9tools/shared/httpObservability";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,8 +49,8 @@ import {
   runT4HarnessInstanceConformance,
 } from "./provider/t4HarnessConformance.ts";
 import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
-import { requestT4HarnessModelText } from "@t4tools/provider-t4/server";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import { requestT4HarnessModelText } from "@n9tools/provider-t4/server";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import { discoverProviderModels } from "./provider/relayModelDiscovery.ts";
 import {
   AcpRegistryOperationError,
@@ -158,7 +158,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   FetchHttpClient,
   HttpRouter,
@@ -167,7 +167,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -185,8 +185,8 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import { isSlashCommand } from "@t4tools/shared/composerTrigger";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import { isSlashCommand } from "@n9tools/shared/composerTrigger";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -260,17 +260,19 @@ import {
   projectThreadProjectionForWire,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
-import { dedupeSnapshotBodies } from "@t4tools/shared/orchestrationV2DedupedBodies";
+import { dedupeSnapshotBodies } from "@n9tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as AcpRegistrySupport from "@t4tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as AcpRegistryRuntimeCoordinator from "@t4tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -279,7 +281,7 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as LocalAgentDetection from "./provider/localAgentDetection.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -371,20 +373,20 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath } from "@t4tools/shared/path";
-import * as RelayClient from "@t4tools/shared/relayClient";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
+import { isNetworkPath } from "@n9tools/shared/path";
+import * as RelayClient from "@n9tools/shared/relayClient";
 import {
   parseSocketAckWindow,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
-} from "@t4tools/shared/socketFrameParts";
-import { isTelemetryIdHash } from "@t4tools/shared/telemetryId";
+} from "@n9tools/shared/socketFrameParts";
+import { isTelemetryIdHash } from "@n9tools/shared/telemetryId";
 import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -1391,7 +1393,7 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
 }
 
 /**
- * Owners a connecting client reports: its hashed T4 Connect account and its
+ * Owners a connecting client reports: its hashed N9 Connect account and its
  * hashed device id. Only hashes are accepted, so a raw id never reaches analytics.
  */
 function readClientOwners(
@@ -2746,6 +2748,8 @@ export const layerWsRpc = (
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
+      const noexpAccount = yield* NoexpAccount.NoexpAccount;
+      const globalInstructions = yield* GlobalInstructions.GlobalInstructions;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -4206,6 +4210,14 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(disableAcpRegistryProvider(input))),
+        [WS_METHODS.serverNoexpLogin]: (input) => noexpAccount.login(input),
+        [WS_METHODS.serverNoexpLogout]: (_input) => noexpAccount.logout,
+        [WS_METHODS.serverNoexpStatus]: (_input) => noexpAccount.status,
+        [WS_METHODS.serverGetGlobalInstructions]: (_input) => globalInstructions.read,
+        [WS_METHODS.serverWriteGlobalInstructions]: (input) =>
+          Effect.annotateCurrentSpan({ "global_instructions.kind": input.which }).pipe(
+            Effect.andThen(globalInstructions.write(input)),
+          ),
         [WS_METHODS.serverLogoutAcpRegistry]: (input) =>
           Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
             Effect.andThen(

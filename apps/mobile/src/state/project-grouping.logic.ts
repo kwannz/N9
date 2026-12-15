@@ -1,5 +1,5 @@
-import type { ProjectGroupingSettings } from "@t4tools/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@t4tools/contracts";
+import type { ProjectGroupingSettings } from "@n9tools/client-runtime/state/project-grouping";
+import type { SidebarProjectGroupingMode } from "@n9tools/contracts";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 

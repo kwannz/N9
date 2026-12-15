@@ -325,7 +325,7 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
     }
   });
 
-  it("asks for .git, permission files, T4 home, and paths outside the workspace", () => {
+  it("asks for .git, permission files, N9 home, and paths outside the workspace", () => {
     for (const target of [
       "/repo/.git/config",
       "/repo/.claude/settings.json",

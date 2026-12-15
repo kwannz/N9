@@ -1,4 +1,4 @@
-import type { OrchestrationV2WorkflowAgent } from "@t4tools/contracts";
+import type { OrchestrationV2WorkflowAgent } from "@n9tools/contracts";
 
 import { field, text } from "./unknownField.ts";
 

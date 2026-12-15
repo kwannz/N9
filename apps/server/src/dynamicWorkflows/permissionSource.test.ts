@@ -11,8 +11,8 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -111,7 +111,7 @@ describe("workflow message sources", () => {
       source: "system_wake",
     },
     {
-      name: "a message dispatched through T4's tools",
+      name: "a message dispatched through N9's tools",
       message: { ...human, creationSource: "mcp" },
       source: "agent",
     },
@@ -489,7 +489,7 @@ describe("steer candidates for a turn", () => {
 
   it.each([
     ["a guest steer", "guest"],
-    ["an agent steer sent through T4 tools", "agent"],
+    ["an agent steer sent through N9 tools", "agent"],
     ["an agent steer with senderThreadId", "agent_thread"],
     ["a scheduled steer", "scheduled"],
     ["a system wake steer", "wake"],

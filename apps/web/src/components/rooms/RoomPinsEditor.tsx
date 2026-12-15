@@ -2,7 +2,7 @@
 // 边界：只调用 rooms.addPin / rooms.removePin；上限由服务端 RoomPinBoard.limits 提供。
 // 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；
 //         乐观置顶落库前不提供删除（它的 optimistic:* pinId 服务端不认）；提交失败保留草稿并显示原因。
-import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@t4tools/contracts";
+import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@n9tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react";
 import { useState } from "react";
 

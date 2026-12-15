@@ -1,6 +1,6 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { managedRuntimeModeDenial } from "@t4tools/client-runtime/contract-labels";
-import { deriveThreadTitleSeed } from "@t4tools/client-runtime/operations";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { managedRuntimeModeDenial } from "@n9tools/client-runtime/contract-labels";
+import { deriveThreadTitleSeed } from "@n9tools/client-runtime/operations";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -13,9 +13,9 @@ import {
   type RuntimeMode,
   type ServerConfig,
   ThreadId,
-} from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t4tools/shared/usageLimits";
+} from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -24,7 +24,7 @@ import { armLiveActivityForLocalWork } from "../features/notifications/pushRegis
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";

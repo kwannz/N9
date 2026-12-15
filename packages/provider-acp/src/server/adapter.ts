@@ -36,16 +36,16 @@ import {
   isRuntimeModeAbove,
   parseGoalCommand,
   type TurnTokenUsage,
-} from "@t4tools/contracts";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { AgentScope, AgentScopeThreadId } from "@t4tools/shared/AgentScope";
-import { parseGrepOutput } from "@t4tools/shared/grepOutput";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { HTML_RENDER_TOOL_NAME } from "@t4tools/shared/htmlRender";
-import { modelSelectionsEqual, trimMessageText } from "@t4tools/shared/model";
-import { looksLikeInterimNarration } from "@t4tools/shared/orchestrationV2Timeline";
-import { type SelfInvocation, selfInvocationArgs } from "@t4tools/shared/nodeRuntime";
-import { resolveT4McpToolId } from "@t4tools/shared/t4McpToolPresentation";
+} from "@n9tools/contracts";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { AgentScope, AgentScopeThreadId } from "@n9tools/shared/AgentScope";
+import { parseGrepOutput } from "@n9tools/shared/grepOutput";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
+import { modelSelectionsEqual, trimMessageText } from "@n9tools/shared/model";
+import { looksLikeInterimNarration } from "@n9tools/shared/orchestrationV2Timeline";
+import { type SelfInvocation, selfInvocationArgs } from "@n9tools/shared/nodeRuntime";
+import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
 import {
   compactDynamicToolOutput,
   compactT4McpToolOutput,
@@ -53,8 +53,8 @@ import {
   mcpToolResultOutput,
   omitToolOutputImageData,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+} from "@n9tools/shared/toolOutput";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -85,13 +85,13 @@ import {
   formatReadToolLabel,
   formatSearchToolLabel,
   searchToolLabelParts,
-} from "@t4tools/shared/toolActivity";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+} from "@n9tools/shared/toolActivity";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
-import { mcpToolPresentation } from "@t4tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
+import { mcpToolPresentation } from "@n9tools/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
@@ -146,30 +146,30 @@ import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   t4AcpPromptWithInstructions,
   type T4AcpInstructionState,
-} from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import type * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+} from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   type BackgroundWork,
   type BackgroundWorkReport,
   backgroundWorkNotification,
-} from "@t4tools/provider-core/server/notification";
+} from "@n9tools/provider-core/server/notification";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
-} from "@t4tools/provider-core/server/failure";
-import { acpSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
+} from "@n9tools/provider-core/server/failure";
+import { acpSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t4tools/provider-core/server/attachmentPrompt";
+} from "@n9tools/provider-core/server/attachmentPrompt";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/subagentProjection";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 
@@ -494,7 +494,7 @@ export interface AcpAdapterV2Flavor {
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
-   * Runs before attachment paths, T4 instructions and native slash-command detection,
+   * Runs before attachment paths, N9 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
    */
   readonly rewriteUserText?: (
@@ -509,7 +509,7 @@ export interface AcpAdapterV2Flavor {
   >["_meta"];
   readonly mcpOverHttp?: boolean;
   /**
-   * The agent has no tool search of its own, so T4 lists optional tools on demand.
+   * The agent has no tool search of its own, so N9 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
    */
   readonly deferMcpTools?: boolean | "proxy";
@@ -627,7 +627,7 @@ export interface AcpAdapterV2Flavor {
         ) => EffectAcpSchema.RequestPermissionResponse | undefined;
       }
     | undefined;
-  /** Grok Auto asks only about classifier refusals; T4 policy must not auto-approve them. */
+  /** Grok Auto asks only about classifier refusals; N9 policy must not auto-approve them. */
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -641,7 +641,7 @@ export interface AcpAdapterV2Flavor {
     parsed: AcpPermissionRequest,
     tracked?: AcpToolCallState,
   ) => AcpApprovalPresentation | undefined;
-  /** Options T4 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
+  /** Options N9 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<EffectAcpSchema.PermissionOption>;
@@ -886,7 +886,7 @@ export interface AcpAdapterV2Flavor {
    */
   readonly supportsImagePrompts?: boolean;
   /**
-   * True when this session's native system prompt carries T4's PR-linking instructions, so
+   * True when this session's native system prompt carries N9's PR-linking instructions, so
    * turns omit them. Must use the same negotiated check that sent them on session setup.
    */
   readonly sessionCarriesPullRequestLinking?: (
@@ -1294,7 +1294,7 @@ function acpUserMcpServers(
   return servers.map((server) =>
     server.transport.type === "stdio"
       ? {
-          // Untyped like T4's own entry: the shape every ACP version accepts.
+          // Untyped like N9's own entry: the shape every ACP version accepts.
           name: server.name,
           command: resolveCommand(server.name, server.transport.command),
           args: [...server.transport.args],
@@ -1330,10 +1330,10 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes T4's server over ACP or HTTP
+  // Both lists carry them: an agent that takes N9's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
-  // The MCP gateway serves servers T4 signed in to at `<endpoint>/up/<name>`, with the session's
+  // The MCP gateway serves servers N9 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
@@ -1398,7 +1398,7 @@ export function acpMcpContext(
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T4 thread. Claude and Codex sessions set
+      // from its shell can find its N9 thread. Claude and Codex sessions set
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
       T4CODE_THREAD_ID: session.threadId,
@@ -2119,7 +2119,7 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
-  /** Confirmed T4 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
+  /** Confirmed N9 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
   recoveredImageChars: number;
@@ -3139,7 +3139,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
-        // The next prompt in a compacted session resends T4's instructions and runtime notes.
+        // The next prompt in a compacted session resends N9's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapterV2.markSessionCompacted")(function* (
           sessionId: string,
@@ -6848,7 +6848,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               resolvedT4Tool !== null &&
               (status === "failed" || (status === "completed" && isError))
             ) {
-              // A failed call may have completed on T4's MCP server before the provider lost its result.
+              // A failed call may have completed on N9's MCP server before the provider lost its result.
               if (isHtmlRender) {
                 if (previous?.status !== "failed" && previous?.status !== "completed") {
                   yield* mcpSessions.takeHtmlRender(
@@ -8804,7 +8804,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const waiting = turnAttached;
           turnAttached = yield* Deferred.make<boolean>();
           yield* Deferred.succeed(waiting, false);
-          // session/cancel does not end the agent's MCP calls; T4 runs them, so it stops them.
+          // session/cancel does not end the agent's MCP calls; N9 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
           }
@@ -11750,7 +11750,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* resetPublishedCatalogKey;
           yield* Ref.set(activeSelection, null);
           yield* Ref.set(activeInteractionMode, null);
-          // A failed prompt may have been dropped, so the fresh runtime sends T4's notes again.
+          // A failed prompt may have been dropped, so the fresh runtime sends N9's notes again.
           yield* Ref.set(promptInstructionStates, new Map());
           yield* Ref.set(promptRuntimeInstructions, new Map());
           yield* Ref.set(deliveredAppContext, new Map());
@@ -13053,7 +13053,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
-          // Root-subscription probe: only T4's own trailing transcript reads. Replacement checks
+          // Root-subscription probe: only N9's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true

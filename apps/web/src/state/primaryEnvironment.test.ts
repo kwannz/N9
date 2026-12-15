@@ -3,8 +3,8 @@ import {
   PrimaryConnectionTarget,
   SshConnectionTarget,
   RelayConnectionTarget,
-} from "@t4tools/client-runtime/connection";
-import { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import { EnvironmentId } from "@n9tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

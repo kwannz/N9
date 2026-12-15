@@ -1,20 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createOrchestrationEnvironmentAtoms } from "@t4tools/client-runtime/state/orchestration";
-import { orderPinnedEnvironmentsFirst } from "@t4tools/client-runtime/state/presentation";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { createOrchestrationEnvironmentAtoms } from "@n9tools/client-runtime/state/orchestration";
+import { orderPinnedEnvironmentsFirst } from "@n9tools/client-runtime/state/presentation";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   scopeProject,
   scopeThreadShell,
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
-} from "@t4tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t4tools/contracts";
-import { projectSearchPathTerm } from "@t4tools/shared/paletteSearch";
+} from "@n9tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@n9tools/contracts";
+import { projectSearchPathTerm } from "@n9tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";

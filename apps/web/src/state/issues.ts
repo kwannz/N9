@@ -5,10 +5,10 @@ import {
   type IssueCandidatesTarget,
   type IssueListTarget,
   type MergedIssueList,
-} from "@t4tools/client-runtime/state/issues";
+} from "@n9tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
-import { selectEnvironmentQueryData } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t4tools/contracts";
+import { selectEnvironmentQueryData } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, IssueState, ThreadIssueLink } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";

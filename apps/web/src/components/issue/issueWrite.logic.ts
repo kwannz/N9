@@ -7,7 +7,7 @@ import type {
   IssueListResult,
   IssueTrackerKind,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export const ISSUE_CREATE_LABEL_MAX = 50;
 export const ISSUE_CREATE_ASSIGNEE_MAX = 25;

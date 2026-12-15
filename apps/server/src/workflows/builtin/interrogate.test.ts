@@ -3,7 +3,7 @@
 // 核心不变量：只有被验证者明确复现的发现存活；单厂商照常裁决并标注，unknown 不算多样性。
 
 import { assert, it } from "@effect/vitest";
-import { isRuntimeModeAbove } from "@t4tools/contracts";
+import { isRuntimeModeAbove } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
 

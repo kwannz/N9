@@ -1,4 +1,4 @@
-import type { UsageProviderKind, UsageSummary } from "@t4tools/contracts";
+import type { UsageProviderKind, UsageSummary } from "@n9tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

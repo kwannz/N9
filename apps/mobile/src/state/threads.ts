@@ -1,4 +1,4 @@
-import { createChildThreadApprovalsAtom } from "@t4tools/client-runtime/state/thread-requests";
+import { createChildThreadApprovalsAtom } from "@n9tools/client-runtime/state/thread-requests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -9,9 +9,9 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
-} from "@t4tools/client-runtime/state/threads";
-import { createSteadyShellAtoms } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/threads";
+import { createSteadyShellAtoms } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";

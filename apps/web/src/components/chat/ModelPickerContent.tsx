@@ -7,14 +7,14 @@ import {
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-} from "@t4tools/contracts";
-import { resolveSelectableModel } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { resolveSelectableModel } from "@n9tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
-} from "@t4tools/client-runtime/providerUpdateRequiredModels";
-import { groupModelsBySubProvider } from "@t4tools/client-runtime/providerSubProviders";
+} from "@n9tools/client-runtime/providerUpdateRequiredModels";
+import { groupModelsBySubProvider } from "@n9tools/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -39,7 +39,7 @@ import {
   parseModelPickerLegacySectionKey,
   parseModelPickerModelKey,
 } from "./modelPickerKeys";
-import { rankModelPickerSearch } from "@t4tools/client-runtime/model-search";
+import { rankModelPickerSearch } from "@n9tools/client-runtime/model-search";
 import {
   Combobox,
   ComboboxEmpty,

@@ -3,8 +3,8 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NetService from "@t4tools/shared/Net";
-import * as RelayClient from "@t4tools/shared/relayClient";
+import * as NetService from "@n9tools/shared/Net";
+import * as RelayClient from "@n9tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -66,7 +66,7 @@ it.effect("does not install the relay client when the user declines the managed 
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t4 connect unlink and status",
+  "n9 connect unlink and status",
   (it) => {
     const runConnect = (
       recordedPid: number,

@@ -1,4 +1,4 @@
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -76,16 +76,16 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
-} from "@t4tools/shared/keybindings";
-import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t4tools/shared/socketFrameParts";
+} from "@n9tools/shared/keybindings";
+import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@n9tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -123,8 +123,8 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
-import * as AcpRegistryRuntimeCoordinator from "@t4tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t4tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -172,7 +172,7 @@ import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -183,13 +183,13 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as RelayClient from "@t4tools/shared/relayClient";
+import * as RelayClient from "@n9tools/shared/relayClient";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Path from "effect/Path";
 import WorkflowsMigration from "./persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "./persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -242,10 +242,12 @@ import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
-import { USAGE_LIMITS_COMMAND } from "@t4tools/shared/usageLimits";
-import * as FeatureFlags from "@t4tools/shared/FeatureFlags";
+import { USAGE_LIMITS_COMMAND } from "@n9tools/shared/usageLimits";
+import * as FeatureFlags from "@n9tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -254,7 +256,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -1639,6 +1641,8 @@ const layerUnusedConfigRpcServicesWithoutRooms = Layer.mergeAll(
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
+  Layer.mock(NoexpAccount.NoexpAccount)({}),
+  Layer.mock(GlobalInstructions.GlobalInstructions)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
   Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
   Layer.mock(TriageService.TriageService)({}),
@@ -5316,7 +5320,7 @@ const dispatchCommandRpcs = WsRpcGroup.omit(
 );
 
 it.effect(
-  "auto-route uses text generator and provider instance fallbacks without a T4 Harness instance",
+  "auto-route uses text generator and provider instance fallbacks without an N9 Harness instance",
   () =>
     Effect.gen(function* () {
       const generatorId = ProviderInstanceId.make("text-generator-fallback");
@@ -5561,7 +5565,7 @@ it.effect(
 );
 
 it.effect(
-  "auto-route prefers requirementsModelSelection over T4 Harness roleModels and falls back when it is unavailable",
+  "auto-route prefers requirementsModelSelection over N9 Harness roleModels and falls back when it is unavailable",
   () =>
     Effect.gen(function* () {
       const harnessModel = "harness-model";

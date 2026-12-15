@@ -23,12 +23,12 @@ import {
   type RuntimeRequestId,
   type ServerProviderModel,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { MuseSettings } from "../settings.ts";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { getModelSelectionStringOptionValue } from "@t4tools/shared/model";
-import { formatDuration } from "@t4tools/shared/orchestrationTiming";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { getModelSelectionStringOptionValue } from "@n9tools/shared/model";
+import { formatDuration } from "@n9tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -40,11 +40,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import { T4_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import { T4_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -80,29 +80,29 @@ import {
   type createMuseSdkHost,
   type MuseSdkHost,
 } from "./sdk.ts";
-import type * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
-import type { ManagedServerProvider } from "@t4tools/provider-core/server/snapshot";
+import type * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
+import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import {
   providerMessageTextWithAttachmentPaths,
   isProviderNativeImageAttachment,
-} from "@t4tools/provider-core/server/attachmentPrompt";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/attachmentPrompt";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import {
   backgroundWorkNotification,
   type BackgroundWorkReport,
-} from "@t4tools/provider-core/server/notification";
-import type * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+} from "@n9tools/provider-core/server/notification";
+import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
-} from "@t4tools/provider-core/server/failure";
+} from "@n9tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
+} from "@n9tools/provider-core/server/subagentProjection";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";
 
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
@@ -1201,7 +1201,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       });
       /**
        * A workflow child's approval is runless: the turn that started the workflow
-       * may end long before the child asks, and T4 keeps a runless request on the
+       * may end long before the child asks, and N9 keeps a runless request on the
        * thread until Muse settles it.
        */
       const publishRequest = Effect.fnUntraced(function* (native: PendingRequest["native"]) {
@@ -1329,7 +1329,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                   required: true,
                 })),
               };
-        // Muse does not propagate allowAll to workflow children; T4 answers for them.
+        // Muse does not propagate allowAll to workflow children; N9 answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
         const entry: PendingRequest = {
           native,
@@ -1741,7 +1741,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             const row: MuseRetryRow = {
               method,
               nativeId: turn.retries[index]?.nativeId ?? `retry:${retry.sourceRange.first.id}`,
-              // Muse counts the first request as attempt 1; T4 counts retries.
+              // Muse counts the first request as attempt 1; N9 counts retries.
               retry: {
                 attempt: retry.attempt,
                 maxAttempts: Math.max(1, retry.maxAttempts - 1),
@@ -1967,7 +1967,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           const config = mcpSession
             ? {
                 mcpServers: {
-                  // Muse's required default fails runs if T4 tools are unreachable; make them optional.
+                  // Muse's required default fails runs if N9 tools are unreachable; make them optional.
                   "t4-code": {
                     transport: "streamableHttp",
                     mode: "optional",

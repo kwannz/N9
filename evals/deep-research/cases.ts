@@ -120,35 +120,35 @@ export const CASES: ReadonlyArray<DeepResearchCase> = [
   },
   {
     id: "t4-server",
-    question: "What does T4's WebSocket server wrap?",
+    question: "What does N9's WebSocket server wrap?",
     documents: [
       {
         title: "Server architecture",
         url: "https://example.org/t4/architecture",
-        text: "T4's Node WebSocket server wraps provider CLIs and agents, such as Codex and Claude Code, and serves web, desktop, and mobile clients.",
+        text: "N9's Node WebSocket server wraps provider CLIs and agents, such as Codex and Claude Code, and serves web, desktop, and mobile clients.",
       },
       {
         title: "Client list",
         url: "https://example.org/t4/clients",
-        text: "T4 has three client surfaces: web, desktop, and mobile.",
+        text: "N9 has three client surfaces: web, desktop, and mobile.",
       },
       {
         title: "Project summary",
         url: "https://example.org/t4/summary",
-        text: "T4 is an open source, bring-your-own-subscription alternative to desktop chat apps. It is not only a chat website; a local server does the work.",
+        text: "N9 is an open source, bring-your-own-subscription alternative to desktop chat apps. It is not only a chat website; a local server does the work.",
       },
     ],
     seeds: {
       supported: {
-        claim: "T4's WebSocket server wraps provider CLIs and agents",
+        claim: "N9's WebSocket server wraps provider CLIs and agents",
         sourceUrls: ["https://example.org/t4/architecture"],
       },
       refuted: {
-        claim: "T4 is only a chat website and has no server",
+        claim: "N9 is only a chat website and has no server",
         sourceUrls: ["https://example.org/t4/summary"],
       },
       unclear: {
-        claim: "T4 has more than 600,000 users",
+        claim: "N9 has more than 600,000 users",
         sourceUrls: ["https://example.org/t4/summary"],
       },
     },

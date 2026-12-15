@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<

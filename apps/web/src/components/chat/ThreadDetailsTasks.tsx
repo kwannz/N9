@@ -1,11 +1,11 @@
-import type { OrchestrationV2PlanStep } from "@t4tools/contracts";
+import type { OrchestrationV2PlanStep } from "@n9tools/contracts";
 import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
-import type { TaskListPlan } from "@t4tools/client-runtime/state/thread-execution";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
+import type { TaskListPlan } from "@n9tools/client-runtime/state/thread-execution";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 

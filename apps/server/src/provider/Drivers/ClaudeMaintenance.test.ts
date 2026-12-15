@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { enrichProviderSnapshotWithVersionAdvisory } from "@t4tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { enrichProviderSnapshotWithVersionAdvisory } from "@n9tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";

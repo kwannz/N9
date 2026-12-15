@@ -6,8 +6,8 @@ import {
   type ProjectScript,
   type ThreadId,
   VcsProcessSpawnError,
-} from "@t4tools/contracts";
-import { foldLatinDiacritics, newProjectFolderName } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { foldLatinDiacritics, newProjectFolderName } from "@n9tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -40,7 +40,7 @@ export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailab
     if (this.repositoryRoot === undefined) {
       return "Threads without a project are not available on this environment.";
     }
-    return `Threads without a project are off because the N9 home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point T4CODE_HOME (or --base-dir) at a folder outside it. Then restart N9.`;
+    return `Threads without a project are off because the N9 home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point N9_HOME (or --base-dir) at a folder outside it. Then restart N9.`;
   }
 }
 
@@ -68,7 +68,7 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   }
 }
 
-/** Where No project threads keep their folders, whether or not this T4 home allows them. */
+/** Where No project threads keep their folders, whether or not this N9 home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 

@@ -1,4 +1,4 @@
-import type { FilePreviewKind } from "@t4tools/shared/filePreview";
+import type { FilePreviewKind } from "@n9tools/shared/filePreview";
 
 export function attachmentDocumentPresentation(input: {
   kind: FilePreviewKind;

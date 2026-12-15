@@ -9,18 +9,18 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   COMPOSER_CONTEXT_MAX_RECORDS,
   type EnvironmentId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   decodeComposerContextClipboardHtml,
   decodeComposerContextFragment,
   encodeComposerContextFragment,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import {
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { resolveAssetUrl } from "@t4tools/client-runtime/state/assets";
+} from "@n9tools/shared/composerContextReferences";
+import { executeAtomQuery, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";

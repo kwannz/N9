@@ -7,7 +7,7 @@ import {
   threadIssueKeysEqual,
   type ThreadIssueKey,
   type ThreadPullRequestKey,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

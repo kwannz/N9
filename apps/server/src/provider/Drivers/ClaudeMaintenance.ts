@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t4tools/contracts";
+import { ProviderDriverKind } from "@n9tools/contracts";
 import {
   makeCachedProviderMaintenanceResolution,
   makePackageManagedProviderMaintenanceResolver,
@@ -6,9 +6,9 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
   type ProviderMaintenanceResolverServices,
-} from "@t4tools/provider-core/server/maintenanceResolver";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
+} from "@n9tools/provider-core/server/maintenanceResolver";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

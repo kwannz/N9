@@ -1,4 +1,4 @@
-// 职责：把角色表/需求模型解析成分类端点，并提供 T4 Harness 与通用 Provider 两种分类适配器。
+// 职责：把角色表/需求模型解析成分类端点，并提供 N9 Harness 与通用 Provider 两种分类适配器。
 // 边界：只复用既有角色表解析、provider-t4 端点客户端与调用方注入的文本生成，不新建模型客户端。
 // 不变量：模型必须落在启用实例里；解析不到就不路由；分类错误原样交给路由层回退。
 
@@ -7,9 +7,9 @@ import {
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { requestT4HarnessModelText } from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+} from "@n9tools/contracts";
+import { requestT4HarnessModelText } from "@n9tools/provider-t4/server";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
@@ -88,7 +88,7 @@ export interface FallbackProcessClassifierInput {
 }
 
 /**
- * 判断模型能落在哪个 T4 Harness 实例上。优先线程自己的实例（换工作模型不改变路由，
+ * 判断模型能落在哪个 N9 Harness 实例上。优先线程自己的实例（换工作模型不改变路由，
  * 但同一模型出现在多台实例时仍用它熟悉的端点），其余按设置顺序。
  */
 export const classifierTargetFor = (
@@ -120,7 +120,7 @@ export const classifierTargetFor = (
 };
 
 /**
- * 用设置里的角色表与线程实例构造分类器；没有角色、没有可用 T4 Harness 端点时为 undefined。
+ * 用设置里的角色表与线程实例构造分类器；没有角色、没有可用 N9 Harness 端点时为 undefined。
  * `classify` 只发一次分类请求，重试由路由层决定。
  */
 export const makeProcessClassifier = (
@@ -153,7 +153,7 @@ export const makeProcessClassifier = (
   };
 };
 
-/** 通用跨 Provider 分类适配器：由调用方注入文本生成，不依赖 T4 Harness。 */
+/** 通用跨 Provider 分类适配器：由调用方注入文本生成，不依赖 N9 Harness。 */
 export const makeFallbackProcessClassifier = (
   input: FallbackProcessClassifierInput,
 ): ProcessClassifier => ({

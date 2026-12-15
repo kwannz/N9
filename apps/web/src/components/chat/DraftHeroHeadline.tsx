@@ -7,9 +7,9 @@ import {
   type EnvironmentMachineKind,
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
-} from "@t4tools/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@t4tools/client-runtime/environment";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
+} from "@n9tools/contracts";
+import { scopedProjectKey, scopeProjectRef } from "@n9tools/client-runtime/environment";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -24,14 +24,14 @@ import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
-import { isTriagePrompt } from "@t4tools/shared/triagePrompt";
+import { isTriagePrompt } from "@n9tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   isPickableProjectMember,
   pickableProjectGroups,
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,

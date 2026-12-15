@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/shared",
+  "name": "@n9tools/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -493,6 +493,14 @@
       "types": "./src/devHome.ts",
       "import": "./src/devHome.ts"
     },
+    "./n9Env": {
+      "types": "./src/n9Env.ts",
+      "import": "./src/n9Env.ts"
+    },
+    "./n9Home": {
+      "types": "./src/n9Home.ts",
+      "import": "./src/n9Home.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
@@ -798,10 +806,10 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@n9tools/contracts": "workspace:*",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t4tools/contracts": "workspace:*",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",

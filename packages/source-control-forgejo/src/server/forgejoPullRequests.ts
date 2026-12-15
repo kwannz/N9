@@ -1,7 +1,7 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import type { ChangeRequest } from "@t4tools/contracts";
+import type { ChangeRequest } from "@n9tools/contracts";
 
 const Repository = Schema.Struct({
   full_name: Schema.String,

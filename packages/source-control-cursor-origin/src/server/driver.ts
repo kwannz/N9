@@ -7,7 +7,7 @@
 import {
   defineSourceControlDriver,
   withOwnServices,
-} from "@t4tools/source-control-core/server/driver";
+} from "@n9tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 
 import { definition } from "../shared/definition.ts";

@@ -4,8 +4,8 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t4tools/contracts";
-import { makeEnvironmentHttpApiClient } from "@t4tools/client-runtime/rpc";
+} from "@n9tools/contracts";
+import { makeEnvironmentHttpApiClient } from "@n9tools/client-runtime/rpc";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   RelayEnvironmentHealthResponse,
@@ -18,7 +18,7 @@ import {
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
   type RelayManagedEndpoint,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import {
   normalizeRelayIssuer,
   RELAY_HEALTH_REQUEST_TYP,
@@ -26,8 +26,8 @@ import {
   RELAY_MINT_REQUEST_TYP,
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
-} from "@t4tools/shared/relayJwt";
-import { stableStringify } from "@t4tools/shared/relaySigning";
+} from "@n9tools/shared/relayJwt";
+import { stableStringify } from "@n9tools/shared/relaySigning";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";

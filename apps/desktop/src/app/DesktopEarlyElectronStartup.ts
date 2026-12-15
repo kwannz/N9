@@ -1,4 +1,4 @@
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -20,6 +20,7 @@ interface EarlyDesktopSettingsInput {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly readFileString: (path: string) => string;
+  readonly pathExists?: (path: string) => boolean;
 }
 
 type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
@@ -31,7 +32,7 @@ export interface EarlyLinuxElectronOptions {
 }
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "com.t4tools.T4Code.Development.desktop" : "com.t4tools.T4Code.desktop";
+  isDevelopment ? "com.n9tools.N9.Development.desktop" : "com.n9tools.N9.desktop";
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -48,16 +49,15 @@ const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJso
 const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
   trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
 
-function resolveEarlyDesktopSettingsPath(input: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly homeDirectory: string;
-  readonly joinPath: JoinPath;
-}): string {
+function resolveEarlyDesktopSettingsPath(
+  input: Omit<EarlyDesktopSettingsInput, "readFileString">,
+): string {
   const t4Home = Option.fromUndefinedOr(input.env.T4CODE_HOME);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t4Home,
+    ...(input.pathExists ? { pathExists: input.pathExists } : {}),
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,

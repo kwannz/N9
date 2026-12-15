@@ -1,4 +1,4 @@
-import type { VcsStatusResult } from "@t4tools/contracts";
+import type { VcsStatusResult } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 

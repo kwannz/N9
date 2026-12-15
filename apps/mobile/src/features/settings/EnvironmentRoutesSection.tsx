@@ -17,17 +17,17 @@ import {
   isRelayLearnedRoute,
   pendingRouteOrder,
   signsInThroughConnect,
-} from "@t4tools/client-runtime/connection";
-import { type EnvironmentId, sessionGrantsScope } from "@t4tools/contracts";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+} from "@n9tools/client-runtime/connection";
+import { type EnvironmentId, sessionGrantsScope } from "@n9tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
-} from "@t4tools/shared/authScopeOptions";
+} from "@n9tools/shared/authScopeOptions";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { useState } from "react";

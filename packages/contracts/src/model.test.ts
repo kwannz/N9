@@ -68,7 +68,7 @@ describe("CustomModelEntry contextWindow", () => {
 });
 
 describe("t4 harness defaults", () => {
-  it("gives T4 Harness a default model and a display name", () => {
+  it("gives N9 Harness a default model and a display name", () => {
     expect(DEFAULT_MODEL_BY_PROVIDER[T4_DRIVER_KIND]?.trim()).not.toBe("");
     expect(PROVIDER_DISPLAY_NAMES[T4_DRIVER_KIND]).toBe("N9 Harness");
   });

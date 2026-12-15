@@ -1,21 +1,21 @@
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
-import { deviceToolInstallMessage } from "@t4tools/contracts";
-// The hub runs at origin root; T4 strips its prefix and the Device panel derives stream URLs from it.
+import { deviceToolInstallMessage } from "@n9tools/contracts";
+// The hub runs at origin root; N9 strips its prefix and the Device panel derives stream URLs from it.
 import {
   type DeviceHostSummary,
   type DevicePlatform,
   type DevicePlatformAvailability,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-} from "@t4tools/contracts";
-import { waitForHttpReady } from "@t4tools/shared/httpReadiness";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import { waitForHttpReady } from "@n9tools/shared/httpReadiness";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   resolveNodeExecutable,
   type NodeRuntimeUnavailableError,
-} from "@t4tools/shared/nodeRuntime";
-import * as NetService from "@t4tools/shared/Net";
-import { isCommandAvailable } from "@t4tools/shared/shell";
+} from "@n9tools/shared/nodeRuntime";
+import * as NetService from "@n9tools/shared/Net";
+import { isCommandAvailable } from "@n9tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -34,7 +34,7 @@ import { HttpClient } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";

@@ -1,5 +1,5 @@
 import { Button } from "../../components/ui/Button";
-import deviceStreamScript from "@t4tools/mobile-device-stream";
+import deviceStreamScript from "@n9tools/mobile-device-stream";
 import {
   useEffectEvent,
   useImperativeHandle,
@@ -8,11 +8,11 @@ import {
   useState,
   type Ref,
 } from "react";
-import { isMarked, type Marked } from "@t4tools/client-runtime/errors";
+import { isMarked, type Marked } from "@n9tools/client-runtime/errors";
 import { msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
-import type { DeviceStreamStatus } from "@t4tools/client-runtime/device/stream";
+import type { DeviceStreamStatus } from "@n9tools/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";

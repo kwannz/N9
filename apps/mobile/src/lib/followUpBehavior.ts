@@ -1,4 +1,4 @@
-import type { ActiveTurnComposerAction } from "@t4tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@n9tools/client-runtime/state/composer-dispatch";
 
 export type FollowUpBehavior = Extract<ActiveTurnComposerAction, "queue" | "steer">;
 

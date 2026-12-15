@@ -1,5 +1,5 @@
-import type { DeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
-import { withDeviceHubQuery } from "@t4tools/client-runtime/state/deviceHubAccess";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
+import { withDeviceHubQuery } from "@n9tools/client-runtime/state/deviceHubAccess";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

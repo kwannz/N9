@@ -1,7 +1,7 @@
 import {
   OrchestrationDispatchCommandError,
   OrchestrationV2ThreadLaunchError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);

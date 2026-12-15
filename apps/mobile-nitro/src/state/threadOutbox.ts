@@ -1,14 +1,14 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { asLaunchingThread } from "@t4tools/client-runtime/state/thread-inbox";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { asLaunchingThread } from "@n9tools/client-runtime/state/thread-inbox";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
-} from "@t4tools/client-runtime/state/thread-outbox";
+} from "@n9tools/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -21,9 +21,9 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
-} from "@t4tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
-import { buildTemporaryWorktreeBranchName } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
+import { buildTemporaryWorktreeBranchName } from "@n9tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

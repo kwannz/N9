@@ -1,8 +1,8 @@
 import {
   collectComposerModelMentions,
   formatComposerModelMention,
-} from "@t4tools/client-runtime/composer-model-mentions";
-import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
+} from "@n9tools/client-runtime/composer-model-mentions";
+import { formatProviderSkillDisplayName } from "@n9tools/shared/inlineSkills";
 
 import { type MarkdownLinkEntry, markdownLinkPill } from "../markdown/markdownDocument.ts";
 

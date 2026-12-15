@@ -1,14 +1,14 @@
-import { backgroundCompactionDescription } from "@t4tools/client-runtime/contract-labels";
+import { backgroundCompactionDescription } from "@n9tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentServerConfig } from "@t4tools/client-runtime/connection";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import type { EnvironmentServerConfig } from "@n9tools/client-runtime/connection";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   type AgentFeedbackMode,
   AuthSettingsWriteScope,
   type EnvironmentId,
   isManagedSettingPath,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";

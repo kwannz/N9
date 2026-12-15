@@ -1,9 +1,9 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
-import { orderPinnedEnvironmentsFirst } from "@t4tools/client-runtime/state/presentation";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { orderPinnedEnvironmentsFirst } from "@n9tools/client-runtime/state/presentation";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
-import { resolveNewThreadModelSelection } from "@t4tools/shared/usageLimits";
-import { trimMessageText } from "@t4tools/shared/model";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
+import { trimMessageText } from "@n9tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -16,16 +16,16 @@ import type {
   ProviderOptionSelection,
   RuntimeMode,
   ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   repositoryGroupingKeyOf,
   ThreadId,
-} from "@t4tools/contracts";
-import { threadContextsOutsideEnvironment } from "@t4tools/shared/composerContextReferences";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t4tools/shared/triagePrompt";
+} from "@n9tools/contracts";
+import { threadContextsOutsideEnvironment } from "@n9tools/shared/composerContextReferences";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@n9tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 
@@ -78,13 +78,13 @@ import {
   useRemoteConnectionStatus,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import { availableScratchWorkspaceRoot } from "@t4tools/client-runtime/operations/projects";
+import { availableScratchWorkspaceRoot } from "@n9tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { readRefExists, type VcsRef } from "@t4tools/client-runtime/state/vcs";
+} from "@n9tools/client-runtime/state/runtime";
+import { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { readRefExists, type VcsRef } from "@n9tools/client-runtime/state/vcs";
 import {
   buildHomeProjectScopes,
   sortHomeProjectScopes,
@@ -121,7 +121,7 @@ import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
   type WorktreeRepositorySelection,
-} from "@t4tools/client-runtime/state/thread-repositories";
+} from "@n9tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";

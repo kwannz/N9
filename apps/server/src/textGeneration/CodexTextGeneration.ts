@@ -12,31 +12,31 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   type ServerProvider,
   TextGenerationError,
-} from "@t4tools/contracts";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
-import { compareSemverVersions, parseSemver } from "@t4tools/shared/semver";
+} from "@n9tools/contracts";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import {
   codexExecLaunchArgs,
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
   toJsonSchemaObject,
-} from "@t4tools/provider-core/server/textGenerationUtils";
+} from "@n9tools/provider-core/server/textGenerationUtils";
 import {
   codexModelFamily,
   getModelSelectionStringOptionValue,
   readCustomModelEntries,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
@@ -100,7 +100,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   }),
   resolveRuntime?: Effect.Effect<
     import("../provider/CodexManagedRuntime.ts").CodexEffectiveRuntime,
-    import("@t4tools/contracts").ProviderSetupError,
+    import("@n9tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
 ) {

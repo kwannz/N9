@@ -2,7 +2,7 @@
 // 边界：用临时 SQLite 文件跑真实分支迁移，不启动 RoomService 或 provider。
 // 不变量：同一 bot 内相同正文至多一条；空正文不写入；来源只允许 person 与 bot。
 import { assert, describe, it } from "@effect/vitest";
-import { BotId } from "@t4tools/contracts";
+import { BotId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as fc from "fast-check";
@@ -10,7 +10,7 @@ import * as fc from "fast-check";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import {

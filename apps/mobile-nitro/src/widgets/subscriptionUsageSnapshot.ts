@@ -1,4 +1,4 @@
-import { normalizeProviderAccentColor } from "@t4tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderAccentColor } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -6,7 +6,7 @@ import {
   type LimitAccount,
   type LimitPoolWindow,
   type LimitPresentations,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import { msg, part, plural } from "gt-i18n";
 
 import { m, type MessageResolver } from "../i18n/messages.ts";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId } from "@t4tools/contracts";
+import { MessageId } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import {

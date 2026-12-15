@@ -1,4 +1,4 @@
-import type { VcsListRefsResult } from "@t4tools/contracts";
+import type { VcsListRefsResult } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 

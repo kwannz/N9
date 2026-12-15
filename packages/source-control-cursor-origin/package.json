@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/source-control-cursor-origin",
+  "name": "@n9tools/source-control-cursor-origin",
   "private": true,
   "type": "module",
   "exports": {
@@ -17,10 +17,10 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
-    "@t4tools/source-control-core": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
+    "@n9tools/source-control-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

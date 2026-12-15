@@ -1,4 +1,4 @@
-import { ThreadId } from "@t4tools/contracts";
+import { ThreadId } from "@n9tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useThreadSelectionStore } from "./threadSelectionStore";

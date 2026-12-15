@@ -4,8 +4,8 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   type OrchestrationV2ProviderThread,
-} from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";

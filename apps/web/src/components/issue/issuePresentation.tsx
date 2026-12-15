@@ -1,5 +1,5 @@
-import type { IssueState, IssueTrackerKind } from "@t4tools/contracts";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import type { IssueState, IssueTrackerKind } from "@n9tools/contracts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";

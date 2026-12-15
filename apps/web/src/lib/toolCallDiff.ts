@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { msg } from "gt-react";
 

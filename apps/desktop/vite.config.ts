@@ -1,7 +1,7 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t4tools/contracts";
+import type { DesktopBridge } from "@n9tools/contracts";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -20,7 +20,7 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
-// Personal build: no T4 Connect identity or relay is baked into the desktop bundle.
+// Personal build: no N9 Connect identity or relay is baked into the desktop bundle.
 const connectConfig: DesktopBridge["connectConfig"] = null;
 const publicConfigDefine = {
   __T4CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(""),
@@ -168,7 +168,7 @@ export default defineConfig({
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
       deps: {
-        alwaysBundle: (id) => id === "@t4tools/shared/keybindingMatching",
+        alwaysBundle: (id) => id === "@n9tools/shared/keybindingMatching",
       },
     },
     {

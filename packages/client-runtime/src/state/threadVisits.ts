@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- The tracker runs in atom subscriptions, outside an Effect runtime.
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t4tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";

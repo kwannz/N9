@@ -1,6 +1,6 @@
-import { boundedZip } from "@t4tools/client-runtime/zip/bounded-zip";
+import { boundedZip } from "@n9tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
-import { checkZipDirectory } from "@t4tools/client-runtime/zip/directory";
+import { checkZipDirectory } from "@n9tools/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";

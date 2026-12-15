@@ -6,8 +6,8 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   WS_METHODS,
-} from "@t4tools/contracts";
-import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@n9tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

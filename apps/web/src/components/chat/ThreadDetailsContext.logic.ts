@@ -9,8 +9,8 @@ import type {
   OrchestrationV2ThreadContextControlAction,
   OrchestrationV2ThreadContextOmissionPointer,
   ThreadId,
-} from "@t4tools/contracts";
-import type { ContextWindowSnapshot } from "@t4tools/client-runtime/state/context-window";
+} from "@n9tools/contracts";
+import type { ContextWindowSnapshot } from "@n9tools/client-runtime/state/context-window";
 
 export type ContextBreakdownKey = "messages" | "turnItems" | "handoffs" | "compactions" | "runs";
 

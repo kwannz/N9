@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveEnvironmentMachineKind } from "@t4tools/contracts";
-import { fileDisplayName, foldSearchText } from "@t4tools/shared/path";
+import { resolveEnvironmentMachineKind } from "@n9tools/contracts";
+import { fileDisplayName, foldSearchText } from "@n9tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";

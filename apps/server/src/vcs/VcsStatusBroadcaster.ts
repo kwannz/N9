@@ -29,12 +29,12 @@ import type {
   VcsStatusResult,
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
-} from "@t4tools/contracts";
-import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t4tools/contracts";
-import { mergeGitStatusParts } from "@t4tools/shared/git";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import { routineSpan, withoutRoutineSpans } from "@t4tools/shared/observability";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@n9tools/contracts";
+import { mergeGitStatusParts } from "@n9tools/shared/git";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import { routineSpan, withoutRoutineSpans } from "@n9tools/shared/observability";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -1279,7 +1279,7 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  // A checkout outside T4, such as `git switch` in the terminal, calls no refresh RPC.
+  // A checkout outside N9, such as `git switch` in the terminal, calls no refresh RPC.
   // Rereading remote too, without a fetch, sends the new branch with its own PR and counts.
   const publishCheckedOutRef = Effect.fn("VcsStatusBroadcaster.publishCheckedOutRef")(function* (
     cwd: string,

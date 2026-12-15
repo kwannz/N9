@@ -4,7 +4,7 @@ import {
   VcsProcessExitError,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -14,14 +14,14 @@ import * as PlatformError from "effect/PlatformError";
 import {
   providerAuth,
   type SourceControlProviderDiscoverySpec,
-} from "@t4tools/source-control-core/server/discovery";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
+} from "@n9tools/source-control-core/server/discovery";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
 import {
   fakeDiscovery,
   fakeSourceControlProvider,
-} from "@t4tools/source-control-testing/fakeSourceControlDriver";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+} from "@n9tools/source-control-testing/fakeSourceControlDriver";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";

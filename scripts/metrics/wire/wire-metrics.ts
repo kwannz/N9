@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Runs and compares T4's bidirectional server wire transfer benchmark and client wire
+// Runs and compares N9's bidirectional server wire transfer benchmark and client wire
 // efficiency suite. See docs/internals/16_performance-regressions.md.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fromJsonStringPretty } from "@t4tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@n9tools/shared/schemaJson";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -254,7 +254,7 @@ const summaryCommand = Command.make(
 
 const wireMetricsCommand = Command.make("wire-metrics").pipe(
   Command.withDescription(
-    `Measure and compare T4 wire bytes (RX + TX) and client wire efficiency.
+    `Measure and compare N9 wire bytes (RX + TX) and client wire efficiency.
 
 Examples:
   vp run report:wire run --out /tmp/wire-before.json

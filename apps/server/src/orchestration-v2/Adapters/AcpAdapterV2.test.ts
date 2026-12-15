@@ -9,9 +9,9 @@ import {
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
   makeAcpRegistryAdapterV2,
-} from "@t4tools/provider-acp-registry/testing";
-import { AcpRegistrySettings } from "@t4tools/provider-acp-registry/settings";
-import { AcpRegistryCatalog } from "@t4tools/provider-acp-registry/server/AcpRegistrySupport";
+} from "@n9tools/provider-acp-registry/testing";
+import { AcpRegistrySettings } from "@n9tools/provider-acp-registry/settings";
+import { AcpRegistryCatalog } from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
 import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
@@ -39,9 +39,9 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderUserInputAnswers,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -66,18 +66,18 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as AcpSessionRuntime from "@t4tools/provider-acp/server/AcpSessionRuntime";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
-} from "@t4tools/provider-acp/server/sessionConfig";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-acp/server/sessionConfig";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
-import type * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   AcpProviderCapabilitiesV2,
   acpPerTurnPromptUsage,
@@ -89,14 +89,14 @@ import {
   type AcpAdapterV2Flavor,
   type AcpPromptBackgroundActivity,
   type AcpAdapterV2RuntimeInput,
-} from "@t4tools/provider-acp/server/adapter";
+} from "@n9tools/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
 
 import {
   acpRegistryPromptFailure,
   registerMistralVibeAcpExtensions,
-} from "@t4tools/provider-acp-registry/testing";
+} from "@n9tools/provider-acp-registry/testing";
 
 const DROID_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "factory-droid" });
 const DEVIN_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "devin" });
@@ -866,9 +866,9 @@ function assertReinjectedInstructions(
   request: string,
 ) {
   const text = blocks[0]?.text ?? "";
-  assert.include(text, "T4 interaction mode: Default");
-  assert.include(text, "## T4 browser");
-  assert.include(text, "T4 orchestration");
+  assert.include(text, "N9 interaction mode: Default");
+  assert.include(text, "## N9 browser");
+  assert.include(text, "N9 orchestration");
   assert.include(text, `<user_request>\n${request}\n</user_request>`);
   assert.include(blocks[1]?.text ?? "", "<runtime_info>");
 }
@@ -1289,9 +1289,9 @@ describe("AcpAdapterV2", () => {
       const completed = (yield* runTurn(2)).at(-1);
       assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
-      // The fresh runtime has no record of what reached the agent, so it sends T4's notes again.
+      // The fresh runtime has no record of what reached the agent, so it sends N9's notes again.
       assert.include(promptTexts[1] ?? "", "<runtime_info>");
-      assert.include(promptTexts[1] ?? "", "T4 interaction mode: Default");
+      assert.include(promptTexts[1] ?? "", "N9 interaction mode: Default");
       assert.equal(watchedSessions.length, 2);
       assert.equal(watchedSessions[0], watchedSessions[1]);
 
@@ -2443,9 +2443,9 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(whitespaceCommand.prompt, "<t4_code_instructions>");
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
-        assert.include(firstDefault.prompt, "T4 interaction mode: Default");
-        assert.notInclude(firstDefault.prompt, "## T4 browser");
-        assert.include(firstDefault.prompt, "T4 orchestration");
+        assert.include(firstDefault.prompt, "N9 interaction mode: Default");
+        assert.notInclude(firstDefault.prompt, "## N9 browser");
+        assert.include(firstDefault.prompt, "N9 orchestration");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
           firstDefault.methods,
@@ -2458,18 +2458,18 @@ describe("AcpAdapterV2", () => {
 
         const planPolicy = policy("plan");
         const firstPlan = yield* runTurn(4, planPolicy, "Plan this change.");
-        assert.include(firstPlan.prompt, "T4 interaction mode: Plan");
+        assert.include(firstPlan.prompt, "N9 interaction mode: Plan");
         assert.deepEqual(firstPlan.modeSets, [planModeId]);
         assert.include(
           (yield* runTurn(5, planPolicy, "Continue planning.")).prompt,
           "Continue planning.",
         );
         const restoredBuild = yield* runTurn(6, defaultPolicy, "Implement the change.");
-        assert.include(restoredBuild.prompt, "T4 interaction mode: Default");
+        assert.include(restoredBuild.prompt, "N9 interaction mode: Default");
         assert.deepEqual(
           restoredBuild.modeSets,
           [buildModeId],
-          "Build should restore the native mode that T4 temporarily replaced for Plan",
+          "Build should restore the native mode that N9 temporarily replaced for Plan",
         );
         const switchedModel = yield* runTurn(7, defaultPolicy, "Switch models.", {
           instanceId,
@@ -4770,7 +4770,7 @@ describe("AcpAdapterV2", () => {
         results: [{ url: "https://example.com/streamed_(detail)" }],
       });
       assert.deepEqual(webItem("grok-web-fetch", "completed")?.results, [
-        { url: "https://t4.codes", snippet: "T4 page" },
+        { url: "https://t4.codes", snippet: "N9 page" },
       ]);
       const completedCompaction = items.find(
         (item) =>

@@ -1,15 +1,15 @@
 import { msg } from "gt-react";
-import { trimMessageText } from "@t4tools/shared/model";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { trimMessageText } from "@n9tools/shared/model";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-} from "@t4tools/client-runtime/queued-run-edit";
-import type { ComposerDispatchMode } from "@t4tools/client-runtime/state/composer-dispatch";
-import type { ThreadStructure } from "@t4tools/client-runtime/state/shell";
-import { deriveThreadQueueWorkflowState } from "@t4tools/client-runtime/state/thread-workflows";
+} from "@n9tools/client-runtime/queued-run-edit";
+import type { ComposerDispatchMode } from "@n9tools/client-runtime/state/composer-dispatch";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
+import { deriveThreadQueueWorkflowState } from "@n9tools/client-runtime/state/thread-workflows";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
@@ -25,13 +25,13 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
-} from "@t4tools/contracts";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
-} from "@t4tools/shared/composerContextReferences";
-import { restoreTrailingTokenSpace } from "@t4tools/shared/composerInlineTokens";
+} from "@n9tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@n9tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";

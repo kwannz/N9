@@ -1,4 +1,4 @@
-// 职责：T4 Harness 的工具契约绑定：把 Pi 的 message_end/tool_call/tool_result 接到 harness-core 的纯规则。
+// 职责：N9 Harness 的工具契约绑定：把 Pi 的 message_end/tool_call/tool_result 接到 harness-core 的纯规则。
 // 边界：只处理 Pi 内置文件工具；不重注册内置工具，也不改变 Pi 自己的权限钩子顺序。
 // 不变量：写批次在 message_end 后、工具执行前取得；被拒的调用立即释放批次；
 // 写工具的“校验 + 执行 + 重新快照”由按规范路径的跨 Pi 进程锁串行；溢出只落状态目录。

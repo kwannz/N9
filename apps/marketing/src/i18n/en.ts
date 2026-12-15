@@ -25,7 +25,7 @@ export const en = {
     description: "N9. The open-source control plane for coding agents.",
     heroTitle: ["The open-source", "control plane", "for coding agents."],
     heroSub:
-      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build, and Muse Code from one surface. Bring your own subscription. Fork the whole thing.",
+      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build, and Muse Code from one surface. Bring your own subscription or sign in to NOEXP. Fork the whole thing.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
@@ -38,12 +38,13 @@ export const en = {
     endorsementsSub: "Some of them even tweeted about it.",
     endorsementsLabel: "Developer endorsements",
     readPost: "Read {handle}'s post on X",
-    harnessTitle: "Bring your own sub",
+    harnessTitle: "Your sub, or NOEXP",
     harnessBody:
-      "N9 doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",
+      "Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. No subscription? Sign in to NOEXP inside N9 and it sets up Claude Code, Codex, and N9 Harness for you.",
+    noexpCta: "Top up NOEXP at ai.noexp.net",
     googleSignIn: "Google sign-in",
     harnessPoints: [
-      "No keys resold. No quota caps.",
+      "Your plan, or prepaid NOEXP credit.",
       "Switch models mid-thread.",
       "More harnesses shipping weekly.",
     ],
@@ -86,7 +87,7 @@ export const en = {
       },
       {
         title: "Sign in to one agent",
-        body: "N9 drives the agents already on your machine. Sign in to any of them once.",
+        body: "N9 drives the agents already on your machine. Sign in to any of them once, or sign in to NOEXP in Settings → Providers.",
         code: "claude auth login",
       },
       {
@@ -140,7 +141,7 @@ export const en = {
           },
           {
             q: "How much does N9 cost?",
-            a: "Nothing. You keep paying your own agent or model provider. N9 does not sell tokens or subscriptions.",
+            a: "N9 itself is free. Keep paying your own agent or model provider, or top up a prepaid NOEXP account at ai.noexp.net.",
           },
           {
             q: "Why use N9 instead of the agent's own app?",
@@ -151,6 +152,10 @@ export const en = {
       {
         title: "Agents and accounts",
         items: [
+          {
+            q: "What is NOEXP?",
+            a: "The recommended way to get models in N9: a prepaid model gateway at ai.noexp.net. Sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group on your account. Top-ups, refunds, and privacy follow NOEXP's terms at ai.noexp.net/legal.",
+          },
           {
             q: "Can I use my Claude Code or Codex subscription?",
             a: "Yes. Sign in with the agent's own CLI (for example `claude auth login` or `codex login`) and N9 picks it up.",

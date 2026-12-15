@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
-import type { SplitMarkdown } from "@t4tools/shared/markdownChunks";
+import type { SplitMarkdown } from "@n9tools/shared/markdownChunks";
 
 import {
   countLineBreaks,

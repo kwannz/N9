@@ -6,7 +6,7 @@ import {
   type UsageDay,
   type UsageProviderKind,
   UsageSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 

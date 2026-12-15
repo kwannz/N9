@@ -1,6 +1,6 @@
-import type { UsageProviderKind } from "@t4tools/contracts";
+import type { UsageProviderKind } from "@n9tools/contracts";
 
-import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t4tools/contracts";
+import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@n9tools/contracts";
 
 import type { UsageMetric } from "./usageShortcuts";
 

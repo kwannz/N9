@@ -1,6 +1,6 @@
-// 职责：T4 Harness 准入生产写入方的测试：校验、单飞、报告合并与 C11 工具门禁缓存。
+// 职责：N9 Harness 准入生产写入方的测试：校验、单飞、报告合并与 C11 工具门禁缓存。
 // 边界：不触网络；runner 注入脚本化结果，缓存写进 Effect 临时目录。
-// 不变量：非 T4 Harness 驱动被拒；子集运行不抬高既有档位；C11 结论写门禁读取的同一份文件。
+// 不变量：非 N9 Harness 驱动被拒；子集运行不抬高既有档位；C11 结论写门禁读取的同一份文件。
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -9,13 +9,13 @@ import {
   ProviderInstanceId,
   type ServerSettings,
   type T4HarnessConformanceProbeId,
-} from "@t4tools/contracts";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+} from "@n9tools/contracts";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import {
   readT4HarnessConformanceReport,
   t4HarnessConformanceCachePath,
   t4HarnessEndpointIdentity,
-} from "@t4tools/provider-t4/server";
+} from "@n9tools/provider-t4/server";
 import {
   dynamicWorkflowAdmissionCachePath,
   dynamicWorkflowEndpointIdentityFromConfig,
@@ -35,7 +35,7 @@ import {
   type ProbeId,
   PROBE_IDS,
   type ProbeResult,
-} from "@t4tools/harness-core/conformance/probes";
+} from "@n9tools/harness-core/conformance/probes";
 
 import { makeManagedProviders } from "../policy/managedProviders.ts";
 import {
@@ -130,7 +130,7 @@ const withCacheDir = <A, E>(body: (cacheDir: string) => Effect.Effect<A, E>) =>
     );
   }).pipe(Effect.provide(NodeServices.layer));
 
-describe("T4 Harness conformance writer", () => {
+describe("N9 Harness conformance writer", () => {
   it.effect("rejects a non-Harness driver before running any probe", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

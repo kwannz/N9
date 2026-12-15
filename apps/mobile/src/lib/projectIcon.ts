@@ -1,7 +1,7 @@
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
-import { ProjectIconColor, type ProjectIconOverride } from "@t4tools/contracts";
-import { isProjectFaviconFallbackUrl } from "@t4tools/shared/projectFavicon";
-import { projectMonogram } from "@t4tools/shared/projectMonogram";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import { ProjectIconColor, type ProjectIconOverride } from "@n9tools/contracts";
+import { isProjectFaviconFallbackUrl } from "@n9tools/shared/projectFavicon";
+import { projectMonogram } from "@n9tools/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";
 
 export type ProjectIconGlyph =

@@ -11,7 +11,7 @@ import {
   type ProviderAuthState,
   type ProviderInstallState,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
@@ -42,7 +42,7 @@ const state = vi.hoisted(() => ({
   openExternal: vi.fn(),
 }));
 
-vi.mock(import("@t4tools/client-runtime/state/session"), async (original) => {
+vi.mock(import("@n9tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,

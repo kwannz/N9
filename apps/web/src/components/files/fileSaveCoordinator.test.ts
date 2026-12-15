@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { AtomCommandResult } from "@t4tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 

@@ -2,7 +2,7 @@ import type {
   EnvironmentId,
   ProviderInstanceId,
   ProviderRuntimeModeLimit,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { createContext } from "react";
 
 import { useEnvironmentQuery } from "./query";

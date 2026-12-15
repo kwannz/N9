@@ -1,5 +1,5 @@
-import type { ProjectReadFileResult } from "@t4tools/contracts";
-import { EnvironmentId } from "@t4tools/contracts";
+import type { ProjectReadFileResult } from "@n9tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());

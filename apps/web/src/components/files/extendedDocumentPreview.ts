@@ -1,9 +1,9 @@
 import { pipe } from "effect/Function";
-import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t4tools/shared/imageDimensions";
-import { notebookOutputGroups, notebookStreamText } from "@t4tools/shared/notebookOutput";
+import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@n9tools/shared/imageDimensions";
+import { notebookOutputGroups, notebookStreamText } from "@n9tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import { terminalOutputPlainText } from "@t4tools/shared/terminalOutput";
+import { terminalOutputPlainText } from "@n9tools/shared/terminalOutput";
 
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";

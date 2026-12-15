@@ -1,4 +1,4 @@
-import { IsoDateTime, ProjectId, ThreadId } from "@t4tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

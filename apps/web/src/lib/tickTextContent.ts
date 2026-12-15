@@ -1,4 +1,4 @@
-import { secondTick } from "@t4tools/client-runtime/clock";
+import { secondTick } from "@n9tools/client-runtime/clock";
 
 /**
  * Ref callback that writes `format(Date.now())` into a node and, while `live`,

@@ -4,8 +4,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   TextGeneratorConfig,
-} from "@t4tools/contracts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+} from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

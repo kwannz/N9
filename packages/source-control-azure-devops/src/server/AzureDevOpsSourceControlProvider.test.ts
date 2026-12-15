@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderKind } from "@t4tools/contracts";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
-import { processOutput } from "@t4tools/source-control-testing/TestSourceControlHost";
+import { SourceControlProviderKind } from "@n9tools/contracts";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
+import { processOutput } from "@n9tools/source-control-testing/TestSourceControlHost";
 import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

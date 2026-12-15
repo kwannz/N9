@@ -7,7 +7,7 @@ import {
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;

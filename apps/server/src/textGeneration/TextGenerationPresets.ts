@@ -1,4 +1,4 @@
-import type { TextGenerationPolicy } from "@t4tools/provider-core/server/textGenerationPolicy";
+import type { TextGenerationPolicy } from "@n9tools/provider-core/server/textGenerationPolicy";
 
 export const conventionalCommitsTextGenerationPolicy: TextGenerationPolicy = {
   kind: "conventional_commits",

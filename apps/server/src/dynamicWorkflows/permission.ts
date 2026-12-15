@@ -2,7 +2,7 @@
 // 边界：调用方必须已确认消息由人亲手输入；定时任务、webhook、其他 agent 投递与转入评论在调用方排除。
 // 不变量：反引号内联代码与围栏代码块里的关键词不算许可；关键词开关关闭时任何文本都不算。
 
-import { hasUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
+import { hasUltracodeKeyword } from "@n9tools/shared/ultracodeKeyword";
 
 /** 许可只来自两种来源：消息里的关键词，或线程的 Ultracode 设置（由调用方判定并常设）。 */
 export type WorkflowPermissionSource = "keyword" | "ultracode";

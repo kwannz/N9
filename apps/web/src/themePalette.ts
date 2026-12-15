@@ -1,5 +1,5 @@
 import { pipe } from "effect/Function";
-import { THEME_CSS_MAX_LENGTH, type EnvironmentTheme } from "@t4tools/contracts";
+import { THEME_CSS_MAX_LENGTH, type EnvironmentTheme } from "@n9tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,7 +24,7 @@ import {
   type ThemeDefinition,
   type ThemeSyntax,
   type ThemeVariants,
-} from "@t4tools/shared/themePalettes";
+} from "@n9tools/shared/themePalettes";
 import {
   CONTEXT_CHIP_ACCENTS,
   contextChipColorVariable,

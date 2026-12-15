@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   ClipboardApiUnavailableError,
@@ -6,12 +6,12 @@ import {
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
-import { formatFilePathForClipboard } from "@t4tools/client-runtime/media-actions";
+import { formatFilePathForClipboard } from "@n9tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t4tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@n9tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";

@@ -7,10 +7,10 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
-} from "@t4tools/client-runtime/platform";
-import { EnvironmentQueryStore } from "@t4tools/client-runtime/state/query-persistence";
-import { decodeStoredShellSnapshot } from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/platform";
+import { EnvironmentQueryStore } from "@n9tools/client-runtime/state/query-persistence";
+import { decodeStoredShellSnapshot } from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId, ServerConfig, ServerProviders } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

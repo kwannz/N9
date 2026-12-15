@@ -2,8 +2,8 @@ import type {
   OrchestrationThreadSearchMatch,
   OrchestrationV2SearchThreadResult,
   ScopedThreadRef,
-} from "@t4tools/contracts";
-import { parseScopedThreadKey, scopedThreadKey } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   findMessagePhrase,
   findSearchTokenRanges,
@@ -11,7 +11,7 @@ import {
   isMessageWordAt,
   isMessageWordStartAt,
   messageSearchTokens,
-} from "@t4tools/shared/paletteSearch";
+} from "@n9tools/shared/paletteSearch";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";

@@ -8,11 +8,11 @@ import type {
   HostPressureLevel,
   HostPressureSevereSince,
   HostResourcesSnapshot,
-} from "@t4tools/contracts";
-import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t4tools/contracts";
-import * as AgentScope from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsPowerShellPath } from "@t4tools/shared/windowsSystem";
+} from "@n9tools/contracts";
+import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@n9tools/contracts";
+import * as AgentScope from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@n9tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -206,7 +206,7 @@ const cpuPsiLevel = (previous: HostPressureLevel, cpuSome: number) =>
 
 /**
  * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
- * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T4 held at
+ * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside N9 held at
  * its own cpu.max.
  */
 function whileCpusBusy(
@@ -229,7 +229,7 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
- * thresholds. Host PSI also rises for a cgroup outside T4 stalled at its own limit, so beside
+ * thresholds. Host PSI also rises for a cgroup outside N9 stalled at its own limit, so beside
  * the slice it counts only while memory is short. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
@@ -684,7 +684,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   });
 
   // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
-  // T4 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
+  // N9 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
   type StatfsResult = {
     readonly blocks: number;
     readonly bsize: number;
@@ -888,7 +888,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const statsByPath = new Map(t4DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
     // Reserve primary slots strictly for `t4DiskDirs`; run all optional discovery and mount probes
-    // (T4-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
+    // (N9-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered = yield* discoverMounts;
       mounts = [
@@ -967,7 +967,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
-    // Host PSI also counts tasks a cgroup outside T4 holds back at its own cpu.max, so a level it
+    // Host PSI also counts tasks a cgroup outside N9 holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
       cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"

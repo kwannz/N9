@@ -2,7 +2,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type UsageProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
 

@@ -1,8 +1,8 @@
 // 职责：主机持久的 X25519 E2EE 身份，配对链接里 `e2ee=` 锁定的就是它的公钥。
-// 边界：私钥只落在 ServerSecretStore，只交给 /ws/e2ee 握手；服务端与 `t4 pair` 读同一份密钥。
-// 不变量：同一 T4 home 跨重启公钥不变；私钥绝不写日志、不出本进程。
-import { encodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
-import { type E2eeKeyPair, keyPairFromSecretKey } from "@t4tools/shared/remoteE2ee/session";
+// 边界：私钥只落在 ServerSecretStore，只交给 /ws/e2ee 握手；服务端与 `n9 pair` 读同一份密钥。
+// 不变量：同一 N9 home 跨重启公钥不变；私钥绝不写日志、不出本进程。
+import { encodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
+import { type E2eeKeyPair, keyPairFromSecretKey } from "@n9tools/shared/remoteE2ee/session";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

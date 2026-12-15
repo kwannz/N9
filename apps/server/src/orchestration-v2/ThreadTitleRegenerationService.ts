@@ -1,5 +1,5 @@
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { isAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
 import {
   CommandId,
   type ChatAttachment,
@@ -10,7 +10,7 @@ import {
   type ServerSettingsError,
   TextGenerationError,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-import { formatThreadTitleContext } from "@t4tools/provider-core/server/threadTitleContext";
+import { formatThreadTitleContext } from "@n9tools/provider-core/server/threadTitleContext";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,

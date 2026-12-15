@@ -1,6 +1,6 @@
 /**
  * MCP server icons for Settings → Tools, sent as data URLs so clients load no arbitrary hosts. A
- * server T4 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
+ * server N9 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
  * `effect/ai`'s McpClient); otherwise, or failing that, the configured address's favicon.
  */
 import * as Clock from "effect/Clock";
@@ -75,7 +75,7 @@ export class McpServerIcons extends Context.Service<
   {
     /**
      * A data URL for the server at this address, or undefined when it shows none. `headers` are
-     * the ones an MCP request to it carries once signed in, T4's token included: with them, the
+     * the ones an MCP request to it carries once signed in, N9's token included: with them, the
      * icon it advertises comes first.
      */
     readonly iconFor: (
@@ -153,7 +153,7 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * An advertised icon T4 may fetch: inline data, or an address on the server's own origin. One
+   * An advertised icon N9 may fetch: inline data, or an address on the server's own origin. One
    * elsewhere could name a private address behind a public host, so it isn't followed.
    */
   const advertisedImage = (
@@ -203,7 +203,7 @@ const make = Effect.gen(function* () {
     ) {
       return cached.icon;
     }
-    // Only addresses T4 would contact for the server itself.
+    // Only addresses N9 would contact for the server itself.
     const destination = parseCredentialDestination(url);
     if (destination === undefined) return undefined;
     const icon = yield* lookUp(destination, headers);

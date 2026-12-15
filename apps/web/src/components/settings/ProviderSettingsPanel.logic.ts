@@ -1,21 +1,15 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
-  defaultInstanceIdForDriver,
-  type DetectedLocalAgent,
-  LOCAL_AGENT_CATALOG,
-  type LocalAgentCatalogEntry,
-  ProviderDriverKind,
-  resolveProviderInstanceEnabled,
   type EnvironmentId,
   type ProjectId,
   type ProjectSettingsOverrides,
   type ProviderInstanceConfig,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
   type SessionGrantInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;
@@ -168,91 +162,4 @@ export function classifyProviderEnvironmentAccess(input: {
     return { kind: "read-only" };
   }
   return { kind: "editable" };
-}
-
-export type LocalAgentAction =
-  | { readonly kind: "enable"; readonly instanceId: ProviderInstanceId }
-  | {
-      readonly kind: "add";
-      readonly instanceId: ProviderInstanceId;
-      readonly instance: ProviderInstanceConfig;
-    };
-
-export interface LocalAgentRow {
-  readonly entry: LocalAgentCatalogEntry;
-  readonly path: string;
-  readonly action: LocalAgentAction;
-}
-
-function commandBaseName(commandPath: string): string {
-  return (commandPath.split(/[\\/]/u).pop() ?? "").replace(/\.(?:exe|cmd)$/iu, "");
-}
-
-function freeInstanceId(base: string, taken: ReadonlySet<string>): ProviderInstanceId {
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-  return ProviderInstanceId.make(id);
-}
-
-/**
- * Detected agent CLIs the user can still turn on: a native driver with no enabled instance, or
- * an ACP command no local ACP instance runs yet. Never enables anything by itself.
- */
-export function deriveLocalAgentRows(
-  detected: ReadonlyArray<DetectedLocalAgent>,
-  instances: Readonly<Record<string, ProviderInstanceConfig>> | undefined,
-): ReadonlyArray<LocalAgentRow> {
-  const paths = new Map(detected.map((agent) => [agent.command, agent.path] as const));
-  const configured = Object.entries(instances ?? {});
-  const rows: LocalAgentRow[] = [];
-  for (const entry of LOCAL_AGENT_CATALOG) {
-    const path = paths.get(entry.command);
-    if (path === undefined) continue;
-    const driver = ProviderDriverKind.make(entry.driver);
-    if ("acpArgs" in entry) {
-      const added = configured.some(([, instance]) => {
-        const config = instance.config as Record<string, unknown> | undefined;
-        return (
-          instance.driver === driver &&
-          config?.source === "local" &&
-          typeof config.commandPath === "string" &&
-          commandBaseName(config.commandPath) === entry.command
-        );
-      });
-      if (added) continue;
-      rows.push({
-        entry,
-        path,
-        action: {
-          kind: "add",
-          instanceId: freeInstanceId(entry.command, new Set(configured.map(([id]) => id))),
-          instance: {
-            driver,
-            enabled: true,
-            displayName: entry.label,
-            config: {
-              source: "local",
-              commandPath: entry.command,
-              commandArgs: [...entry.acpArgs],
-            },
-          },
-        },
-      });
-      continue;
-    }
-    const defaultId = defaultInstanceIdForDriver(driver);
-    const explicitDefault = instances?.[defaultId];
-    const defaultEnabled =
-      (explicitDefault === undefined || explicitDefault.driver === driver) &&
-      resolveProviderInstanceEnabled(explicitDefault ?? { driver });
-    const anyEnabled =
-      defaultEnabled ||
-      configured.some(
-        ([, instance]) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
-      );
-    if (anyEnabled || (explicitDefault !== undefined && explicitDefault.driver !== driver))
-      continue;
-    rows.push({ entry, path, action: { kind: "enable", instanceId: defaultId } });
-  }
-  return rows;
 }

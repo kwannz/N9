@@ -1,5 +1,5 @@
-import { listensOnLoopback } from "@t4tools/shared/hostClassification";
-import * as NetService from "@t4tools/shared/Net";
+import { listensOnLoopback } from "@n9tools/shared/hostClassification";
+import * as NetService from "@n9tools/shared/Net";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -65,7 +65,7 @@ export const make = Effect.gen(function* () {
     }
     return yield* new CliError.UserError({
       cause:
-        "Windows is already using every port N9 tried. Pass --port or set T4CODE_PORT to a port Windows is not using.",
+        "Windows is already using every port N9 tried. Pass --port or set N9_PORT to a port Windows is not using.",
     });
   });
 });

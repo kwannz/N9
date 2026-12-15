@@ -1,8 +1,8 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { createDeviceEnvironmentAtoms } from "@t4tools/client-runtime/state/device";
-import { resolveDeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { createDeviceEnvironmentAtoms } from "@n9tools/client-runtime/state/device";
+import { resolveDeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

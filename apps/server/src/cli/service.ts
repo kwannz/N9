@@ -1,6 +1,7 @@
 import * as NodeUtil from "node:util";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { publicEnvName, withN9EnvAliases } from "@n9tools/shared/n9Env";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -92,7 +93,8 @@ export const readServiceEnv = Effect.fn("cli.service.read_env")(function* (baseD
   const entries = Object.entries(NodeUtil.parseEnv(contents)).flatMap(([key, value]) =>
     value === undefined ? [] : [[key, value] as const],
   );
-  return { path, contents, entries: Object.fromEntries(entries) };
+  // A user may write N9_LAN; it wins over T4CODE_LAN, as in the service launcher.
+  return { path, contents, entries: withN9EnvAliases(Object.fromEntries(entries)) };
 });
 
 export const writeServiceEnv = Effect.fn("cli.service.write_env")(function* (
@@ -101,7 +103,12 @@ export const writeServiceEnv = Effect.fn("cli.service.write_env")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const current = yield* readServiceEnv(baseDir);
-  const next = upsertServiceEnv(current.contents, entries);
+  // Drop the N9_ spelling of each written name, which would otherwise override it.
+  const aliases = Object.keys(entries).flatMap((name) => {
+    const alias = publicEnvName(name);
+    return alias === name || Object.hasOwn(entries, alias) ? [] : [[alias, undefined] as const];
+  });
+  const next = upsertServiceEnv(current.contents, { ...Object.fromEntries(aliases), ...entries });
   if (next === current.contents) return;
   yield* fs.makeDirectory(baseDir, { recursive: true });
   yield* fs.writeFileString(current.path, next);
@@ -125,7 +132,7 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
     return { changed: false, status } satisfies ServiceReconcileResult;
   }
   if (status.supported && !status.installed) {
-    // A new service listens on this machine only, until `t4 up` opens the local network.
+    // A new service listens on this machine only, until `n9 up` opens the local network.
     const { entries } = yield* readServiceEnv(baseDir);
     if (entries.T4CODE_LAN === undefined && entries.T4CODE_HOST === undefined) {
       yield* writeServiceEnv(baseDir, { T4CODE_LAN: "false" });
@@ -169,8 +176,8 @@ function formatProtection(
     !protection.memoryControllerAvailable
       ? `  Memory protection: unavailable, ${MEMORY_CONTROLLER_DISABLED}`
       : protection.unprotected === undefined
-        ? `  Memory protection: on${protection.setByProtect ? " (t4 service protect)" : ""}`
-        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`t4 service protect\`.`,
+        ? `  Memory protection: on${protection.setByProtect ? " (n9 service protect)" : ""}`
+        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`n9 service protect\`.`,
     ...(protection.oomScoreAdj === undefined ? [] : [`  OOM score: ${protection.oomScoreAdj}`]),
   ];
 }
@@ -244,7 +251,7 @@ const serviceReconcileFlags = {
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
-    "Install N9 as a background service for this user. `t4 up` also chooses how your other devices reach it.",
+    "Install N9 as a background service for this user. `n9 up` also chooses how your other devices reach it.",
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -268,14 +275,14 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
 );
 
 const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
-  Command.withDescription("Deprecated. Run `t4 update` to move to a newer release."),
+  Command.withDescription("Deprecated. Run `n9 update` to move to a newer release."),
   Command.unlisted,
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
       Effect.gen(function* () {
         yield* Console.log(
-          "`t4 service update` is deprecated: run `t4 update` to move to a newer release, or `t4 service install` to repair the service. Repairing now.",
+          "`n9 service update` is deprecated: run `n9 update` to move to a newer release, or `n9 service install` to repair the service. Repairing now.",
         );
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
@@ -292,7 +299,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
 
 const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
   Command.withDescription(
-    "Restart the background service. Picks up a version installed by `t4 update` that was not restarted at the time.",
+    "Restart the background service. Picks up a version installed by `n9 update` that was not restarted at the time.",
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -398,10 +405,10 @@ const serviceProtectCommand = Command.make("protect", {
     Effect.gen(function* () {
       const unsupported = "Service protection needs Linux with systemd.";
       if ((yield* HostProcess.Platform) !== "linux") return yield* Console.log(unsupported);
-      // Before resolving config, which creates T4 directories that root would then own.
+      // Before resolving config, which creates N9 directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `t4 service protect` as the user that runs N9, without sudo. It asks for sudo when it needs root.",
+          "Run `n9 service protect` as the user that runs N9, without sudo. It asks for sudo when it needs root.",
         );
       }
       return yield* runServiceCommand(
@@ -438,7 +445,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove N9 service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed N9 service protection. The server's OOM score returns to normal after `t4 service restart`.",
+              "Removed N9 service protection. The server's OOM score returns to normal after `n9 service restart`.",
             );
           }
 
@@ -447,7 +454,7 @@ const serviceProtectCommand = Command.make("protect", {
               "Keeps N9 running when agents fill this machine's memory:",
               "  - reserves memory for the N9 server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
-              "It adds systemd drop-in files and changes nothing else. Undo with `t4 service protect --undo`.",
+              "It adds systemd drop-in files and changes nothing else. Undo with `n9 service protect --undo`.",
             ].join("\n"),
           );
           const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
@@ -478,8 +485,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected N9. Memory protection applies now; the server takes its OOM score after `t4 service restart`. Undo with `t4 service protect --undo`."
-              : "Protected N9's OOM score; the server takes it after `t4 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t4 service protect --undo`.",
+              ? "Protected N9. Memory protection applies now; the server takes its OOM score after `n9 service restart`. Undo with `n9 service protect --undo`."
+              : "Protected N9's OOM score; the server takes it after `n9 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `n9 service protect --undo`.",
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

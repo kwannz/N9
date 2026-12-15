@@ -1,4 +1,4 @@
-import type { HostDiskSnapshot, HostResourcesSnapshot } from "@t4tools/contracts";
+import type { HostDiskSnapshot, HostResourcesSnapshot } from "@n9tools/contracts";
 
 export const percentOf = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
 
@@ -26,7 +26,7 @@ interface HostDiskEntry {
 }
 
 export interface HostStorageSummary {
-  /** Volume shown by the card's Disk gauge: T4's active volume, or local host totals if that path was unreadable. */
+  /** Volume shown by the card's Disk gauge: N9's active volume, or local host totals if that path was unreadable. */
   readonly primary: {
     readonly freeBytes: number;
     readonly usedBytes: number;
@@ -34,7 +34,7 @@ export interface HostStorageSummary {
     readonly usedPercent: number;
   };
   readonly primarySource: "t4" | "disks";
-  /** All mounted local disks reported by the server, sorted with T4 storage first. */
+  /** All mounted local disks reported by the server, sorted with N9 storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
   readonly totalAllBytes: number;
   readonly freeAllBytes: number;

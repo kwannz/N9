@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t4tools/contracts";
-import { type EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
+import { EnvironmentId } from "@n9tools/contracts";
+import { type EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 
 export interface SavedRemoteConnection {
   readonly environmentId: EnvironmentId;

@@ -1,9 +1,9 @@
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {

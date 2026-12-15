@@ -6,20 +6,20 @@ import {
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@t4tools/shared/threadFindText";
+} from "@n9tools/contracts";
+import { searchableMessageSegments, searchablePlanSegments } from "@n9tools/shared/threadFindText";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
-} from "@t4tools/shared/threadSearch";
-import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/threadSearch";
+import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@n9tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import {

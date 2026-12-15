@@ -1,8 +1,8 @@
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
-} from "@t4tools/client-runtime/state/attachments";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+} from "@n9tools/client-runtime/state/attachments";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -11,8 +11,8 @@ import {
   type EnvironmentId,
   type PastedTextAttachmentSource,
   type UploadChatImageAttachment,
-} from "@t4tools/contracts";
-import type { AttachmentUploadStatus } from "@t4tools/client-runtime/state/attachment-uploads";
+} from "@n9tools/contracts";
+import type { AttachmentUploadStatus } from "@n9tools/client-runtime/state/attachment-uploads";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { msg } from "gt-react-native";
@@ -24,8 +24,8 @@ import {
   resolveOwnedComposerAttachmentFileUri,
   isDocumentPickerCacheFile,
 } from "./composerAttachmentFiles";
-import { imageMimeType, imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { videoMimeType } from "@t4tools/shared/video";
+import { imageMimeType, imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { videoMimeType } from "@n9tools/shared/video";
 import {
   fitComposerImage,
   fitComposerImageFile,

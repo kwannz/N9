@@ -1,5 +1,5 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { AssetUrlState as SharedAssetUrlState } from "@t4tools/client-runtime/state/assets";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { AssetUrlState as SharedAssetUrlState } from "@n9tools/client-runtime/state/assets";
 
 export type AssetUrlFailureReason = "disconnected" | "failed" | "missing-file-access";
 

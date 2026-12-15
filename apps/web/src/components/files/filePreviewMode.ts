@@ -1,6 +1,6 @@
-import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@t4tools/contracts";
-import { mediaFileReference } from "@t4tools/client-runtime/media-reference";
-import { isHostPath, workspaceRelativeFilePath } from "@t4tools/shared/path";
+import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@n9tools/contracts";
+import { mediaFileReference } from "@n9tools/client-runtime/media-reference";
+import { isHostPath, workspaceRelativeFilePath } from "@n9tools/shared/path";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

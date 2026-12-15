@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t4tools/contracts";
+import type { ProviderInstanceId } from "@n9tools/contracts";
 
 const MODEL_KEY_PREFIX = "model:";
 const LEGACY_SECTION_KEY_PREFIX = "legacy-models:";

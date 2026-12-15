@@ -5,7 +5,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type ScheduledTask,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {

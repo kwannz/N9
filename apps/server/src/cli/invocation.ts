@@ -4,11 +4,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ServerInstallation } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveCommandPath } from "@t4tools/shared/shell";
+import type { ServerInstallation } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveCommandPath } from "@n9tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { CLI_NAME, LEGACY_CLI_NAME } from "../cliName.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
@@ -91,7 +92,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
     const target = Option.isSome(link)
       ? path.resolve(path.dirname(launcher), link.value)
       : yield* readPosixLauncherTarget(launcher);
-    // Keep the home as the launcher spells it; `t4 update` only repoints launchers into that spelling.
+    // Keep the home as the launcher spells it; `n9 update` only repoints launchers into that spelling.
     const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
@@ -140,7 +141,7 @@ function formatCliCommand(input: {
 }): string {
   const runner = detectCliRunner(input.entryPath);
   if (runner === null) {
-    return `t4 ${input.subcommand}`;
+    return `${CLI_NAME} ${input.subcommand}`;
   }
   return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
 }
@@ -189,8 +190,11 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     // An empty subcommand names the root `t4` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
-  if (command !== `t4 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const onPath = yield* resolveCommandPath("t4");
+  if (command !== `${CLI_NAME} ${subcommand}`)
+    return { command: withArgs(command), launcher: false };
+  // Installs from before the rename have only `t4` on PATH.
+  const name = (yield* resolveCommandPath(CLI_NAME)) !== null ? CLI_NAME : LEGACY_CLI_NAME;
+  const onPath = yield* resolveCommandPath(name);
   if (onPath !== null) {
     const shim = (yield* HostProcess.Environment).T4CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
@@ -216,7 +220,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
       const outsideSystemPath =
         systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
       if (!cwdDependent && !outsideSystemPath)
-        return { command: withArgs(command), launcher: false };
+        return { command: withArgs(`${name} ${subcommand}`), launcher: false };
       const quoted = hostShellWord(platform, path.resolve(onPath));
       return { command: withArgs(`${quoted} ${subcommand}`), launcher: false };
     }

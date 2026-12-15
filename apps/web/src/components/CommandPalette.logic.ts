@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -12,11 +12,11 @@ import {
   type SearchMatchHint,
   type SearchRange,
   type ThreadSearchSubject,
-} from "@t4tools/shared/paletteSearch";
+} from "@n9tools/shared/paletteSearch";
 import {
   filterSearchableThreads,
   threadSearchSubject,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -25,7 +25,7 @@ import {
   buildAddProjectRemoteSourceReadiness,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
-} from "@t4tools/client-runtime/operations/projects";
+} from "@n9tools/client-runtime/operations/projects";
 import {
   type ScopedThreadRef,
   type EnvironmentId,
@@ -36,8 +36,8 @@ import {
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t4tools/contracts";
-import { filterFilesystemBrowseEntries } from "@t4tools/client-runtime/state/filesystem";
+} from "@n9tools/contracts";
+import { filterFilesystemBrowseEntries } from "@n9tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";

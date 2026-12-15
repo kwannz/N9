@@ -5,9 +5,9 @@ import {
   providerAccentForegroundColor,
   providerInstanceGlyphs,
   providerInstanceInitials,
-} from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t4tools/contracts";
+import { ProviderDriverKind } from "@n9tools/contracts";
 import {
   AnthropicIcon,
   AntigravityIcon,

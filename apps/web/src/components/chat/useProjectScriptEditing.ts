@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type {
   KeybindingCommand,
@@ -7,17 +7,17 @@ import type {
   ProjectScript,
   EnvironmentId,
   ServerSettings,
-} from "@t4tools/contracts";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t4tools/contracts";
-import type { UnifiedSettings } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@n9tools/contracts";
+import type { UnifiedSettings } from "@n9tools/contracts/settings";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { resolveProjectScripts } from "@t4tools/shared/projectScripts";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useRef } from "react";

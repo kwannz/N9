@@ -4,8 +4,8 @@ import {
   type AuthMcpClientAccess,
   isRuntimeModeAbove,
   parseMcpApprovalCode,
-} from "@t4tools/contracts";
-import { isLoopbackHost } from "@t4tools/shared/preview";
+} from "@n9tools/contracts";
+import { isLoopbackHost } from "@n9tools/shared/preview";
 
 /**
  * The picker's access, lowered to a managed ceiling: the user's choice, else Auto for a typed

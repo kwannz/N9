@@ -1,7 +1,7 @@
-import type { PullRequestDetail } from "@t4tools/contracts";
+import type { PullRequestDetail } from "@n9tools/contracts";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestCardRow } from "./PullRequestControls";
-import type { PullRequestAgentTask } from "@t4tools/client-runtime/pull-request-agent-tasks";
+import type { PullRequestAgentTask } from "@n9tools/client-runtime/pull-request-agent-tasks";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 import type { PullRequestParams } from "./usePullRequestDiff";
 

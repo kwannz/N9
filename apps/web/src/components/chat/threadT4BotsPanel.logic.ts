@@ -1,5 +1,5 @@
-// 职责：T4 Bots 右侧侧聊天框与成员对话框共用的纯逻辑：模型优选、宿主房间匹配、房间活动汇总与默认 Bot 勾选。
-// 边界：只依赖 @t4tools/contracts 与 client-runtime 的纯读模型；不发 RPC、不读时钟、不依赖 React；模块级 Map 只记当前会话的切房偏好。
+// 职责：N9 Bots 右侧侧聊天框与成员对话框共用的纯逻辑：模型优选、宿主房间匹配、房间活动汇总与默认 Bot 勾选。
+// 边界：只依赖 @n9tools/contracts 与 client-runtime 的纯读模型；不发 RPC、不读时钟、不依赖 React；模块级 Map 只记当前会话的切房偏好。
 // 不变量：selectPreferredBotModel 只返回启用且可用的完整模型项，空列表返回 null；pickHostThreadRoom 绝不回退无关房间；
 //         活动计数非负且 total 等于 activeBots + openHandoffs + pendingProposals，只有当前 epoch 的 proposal 计入待批。
 import {
@@ -14,9 +14,9 @@ import {
   type RoomSummary,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { roomMemberThreadState } from "@t4tools/client-runtime/state/rooms";
+} from "@n9tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
 
 export interface BotModelChoice {
   readonly key: string;
@@ -193,7 +193,7 @@ export function preferredRoomIdForThread(threadKey: string): string | null {
   return preferredRoomIdByThreadKey.get(threadKey) ?? null;
 }
 
-/** 记录当前 T4 Bots 面板展示房间的成员线程，供通知抑制做只读判断。 */
+/** 记录当前 N9 Bots 面板展示房间的成员线程，供通知抑制做只读判断。 */
 export function rememberDisplayedRoomMembers(
   threadKey: string,
   memberThreadIds: ReadonlyArray<string> | null,

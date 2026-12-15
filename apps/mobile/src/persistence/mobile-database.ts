@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -118,7 +118,7 @@ export class MobileDatabase extends Context.Service<
       updatedAt: number,
     ) => Effect.Effect<void, MobileDatabaseError>;
   }
->()("@t4tools/mobile/persistence/mobile-database/MobileDatabase") {}
+>()("@n9tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
 // Synchronous in Metro/Hermes so native SQLite open starts before App's UI module graph evaluates;
 // kept lazy inside a function so Node tests importing this module never load expo-sqlite.

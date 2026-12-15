@@ -4,8 +4,8 @@ import type {
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
   ThreadId,
-} from "@t4tools/contracts";
-import { rewindFileRestore } from "@t4tools/client-runtime/state/thread-repositories";
+} from "@n9tools/contracts";
+import { rewindFileRestore } from "@n9tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
@@ -26,7 +26,7 @@ import {
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { WizardPopup } from "../ui/wizard";
-import { findRevertCheckpoint } from "@t4tools/client-runtime/state/thread-checkpoints";
+import { findRevertCheckpoint } from "@n9tools/client-runtime/state/thread-checkpoints";
 import { useDeviceState } from "../../state/device";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";

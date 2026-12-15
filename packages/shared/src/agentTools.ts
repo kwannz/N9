@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t4tools/contracts";
+import type { ServerSettings, ThreadToolOverrides } from "@n9tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -9,7 +9,7 @@ export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: str
   return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
 }
 
-/** Whether T4 itself gives agents a server named `name`, on the environment or in any project. */
+/** Whether N9 itself gives agents a server named `name`, on the environment or in any project. */
 export function isT4McpServer(
   settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
   name: string,
@@ -23,7 +23,7 @@ export function isT4McpServer(
 }
 
 /**
- * Whether T4's agent sessions skip the agent's own server `name`. A server T4 gives agents has its
+ * Whether N9's agent sessions skip the agent's own server `name`. A server N9 gives agents has its
  * own switch in `mcpServers`, so the list never reaches it.
  */
 export function isAgentMcpServerOff(

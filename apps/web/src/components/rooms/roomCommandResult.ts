@@ -5,7 +5,7 @@ import type { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react";
 
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { m } from "../../i18n/messages";
 
 export function roomCommandFailure<A, E>(result: AsyncResult.AsyncResult<A, E>): string | null {

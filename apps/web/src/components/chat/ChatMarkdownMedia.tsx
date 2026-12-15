@@ -1,6 +1,6 @@
-import { mediaFileReference, mediaUrlReference } from "@t4tools/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t4tools/contracts";
-import { isWindowsAbsolutePath } from "@t4tools/shared/path";
+import { mediaFileReference, mediaUrlReference } from "@n9tools/client-runtime/media-reference";
+import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@n9tools/contracts";
+import { isWindowsAbsolutePath } from "@n9tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {

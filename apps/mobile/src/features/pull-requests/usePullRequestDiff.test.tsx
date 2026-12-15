@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { PullRequestOperationError, type PullRequestDiffResult } from "@t4tools/contracts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { PullRequestOperationError, type PullRequestDiffResult } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect, useState } from "react";

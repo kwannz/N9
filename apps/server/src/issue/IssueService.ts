@@ -41,8 +41,8 @@ import {
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   ProjectId,
-} from "@t4tools/contracts";
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
+} from "@n9tools/contracts";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerError,
   isStandaloneIssueTracker,
@@ -51,9 +51,9 @@ import {
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssueLink,
-} from "@t4tools/source-control-core/server/IssueTracker";
-import { asIssueTrackerAccount } from "@t4tools/source-control-core/server/IssueTrackerHost";
-import { parseUrl } from "@t4tools/shared/url";
+} from "@n9tools/source-control-core/server/IssueTracker";
+import { asIssueTrackerAccount } from "@n9tools/source-control-core/server/IssueTrackerHost";
+import { parseUrl } from "@n9tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";

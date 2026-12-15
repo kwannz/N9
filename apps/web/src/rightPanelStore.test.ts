@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { EnvironmentId, RunId, ThreadId } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 

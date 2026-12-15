@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { GitPreparePullRequestThreadResult } from "@t4tools/contracts";
+import type { GitPreparePullRequestThreadResult } from "@n9tools/contracts";
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";

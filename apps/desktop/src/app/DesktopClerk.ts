@@ -9,14 +9,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t4tools/shared/codexAuthHandoff";
+import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@n9tools/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
-import { providerAuthReturnUrl } from "@t4tools/shared/providerAuthReturnUrl";
-import { promptLinkAppPath } from "@t4tools/shared/promptLinks";
-import { readPairingAppLink } from "@t4tools/shared/remote";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { clerkFrontendApiHostnameFromPublishableKey } from "@t4tools/shared/relayAuth";
+import { providerAuthReturnUrl } from "@n9tools/shared/providerAuthReturnUrl";
+import { promptLinkAppPath } from "@n9tools/shared/promptLinks";
+import { readPairingAppLink } from "@n9tools/shared/remote";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { clerkFrontendApiHostnameFromPublishableKey } from "@n9tools/shared/relayAuth";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -64,7 +64,7 @@ export class DesktopClerk extends Context.Service<
       | Scope.Scope
     >;
   }
->()("@t4tools/desktop/app/DesktopClerk") {}
+>()("@n9tools/desktop/app/DesktopClerk") {}
 
 function resolveDesktopClerkFrontendApiHostname(
   publishableKey: string | undefined,
@@ -224,18 +224,22 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(value));
         return true;
       };
-      const args = yield* HostProcess.Arguments;
+      const args = (yield* HostProcess.Arguments).map(ElectronProtocol.canonicalizeDesktopAppLink);
       args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
         void runPromise(webLinks.receive(url));
         return true;
       };
-      handleOpenUrl = (url) =>
-        startProviderAuthHandoff(url) ||
-        resumeProviderAuth(url) ||
-        openWebLink(url) ||
-        openAppLink(url);
+      handleOpenUrl = (rawUrl) => {
+        const url = ElectronProtocol.canonicalizeDesktopAppLink(rawUrl);
+        return (
+          startProviderAuthHandoff(url) ||
+          resumeProviderAuth(url) ||
+          openWebLink(url) ||
+          openAppLink(url)
+        );
+      };
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
       yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
         if (!DesktopWebLinks.isWebPageFile(path)) return;
@@ -247,10 +251,12 @@ export const make = Effect.gen(function* () {
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
         if (
-          argv?.some(
-            (value) =>
-              startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
-          )
+          argv
+            ?.map(ElectronProtocol.canonicalizeDesktopAppLink)
+            .some(
+              (value) =>
+                startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
+            )
         )
           return;
         void runPromise(

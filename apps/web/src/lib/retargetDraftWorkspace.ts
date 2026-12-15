@@ -2,8 +2,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
   type T4ProjectFile,
-} from "@t4tools/contracts";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n9tools/shared/projectSettings";
 
 import type { DraftSessionState } from "../composerDraftStore";
 import { readProject, readThreadShells } from "../state/entities";

@@ -1,13 +1,13 @@
-import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@t4tools/contracts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@n9tools/contracts";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import type {
   ProviderUsageInstance,
   ProviderUsageReader,
   ProviderUsageScan,
-} from "@t4tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/usage";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -41,7 +41,7 @@ export class AntigravityUsage extends Context.Service<
   {
     readonly scan: (input: {
       readonly instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>;
-      /** Configured instances that are off or not allowed; their T4-managed profiles stay unread. */
+      /** Configured instances that are off or not allowed; their N9-managed profiles stay unread. */
       readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly windowStartMs: number;
       readonly fromMemory?: boolean;
@@ -179,7 +179,7 @@ const make = Effect.gen(function* () {
       readonly files: readonly {
         readonly root: string;
         readonly path: string;
-        readonly records: readonly import("@t4tools/provider-core/server/usage").UsageRecord[];
+        readonly records: readonly import("@n9tools/provider-core/server/usage").UsageRecord[];
       }[];
       readonly errors: readonly string[];
       readonly existingDirs: ReadonlySet<string>;
@@ -214,7 +214,7 @@ const make = Effect.gen(function* () {
     fromMemory = false,
     maxStaleMs,
   }) {
-    // No allowed instance means nothing to count, not even T4's own Antigravity profiles.
+    // No allowed instance means nothing to count, not even N9's own Antigravity profiles.
     if (instances.length === 0) return [];
     yield* ensureLoaded;
     const roots: Array<string> = [];

@@ -1,4 +1,4 @@
-import type { ProjectScript } from "@t4tools/contracts";
+import type { ProjectScript } from "@n9tools/contracts";
 
 export function getConfiguredPreviewUrls(
   scripts: ReadonlyArray<ProjectScript> | undefined,

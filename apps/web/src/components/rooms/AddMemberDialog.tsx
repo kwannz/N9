@@ -8,7 +8,7 @@ import {
   type RoomSummary,
   type RuntimeMode,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";

@@ -9,11 +9,11 @@ import {
   RunId,
   type ServerProvider,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,
-} from "@t4tools/shared/claudeCompaction";
+} from "@n9tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";

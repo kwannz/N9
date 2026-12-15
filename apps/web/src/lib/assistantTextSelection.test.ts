@@ -4,11 +4,11 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 
 import {
   type AssistantTextSelector,

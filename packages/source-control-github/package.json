@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/source-control-github",
+  "name": "@n9tools/source-control-github",
   "private": true,
   "type": "module",
   "exports": {
@@ -18,17 +18,17 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
-    "@t4tools/source-control-core": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
+    "@n9tools/source-control-core": "workspace:*",
     "effect": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t4tools/source-control-testing": "workspace:*",
+    "@n9tools/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

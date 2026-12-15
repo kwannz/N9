@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableError } from "./errors/translatable.ts";
-import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t4tools/shared/filePreview";
+import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@n9tools/shared/filePreview";
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,

@@ -1,9 +1,9 @@
-import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
-import type { ComposerPathSearchTarget } from "@t4tools/client-runtime/state/threads";
+import { formatProviderSkillDisplayName } from "@n9tools/shared/inlineSkills";
+import type { ComposerPathSearchTarget } from "@n9tools/client-runtime/state/threads";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -14,7 +14,7 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   BlocksIcon,
   FolderIcon,

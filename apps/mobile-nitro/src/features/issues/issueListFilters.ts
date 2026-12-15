@@ -1,4 +1,4 @@
-import type { IssueListFilters } from "@t4tools/client-runtime/issue-list";
+import type { IssueListFilters } from "@n9tools/client-runtime/issue-list";
 import { Atom } from "effect/reactivity";
 
 /** Shared by the issue list and the screens that search a tracker for a label or person. */

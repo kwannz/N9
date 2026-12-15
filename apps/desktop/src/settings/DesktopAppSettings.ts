@@ -3,9 +3,9 @@ import {
   DesktopUpdateChannelSchema,
   type DesktopServerExposureMode,
   type DesktopUpdateChannel,
-} from "@t4tools/contracts";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
-import { resolveSymlinkTarget } from "@t4tools/shared/symlink";
+} from "@n9tools/contracts";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
+import { resolveSymlinkTarget } from "@n9tools/shared/symlink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ import {
   normalizeLinuxPasswordStorePreference,
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
-import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
+import { desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 const CustomFrontend = Schema.Union([
@@ -197,7 +197,7 @@ export class DesktopAppSettings extends Context.Service<
     >;
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
   }
->()("@t4tools/desktop/settings/DesktopAppSettings") {}
+>()("@n9tools/desktop/settings/DesktopAppSettings") {}
 
 export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettings {
   return {

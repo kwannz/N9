@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 
 export const LinuxBrowserSecretPath = Context.Reference<string | undefined>(
-  "@t4tools/desktop/preview/BrowserImport/LinuxBrowserSecretPath",
+  "@n9tools/desktop/preview/BrowserImport/LinuxBrowserSecretPath",
   { defaultValue: () => undefined },
 );
 

@@ -1,6 +1,6 @@
-import type { RuntimeSubagent } from "@t4tools/client-runtime/state/subagentRuntime";
-import { isOrchestrationV2WorkActive } from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
+import type { RuntimeSubagent } from "@n9tools/client-runtime/state/subagentRuntime";
+import { isOrchestrationV2WorkActive } from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";

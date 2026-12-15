@@ -7,17 +7,17 @@ import {
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
-import { createHitstopGate, type HitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
-import type { ChildThreadApproval } from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/contracts";
+import { createHitstopGate, type HitstopGate } from "@n9tools/client-runtime/ux/hitstopGate";
+import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
-} from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { ImpactFrame } from "../ImpactFrame";

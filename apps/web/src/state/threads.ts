@@ -1,10 +1,10 @@
-import { createChildThreadApprovalsAtom } from "@t4tools/client-runtime/state/thread-requests";
+import { createChildThreadApprovalsAtom } from "@n9tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
-} from "@t4tools/client-runtime/state/connections";
-import { arrayElementsEqual } from "@t4tools/client-runtime/state/entities";
+} from "@n9tools/client-runtime/state/connections";
+import { arrayElementsEqual } from "@n9tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -14,8 +14,8 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
-} from "@t4tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/threads";
+import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 

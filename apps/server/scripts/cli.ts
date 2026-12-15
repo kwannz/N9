@@ -13,7 +13,7 @@ import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import {
   ServerCliBootstrapTooLargeError,
   ServerCliBuildAssetMissingError,
@@ -215,7 +215,7 @@ const publishCmd = Command.make(
 ).pipe(Command.withDescription("Publish the t4 launcher to npm."));
 
 const cli = Command.make("cli").pipe(
-  Command.withDescription("T4 server build & publish CLI."),
+  Command.withDescription("N9 server build & publish CLI."),
   Command.withSubcommands([buildCmd, buildExeCmd, publishCmd]),
 );
 

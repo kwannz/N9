@@ -9,8 +9,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { decodeJsonResult } from "@t4tools/shared/schemaJson";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { decodeJsonResult } from "@n9tools/shared/schemaJson";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 export class BootstrapFdStatError extends Schema.TaggedError<BootstrapFdStatError>()(
   "BootstrapFdStatError",

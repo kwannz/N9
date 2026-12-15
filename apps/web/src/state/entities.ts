@@ -1,6 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
-import { delegatedChildIsWorking } from "@t4tools/client-runtime/state/models";
+import { delegatedChildIsWorking } from "@n9tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -9,18 +9,18 @@ import type {
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import {
   arrayElementsEqual,
   parseThreadKey,
   threadKey,
-} from "@t4tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/entities";
+import type { ScopedProjectRef, ScopedThreadRef } from "@n9tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -29,8 +29,8 @@ import type {
   NodeId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import type { ThreadCheckpointSummary } from "@t4tools/client-runtime/state/thread-checkpoints";
+} from "@n9tools/contracts";
+import type { ThreadCheckpointSummary } from "@n9tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";

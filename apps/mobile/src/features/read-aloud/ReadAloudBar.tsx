@@ -1,4 +1,4 @@
-import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@t4tools/contracts";
+import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@n9tools/contracts";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";

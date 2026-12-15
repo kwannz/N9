@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t4tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@n9tools/contracts";
 import {
   createReadAloudController,
   createReadAloudWarmup,

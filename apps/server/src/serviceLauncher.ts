@@ -9,7 +9,8 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
+import { withN9EnvAliases } from "@n9tools/shared/n9Env";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
@@ -127,7 +128,7 @@ function appendOutput(source: NodeJS.ReadableStream, fd: number): void {
 }
 
 /**
- * The unit or launch agent that `t4 service install` wrote. Its program names
+ * The unit or launch agent that `n9 service install` wrote. Its program names
  * the runtime that ran the install, and a remote update never replaces it, so
  * after a commit the launcher points it at the committed runtime. Otherwise the
  * next start lands on a runtime that nothing in the service state records.
@@ -264,7 +265,7 @@ const SERVICE_UNIT_PROGRAMS = [
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit
- * already at that version or a newer one is returned unchanged: `t4 update`
+ * already at that version or a newer one is returned unchanged: `n9 update`
  * may have repointed it to a later version while this commit was in flight.
  */
 function repointServiceUnit(contents: string, version: string): string {
@@ -351,7 +352,8 @@ export async function readServiceEnvironment(
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return environment;
     throw cause;
   }
-  for (const [name, value] of Object.entries(NodeUtil.parseEnv(contents))) {
+  // N9_<X> in service.env wins over T4CODE_<X>, and is checked against the managed names under that spelling.
+  for (const [name, value] of Object.entries(withN9EnvAliases(NodeUtil.parseEnv(contents)))) {
     if (
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
       !MANAGED_SERVICE_ENV_NAMES.has(name.toUpperCase())
@@ -1673,7 +1675,7 @@ export interface LauncherOptions {
 export async function main(options: LauncherOptions = {}): Promise<void> {
   const baseDir = options.baseDir ?? process.env.T4CODE_HOME;
   if (baseDir === undefined || baseDir.trim() === "") {
-    throw new Error("T4CODE_HOME is required by the N9 service launcher.");
+    throw new Error("N9_HOME is required by the N9 service launcher.");
   }
   const output =
     options.logFile === undefined ? undefined : NodeFS.openSync(options.logFile, "a", 0o600);

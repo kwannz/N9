@@ -2,8 +2,8 @@ import {
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   PreviewCaptureFailure,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t4tools/contracts";
-import type { DesktopPreviewRecordingArtifact, ScopedThreadRef } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import type { DesktopPreviewRecordingArtifact, ScopedThreadRef } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";

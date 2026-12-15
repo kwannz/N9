@@ -1,6 +1,6 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import { filePreviewKind } from "@t4tools/shared/filePreview";
+import { filePreviewKind } from "@n9tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -11,20 +11,20 @@ import {
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
-} from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-} from "@t4tools/client-runtime/user-message";
+} from "@n9tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { replaceComposerContextReferences } from "@t4tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t4tools/shared/composerInlineTokens";
+import { replaceComposerContextReferences } from "@n9tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@n9tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
@@ -78,12 +78,12 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";

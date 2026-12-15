@@ -1,16 +1,16 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import type { UsageProviderKind } from "@t4tools/contracts";
+import type { UsageProviderKind } from "@n9tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
-import type { DailyTotals, HourlyTotals } from "@t4tools/shared/usageMerge";
+import type { DailyTotals, HourlyTotals } from "@n9tools/shared/usageMerge";
 import {
   formatDayShort,
   formatHourShort,
   formatTokens,
   formatUsd,
-} from "@t4tools/shared/usageFormat";
-import { formatRelativeHourShort } from "@t4tools/shared/usageFormatCopy";
+} from "@n9tools/shared/usageFormat";
+import { formatRelativeHourShort } from "@n9tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";

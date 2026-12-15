@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/audio-cpp",
+  "name": "@n9tools/audio-cpp",
   "private": true,
   "type": "module",
   "exports": {

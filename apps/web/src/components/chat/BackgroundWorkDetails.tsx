@@ -5,14 +5,14 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { ThreadStructure } from "@t4tools/client-runtime/state/shell";
-import { backgroundWorkHoldsCompletion } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@n9tools/contracts";
+import type { SideThreadOpenIntent } from "@n9tools/client-runtime/side-thread";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
+import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
-import type { CommandOutputView } from "@t4tools/client-runtime/state/command-output";
+import type { CommandOutputView } from "@n9tools/client-runtime/state/command-output";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";

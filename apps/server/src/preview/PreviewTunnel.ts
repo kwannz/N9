@@ -2,7 +2,7 @@
 // connection per WebSocket. Raw bytes, so pages keep their own origin, HMR sockets and TLS.
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { allowsPreviewTunnel, AuthTerminalOperateScope } from "@t4tools/contracts";
+import { allowsPreviewTunnel, AuthTerminalOperateScope } from "@n9tools/contracts";
 import type * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -203,7 +203,7 @@ const handler = Effect.gen(function* () {
           HttpServerResponse.text(error.message, { status: 403, headers: PORT_REFUSED_HEADERS }),
         ),
       // Desktop dials a dead port to check for a shared machine, and intrusion filters block on 403.
-      // Not 502: Cloudflare, in front of T4 Connect, swaps an origin 502 for its own page.
+      // Not 502: Cloudflare, in front of N9 Connect, swaps an origin 502 for its own page.
       PreviewTunnelConnectError: (error) =>
         Effect.succeed(
           HttpServerResponse.text(error.message, { status: 404, headers: PORT_REFUSED_HEADERS }),

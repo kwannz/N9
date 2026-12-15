@@ -2,8 +2,8 @@
 // 边界：只处理下载、缓存与 Worker 分块消息；预览协议定义仍由 largeTextProtocol 提供，不在此改动。
 // 不变量：行数与字节统计必须与逐字符/TextEncoder 一致；仅无 Worker 或 ≤1MB 在主线切分，大文本统一走可取消 Worker 且保留最近分块不闪白。
 import { useAtomValue } from "@effect/atom-react";
-import { createLegacyTextEncodingDetector } from "@t4tools/shared/filePreview";
-import { splitMarkdown, type SplitMarkdown } from "@t4tools/shared/markdownChunks";
+import { createLegacyTextEncodingDetector } from "@n9tools/shared/filePreview";
+import { splitMarkdown, type SplitMarkdown } from "@n9tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import { useEffect, useState } from "react";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";

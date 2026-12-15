@@ -1,12 +1,12 @@
-import type { EnvironmentId } from "@t4tools/contracts";
-import type { TimestampFormat } from "@t4tools/contracts/settings";
+import type { EnvironmentId } from "@n9tools/contracts";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
 import { msg } from "gt-react";
 import {
   pickSnoozePreset as pickSharedSnoozePreset,
   resolveSnoozePresets as resolveSharedSnoozePresets,
   snoozeWakeLabel,
   type SnoozePreset,
-} from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/thread-settled";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";

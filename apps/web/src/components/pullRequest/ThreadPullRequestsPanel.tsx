@@ -6,18 +6,18 @@ import type {
   PullRequestSummary,
   ScopedThreadRef,
   ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
-} from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/client-runtime/source-control-clients";
 import {
   type PullRequestListLine,
   pullRequestListLines,
   resolveThreadPullRequestChains,
   visibleThreadPullRequests,
-} from "@t4tools/client-runtime/thread-pull-requests";
-import { canStartThreadPullRequestWatch } from "@t4tools/client-runtime/thread-pull-request-compatibility";
+} from "@n9tools/client-runtime/thread-pull-requests";
+import { canStartThreadPullRequestWatch } from "@n9tools/client-runtime/thread-pull-request-compatibility";
 import {
   ArrowUpRightIcon,
   EyeIcon,

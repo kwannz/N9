@@ -12,7 +12,7 @@ import {
   isFenceClose,
   parseFenceOpen,
   type FenceMarker,
-} from "@t4tools/shared/markdownFenceHelpers";
+} from "@n9tools/shared/markdownFenceHelpers";
 
 export interface MarkdownFragment {
   readonly id: string;

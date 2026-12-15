@@ -6,16 +6,16 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 ## Enable workflows
 
-Turn on **Settings → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.t4/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
+Turn on **Settings → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.n9/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
 
 ## Create a workflow
 
-Place `.ts` files in `~/.t4/workflows/` (or the path in `T4CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
+Place `.ts` files in `~/.n9/workflows/` (or the path in `N9_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
 
 - **With an agent (recommended)**: Copy the [`t4-workflows` skill](https://github.com/pingdotgg/t4code/blob/main/skills/t4-workflows/SKILL.md) into your agent's skills folder (e.g. `~/.claude/skills/` or `~/.agents/skills/`) and describe what you want.
-- **Directly**: Edit files in `~/.t4/workflows/` or use **Definitions** on the Workflows page (**Open workflows** in the command palette; saving/deleting in the app requires terminal access).
+- **Directly**: Edit files in `~/.n9/workflows/` or use **Definitions** on the Workflows page (**Open workflows** in the command palette; saving/deleting in the app requires terminal access).
 
-Example (`~/.t4/workflows/release.ts`):
+Example (`~/.n9/workflows/release.ts`):
 
 ```ts
 const { workflow, step, ask, stop, title } = N9;
@@ -43,18 +43,18 @@ export default workflow(
 ## CLI commands
 
 ```sh
-t4 workflow start <name> --input '<json>' --key <key>
-t4 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-t4 workflow show <run>
-t4 workflow resume <run>
-t4 workflow cancel <run> [--reason '<why>']
-t4 workflow questions [--kind <kind>]
-t4 workflow signal '{"choice":"yes"}' --run <run> --wait <name>
-t4 workflow signal '<json>' --workflow <name> --channel <channel>
-t4 workflow withdraw --run <run> --wait <name> [--reason '<why>']
-t4 workflow hooks
-t4 workflow store list
-t4 workflow store set <key> '<json>'
+n9 workflow start <name> --input '<json>' --key <key>
+n9 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
+n9 workflow show <run>
+n9 workflow resume <run>
+n9 workflow cancel <run> [--reason '<why>']
+n9 workflow questions [--kind <kind>]
+n9 workflow signal '{"choice":"yes"}' --run <run> --wait <name>
+n9 workflow signal '<json>' --workflow <name> --channel <channel>
+n9 workflow withdraw --run <run> --wait <name> [--reason '<why>']
+n9 workflow hooks
+n9 workflow store list
+n9 workflow store set <key> '<json>'
 ```
 
 - `--key` deduplicates starts across retries and version bumps.
@@ -64,9 +64,9 @@ t4 workflow store set <key> '<json>'
 
 ## Questions, tags, and subjects
 
-- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `t4 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
+- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `n9 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
-- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t4 workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
+- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `n9 workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
 
 ## Concurrency limits
 
@@ -77,7 +77,7 @@ t4 workflow store set <key> '<json>'
 ## Triggers
 
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
-- **Webhooks**: Run `t4 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
+- **Webhooks**: Run `n9 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
 ## Follow runs, agent threads, and failures

@@ -1,4 +1,4 @@
-// 职责：T4 Harness 准入测试的生产写入方：校验实例、单飞、合并既有报告、写准入与 C11 缓存。
+// 职责：N9 Harness 准入测试的生产写入方：校验实例、单飞、合并既有报告、写准入与 C11 缓存。
 // 边界：只编排；探针执行由注入的 runner 完成，端点协议与 C11 判分在各自的模块。
 // 不变量：同一实例同时只允许一轮；子集运行与已存结果合并后再定档；C11 写工具门禁读取的同一份缓存。
 
@@ -10,17 +10,17 @@ import {
   type T4HarnessConformanceProbeId,
   type T4HarnessConformanceRunResult,
   resolveProviderInstanceEnabled,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   C11_PROBE_ID,
   type DynamicWorkflowProbeVerdict,
-} from "@t4tools/harness-core/conformance/dynamicWorkflow";
+} from "@n9tools/harness-core/conformance/dynamicWorkflow";
 import {
   type ProbeId,
   type ProbeResult,
   PROBE_IDS,
-} from "@t4tools/harness-core/conformance/probes";
-import { failedProbes, tierFromResults } from "@t4tools/harness-core/conformance/tiering";
+} from "@n9tools/harness-core/conformance/probes";
+import { failedProbes, tierFromResults } from "@n9tools/harness-core/conformance/tiering";
 import {
   modelsConfigApiKey,
   readT4HarnessConformanceReport,
@@ -30,9 +30,9 @@ import {
   writeT4HarnessAdmissionEntry,
   writeT4HarnessConformanceReport,
   type T4HarnessConformanceReport,
-} from "@t4tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
-import { readCustomModelEntries } from "@t4tools/shared/model";
+} from "@n9tools/provider-t4/server";
+import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@n9tools/provider-t4/settings";
+import { readCustomModelEntries } from "@n9tools/shared/model";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -104,7 +104,7 @@ type T4HarnessTargetResolution =
   | { readonly ok: false; readonly error: T4HarnessConformanceError };
 
 /**
- * 解析一个 T4 Harness 实例的端点身份。非 T4 Harness 驱动、Labs 关闭、实例停用、
+ * 解析一个 N9 Harness 实例的端点身份。非 N9 Harness 驱动、Labs 关闭、实例停用、
  * 端点缺失或模型不在实例配置里都拒绝，避免把密钥发给未登记的端点。
  */
 export function resolveT4HarnessProbeTarget(input: {

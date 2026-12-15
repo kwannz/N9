@@ -1,20 +1,20 @@
-import type { ClientSettings } from "@t4tools/contracts/settings";
+import type { ClientSettings } from "@n9tools/contracts/settings";
 import type {
   AssistantCitation,
   EnvironmentId,
   ResolvedKeybindingsConfig,
-} from "@t4tools/contracts";
-import type { ComposerPathSearchTarget } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/contracts";
+import type { ComposerPathSearchTarget } from "@n9tools/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
   detectComposerPathTrigger,
   detectComposerSkillTrigger,
   isPathWord,
-} from "@t4tools/shared/composerTrigger";
+} from "@n9tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -355,4 +355,4 @@ export function extendReplacementRangeForTrailingSpace(
   return text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
 }
 
-export { replaceTextRange } from "@t4tools/shared/composerTrigger";
+export { replaceTextRange } from "@n9tools/shared/composerTrigger";

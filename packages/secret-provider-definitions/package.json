@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/secret-provider-definitions",
+  "name": "@n9tools/secret-provider-definitions",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,7 @@
     }
   },
   "dependencies": {
-    "@t4tools/secret-provider-core": "workspace:*",
-    "@t4tools/secret-provider-onepassword": "workspace:*"
+    "@n9tools/secret-provider-core": "workspace:*",
+    "@n9tools/secret-provider-onepassword": "workspace:*"
   }
 }

@@ -3,8 +3,8 @@ import {
   EnvironmentId,
   type RelayClientInstallProgressEvent,
   WS_METHODS,
-} from "@t4tools/contracts";
-import { RelayWebClientId } from "@t4tools/contracts/relay";
+} from "@n9tools/contracts";
+import { RelayWebClientId } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,11 +19,11 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   EnvironmentSupervisor,
-} from "@t4tools/client-runtime/connection";
-import { type RpcSession } from "@t4tools/client-runtime/rpc";
-import { EnvironmentRegistry } from "@t4tools/client-runtime/connection";
-import { ManagedRelay } from "@t4tools/client-runtime/relay";
-import { layerRemoteHttpClient } from "@t4tools/client-runtime/rpc";
+} from "@n9tools/client-runtime/connection";
+import { type RpcSession } from "@n9tools/client-runtime/rpc";
+import { EnvironmentRegistry } from "@n9tools/client-runtime/connection";
+import { ManagedRelay } from "@n9tools/client-runtime/relay";
+import { layerRemoteHttpClient } from "@n9tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
 import { readCloudLinkState } from "./linkEnvironment";

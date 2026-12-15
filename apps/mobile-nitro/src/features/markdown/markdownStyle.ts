@@ -1,14 +1,14 @@
 import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
-} from "@t4tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t4tools/shared/markdownLinks";
+} from "@n9tools/client-runtime/source-control-clients";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@n9tools/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
   themeColorWithContrast,
-} from "@t4tools/shared/mobileTheme";
+} from "@n9tools/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
 

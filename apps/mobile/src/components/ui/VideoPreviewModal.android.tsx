@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { videoMimeType } from "@t4tools/shared/video";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { videoMimeType } from "@n9tools/shared/video";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Modal, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

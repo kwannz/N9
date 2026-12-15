@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
-import { SpeechSynthesisError, type SpeechSynthesisRequest } from "@t4tools/contracts";
+import { SpeechSynthesisError, type SpeechSynthesisRequest } from "@n9tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

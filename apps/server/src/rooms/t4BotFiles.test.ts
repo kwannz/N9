@@ -1,9 +1,9 @@
-// 职责：验证 T4 Bot 文件夹与 SQLite 的双向同步、原子写回、路径防穿越、名称归一化与唯一冲突处理。
+// 职责：验证 N9 Bot 文件夹与 SQLite 的双向同步、原子写回、路径防穿越、名称归一化与唯一冲突处理。
 // 边界：全部使用临时 SQLite 与临时 botsRootDir；不读写仓库真实 t4-bots，不启动 provider 或真实编排。
 // 核心不变量：恶意 slug 永远解析不到 root 之外；磁盘与 UI 的 SOUL.md/MEMORY.md 往返一致；其它历史文件原封不动。
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories and SQLite files on the Node filesystem.
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, ProviderInstanceId, type ModelSelection } from "@t4tools/contracts";
+import { BotId, ProviderInstanceId, type ModelSelection } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,7 +13,7 @@ import * as fc from "fast-check";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";

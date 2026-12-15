@@ -5,7 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
-import { toolOutputImages } from "@t4tools/shared/toolOutput";
+import { toolOutputImages } from "@n9tools/shared/toolOutput";
 import {
   CheckpointId,
   EnvironmentId,
@@ -18,15 +18,15 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as ChildProcess from "effect/process/ChildProcess";
-import { spawnAndCollect } from "@t4tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { spawnAndCollect } from "@n9tools/provider-core/server/snapshotProbe";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -34,12 +34,12 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
-import { symlinksSupported } from "@t4tools/shared/testing/symlinks";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   cursorMcpServers,
   cursorRuntimeAgentPolicy,
@@ -883,7 +883,7 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("sends T4 instructions to each Cursor conversation that lacks them", () =>
+  it.effect("sends N9 instructions to each Cursor conversation that lacks them", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-device-" });
@@ -1087,9 +1087,9 @@ describe("CursorAdapterV2", () => {
         ).length;
         const sent = sentMessages.at(-1)!;
         return {
-          orchestration: sent.includes("## T4 orchestration"),
-          devices: sent.includes("## T4 devices"),
-          browser: sent.includes("## T4 browser"),
+          orchestration: sent.includes("## N9 orchestration"),
+          devices: sent.includes("## N9 devices"),
+          browser: sent.includes("## N9 browser"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
@@ -1228,7 +1228,7 @@ describe("CursorAdapterV2", () => {
         "the fresh agent after a rollback has been told nothing",
       );
 
-      // A team MCP policy blocks T4's server. A retry that fails for another reason leaves the
+      // A team MCP policy blocks N9's server. A retry that fails for another reason leaves the
       // block to be found, and told, on the next turn.
       teamBlocksT3 = true;
       outage = true;
@@ -1236,7 +1236,7 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(
         yield* send(false, false),
         told(false, false, true),
-        "a turn without T4's server leaves out its instructions",
+        "a turn without N9's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "t4-code");

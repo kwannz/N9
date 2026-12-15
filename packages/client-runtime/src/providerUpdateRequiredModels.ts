@@ -1,5 +1,5 @@
-import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@t4tools/contracts";
-import { compareSemverVersions, parseSemver } from "@t4tools/shared/semver";
+import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@n9tools/contracts";
+import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 import { mFallback, msg, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type { M } from "gt-i18n";

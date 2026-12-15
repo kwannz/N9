@@ -4,8 +4,8 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
   SnapShotSource,
-} from "@t4tools/contracts";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+} from "@n9tools/contracts";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {

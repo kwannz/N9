@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { DesktopUpdateState } from "@t4tools/contracts";
+import type { DesktopUpdateState } from "@n9tools/contracts";
 
-import { DEFAULT_RELEASE_FEED_URL } from "@t4tools/shared/cliRelease";
+import { DEFAULT_RELEASE_FEED_URL } from "@n9tools/shared/cliRelease";
 
 import {
   getDesktopUpdateButtonTooltip,

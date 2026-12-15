@@ -1,4 +1,4 @@
-package com.t4tools.nitrotrial
+package com.n9tools.nitrotrial
 
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
@@ -66,8 +66,8 @@ class T4WidgetExpiryReceiver : BroadcastReceiver() {
 
   companion object {
     private const val EXPIRY_PREFS = "t4-widget-expiry"
-    private const val ACTION_PREFIX = "com.t4tools.nitrotrial.WIDGET_EXPIRE."
-    private const val EXTRA_KIND = "com.t4tools.nitrotrial.WIDGET_KIND"
-    private const val EXTRA_DEADLINES = "com.t4tools.nitrotrial.WIDGET_DEADLINES"
+    private const val ACTION_PREFIX = "com.n9tools.nitrotrial.WIDGET_EXPIRE."
+    private const val EXTRA_KIND = "com.n9tools.nitrotrial.WIDGET_KIND"
+    private const val EXTRA_DEADLINES = "com.n9tools.nitrotrial.WIDGET_DEADLINES"
   }
 }

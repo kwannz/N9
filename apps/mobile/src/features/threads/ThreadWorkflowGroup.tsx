@@ -9,9 +9,9 @@ import {
   isAwaitingWorkflowApproval,
   shouldUseWorkflowStopUndo,
   splitApprovalPhases,
-} from "@t4tools/client-runtime/dynamic-workflow-card";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/client-runtime/dynamic-workflow-card";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   canRestartWorkflowAgent,
   canStopWorkflowAgent,
@@ -25,17 +25,17 @@ import {
   WORKFLOW_MEMBER_PAGE_SIZE,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t4tools/client-runtime/state/subagentRuntime";
-import type { ThreadSubagentOverviewRow } from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@n9tools/client-runtime/state/thread-subagents";
 import {
   ThreadId,
   type DynamicWorkflowRunDetail,
   type EnvironmentId,
   type OrchestrationV2Subagent,
-} from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages, select } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";

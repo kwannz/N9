@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
-import { canonicalRepositoryPath } from "@t4tools/shared/git";
+import { SourceControlProviderKind } from "@n9tools/contracts";
+import { canonicalRepositoryPath } from "@n9tools/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -9,7 +9,7 @@ import {
   parseIssuePath,
   parseCommitPath,
   remoteWebOrigin,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.

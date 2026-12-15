@@ -4,17 +4,17 @@ import {
   type ChangeRequest,
   type SourceControlProviderAuth,
   type SourceControlProviderDiscoveryItem,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   isExecutableOnPath,
   isMissingExecutable,
   providerAuth,
   type SourceControlManagedCliDiscoverySpec,
-} from "@t4tools/source-control-core/server/discovery";
-import * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as SourceControlProvider from "@t4tools/source-control-core/server/SourceControlProvider";
-import { readSourceControlHostSettings } from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/server/discovery";
+import * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as SourceControlProvider from "@n9tools/source-control-core/server/SourceControlProvider";
+import { readSourceControlHostSettings } from "@n9tools/source-control-core/shared/definition";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -611,7 +611,7 @@ export const make = Effect.gen(function* () {
             args: ["fetch", "--no-tags", remoteName, `+refs/pull/${pull.number}/head:${tracking}`],
           });
           const exists = branches.includes(localBranch);
-          // T4 records which pull request it made `pr-<n>` for, and reuses only that branch, and
+          // N9 records which pull request it made `pr-<n>` for, and reuses only that branch, and
           // only while it holds nothing the pull request lacks: an unrelated branch of the name,
           // or local commits, are never switched to, moved or lost.
           const ownerKey = `branch.${localBranch}.t4TanstackSourcePull`;

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { clearSubmittedReview } from "@t4tools/client-runtime/pull-request-review-drafts";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import type { PullRequestReviewVerdict } from "@t4tools/contracts";
+import { clearSubmittedReview } from "@n9tools/client-runtime/pull-request-review-drafts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import type { PullRequestReviewVerdict } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, select, type Msg } from "gt-i18n";
 import { useRef, useState } from "react";

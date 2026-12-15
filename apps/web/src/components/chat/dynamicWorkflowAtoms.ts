@@ -4,8 +4,8 @@
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t4tools/client-runtime/state/runtime";
-import { DYNAMIC_WORKFLOW_WS_METHODS } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import { DYNAMIC_WORKFLOW_WS_METHODS } from "@n9tools/contracts";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 

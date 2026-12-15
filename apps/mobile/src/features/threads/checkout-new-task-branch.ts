@@ -1,16 +1,16 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { VcsRef } from "@t4tools/client-runtime/state/vcs";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { VcsRef } from "@n9tools/client-runtime/state/vcs";
 import {
   type AtomCommandResult,
   mapAtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import type {
   VcsListRefsInput,
   VcsListRefsResult,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
-} from "@t4tools/contracts";
-import { deriveLocalBranchNameFromRemoteRef } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { deriveLocalBranchNameFromRemoteRef } from "@n9tools/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";

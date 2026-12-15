@@ -4,8 +4,8 @@
 import {
   t4ConnectTroubleshootingUrl,
   type T4ConnectTroubleshootingSection,
-} from "@t4tools/contracts";
-import type { RelayEnvironmentStatusResponse } from "@t4tools/contracts/relay";
+} from "@n9tools/contracts";
+import type { RelayEnvironmentStatusResponse } from "@n9tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -56,7 +56,7 @@ export interface ConnectionDiagnosis {
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
   readonly steps: ReadonlyArray<string>;
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
-  /** The troubleshooting guide section for this failure. Null for direct routes, except a pending T4 Connect sign-in. */
+  /** The troubleshooting guide section for this failure. Null for direct routes, except a pending N9 Connect sign-in. */
   readonly moreInfoUrl: string | null;
   /** Structured degradation tier; consumers format it instead of parsing localized copy. */
   readonly degradedLevel: ConnectionDegradedLevel;

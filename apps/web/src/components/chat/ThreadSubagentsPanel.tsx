@@ -4,20 +4,20 @@
  * 不变量：控制只在 permissionAtom 为真时出现；筛选只裁剪可见行，不改变运行本身。
  */
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   sideThreadComposer,
   sideThreadKindOf,
   type SideThreadOpenIntent,
-} from "@t4tools/client-runtime/side-thread";
-import { threadKey } from "@t4tools/client-runtime/state/entities";
+} from "@n9tools/client-runtime/side-thread";
+import { threadKey } from "@n9tools/client-runtime/state/entities";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
   summarizeSubagentStatuses,
-} from "@t4tools/client-runtime/state/subagent-display";
+} from "@n9tools/client-runtime/state/subagent-display";
 import {
   canRestartWorkflowAgent,
   canStopWorkflowAgent,
@@ -38,12 +38,12 @@ import {
   WORKFLOW_MEMBER_PAGE_SIZE,
   type RuntimeSubagent,
   type WorkflowAgentStatusFilter,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
   type ThreadSubagentOverviewRow,
-} from "@t4tools/client-runtime/state/thread-subagents";
-import { subagentRequest, threadFamilyRead } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/thread-subagents";
+import { subagentRequest, threadFamilyRead } from "@n9tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationV2Subagent,
@@ -51,8 +51,8 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
-} from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
+} from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -69,7 +69,7 @@ import {
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
-import { formatTokens } from "@t4tools/shared/usageFormat";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";

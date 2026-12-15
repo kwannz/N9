@@ -68,7 +68,7 @@ describe("result budget guard", () => {
       expect(estimateMessageTokens(message)).toBeLessThanOrEqual(100);
     }
     const truncated = messageText(outcome.messages[2] as AgentMessageLike);
-    expect(truncated).toContain("elided by T4 result budget");
+    expect(truncated).toContain("elided by N9 result budget");
     expect(truncated).toContain(String(before));
     expect(outcome.messages.map((message) => toolResultId(message))).toEqual(
       messages.map((message) => toolResultId(message)),
@@ -92,7 +92,7 @@ describe("microcompaction", () => {
     const foldedText = outcome.messages
       .filter((message) => toolResultId(message) !== undefined)
       .map((message) => messageText(message));
-    expect(foldedText.some((text) => text.includes("T4 microcompaction"))).toBe(true);
+    expect(foldedText.some((text) => text.includes("N9 microcompaction"))).toBe(true);
     expect(outcome.messages.map((message) => toolResultId(message))).toEqual(
       messages.map((message) => toolResultId(message)),
     );

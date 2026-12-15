@@ -15,8 +15,8 @@ import type {
   RoomTellHandoff,
   RuntimeMode,
   ThreadId,
-} from "@t4tools/contracts";
-import { isRuntimeModeAbove } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { isRuntimeModeAbove } from "@n9tools/contracts";
 
 /** A member as routing sees it: identity, display name, thread and the thread's runtime mode. */
 export interface RoomRouteMember {

@@ -1,4 +1,4 @@
-import { normalizeSearchQuery, scoreQueryMatch } from "@t4tools/shared/searchRanking";
+import { normalizeSearchQuery, scoreQueryMatch } from "@n9tools/shared/searchRanking";
 
 // Model names and typed queries can mix precomposed and decomposed accents.
 const normalizeModelSearchText = (value: string) => normalizeSearchQuery(value).normalize("NFC");

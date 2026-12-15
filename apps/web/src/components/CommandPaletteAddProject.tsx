@@ -1,9 +1,9 @@
 import {
   type AddProjectRemoteSource,
   type NewProjectPublishTarget,
-} from "@t4tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import type { SourceControlProviderKind } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/operations/projects";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import type { SourceControlProviderKind } from "@n9tools/contracts";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";

@@ -1,4 +1,4 @@
-import type { ContextMenuSource } from "@t4tools/contracts";
+import type { ContextMenuSource } from "@n9tools/contracts";
 
 // Menus opened by openContextMenuFromKeyboard; a script-made event cannot keep button -1.
 const keyboardContextMenus = new WeakSet<Event>();

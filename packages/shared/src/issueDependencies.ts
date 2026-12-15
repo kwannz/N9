@@ -4,7 +4,7 @@
  * 核心不变量：blocker 去自环、去空白、大小写无关去重且保持首次出现顺序；候选只含同作用域其它 issue；
  *             单字段补丁只带被编辑的那个字段，改 blockedBy 绝不动 body 或 title。
  */
-import type { IssueBlocker } from "@t4tools/contracts";
+import type { IssueBlocker } from "@n9tools/contracts";
 
 export interface BlockerCandidate {
   readonly key: string;

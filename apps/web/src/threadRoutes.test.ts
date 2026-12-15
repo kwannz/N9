@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t4tools/client-runtime/state/threads";
-import { ThreadId } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@n9tools/client-runtime/state/threads";
+import { ThreadId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { makeThreadProjectionFixture } from "./test-fixtures";

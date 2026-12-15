@@ -3,7 +3,7 @@
  * 边界：只做纯文本解析与提示文案；预算记账在 packages/dynamic-workflow 的运行时里。
  * 不变量：没有指令时返回 null（budget.total 为 null）；只认人类消息；上限夹在安全范围内。
  */
-import type { OrchestrationV2ConversationMessage } from "@t4tools/contracts";
+import type { OrchestrationV2ConversationMessage } from "@n9tools/contracts";
 
 /** 单次运行允许声明的最大预算，避免一条指令把线程锁死在不可能完成的任务上。 */
 const MAX_BUDGET_TOKENS = 10_000_000;

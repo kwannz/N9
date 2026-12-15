@@ -1,11 +1,11 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t4tools/client-runtime/connection";
-import type { AtomCommandResult } from "@t4tools/client-runtime/state/runtime";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t4tools/contracts";
+import { hasSavedBearerRoute, hostFreezeNotice } from "@n9tools/client-runtime/connection";
+import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";

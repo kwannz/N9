@@ -1,4 +1,4 @@
-import type { RelayEnvironmentEndpointFailure } from "@t4tools/contracts/relay";
+import type { RelayEnvironmentEndpointFailure } from "@n9tools/contracts/relay";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,7 +38,7 @@ export function classifyEndpointResponse(
     case 526:
       return "tls";
     default:
-      // Any other status came from T4 itself, in a shape we did not expect.
+      // Any other status came from N9 itself, in a shape we did not expect.
       return "invalid_response";
   }
 }

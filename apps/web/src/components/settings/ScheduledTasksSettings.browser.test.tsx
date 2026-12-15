@@ -12,12 +12,12 @@ import {
   ScheduledTaskId,
   ThreadId,
   type ScheduledTask,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { createModelCapabilities } from "@t4tools/shared/model";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";

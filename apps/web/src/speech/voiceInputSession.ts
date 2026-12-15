@@ -6,8 +6,8 @@ import {
   type VoiceInputControllerDependencies,
   type VoiceInputErrorCode,
   type VoiceInputState,
-} from "@t4tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@n9tools/client-runtime/connection";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -18,9 +18,9 @@ import type {
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
-} from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t4tools/contracts";
-import { resolveSpeechVocabulary } from "@t4tools/shared/speech";
+} from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@n9tools/contracts";
+import { resolveSpeechVocabulary } from "@n9tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 

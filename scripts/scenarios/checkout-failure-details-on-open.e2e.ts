@@ -1,4 +1,4 @@
-import { ThreadId } from "@t4tools/contracts";
+import { ThreadId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -67,7 +67,7 @@ test(
       snapshot.value?.phase !== "failed" ||
       snapshot.value.worktreePath !== null
     ) {
-      throw new Error("The checkout did not fail before T4 recorded a worktree");
+      throw new Error("The checkout did not fail before N9 recorded a worktree");
     }
     await t4.open(thread);
     await screen.getByRole("button", "Retry", { exact: true }).waitFor();

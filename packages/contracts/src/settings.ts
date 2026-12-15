@@ -1507,7 +1507,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** New T4 Connect device keys wait for approval from someone already trusted here. */
+  /** New N9 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1608,7 +1608,7 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Beta: durable workflows from the workflows folder of the T4 home. On unless stored false; off runs none of them. */
+  /** Beta: durable workflows from the workflows folder of the N9 home. On unless stored false; off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: a standalone `ultracode:` in a message a person typed allows dynamic workflows for that task. */
   dynamicWorkflowKeywordEnabled: Schema.Boolean.pipe(
@@ -1648,15 +1648,15 @@ export const ServerSettings = Schema.Struct({
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  /** Beta: agents reach HTTP MCP servers T4 signed in to through T4, which adds the sign-in. */
+  /** Beta: agents reach HTTP MCP servers N9 signed in to through N9, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Beta: the T4 Harness driver, which runs arbitrary endpoints on the Pi runtime. On unless stored false; off hides it. */
+  /** Beta: the N9 Harness driver, which runs arbitrary endpoints on the Pi runtime. On unless stored false; off hides it. */
   t4HarnessEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-  /** MCP servers from the agents' own configs that T4's agent sessions skip, by name. */
+  /** MCP servers from the agents' own configs that N9's agent sessions skip, by name. */
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -1781,7 +1781,7 @@ export const ServerSettings = Schema.Struct({
 
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
-  /** MCP servers T4 adds to every provider session, keyed by server name. */
+  /** MCP servers N9 adds to every provider session, keyed by server name. */
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -2490,7 +2490,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
-      // A server is a command T4 runs for every agent, like a provider binary.
+      // A server is a command N9 runs for every agent, like a provider binary.
       key === "mcpServers"
     ) {
       changesProviders = true;

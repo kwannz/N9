@@ -1,6 +1,6 @@
-import * as HomeProjectScopes from "@t4tools/client-runtime/state/home-project-scopes";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, SidebarProjectGroupingMode } from "@t4tools/contracts";
+import * as HomeProjectScopes from "@n9tools/client-runtime/state/home-project-scopes";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, SidebarProjectGroupingMode } from "@n9tools/contracts";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -11,7 +11,7 @@ export {
   sortHomeProjectScopes,
   type HomeProjectScope,
   type HomeProjectSortOrder,
-} from "@t4tools/client-runtime/state/home-project-scopes";
+} from "@n9tools/client-runtime/state/home-project-scopes";
 
 export function buildHomeProjectScopes(
   input: {

@@ -4,19 +4,25 @@
 #
 #   curl -fsSL https://t4.codes/install.sh | sh
 #
-# Environment:
-#   T4CODE_CHANNEL           release train to follow: stable, nightly, or preview
-#                            (default: stable; preview is a maintainers' test train)
-#   T4CODE_VERSION           exact version to install (overrides T4CODE_CHANNEL)
-#   T4CODE_HOME              N9 home directory (default: ~/.t4)
-#   T4CODE_INSTALL_BIN_DIR   where the `t4` command goes (default: ~/.local/bin)
-#   T4CODE_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                            (default: https://t4.codes/t4; loopback allowed for local tests)
+# Environment (each N9_ name also accepts its legacy T4CODE_ spelling):
+#   N9_CHANNEL           release train to follow: stable, nightly, or preview
+#                        (default: stable; preview is a maintainers' test train)
+#   N9_VERSION           exact version to install (overrides N9_CHANNEL)
+#   N9_HOME              N9 home directory (default: ~/.n9, or an existing ~/.t4 until
+#                        N9 first starts and copies it to ~/.n9)
+#   N9_INSTALL_BIN_DIR   where the `t4` command and its `n9` alias go (default: ~/.local/bin)
+#   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
+#                        (default: https://t4.codes/t4; loopback allowed for local tests)
 #
-# The archive is unpacked into $T4CODE_HOME/runtime/versions/<version>, the
-# same layout `t4 service install` uses, so the service reuses this download
+# The archive is unpacked into $N9_HOME/runtime/versions/<version>, the
+# same layout `n9 service install` uses, so the service reuses this download
 # instead of fetching the release again.
 set -eu
+
+# N9_<X> wins over the legacy T4CODE_<X>; the rest of this script reads only the legacy names.
+for t4_suffix in CHANNEL VERSION HOME INSTALL_BIN_DIR RELEASE_BASE_URL; do
+  eval "if [ -n \"\${N9_${t4_suffix}+x}\" ]; then T4CODE_${t4_suffix}=\"\$N9_${t4_suffix}\"; fi"
+done
 
 repo="pingdotgg/t4code"
 base_url="${T4CODE_RELEASE_BASE_URL:-https://t4.codes/t4}"
@@ -29,7 +35,12 @@ trusted_feed_url() {
   esac
   return 1
 }
-t4_home="${T4CODE_HOME:-$HOME/.t4}"
+# Never create ~/.n9 beside an unmigrated ~/.t4: N9 copies ~/.t4 only while ~/.n9 is absent.
+if [ -z "${T4CODE_HOME:-}" ] && [ ! -e "$HOME/.n9" ] && [ -d "$HOME/.t4" ]; then
+  t4_home="$HOME/.t4"
+else
+  t4_home="${T4CODE_HOME:-$HOME/.n9}"
+fi
 case "$t4_home" in
   /*) ;;
   *)
@@ -368,6 +379,10 @@ else
 fi
 rm -f "$launcher_tmp"
 trap - EXIT
+# `n9` is the new name: an alias of the `t4` launcher, never replacing anything that is not ours.
+if [ ! -e "${bin_dir}/n9" ] && [ ! -L "${bin_dir}/n9" ]; then
+  ln -s t4 "${bin_dir}/n9" 2>/dev/null || true
+fi
 # Pruning keeps what this launcher points at; a background service cannot see bin_dir otherwise.
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/t4"
 launchers="${t4_home}/runtime/launchers"

@@ -1,6 +1,6 @@
-import { withDeviceHubQuery } from "@t4tools/client-runtime/state/deviceHubAccess";
-import type { DeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
-import type { DevicePlatform } from "@t4tools/contracts";
+import { withDeviceHubQuery } from "@n9tools/client-runtime/state/deviceHubAccess";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
+import type { DevicePlatform } from "@n9tools/contracts";
 
 export interface DeviceAxElement {
   readonly id: string;

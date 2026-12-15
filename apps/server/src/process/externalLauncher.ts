@@ -1,4 +1,4 @@
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EDITORS,
@@ -13,11 +13,11 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
-} from "@t4tools/contracts";
-import { stripAppImageRuntimeEnv } from "@t4tools/shared/appImageRuntimeEnv";
-import { resolveEditorCommand } from "@t4tools/shared/editor";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import { resolveEditorCommand } from "@n9tools/shared/editor";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { isCommandAvailable, resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -46,7 +46,7 @@ export {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 export type { LaunchEditorInput };
 interface EditorLaunch {
   readonly editor: EditorId;

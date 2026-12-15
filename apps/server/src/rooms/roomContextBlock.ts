@@ -1,7 +1,7 @@
 // 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、摘要增量与指针），并做字节预算裁剪。
 // 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事、置顶与摘要。
 // 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I40、I41）。
-import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@t4tools/contracts";
+import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@n9tools/contracts";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
 
@@ -86,7 +86,7 @@ export interface RoomContextBlock {
   readonly fixedBytes: number;
   readonly incrementalText: string;
   readonly incrementalBytes: number;
-  /** The identity section alone; T4 Harness freezes it into the static system prefix. */
+  /** The identity section alone; N9 Harness freezes it into the static system prefix. */
   readonly identityText: string;
   /** FNV-1a of `text`; the appContext entry resends only when this changes. */
   readonly blockHash: string;
@@ -404,7 +404,7 @@ export function renderRoomContextBlock(input: RoomContextBlockInput): RoomContex
   };
 }
 
-/** Drivers known to consume the thread-level appContext channel (Claude, Codex, ACP, T4 Harness). */
+/** Drivers known to consume the thread-level appContext channel (Claude, Codex, ACP, N9 Harness). */
 const ROOM_CONTEXT_APPCONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
   "codex",

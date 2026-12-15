@@ -10,7 +10,7 @@ import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopCaptureConfigRequest,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   captureConfigKeys,
   editCaptureConfig,

@@ -9,7 +9,9 @@ import * as NodePath from "node:path";
 import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { globalInstructionFiles } from "./globalInstructions.ts";
 import {
+  type InstructionEntry,
   type InstructionReader,
   type PathGatedRuleSource,
   isAbsolutePath,
@@ -189,6 +191,128 @@ describe("I6 instruction path containment", () => {
         },
       ),
       { numRuns: 64 },
+    );
+  });
+});
+
+describe("global instruction scope", () => {
+  const roots = { workspaceRoot: "/ws" };
+
+  it("trusts global imports outside the workspace, expands ~/, and labels each section", async () => {
+    const reader = new VirtualReader();
+    reader.files.set(
+      "/home/.claude/CLAUDE.md",
+      "global\n@prefs.md @~/notes/style.md @/ws/x.md @/ws/link.md",
+    );
+    // A repo-controlled symlink: global trust must not follow it out of the workspace.
+    reader.links.set("/ws/link.md", "/outside/other.md");
+    reader.files.set("/outside/other.md", "other");
+    reader.files.set("/home/.claude/prefs.md", "prefs");
+    reader.files.set("/home/notes/style.md", "style");
+    reader.files.set("/ws/x.md", "x @/outside/secret.md");
+    reader.files.set("/outside/secret.md", "secret");
+
+    const loaded = await loadInstructionTree(
+      reader,
+      roots,
+      [{ path: "/home/.claude/CLAUDE.md", scope: "global" }],
+      { homeDir: "/home" },
+    );
+
+    expect(loaded.sections.map(({ realPath, scope }) => [realPath, scope])).toEqual([
+      ["/home/.claude/CLAUDE.md", "global"],
+      ["/home/.claude/prefs.md", "global"],
+      ["/home/notes/style.md", "global"],
+      ["/ws/x.md", "project"],
+    ]);
+    // 全局链进入工作区后恢复项目规则：仓库文件不能借全局入口读取工作区外文件。
+    expect(loaded.diagnostics).toEqual([
+      { path: "/outside/secret.md", code: "outside-root", detail: "/outside/secret.md" },
+      { path: "/ws/link.md", code: "outside-root", detail: "/outside/other.md" },
+    ]);
+    const rendered = renderInstructionSections(loaded.sections);
+    expect(rendered).toContain('<instructions path="/home/.claude/CLAUDE.md" scope="global">');
+    expect(rendered).toContain('<instructions path="/ws/x.md" scope="project">');
+  });
+
+  it("∀ mixed global/project layouts: each real file once, project subtrees stay in the root", async () => {
+    const files = [
+      "/home/.codex/AGENTS.md",
+      "/home/.claude/CLAUDE.md",
+      "/home/shared.md",
+      "/ws/AGENTS.md",
+      "/ws/CLAUDE.md",
+      "/ws/dir/b.md",
+      "/outside/secret.md",
+    ] as const;
+    const linkable = ["/home/.claude/CLAUDE.md", "/ws/CLAUDE.md"] as const;
+    const file = fc.constantFrom(...files);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.record({ path: file, mentions: fc.array(file, { maxLength: 3 }) }), {
+          maxLength: files.length,
+        }),
+        fc.subarray([...linkable]),
+        fc.boolean(),
+        fc.subarray<InstructionEntry>([
+          { path: "/home/.codex/AGENTS.md", scope: "global" },
+          { path: "/home/.claude/CLAUDE.md", scope: "global" },
+          { path: "/ws/AGENTS.md", scope: "project" },
+          { path: "/ws/CLAUDE.md", scope: "project" },
+        ]),
+        async (layout, linked, repoLinkEscapes, entries) => {
+          const reader = new VirtualReader();
+          for (const link of linked) reader.links.set(link, "/ws/AGENTS.md");
+          // A repo-controlled symlink pointing outside the workspace.
+          if (repoLinkEscapes) reader.links.set("/ws/dir/b.md", "/outside/secret.md");
+          for (const { path, mentions } of layout) {
+            reader.files.set(path, [`file ${path}`, ...mentions.map((m) => `@${m}`)].join("\n"));
+          }
+          const loaded = await loadInstructionTree(reader, roots, entries, { homeDir: "/home" });
+          const realPaths = loaded.sections.map((section) => section.realPath);
+          expect(new Set(realPaths).size).toBe(realPaths.length);
+          // 每个存在的入口都出现；未被更早文件引用的入口按入口顺序作为顶层段出现。
+          const entryReals = [
+            ...new Set(
+              entries
+                .map((entry) => reader.links.get(entry.path) ?? entry.path)
+                .filter((real) => reader.files.has(real)),
+            ),
+          ];
+          expect(entryReals.every((real) => realPaths.includes(real))).toBe(true);
+          const topLevel = loaded.sections.filter((s) => s.depth === 0).map((s) => s.realPath);
+          expect(topLevel).toEqual(entryReals.filter((real) => topLevel.includes(real)));
+          for (const section of loaded.sections) {
+            if (section.scope === "project")
+              expect(isPathInside("/ws", section.realPath)).toBe(true);
+            // Global trust never reaches through a workspace path, symlinked or not.
+            if (section.scope === "global") {
+              expect(isPathInside("/ws", section.path)).toBe(false);
+              expect(isPathInside("/ws", section.realPath)).toBe(false);
+            }
+          }
+        },
+      ),
+      { numRuns: 120 },
+    );
+  });
+});
+
+describe("globalInstructionFiles", () => {
+  it("∀ env: config-dir overrides win when non-blank, else fall back under home", () => {
+    const dir = fc.constantFrom("/opt/codex", "/cfg/claude", "C:\\Users\\me\\cfg", "");
+    fc.assert(
+      fc.property(fc.option(dir), fc.option(dir), (codexHome, claudeDir) => {
+        const env = {
+          ...(codexHome === null ? {} : { CODEX_HOME: codexHome }),
+          ...(claudeDir === null ? {} : { CLAUDE_CONFIG_DIR: claudeDir }),
+        };
+        const files = globalInstructionFiles(env, "/home/me");
+        const codexBase = codexHome === null || codexHome === "" ? "/home/me/.codex" : codexHome;
+        const claudeBase = claudeDir === null || claudeDir === "" ? "/home/me/.claude" : claudeDir;
+        expect(files.agents).toBe(normalizePath(`${codexBase}/AGENTS.md`));
+        expect(files.claude).toBe(normalizePath(`${claudeBase}/CLAUDE.md`));
+      }),
     );
   });
 });

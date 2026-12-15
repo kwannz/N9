@@ -13,7 +13,7 @@ import {
   type SnapShotKeyChord,
   type SnapShotModifier,
   type SnapShotShortcut,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 interface AccessibilityTreeNode {
   readonly name?: string;

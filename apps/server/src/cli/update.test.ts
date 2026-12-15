@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ManagedUpdatesPolicy } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import type { ManagedUpdatesPolicy } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -195,7 +195,7 @@ it.effect(
     }),
 );
 
-it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
+it.layer(NodeServices.layer)("n9 update under a managed policy", (it) => {
   const runWithPolicy = (
     updates: ManagedUpdatesPolicy,
     input: { readonly channel?: "stable" | "nightly"; readonly requestedVersion?: string } = {},
@@ -272,7 +272,7 @@ it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("t4 update launcher", (it) => {
+it.layer(NodeServices.layer)("n9 update launcher", (it) => {
   it.effect.each([
     { home: "the physical N9 home", symlinked: false },
     { home: "a symlink to the N9 home", symlinked: true },
@@ -498,7 +498,7 @@ it.layer(NodeServices.layer)("t4 update launcher", (it) => {
     { name: "Windows launcher records", recorded: "C:\\t4.cmd\r\n" },
     // An interrupted append cut this record short.
     { name: "an unterminated launcher record", recorded: "/opt/t" },
-    // Another process's append is cut short after t4 update reads the records.
+    // Another process's append is cut short after n9 update reads the records.
     { name: "a record cut short after the read", recorded: "/opt/t4\n", cut: "/opt/t" },
   ])("keeps the runtime a repointed launcher off PATH points at with $name", ({ recorded, cut }) =>
     Effect.gen(function* () {
@@ -516,7 +516,7 @@ it.layer(NodeServices.layer)("t4 update launcher", (it) => {
       if (recorded !== undefined) {
         yield* fs.writeFileString(path.join(root, "runtime/launchers"), recorded);
       }
-      // A launcher in the T4 home itself, which neither PATH nor the default bin dir reaches.
+      // A launcher in the N9 home itself, which neither PATH nor the default bin dir reaches.
       const launcher = path.join(root, "t4");
       yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t4"), launcher);
 
@@ -624,7 +624,7 @@ it.layer(NodeServices.layer)("t4 update launcher", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("t4 update checks the database before switching", (it) => {
+it.layer(NodeServices.layer)("n9 update checks the database before switching", (it) => {
   const preflightOutput = (stdout: string, code = 0) => ({
     stdout,
     stderr: code === 0 ? "" : "Unknown command: __service-preflight",

@@ -1,16 +1,16 @@
-import { builtInSourceControlDefinitions } from "@t4tools/source-control-definitions/registry";
+import { builtInSourceControlDefinitions } from "@n9tools/source-control-definitions/registry";
 import {
   HostCredentialSettings,
   readSourceControlHostSettings,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 import type {
   ServerSettings,
   SourceControlAppAccessInput,
   SourceControlProviderDiscoveryItem,
-} from "@t4tools/contracts";
-import { parseGitRemoteRepository } from "@t4tools/shared/git";
+} from "@n9tools/contracts";
+import { parseGitRemoteRepository } from "@n9tools/shared/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
@@ -30,7 +30,7 @@ export {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlIcon,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 

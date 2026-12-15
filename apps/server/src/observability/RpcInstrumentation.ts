@@ -1,7 +1,7 @@
 // 职责：为 WebSocket RPC 中间件记录指标、追踪 span 与聚合标签。
 // 边界：只包装契约 RPC 组，不实现授权或业务逻辑。
 // 不变量：每个 WsRpcGroup 方法必须在 RPC_AGGREGATES 中有稳定聚合标签。
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t4tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -108,6 +108,11 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverSetAcpRegistryProvider]: "server",
   [WS_METHODS.serverDisableAcpRegistryProvider]: "server",
   [WS_METHODS.serverLogoutAcpRegistry]: "server",
+  [WS_METHODS.serverNoexpLogin]: "server",
+  [WS_METHODS.serverNoexpLogout]: "server",
+  [WS_METHODS.serverNoexpStatus]: "server",
+  [WS_METHODS.serverGetGlobalInstructions]: "server",
+  [WS_METHODS.serverWriteGlobalInstructions]: "server",
   [WS_METHODS.serverDiscoverSourceControl]: "server",
   [WS_METHODS.serverCheckSecretSource]: "server",
   [WS_METHODS.serverGetTraceDiagnostics]: "server",

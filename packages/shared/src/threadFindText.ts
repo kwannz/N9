@@ -29,7 +29,7 @@ import {
   parseComposerContextHref,
 } from "./composerContextReferences.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
-import type { OrchestrationV2ConversationMessage } from "@t4tools/contracts";
+import type { OrchestrationV2ConversationMessage } from "@n9tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";

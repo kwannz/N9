@@ -20,7 +20,7 @@ import type {
   RelayManagedEndpoint,
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 
 import * as RelayConfiguration from "../Config.ts";
 import {

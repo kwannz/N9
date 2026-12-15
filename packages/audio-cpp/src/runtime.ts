@@ -1,4 +1,4 @@
-/** A release of github.com/pingdotgg/audio.cpp, whose `T4 release` workflow builds these libraries. */
+/** A release of github.com/pingdotgg/audio.cpp, whose `N9 release` workflow builds these libraries. */
 export const AUDIO_CPP_VERSION = "t4-2026.11.30";
 
 export type AudioCppRuntime = {

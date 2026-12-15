@@ -3,8 +3,8 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   EnvironmentId,
   ThreadId,
-} from "@t4tools/contracts";
-import type { ReviewCommentTarget } from "@t4tools/shared/reviewCommentFormat";
+} from "@n9tools/contracts";
+import type { ReviewCommentTarget } from "@n9tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

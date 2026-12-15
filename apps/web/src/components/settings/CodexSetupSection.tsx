@@ -1,23 +1,23 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AuthProvidersManageScope } from "@t4tools/contracts";
+import { AuthProvidersManageScope } from "@n9tools/contracts";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import type {
   ChatGptHandoffInput,
   ChatGptTransferredProfile,
   EnvironmentId,
   ProviderInstanceId,
   ServerProvider,
-} from "@t4tools/contracts";
-import { codexAuthHandoffUrl } from "@t4tools/shared/codexAuthHandoff";
-import { providerAuthReturnUrl } from "@t4tools/shared/providerAuthReturnUrl";
+} from "@n9tools/contracts";
+import { codexAuthHandoffUrl } from "@n9tools/shared/codexAuthHandoff";
+import { providerAuthReturnUrl } from "@n9tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";

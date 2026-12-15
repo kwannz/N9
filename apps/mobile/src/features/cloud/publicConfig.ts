@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
-import { relayClerkTokenOptions } from "@t4tools/shared/relayAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { normalizeSecureRelayUrl } from "@t4tools/shared/relayUrl";
+import { relayClerkTokenOptions } from "@n9tools/shared/relayAuth";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(

@@ -1,6 +1,6 @@
-import type { ProviderDriverKind, ProviderReplayTranscript } from "@t4tools/contracts";
+import type { ProviderDriverKind, ProviderReplayTranscript } from "@n9tools/contracts";
 
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,

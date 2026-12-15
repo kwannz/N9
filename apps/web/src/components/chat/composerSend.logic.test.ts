@@ -1,9 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
   isProcessRoutedTurnStartResult,

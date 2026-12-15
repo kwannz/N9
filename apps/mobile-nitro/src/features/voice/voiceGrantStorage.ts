@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@t4tools/contracts";
+import { VoiceTranscriptionDestination } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { t4Platform } from "../../platform/native.ts";

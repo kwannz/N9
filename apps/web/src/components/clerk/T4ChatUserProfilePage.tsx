@@ -1,4 +1,4 @@
-import { T4CHAT_PLAN_TUNNEL_LIMITS, type RelayT4ChatLink } from "@t4tools/contracts/relay";
+import { T4CHAT_PLAN_TUNNEL_LIMITS, type RelayT4ChatLink } from "@n9tools/contracts/relay";
 import { MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import type { ReactNode } from "react";

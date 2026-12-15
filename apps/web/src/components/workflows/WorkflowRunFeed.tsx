@@ -1,19 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   ThreadId,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
-} from "@t4tools/contracts";
-import { formatModelSlugName } from "@t4tools/shared/model";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/contracts";
+import { formatModelSlugName } from "@n9tools/shared/model";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -27,7 +27,7 @@ import {
   MoonIcon,
   SquareIcon,
 } from "lucide-react";
-import { secondTick } from "@t4tools/client-runtime/clock";
+import { secondTick } from "@n9tools/client-runtime/clock";
 import {
   createContext,
   useContext,
@@ -80,7 +80,7 @@ import {
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
-} from "@t4tools/client-runtime/workflows";
+} from "@n9tools/client-runtime/workflows";
 import { workflowInterrogateFacts } from "./workflowInbox.logic";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";

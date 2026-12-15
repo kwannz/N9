@@ -12,8 +12,8 @@ import {
   type WorktreeMcpStatusResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
-} from "@t4tools/contracts";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -90,7 +90,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling T4 thread, so they need an agent running inside T4.",
+            "Worktree handoff and status act as the calling N9 thread, so they need an agent running inside N9.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);

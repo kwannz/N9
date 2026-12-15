@@ -5,8 +5,8 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { createModelCapabilities } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelCapabilities } from "@n9tools/shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

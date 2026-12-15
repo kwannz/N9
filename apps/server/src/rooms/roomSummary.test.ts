@@ -12,13 +12,13 @@ import {
   type RoomPin,
   type RoomTellHandoff,
   type RoomWorkLedger,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as fc from "fast-check";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import {

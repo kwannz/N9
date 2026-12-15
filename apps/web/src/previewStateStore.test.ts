@@ -1,10 +1,10 @@
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   type EnvironmentId,
   type PreviewEvent,
   type PreviewSessionSnapshot,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {

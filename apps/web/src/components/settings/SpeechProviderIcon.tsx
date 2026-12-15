@@ -1,10 +1,10 @@
-import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t4tools/client-runtime/provider-clients";
+import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@n9tools/client-runtime/provider-clients";
 import {
   CLOUD_SPEECH_LABELS,
   ProviderDriverKind,
   type CloudSpeechProvider,
   type ReadAloudSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { CpuIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";

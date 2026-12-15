@@ -1,4 +1,4 @@
-import { EnvironmentId, type ProjectEntry } from "@t4tools/contracts";
+import { EnvironmentId, type ProjectEntry } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

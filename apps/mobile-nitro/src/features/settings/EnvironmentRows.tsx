@@ -9,15 +9,15 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
-} from "@t4tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { Discovery, relayOfflineReasonMessage } from "@t4tools/client-runtime/relay";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/connection";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { Discovery, relayOfflineReasonMessage } from "@n9tools/client-runtime/relay";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   resolveEnvironmentMachineKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";

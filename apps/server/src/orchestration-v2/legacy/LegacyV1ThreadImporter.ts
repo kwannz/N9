@@ -20,9 +20,9 @@ import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
   TurnItemId,
-} from "@t4tools/contracts";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+} from "@n9tools/contracts";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,7 +33,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../EventSink.ts";
-import { randomUuidV4 } from "@t4tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@n9tools/provider-core/server/randomUuid";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
 const TRANSCRIPT_EVENT_BATCH_SIZE = 100;

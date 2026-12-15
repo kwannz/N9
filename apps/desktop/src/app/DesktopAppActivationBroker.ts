@@ -4,7 +4,7 @@ import {
   type DesktopAppActivationFailure,
   type DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 interface PendingActivation {
   readonly request: DesktopAppActivationRequest;

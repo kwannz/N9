@@ -5,9 +5,9 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import type * as SourceControlHost from "@t4tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import type * as SourceControlHost from "@n9tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
 
 function spawnedBusAddress(input: {

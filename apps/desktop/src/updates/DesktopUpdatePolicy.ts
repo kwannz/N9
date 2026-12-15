@@ -12,15 +12,15 @@ import {
   managedUpdatesMessage,
   type ManagedPolicyDocument,
   type ManagedUpdatesMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
-import { T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
-import { resolveConfiguredReleaseFeedUrl } from "@t4tools/shared/cliRelease";
+import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { resolveConfiguredReleaseFeedUrl } from "@n9tools/shared/cliRelease";
 
 export interface UpdatePolicy {
   readonly mode: ManagedUpdatesMode;
@@ -31,7 +31,7 @@ export interface UpdatePolicy {
 }
 
 export class DesktopUpdatePolicy extends Context.Service<DesktopUpdatePolicy, UpdatePolicy>()(
-  "@t4tools/desktop/updates/DesktopUpdatePolicy",
+  "@n9tools/desktop/updates/DesktopUpdatePolicy",
 ) {}
 
 export const unmanagedUpdatePolicy: UpdatePolicy = {

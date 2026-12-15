@@ -1,5 +1,5 @@
-import type { ThreadId } from "@t4tools/contracts";
-import { restoreHistoryPageBodies } from "@t4tools/shared/orchestrationV2DedupedBodies";
+import type { ThreadId } from "@n9tools/contracts";
+import { restoreHistoryPageBodies } from "@n9tools/shared/orchestrationV2DedupedBodies";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

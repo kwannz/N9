@@ -1,14 +1,14 @@
 import {
+  isNoexpInstanceId,
   isProviderAvailable,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-  type ProviderInstanceConfig,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
 
@@ -50,13 +50,16 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
-const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
-  FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
+// NOEXP instances share Claude Code's and Codex's drivers but are set up by signing in, not here.
+const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) => {
+  const allowed = providers.filter((provider) => !isNoexpInstanceId(provider.instanceId));
+  return FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
       allowed.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
       allowed.find((provider) => provider.driver === driver);
     return pick === undefined ? [] : [pick];
   });
+};
 
 /**
  * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
@@ -68,10 +71,9 @@ export const welcomeGuidesInstance = (
 ) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
 
 /**
- * Splits allowed providers into first-class agents (each driver's default instance, else its
- * first), other agents already on the computer, and agents to add. Other groups sort by state,
- * then name. Agents still being checked go with the ones to add, so a slow check drops none.
- * `readyCount` leaves out the dev-only replay agent, which goes with the ones to add.
+ * Splits allowed providers into NOEXP instances (on ones, server order), first-class agents, other
+ * agents on the computer (by state, then name), and agents to add (by name). Agents still being
+ * checked go with the ones to add; `readyCount` leaves out the dev-only replay agent.
  */
 export function groupWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
@@ -79,6 +81,7 @@ export function groupWelcomeAgents(
   nameOf: (provider: ServerProvider) => string,
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
+  const noexp: ServerProvider[] = [];
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
   const allowed = (providers ?? []).filter(isAllowed);
@@ -91,7 +94,10 @@ export function groupWelcomeAgents(
     if (state === "ready" && !devReplay) readyCount += 1;
     if (state === "checking") checking = true;
     if (firstClass.includes(provider)) continue;
-    if (isFoundState(state) && !devReplay) found.push({ provider, state });
+    if (isNoexpInstanceId(provider.instanceId)) {
+      // Signing out turns these off; signing in again, not Turn on, brings them back.
+      if (state !== "disabled") noexp.push(provider);
+    } else if (isFoundState(state) && !devReplay) found.push({ provider, state });
     else available.push(provider);
   }
   const byName = (a: ServerProvider, b: ServerProvider) => nameOf(a).localeCompare(nameOf(b));
@@ -102,40 +108,26 @@ export function groupWelcomeAgents(
   return {
     checking,
     readyCount,
+    noexp,
     firstClass,
     found: found.map((entry) => entry.provider),
     available,
   };
 }
 
-/** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
-export function turnedOnInstance(instance: ProviderInstanceConfig): ProviderInstanceConfig {
-  const { config } = instance;
-  const configOff =
-    typeof config === "object" &&
-    config !== null &&
-    "enabled" in config &&
-    config.enabled === false;
-  return {
-    ...instance,
-    enabled: true,
-    ...(configOff ? { config: { ...config, enabled: true } } : {}),
-  };
-}
-
-/** A CLI the server knows is too old or otherwise broken for T4; Settings updates it. */
+/** A CLI the server knows is too old or otherwise broken for N9; Settings updates it. */
 export function isBrokenVersion(provider: ServerProvider) {
   return provider.installed && provider.compatibilityAdvisory?.status === "broken";
 }
 
 /**
- * The phone joins by signing in to T4 Connect, which shares the primary computer. Another
- * computer, a build without T4 Connect, or a policy that turns it off gets no Phone section.
+ * The phone joins by signing in to N9 Connect, which shares the primary computer. Another
+ * computer, a build without N9 Connect, or a policy that turns it off gets no Phone section.
  */
 export function welcomeOffersPhone(input: {
   readonly isPrimary: boolean;
   readonly cloud: boolean;
-  // Relay read and write access, which sharing this computer through T4 Connect needs.
+  // Relay read and write access, which sharing this computer through N9 Connect needs.
   readonly canShare: boolean;
   readonly policy: ManagedPolicySummary | undefined;
 }) {

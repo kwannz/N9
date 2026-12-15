@@ -3,9 +3,9 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
-} from "@t4tools/contracts";
-import { copySorted } from "@t4tools/shared/Array";
-import { isSlashCommand } from "@t4tools/shared/composerTrigger";
+} from "@n9tools/contracts";
+import { copySorted } from "@n9tools/shared/Array";
+import { isSlashCommand } from "@n9tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

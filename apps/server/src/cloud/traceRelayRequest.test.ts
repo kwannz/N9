@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import { HttpServerRequest } from "effect/http";
-import { RelayClientTracer } from "@t4tools/shared/relayTracing";
+import { RelayClientTracer } from "@n9tools/shared/relayTracing";
 
 import { traceAuthenticatedRelayRequest, traceLocalHandlerWork } from "./traceRelayRequest.ts";
 
 const AUTHENTICATION = { startTime: 1_000n, endTime: 2_000n };
 
 describe("relay request tracing boundary", () => {
-  it.effect("exports a T4 Connect handler span but not its local work", () =>
+  it.effect("exports an N9 Connect handler span but not its local work", () =>
     Effect.gen(function* () {
       const productSpans: Array<string> = [];
       const localSpans: Array<string> = [];

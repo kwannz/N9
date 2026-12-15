@@ -1,6 +1,6 @@
-import { formatFilePathForClipboard } from "@t4tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
-import { resolveFilesystemReadAccess } from "@t4tools/client-runtime/state/filesystem";
+import { formatFilePathForClipboard } from "@n9tools/client-runtime/media-actions";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
+import { resolveFilesystemReadAccess } from "@n9tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
 import {
   StackActions,
@@ -20,21 +20,21 @@ import {
   ProjectReadFileError,
   type ProjectReadFileResult,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { FILE_COMMENT_SECTION_TITLE } from "@t4tools/shared/reviewCommentFormat";
-import { videoMimeType } from "@t4tools/shared/video";
+import { FILE_COMMENT_SECTION_TITLE } from "@n9tools/shared/reviewCommentFormat";
+import { videoMimeType } from "@n9tools/shared/video";
 import {
   filePreviewKind,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
-} from "@t4tools/shared/filePreview";
-import { mediaFileReference } from "@t4tools/client-runtime/media-reference";
+} from "@n9tools/shared/filePreview";
+import { mediaFileReference } from "@n9tools/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@n9tools/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";

@@ -1,4 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t4tools/shared/connectAuth";
+import { DEFAULT_HOSTED_APP_URL } from "@n9tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
@@ -26,8 +26,8 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "com.t4tools.t4code"],
-  ["production", "com.t4tools.t4code"],
+  [undefined, "com.n9tools.n9"],
+  ["production", "com.n9tools.n9"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
@@ -43,3 +43,15 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it.each([
+  ["development", "n9-dev"],
+  ["preview", "n9-preview"],
+  ["production", "n9"],
+])(
+  "registers the N9 scheme first and keeps the T4 one for APP_VARIANT=%j",
+  async (value, scheme) => {
+    const config = await loadConfig(value);
+    expect(config.scheme).toEqual([scheme, scheme.replace(/^n9/, "t4code")]);
+  },
+);

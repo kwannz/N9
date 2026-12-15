@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";

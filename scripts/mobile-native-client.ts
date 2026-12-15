@@ -1,8 +1,8 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { isCommandAvailable, resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -151,8 +151,8 @@ const clientApps = {
   expo: {
     name: "expo",
     directory: "apps/mobile",
-    packageName: "@t4tools/mobile",
-    bundleId: { ios: "com.t4tools.t4code.dev", android: "com.t4tools.t4code.dev" },
+    packageName: "@n9tools/mobile",
+    bundleId: { ios: "com.n9tools.n9.dev", android: "com.n9tools.n9.dev" },
     artifactNames: { ios: "N9Dev.app", android: "app-debug.apk" },
     variant: "development",
     install: "vp run mobile:install",
@@ -161,8 +161,8 @@ const clientApps = {
   nitro: {
     name: "nitro",
     directory: "apps/mobile-nitro",
-    packageName: "@t4tools/mobile-nitro",
-    bundleId: { ios: "com.t4tools.nitrotrial.dev", android: "com.t4tools.nitrotrial" },
+    packageName: "@n9tools/mobile-nitro",
+    bundleId: { ios: "com.n9tools.nitrotrial.dev", android: "com.n9tools.nitrotrial" },
     artifactNames: { ios: "ReactNitro.app", android: "app-debug.apk" },
     variant: "nitro-development",
     install: "vp run mobile:install --app nitro",
@@ -1152,7 +1152,7 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   const path = yield* Path.Path;
   const app = yield* ClientApp;
   const key = clientKey(app, platform, abi, fingerprint);
-  const directory = path.join(home, ".cache/t4code/native-clients/artifacts", key);
+  const directory = path.join(home, ".cache/n9/native-clients/artifacts", key);
   const artifact = { directory, file: path.join(directory, app.artifactNames[platform]) };
   if (yield* fs.exists(artifact.file)) {
     yield* Console.error(`Using cached client ${key}.`);
@@ -1336,7 +1336,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
   // A session behind a gateway (a device pool) is reachable only with the config that opened it.
   const target = ["--session", session, ...(config ? ["--config", config] : [])];
   // Daemon variables in the shell (a device-pool login) override the config and authenticate
-  // as someone who does not hold this lease; T4's own launcher drops them the same way.
+  // as someone who does not hold this lease; N9's own launcher drops them the same way.
   const agentDeviceEnvironment = config
     ? ["AGENT_DEVICE_DAEMON_BASE_URL", "AGENT_DEVICE_DAEMON_AUTH_TOKEN", "AGENT_DEVICE_CONFIG"]
     : [];
@@ -1397,7 +1397,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
         ...(app.name === "nitro"
           ? ["--relaunch", ...server.flatMap((argument) => ["--launch-args", argument])]
           : [
-              `t4code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+              `n9-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
             ]),
         ...target,
       ],
@@ -1449,7 +1449,7 @@ const main = Command.make(
     ),
     config: Flag.String("config").pipe(
       Flag.withDescription(
-        "With --session, the agent-device config the session was opened with (T4's device_open returns it in targetArgs). Needed for a device pool behind a gateway.",
+        "With --session, the agent-device config the session was opened with (N9's device_open returns it in targetArgs). Needed for a device pool behind a gateway.",
       ),
       Flag.optional,
     ),
@@ -1539,7 +1539,7 @@ const main = Command.make(
       return yield* new NativeClientError({
         message: "HOME or USERPROFILE must be set to store native client records.",
       });
-    const cache = path.join(home, ".cache/t4code/native-clients");
+    const cache = path.join(home, ".cache/n9/native-clients");
     const app = yield* ClientApp;
     const records = app.name === "expo" ? platform : `${app.name}-${platform}`;
     const recordPath = path.join(cache, records, `${yield* digest(device)}.json`);

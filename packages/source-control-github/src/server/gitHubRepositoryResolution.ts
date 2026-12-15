@@ -1,6 +1,6 @@
-import { normalizeGitRemoteUrl } from "@t4tools/shared/git";
-import { isSshRemoteUrl } from "@t4tools/shared/sourceControl";
-import { parseGitRemoteHost } from "@t4tools/source-control-core/shared/definition";
+import { normalizeGitRemoteUrl } from "@n9tools/shared/git";
+import { isSshRemoteUrl } from "@n9tools/shared/sourceControl";
+import { parseGitRemoteHost } from "@n9tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
 import { isGitHubHost } from "./GitHubCredentials.ts";
 

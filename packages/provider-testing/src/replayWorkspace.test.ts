@@ -72,7 +72,7 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
       assert.deepStrictEqual(yield* repositoryState(repo, worktree, worktreeIndex), before);
       assert.strictEqual(
         yield* git(workspace, ["log", "--format=%s%x00%an", "-1"]),
-        "initial\u0000T4 Test\n",
+        "initial\u0000N9 Test\n",
       );
       assert.strictEqual(
         (yield* git(workspace, ["ls-files"])).trim().split("\n").join(","),

@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t4tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@n9tools/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t4 triage";
 const LAST_FAILURE_KEY = "t4code:boot-failed-at";

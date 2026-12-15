@@ -34,6 +34,11 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }
+    // bootstrap.ts reaches the repo's assets/ by a relative path the copied tree does not have.
+    await NodeFSP.writeFile(
+      NodePath.join(root, "n9-sky.ts"),
+      "export function startBrandSky() { return () => {}; }",
+    );
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
@@ -50,7 +55,13 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
       publicDir: NodeURL.fileURLToPath(new URL("../public", import.meta.url)),
       logLevel: "silent",
       resolve: {
-        alias: { react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))) },
+        alias: [
+          {
+            find: "react",
+            replacement: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))),
+          },
+          { find: /^.*\/assets\/prod\/n9-sky$/, replacement: NodePath.join(root, "n9-sky.ts") },
+        ],
       },
       experimental: { bundledDev: true },
       plugins: [
@@ -107,7 +118,7 @@ globalThis.document = {
 globalThis.__rolldown_runtime__ = {
   registerGraph() {},
   registerModule() {},
-  createModuleHotContext: () => ({ accept() {} }),
+  createModuleHotContext: () => ({ accept() {}, dispose() {} }),
 };
 globalThis.onStarted = started.resolve;
 console.error = (_message, error) => started.reject(error);

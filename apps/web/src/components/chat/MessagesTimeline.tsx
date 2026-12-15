@@ -6,8 +6,8 @@ import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
-import type { ThreadRunSummary } from "@t4tools/client-runtime/state/models";
+import type { SideThreadOpenIntent } from "@n9tools/client-runtime/side-thread";
+import type { ThreadRunSummary } from "@n9tools/client-runtime/state/models";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
@@ -18,7 +18,7 @@ import {
   type ThreadHistoryAutoLoadState,
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -29,9 +29,9 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { ApprovalHitstopProvider, TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { ImpactFrame } from "../ImpactFrame";
-import type { WorktreeSetupSnapshot } from "@t4tools/contracts";
+import type { WorktreeSetupSnapshot } from "@n9tools/contracts";
 import type { TimelineMinimapItem } from "./timelineMinimapItems";
-import { isAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
+import { isAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -41,10 +41,10 @@ import {
   type ServerProviderSkill,
   type RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { parseScopedThreadKey } from "@t4tools/client-runtime/environment";
-import { resolveWorkGroupScrollAnchor } from "@t4tools/client-runtime/work-log/scroll-anchor";
-import type { WorkflowOpening } from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/contracts";
+import { parseScopedThreadKey } from "@n9tools/client-runtime/environment";
+import { resolveWorkGroupScrollAnchor } from "@n9tools/client-runtime/work-log/scroll-anchor";
+import type { WorkflowOpening } from "@n9tools/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -55,7 +55,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
-import { resolveChatListAnchoredEndSpace } from "@t4tools/shared/chatList";
+import { resolveChatListAnchoredEndSpace } from "@n9tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   use,
@@ -74,7 +74,7 @@ import {
   type MaintainScrollAtEndOptions,
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
-import type { CodexArtifactTemplate } from "@t4tools/shared/codexArtifactTemplates";
+import type { CodexArtifactTemplate } from "@n9tools/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
@@ -99,7 +99,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
-import { worktreeSetupAgentStarted } from "@t4tools/client-runtime/worktree-setup";
+import { worktreeSetupAgentStarted } from "@n9tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
@@ -122,10 +122,10 @@ import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
-import { type TimestampFormat } from "@t4tools/contracts/settings";
+import { type TimestampFormat } from "@n9tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { providerClients } from "@t4tools/client-runtime/provider-clients";
+import { providerClients } from "@n9tools/client-runtime/provider-clients";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";

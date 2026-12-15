@@ -1,5 +1,5 @@
-import { resolveModelShortName } from "@t4tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t4tools/client-runtime/state/provider-instance-display";
+import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients";
+import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
@@ -11,8 +11,8 @@ import {
   type ProviderOptionSelection,
   type RuntimeMode,
   type ServerConfig,
-} from "@t4tools/contracts";
-import { getProviderOptionDescriptors } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { getProviderOptionDescriptors } from "@n9tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;

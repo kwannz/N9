@@ -1,6 +1,6 @@
 // 职责：守护 Pi Harness 扩展的打包边界：入口可带 harness-core 源码，但不得内联第三方包。
 // 边界：在 test 进程内调用构建脚本的打包函数，不落盘；esbuild 只读仓库源码。
-// 不变量：permissions 入口的 T4 常量以内联字面量出现，产物无 `// node_modules/` 标记。
+// 不变量：permissions 入口的 N9 常量以内联字面量出现，产物无 `// node_modules/` 标记。
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -15,7 +15,7 @@ describe("Pi harness extension bundling", () => {
     );
     expect(bundle).toContain("__t4HarnessPermissionsActive");
     expect(bundle).not.toMatch(/^\/\/ node_modules\//mu);
-    expect(bundle).not.toMatch(/^import .*@t4tools\//mu);
+    expect(bundle).not.toMatch(/^import .*@n9tools\//mu);
     expect(bundle.length).toBeLessThan(100_000);
   });
 

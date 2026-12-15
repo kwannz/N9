@@ -3,7 +3,7 @@
 // 不变量：签名没变就不重复拉取；监听挂在 owner window 与其 document 上，卸载时全部移除。
 import { useEffect, useEffectEvent, useRef } from "react";
 
-import { shouldRefreshRoomTimeline } from "@t4tools/client-runtime/state/rooms";
+import { shouldRefreshRoomTimeline } from "@n9tools/client-runtime/state/rooms";
 
 import { useOwnerWindow } from "../lib/ownerWindow";
 

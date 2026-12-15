@@ -31,6 +31,8 @@ const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
   "ls",
   "glob",
   "tool_search",
+  // N9 Harness's task list: it only echoes its arguments back.
+  "todo_write",
 ];
 
 export const DEFAULT_FILE_CHANGE_TOOL_NAMES: ReadonlyArray<string> = ["edit", "write"];

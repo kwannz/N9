@@ -1,4 +1,4 @@
-import type { Wakeups } from "@t4tools/client-runtime/connection";
+import type { Wakeups } from "@n9tools/client-runtime/connection";
 
 const MOBILE_LONG_BACKGROUND_AFTER_MS = 10_000;
 

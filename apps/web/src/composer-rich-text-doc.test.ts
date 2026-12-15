@@ -1,5 +1,5 @@
 import { Editor, getSchemaByResolvedExtensions, Node, resolveExtensions } from "@tiptap/core";
-import { hasUltracodeKeyword } from "@t4tools/shared/ultracodeKeyword";
+import { hasUltracodeKeyword } from "@n9tools/shared/ultracodeKeyword";
 import * as fc from "fast-check";
 import StarterKit from "@tiptap/starter-kit";
 import { TaskList } from "@tiptap/extension-task-list";

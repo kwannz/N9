@@ -1,12 +1,12 @@
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
-import { runAtomCommand, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
+import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
   AuthTerminalOperateScope,
   type EnvironmentId,
   type ProjectId,
   type WorktreeLayoutCommand,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";

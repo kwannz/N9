@@ -1,8 +1,8 @@
 // 职责：同机实证房间时间线索引的读取性能：旧 json_extract JOIN、新 F008 覆盖索引、增量游标与摘要快路径。
 // 边界：开发期基准脚本，不进运行时；建库走真实迁移，数据形状固定为 4 成员线程 × 500 消息 × 5000 事件。
 // 不变量：旧/新查询读同一份数据；报告记录 median/p95/IQR 与 EXPLAIN QUERY PLAN；新消息击穿摘要缓存后的全量重建独立计量；基准库用完即删。
-import { BotId, ThreadId } from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import { BotId, ThreadId } from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 // oxlint-disable effecttsgo/node-builtin-import -- the benchmark writes evidence files synchronously outside Effect.
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

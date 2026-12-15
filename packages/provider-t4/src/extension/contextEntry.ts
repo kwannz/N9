@@ -1,14 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- runs inside the Pi process, which has no Effect runtime.
-// 职责：T4 Harness 上下文扩展入口：静态前缀（含房间身份）、分层指令、.claude/rules 与动态 appContext。
+// 职责：N9 Harness 上下文扩展入口：静态前缀（含房间身份）、分层指令、.claude/rules 与动态 appContext。
 // 边界：只在 Pi 进程内运行；工作区根统一取事件 ctx.cwd，appContext 文件由驱动按线程写入。
 // 不变量：systemPrompt 只含逐字节冻结的前缀与静态指令树；动态 appContext 只经 context 事件交付并按条去重；
 // 压缩/新会话重置规则交付与 appContext 已交付记录；非成功读文件工具不激活规则。
 
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { PiMessageLike, TurnCacheUsage } from "@t4tools/harness-core/context";
+import {
+  globalInstructionFiles,
+  type InstructionEntry,
+  type PiMessageLike,
+  type TurnCacheUsage,
+} from "@n9tools/harness-core/context";
 
 import { createT4AppContextBinding } from "./appContext.ts";
 import { appContextFileName } from "./appContextPath.ts";
@@ -67,26 +73,44 @@ interface T4HarnessContextPi {
 const APP_CONTEXT_DIR_ENV = "T4_HARNESS_APP_CONTEXT_DIR";
 const THREAD_ID_ENV = "T4CODE_THREAD_ID";
 
-/** 与 Pi 的 context-file 候选顺序一致：每个目录只取第一个存在的入口指令文件。 */
-export const ENTRY_INSTRUCTION_FILENAMES = [
-  "AGENTS.override.md",
-  "AGENTS.md",
-  "AGENTS.MD",
-  "CLAUDE.md",
-  "CLAUDE.MD",
+/** 工作区根的两组入口指令；每组只取第一个存在的文件，两组都加载。 */
+export const ENTRY_INSTRUCTION_GROUPS = [
+  ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"],
+  ["CLAUDE.md", "CLAUDE.MD"],
 ] as const;
 
-/** 发现工作区根的入口指令文件；其 @path 引用由 harness-core 的指令树递归展开。 */
-export function discoverEntryInstructionPaths(workspaceRoot: string): readonly string[] {
-  for (const name of ENTRY_INSTRUCTION_FILENAMES) {
-    const candidate = NodePath.join(workspaceRoot, name);
-    try {
-      if (NodeFS.statSync(candidate).isFile()) return [candidate];
-    } catch {
-      // 入口指令文件不存在或不可读时继续尝试下一个候选。
-    }
+const isFile = (path: string): boolean => {
+  try {
+    return NodeFS.statSync(path).isFile();
+  } catch {
+    return false;
   }
-  return [];
+};
+
+/**
+ * 入口指令顺序：全局 AGENTS.md、全局 CLAUDE.md、项目 AGENTS 组、项目 CLAUDE 组。
+ * 缺失文件跳过；同一真实文件（软链接、大小写不敏感 FS、只含 @AGENTS.md 的 CLAUDE.md）
+ * 由 harness-core 指令树按 realPath 去重。
+ */
+export function discoverEntryInstructionPaths(
+  workspaceRoot: string,
+  options: {
+    readonly env?: Record<string, string | undefined>;
+    readonly homeDir?: string;
+  } = {},
+): readonly InstructionEntry[] {
+  const global = globalInstructionFiles(
+    options.env ?? process.env,
+    options.homeDir ?? NodeOS.homedir(),
+  );
+  const entries: InstructionEntry[] = [global.agents, global.claude]
+    .filter(isFile)
+    .map((path) => ({ path, scope: "global" }));
+  for (const group of ENTRY_INSTRUCTION_GROUPS) {
+    const found = group.map((name) => NodePath.join(workspaceRoot, name)).find(isFile);
+    if (found !== undefined) entries.push({ path: found, scope: "project" });
+  }
+  return entries;
 }
 
 /** One file per thread; concurrent threads on one provider instance never share appContext. */
@@ -216,6 +240,7 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
         workspaceRoot: cwd,
         ...(identity === null ? {} : { staticPrefix: { identity } }),
         entryInstructionPaths: discoverEntryInstructionPaths(cwd),
+        homeDir: NodeOS.homedir(),
         ...(ruleSources.sources.length === 0 ? {} : { ruleSources: ruleSources.sources }),
         reader: {
           readFile: async (absolutePath) => {

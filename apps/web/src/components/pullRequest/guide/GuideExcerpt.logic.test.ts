@@ -1,6 +1,6 @@
 import { DiffHunksRenderer, hydratePartialDiff, type FileDiffMetadata } from "@pierre/diffs";
-import { excerptRows, fileDiffRows, rowsToPatch } from "@t4tools/client-runtime/review-guide-tour";
-import { EnvironmentId } from "@t4tools/contracts";
+import { excerptRows, fileDiffRows, rowsToPatch } from "@n9tools/client-runtime/review-guide-tour";
+import { EnvironmentId } from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 

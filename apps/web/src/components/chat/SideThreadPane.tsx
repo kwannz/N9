@@ -1,25 +1,25 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { sideThreadKindOf } from "@t4tools/client-runtime/side-thread";
-import { formatSubagentDisplayTitle } from "@t4tools/client-runtime/state/subagent-display";
-import { selectLatestSubagentsByChildThread } from "@t4tools/client-runtime/state/thread-relationships";
-import { threadErrorText } from "@t4tools/client-runtime/state/threads";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { sideThreadKindOf } from "@n9tools/client-runtime/side-thread";
+import { formatSubagentDisplayTitle } from "@n9tools/client-runtime/state/subagent-display";
+import { selectLatestSubagentsByChildThread } from "@n9tools/client-runtime/state/thread-relationships";
+import { threadErrorText } from "@n9tools/client-runtime/state/threads";
 import {
   normalizeSubagentStatus,
   reconcileProjectedSubagentWithShell,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
   type ScopedThreadRef,
-} from "@t4tools/contracts";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
+} from "@n9tools/contracts";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";

@@ -16,6 +16,7 @@ import {
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
+  FileTextIcon,
   FolderTreeIcon,
   GitBranchIcon,
   GlobeIcon,
@@ -35,7 +36,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { resolveEventKeys } from "@t4tools/shared/keybindings";
+import { resolveEventKeys } from "@n9tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -108,6 +109,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
+  "/settings/global-instructions": FileTextIcon,
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,

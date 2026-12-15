@@ -9,8 +9,8 @@ import {
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
-} from "@t4tools/contracts";
-import { PREVIEW_VIEWPORT_PRESETS } from "@t4tools/shared/previewViewport";
+} from "@n9tools/contracts";
+import { PREVIEW_VIEWPORT_PRESETS } from "@n9tools/shared/previewViewport";
 import { msg, useGT, useMessages } from "gt-react-native";
 
 import { ControlPill } from "../../components/ui/ControlPill";

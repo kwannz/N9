@@ -1,7 +1,7 @@
 # Harness conformance
 
 Runs the admission probes that can be observed through a plain Messages / Responses request against
-one model per vendor family, and records the pass rate that the T4 Harness conformance baseline is
+one model per vendor family, and records the pass rate that the N9 Harness conformance baseline is
 compared against. C1 (single tool call), C2 (structured submission) and C5 (parallel tool calls) are
 sampled; C3/C4/C6–C10 need kernel-level fixtures and are covered by `packages/harness-core` replay
 tests instead.

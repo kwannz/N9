@@ -1,7 +1,7 @@
 // 职责：解析并渲染 Markdown 中的线程链接 chip，处理已连接/链接机/未解析状态。
 // 边界：只消费线程链接与元数据查询结果；路由打开与侧栏面板交互委托外部模块。
 // 不变量：线程标题读取使用 quiet shell，流式壳层 tick 不应触发表格/行重渲染。
-import type { EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
@@ -10,9 +10,9 @@ import {
   guessThreadLinkRef,
   threadLinkCandidates,
   type ThreadLink,
-} from "@t4tools/shared/threadLinks";
-import { unknownThreadLinkLabel } from "@t4tools/shared/threadLinksCopy";
-import { resolveLinkedThreadOpen } from "@t4tools/client-runtime/linked-thread";
+} from "@n9tools/shared/threadLinks";
+import { unknownThreadLinkLabel } from "@n9tools/shared/threadLinksCopy";
+import { resolveLinkedThreadOpen } from "@n9tools/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useQuietThreadShell, useThreadRefs } from "../../state/entities";

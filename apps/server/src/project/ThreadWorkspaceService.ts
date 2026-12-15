@@ -4,10 +4,10 @@ import {
   ProjectId,
   type ThreadId,
   type ThreadWorkspaceDestination,
-} from "@t4tools/contracts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
+} from "@n9tools/contracts";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

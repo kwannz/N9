@@ -1,4 +1,4 @@
-import { type TimestampFormat } from "@t4tools/contracts/settings";
+import { type TimestampFormat } from "@n9tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { DEFAULT_LOCALE } from "./i18n/locales";

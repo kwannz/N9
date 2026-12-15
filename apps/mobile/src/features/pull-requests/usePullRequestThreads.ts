@@ -1,9 +1,9 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { visibleLinkedThreads } from "@t4tools/client-runtime/state/threads";
+import { visibleLinkedThreads } from "@n9tools/client-runtime/state/threads";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, select } from "gt-react-native";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   StackActions,
@@ -11,18 +11,18 @@ import {
   useNavigationState,
   useRoute,
 } from "@react-navigation/native";
-import { threadPullRequestLinkMode } from "@t4tools/client-runtime/thread-pull-request-compatibility";
+import { threadPullRequestLinkMode } from "@n9tools/client-runtime/thread-pull-request-compatibility";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   ThreadId,
   type PullRequestDetail,
   type PullRequestLinkedThreadsResult,
-} from "@t4tools/contracts";
-import { formatComposerContextReference } from "@t4tools/shared/composerContextReferences";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/contracts";
+import { formatComposerContextReference } from "@n9tools/shared/composerContextReferences";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { normalizeThreadPullRequestKey } from "@t4tools/client-runtime/thread-pull-requests";
+import { normalizeThreadPullRequestKey } from "@n9tools/client-runtime/thread-pull-requests";
 import { useRef, useState } from "react";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
@@ -47,7 +47,7 @@ import {
   pullRequestAgentPrompt,
   pullRequestComposerContext,
   type PullRequestAgentTask,
-} from "@t4tools/client-runtime/pull-request-agent-tasks";
+} from "@n9tools/client-runtime/pull-request-agent-tasks";
 import { m } from "../../i18n/messages";
 
 type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];

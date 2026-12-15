@@ -1,8 +1,8 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@t4tools/contracts";
+import { PullRequestMergeMethod } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { normalizeProjectPathForComparison } from "@t4tools/client-runtime/state/projects";
+import { normalizeProjectPathForComparison } from "@n9tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t4code:ui-state:v1";
 const LEGACY_PERSISTED_STATE_KEYS = [

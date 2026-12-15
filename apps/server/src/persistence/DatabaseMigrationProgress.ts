@@ -1,4 +1,4 @@
-import type { DatabaseMigrationProgress as Progress } from "@t4tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";

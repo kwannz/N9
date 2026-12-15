@@ -1,9 +1,9 @@
-import type { ScopedThreadRef } from "@t4tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
-import { maskMarkdownFrontmatter } from "@t4tools/shared/markdownFrontmatter";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
+import { maskMarkdownFrontmatter } from "@n9tools/shared/markdownFrontmatter";
 
 /** The folder a Markdown file's relative links and images resolve from. */
 export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {

@@ -13,7 +13,7 @@ import {
   type RunId,
   type ServerProvider,
   T4_PROJECT_FILE_NAME,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -39,13 +39,13 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { resolveNewThreadModelSelection } from "@t4tools/shared/usageLimits";
+import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
-} from "@t4tools/shared/projectSettings";
-import { resolveProjectScripts } from "@t4tools/shared/projectScripts";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+} from "@n9tools/shared/projectSettings";
+import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,

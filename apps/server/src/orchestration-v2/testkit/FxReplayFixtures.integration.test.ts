@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
-import { FX_SUPPORTED_RUNTIME_MODES } from "@t4tools/provider-fx/testing";
+import { FX_SUPPORTED_RUNTIME_MODES } from "@n9tools/provider-fx/testing";
 
 import { FxOrchestratorReplayHarness } from "../Adapters/FxAdapterV2.testkit.ts";
 import { providerRuntimeMode } from "../RuntimePolicy.ts";

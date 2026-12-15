@@ -1,12 +1,12 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { type EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { type EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
-import { worktreeSetupAgentStarted } from "@t4tools/client-runtime/worktree-setup";
+import { worktreeSetupAgentStarted } from "@n9tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -40,13 +40,13 @@ import {
   type RunId,
   ThreadId,
   type ProjectScript,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
   resolveProjectScripts,
-} from "@t4tools/shared/projectScripts";
+} from "@n9tools/shared/projectScripts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
 import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
@@ -66,7 +66,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
@@ -79,7 +79,7 @@ import { uuidv4 } from "../../lib/uuid";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -107,16 +107,16 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import { resolveMergeBackTargetThreadId } from "@t4tools/client-runtime/state/thread-relationships";
-import { resolveProjectDisplayTitle } from "@t4tools/client-runtime/state/project-grouping";
+import { resolveMergeBackTargetThreadId } from "@n9tools/client-runtime/state/thread-relationships";
+import { resolveProjectDisplayTitle } from "@n9tools/client-runtime/state/project-grouping";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
-} from "@t4tools/client-runtime/state/shell";
-import { resolveLatestMergeBackRun } from "@t4tools/client-runtime/state/thread-workflows";
+} from "@n9tools/client-runtime/state/shell";
+import { resolveLatestMergeBackRun } from "@n9tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { threadErrorText } from "@t4tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t4tools/client-runtime/state/turn-item-presentation";
+import { threadErrorText } from "@n9tools/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@n9tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -142,7 +142,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { resumeThread } from "@t4tools/client-runtime/state/resume-thread";
+import { resumeThread } from "@n9tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,

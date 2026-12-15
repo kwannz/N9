@@ -3,9 +3,9 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
-} from "@t4tools/contracts";
-import { assistantCitationsToPlainText } from "@t4tools/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/contracts";
+import { assistantCitationsToPlainText } from "@n9tools/shared/assistantCitations";
+import { isAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";

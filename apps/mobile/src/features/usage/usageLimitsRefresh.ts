@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t4tools/contracts";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { refreshUsageLimits } from "@t4tools/client-runtime/state/usage";
+import { EnvironmentId } from "@n9tools/contracts";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { refreshUsageLimits } from "@n9tools/client-runtime/state/usage";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";

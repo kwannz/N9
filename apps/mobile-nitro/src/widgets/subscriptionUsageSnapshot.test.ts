@@ -62,7 +62,7 @@ describe("subscriptionUsageSnapshot", () => {
           }),
         ],
       ]) as never,
-      "t4nitro://settings/usage?tab=limits",
+      "n9nitro://settings/usage?tab=limits",
     );
 
     expect(snapshot.providers).toHaveLength(1);

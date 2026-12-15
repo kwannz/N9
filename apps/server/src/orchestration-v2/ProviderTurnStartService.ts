@@ -2,11 +2,11 @@
 // 边界与依赖：通过 EventSink 持久化事件，经 provider session runtime 驱动适配器。
 // 核心不变量：后台压缩 applying 期间会话切换与投影提交一次性成功；compaction 摘要与来源一致写入。
 
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t4tools/contracts";
+import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@n9tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
-import { projectComposerContextForProvider } from "@t4tools/shared/composerContextReferences";
-import { expandAssistantCitationsForProvider } from "@t4tools/shared/assistantCitations";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
+import { projectComposerContextForProvider } from "@n9tools/shared/composerContextReferences";
+import { expandAssistantCitationsForProvider } from "@n9tools/shared/assistantCitations";
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -32,7 +32,7 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -102,7 +102,7 @@ import {
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
-} from "@t4tools/provider-core/server/handoffBudget";
+} from "@n9tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
@@ -110,16 +110,16 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { roomContextChannel, roomContextDelivery } from "../rooms/roomContextBlock.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { unsentManualContinuationSource } from "@t4tools/shared/orchestrationV2ManualContinuation";
+import { unsentManualContinuationSource } from "@n9tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
-} from "@t4tools/provider-core/server/failure";
+} from "@n9tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -1726,7 +1726,7 @@ export const layer: Layer.Layer<
                   text: roomBlock.text,
                   updatedAt,
                 },
-                // T4 Harness freezes identity into its static prefix, where compaction cannot reach it.
+                // N9 Harness freezes identity into its static prefix, where compaction cannot reach it.
                 ...(session.driver === "t4" && roomBlock.identityText !== ""
                   ? [
                       {
@@ -3456,7 +3456,7 @@ export const layer: Layer.Layer<
         : session;
       // P77：把发起许可作为每轮 appContext 交给模型。来源过滤先决定这条消息能不能置位；
       // 能置位时再走与 /mcp 工具可见性相同的准入，Claude 线程也一样（D14 覆写），
-      // 未过准入的 T4 Harness 线程收不到这条许可提醒。
+      // 未过准入的 N9 Harness 线程收不到这条许可提醒。
       const workflowSettings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );

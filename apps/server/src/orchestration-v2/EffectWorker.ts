@@ -1,7 +1,7 @@
 // 职责：编排副作用 Worker 的领取、执行、结算、取消与并发 slot 守护调度。
 // 边界：通过 EffectOutbox 持久化状态，通过 OrchestrationEffectExecutor 执行副作用。
 // 核心不变量：每个 slot 持有唯一 lease_owner；starting run 重试有界并在超限后终结僵尸 run。
-import { CommandId, type RunId } from "@t4tools/contracts";
+import { CommandId, type RunId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

@@ -1,10 +1,10 @@
 import { randomUUID } from "../lib/utils";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { threadGroups } from "@t4tools/client-runtime/state/thread-groups";
-import { filterVisibleThreadListThreads } from "@t4tools/client-runtime/state/thread-list";
-import type { ThreadGroup } from "@t4tools/contracts";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { threadGroups } from "@n9tools/client-runtime/state/thread-groups";
+import { filterVisibleThreadListThreads } from "@n9tools/client-runtime/state/thread-list";
+import type { ThreadGroup } from "@n9tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { useState } from "react";

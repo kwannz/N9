@@ -7,13 +7,13 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { discardResponseBody, responsePayloads } from "@t4tools/shared/mcpResponsePayloads";
+import { discardResponseBody, responsePayloads } from "@n9tools/shared/mcpResponsePayloads";
 
 import {
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
   parseMcpToolExposureMode,
-} from "@t4tools/provider-core/server/mcpSession";
+} from "@n9tools/provider-core/server/mcpSession";
 
 /** ACP mandates stdio MCP support; HTTP/SSE support varies. */
 
@@ -96,8 +96,8 @@ export interface McpToolSession {
 }
 
 /**
- * One initialized MCP session over T4's HTTP endpoint, terminated when
- * the scope closes. Used by the ACP terminal fallback and `t4 thread`.
+ * One initialized MCP session over N9's HTTP endpoint, terminated when
+ * the scope closes. Used by the ACP terminal fallback and `n9 thread`.
  */
 export const mcpToolSession = (
   options: McpToolSessionOptions,
@@ -131,7 +131,7 @@ export const mcpToolSession = (
     if (!response.ok) {
       yield* discardResponseBody(response);
       return yield* new AcpMcpBridgeError({
-        message: `T4 MCP endpoint responded with HTTP ${response.status}.`,
+        message: `N9 MCP endpoint responded with HTTP ${response.status}.`,
       });
     }
     const payloads: Array<unknown> = [];
@@ -157,7 +157,7 @@ export const mcpToolSession = (
     if (envelope === null || envelope.error !== undefined) {
       const rpcError = Option.getOrUndefined(decodeRpcError(envelope?.error));
       return yield* new AcpMcpBridgeError({
-        message: `T4 MCP ${method} failed${envelope?.error === undefined ? "." : `: ${JSON.stringify(envelope.error)}`}`,
+        message: `N9 MCP ${method} failed${envelope?.error === undefined ? "." : `: ${JSON.stringify(envelope.error)}`}`,
         ...(rpcError === undefined ? {} : { rpcError }),
       });
     }
@@ -270,7 +270,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           if (envelope.id !== undefined) {
             yield* respondWithError(
               envelope.id,
-              `T4 MCP endpoint responded with HTTP ${response.status}.`,
+              `N9 MCP endpoint responded with HTTP ${response.status}.`,
             );
           }
           return yield* discardResponseBody(response);
@@ -284,7 +284,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
             const error = Cause.squash(cause);
             return respondWithError(
               envelope.id,
-              `T4 MCP bridge request failed: ${error instanceof Error ? error.message : String(error)}`,
+              `N9 MCP bridge request failed: ${error instanceof Error ? error.message : String(error)}`,
             );
           }),
         ),

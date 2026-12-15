@@ -15,7 +15,7 @@ import {
   type ProviderRelayDiscoveryProtocol,
   type SecretReference,
   SecretProviderId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,7 +23,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettingsService from "../serverSettings.ts";
 import {
   ANTHROPIC_VERSION,

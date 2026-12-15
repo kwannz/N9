@@ -19,14 +19,14 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T4_PROJECT_FILE_NAME,
-} from "@t4tools/contracts";
-import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t4tools/shared/path";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t4tools/shared/git";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+} from "@n9tools/contracts";
+import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@n9tools/shared/path";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@n9tools/shared/git";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -298,7 +298,7 @@ export type ProjectCommands = "permitted" | "request-not-permitted" | "agent-bel
 export type ProjectCommandsNow = ProjectCommands | Effect.Effect<ProjectCommands>;
 
 /**
- * A layout command is the project owner's own code. A link paired below full access grants T4's
+ * A layout command is the project owner's own code. A link paired below full access grants N9's
  * tools only (see `mcp/linkOrigin.ts`), so work it started never runs one.
  */
 export const projectCommandsForLink = (

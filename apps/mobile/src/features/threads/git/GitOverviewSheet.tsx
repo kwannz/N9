@@ -5,10 +5,10 @@ import {
   buildMenuItems,
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
-} from "@t4tools/client-runtime/state/vcs";
-import type { ThreadRepositorySection } from "@t4tools/client-runtime/state/thread-repositories";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/client-runtime/state/vcs";
+import type { ThreadRepositorySection } from "@n9tools/client-runtime/state/thread-repositories";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import {
   CommonActions,

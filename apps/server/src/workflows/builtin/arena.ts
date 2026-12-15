@@ -3,7 +3,7 @@
 // 核心不变量：候选掉线按 N-1 继续；没有候选返回结果或评审漏评任一完成候选时 INCONCLUSIVE，
 // 绝不凭缺省或残缺排名选优。
 
-import { ProviderOptionSelection, RuntimeMode } from "@t4tools/contracts";
+import { ProviderOptionSelection, RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

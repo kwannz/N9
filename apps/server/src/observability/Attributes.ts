@@ -1,4 +1,4 @@
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t4tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 

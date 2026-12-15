@@ -34,7 +34,7 @@ if (
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
-    "T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t4code when T4CODE_IOS_PERSONAL_TEAM=1.",
+    "T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.n9 when T4CODE_IOS_PERSONAL_TEAM=1.",
   );
 }
 
@@ -74,25 +74,25 @@ const RELEASE_ASSETS = {
 const VARIANT_CONFIG = {
   development: {
     appName: "N9 Dev",
-    scheme: "t4code-dev",
-    iosBundleIdentifier: "com.t4tools.t4code.dev",
-    androidPackage: "com.t4tools.t4code.dev",
+    scheme: ["n9-dev", "t4code-dev"],
+    iosBundleIdentifier: "com.n9tools.n9.dev",
+    androidPackage: "com.n9tools.n9.dev",
     relyingParty: "clerk.t4.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "N9 Preview",
-    scheme: "t4code-preview",
-    iosBundleIdentifier: "com.t4tools.t4code.preview",
-    androidPackage: "com.t4tools.t4code.preview",
+    scheme: ["n9-preview", "t4code-preview"],
+    iosBundleIdentifier: "com.n9tools.n9.preview",
+    androidPackage: "com.n9tools.n9.preview",
     relyingParty: "clerk.t4.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "N9",
-    scheme: "t4code",
-    iosBundleIdentifier: "com.t4tools.t4code",
-    androidPackage: "com.t4tools.t4code",
+    scheme: ["n9", "t4code"],
+    iosBundleIdentifier: "com.n9tools.n9",
+    androidPackage: "com.n9tools.n9",
     relyingParty: "clerk.t4.codes",
     assets: RELEASE_ASSETS,
   },
@@ -237,7 +237,8 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "t4-code",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  // The first scheme is primary; the legacy T4 scheme stays registered so older links still open.
+  scheme: [...variant.scheme],
   version: repoEnv.T4CODE_MOBILE_VERSION ?? "2.5.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.

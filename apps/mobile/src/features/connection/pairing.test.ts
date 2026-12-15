@@ -1,6 +1,8 @@
-import { resolveRemotePairingTarget } from "@t4tools/shared/remote";
+import { resolveRemotePairingTarget } from "@n9tools/shared/remote";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
+import { APP_LINK_SCHEMES } from "../../lib/appLinking";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 
 describe("buildPairingUrl", () => {
@@ -38,6 +40,25 @@ describe("extractPairingUrlFromQrPayload", () => {
         "t4code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
       ),
     ).toBe("https://remote.example.com/pair#token=pairing-token");
+  });
+
+  it("unwraps the pairing url from every N9 and legacy T4 scheme", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...APP_LINK_SCHEMES), fc.webUrl(), (scheme, pairingUrl) => {
+        const payload = `${scheme}://pair?${new URLSearchParams({ pairingUrl })}`;
+        expect(extractPairingUrlFromQrPayload(payload)).toBe(pairingUrl.trim());
+      }),
+    );
+  });
+
+  it("leaves links from other schemes untouched", () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/), (scheme) => {
+        fc.pre(!(APP_LINK_SCHEMES as ReadonlyArray<string>).includes(scheme));
+        const payload = `${scheme}://pair?pairingUrl=https%3A%2F%2Fhost%2F`;
+        expect(extractPairingUrlFromQrPayload(payload)).toBe(payload);
+      }),
+    );
   });
 });
 

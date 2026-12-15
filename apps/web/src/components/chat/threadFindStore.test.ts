@@ -1,6 +1,6 @@
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
-import { countThreadSearchOccurrences } from "@t4tools/shared/threadSearch";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
+import { countThreadSearchOccurrences } from "@n9tools/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

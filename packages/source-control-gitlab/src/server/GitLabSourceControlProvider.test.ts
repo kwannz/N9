@@ -1,7 +1,7 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
-import { normalizeGitRemoteUrl } from "@t4tools/shared/git";
-import { refineUnknownRemoteProvider } from "@t4tools/source-control-core/server/discovery";
-import { processOutput } from "@t4tools/source-control-testing/TestSourceControlHost";
+import { SourceControlProviderKind } from "@n9tools/contracts";
+import { normalizeGitRemoteUrl } from "@n9tools/shared/git";
+import { refineUnknownRemoteProvider } from "@n9tools/source-control-core/server/discovery";
+import { processOutput } from "@n9tools/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as TestSourceControlHost from "@t4tools/source-control-testing/TestSourceControlHost";
+import * as TestSourceControlHost from "@n9tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";

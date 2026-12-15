@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t4tools/contracts";
-import { removeAgentCredits } from "@t4tools/source-control-core/server/mergeMessage";
+import { SourceControlProviderKind } from "@n9tools/contracts";
+import { removeAgentCredits } from "@n9tools/source-control-core/server/mergeMessage";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -12,9 +12,9 @@ import type {
   PullRequestCheck,
   PullRequestReaction,
   PullRequestViewerPermissions,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import * as SourceControlRateLimit from "@t4tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@n9tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
@@ -24,7 +24,7 @@ import {
   type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
-} from "@t4tools/source-control-core/server/PullRequestProvider";
+} from "@n9tools/source-control-core/server/PullRequestProvider";
 import type {
   GitHubRepositoryAccess,
   GitHubViewerAccess,

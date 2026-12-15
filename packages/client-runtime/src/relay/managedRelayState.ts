@@ -1,9 +1,9 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
-import type { EnvironmentId } from "@t4tools/contracts";
-import type { RelayHostRequest } from "@t4tools/contracts/relay";
-import { hostKeyThumbprint, hostRequestCode } from "@t4tools/shared/hostRequest";
-import { decodeRelayJwt } from "@t4tools/shared/relayJwt";
+import type { EnvironmentId } from "@n9tools/contracts";
+import type { RelayHostRequest } from "@n9tools/contracts/relay";
+import { hostKeyThumbprint, hostRequestCode } from "@n9tools/shared/hostRequest";
+import { decodeRelayJwt } from "@n9tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

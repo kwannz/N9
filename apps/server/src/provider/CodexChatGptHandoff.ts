@@ -1,5 +1,5 @@
-import type { ChatGptHandoffInput, ChatGptHandoffState } from "@t4tools/contracts";
-import { ProviderSetupError } from "@t4tools/contracts";
+import type { ChatGptHandoffInput, ChatGptHandoffState } from "@n9tools/contracts";
+import { ProviderSetupError } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

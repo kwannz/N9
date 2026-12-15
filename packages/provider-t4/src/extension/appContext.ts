@@ -1,8 +1,8 @@
-// 职责：T4 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，去重后渲染成数据信封。
+// 职责：N9 Harness 对 appContext 的消费：读取驱动每轮写入的条目文件，去重后渲染成数据信封。
 // 边界：只在 Pi 进程内运行；文件读取由调用方注入，缺失或损坏时静默跳过，不影响回合。
 // 不变量：每轮只返回自上次交付后新增或变化的条目；reset 后全量重发；信封复用压缩模块的统一转义。
 
-import { fnv1a64 } from "@t4tools/harness-core/context";
+import { fnv1a64 } from "@n9tools/harness-core/context";
 
 import { wrapEnvelope } from "../../../harness-core/src/compaction/envelopes.ts";
 
@@ -13,7 +13,7 @@ export interface T4AppContextEntry {
 }
 
 export interface ParsedAppContextFile {
-  /** The identity slice written for T4 Harness; null when the delivery has none. */
+  /** The identity slice written for N9 Harness; null when the delivery has none. */
   readonly identity: string | null;
   readonly entries: ReadonlyArray<T4AppContextEntry>;
 }

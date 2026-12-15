@@ -8,13 +8,13 @@ import {
   RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   ConnectionCatalogDocument as RuntimeConnectionCatalogDocument,
   type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
-} from "@t4tools/client-runtime/platform";
-import type { PersistedSavedEnvironmentRecord } from "@t4tools/contracts";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
+} from "@n9tools/client-runtime/platform";
+import type { PersistedSavedEnvironmentRecord } from "@n9tools/contracts";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -173,7 +173,7 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       DesktopConnectionCatalogStoreWriteError | DesktopConnectionCatalogStoreProtectionError
     >;
   }
->()("@t4tools/desktop/app/DesktopConnectionCatalogStore") {}
+>()("@n9tools/desktop/app/DesktopConnectionCatalogStore") {}
 
 function decodeSecretBytes(
   catalogPath: string,

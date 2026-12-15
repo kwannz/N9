@@ -50,9 +50,9 @@ it.effect("agent context matches the committed budget", () =>
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
 
-// The T4 Harness static prefix is measured by harness-core/src/context/staticPrefix.test.ts.
+// The N9 Harness static prefix is measured by harness-core/src/context/staticPrefix.test.ts.
 // This frozen value keeps the key from growing without routing the prefix through the MCP surface.
-it("keeps the T4 Harness static prefix from growing", () => {
+it("keeps the N9 Harness static prefix from growing", () => {
   expect(budget.t4HarnessStaticPrefixBytes).toBe(180);
 });
 
@@ -158,10 +158,10 @@ it.effect("registers the deferred-proxy tool definitions a model sees behind too
       "tool_search",
     ]);
     const toolSearch = deferred.find(({ name }) => name === "tool_search");
-    expect(toolSearch?.description).toContain("Find T4 tools you do not have yet.");
+    expect(toolSearch?.description).toContain("Find N9 tools you do not have yet.");
     expect(toolSearch?.inputSchema).toBeDefined();
     const toolCall = deferred.find(({ name }) => name === "tool_call");
-    expect(toolCall?.description).toContain("Invoke any T4 MCP tool by exact name");
+    expect(toolCall?.description).toContain("Invoke any N9 MCP tool by exact name");
     expect(toolCall?.inputSchema).toBeDefined();
 
     // Ordinary threads never list the pair; the budget entries must stay free of them.
@@ -330,9 +330,9 @@ it.effect("registers the text-generation prompts", () =>
       "Return the complete branch name, following the user's naming instructions.",
     );
     expect(prompts).toContain(
-      "Generate a title that will help the user recognize this T4 thread weeks later.",
+      "Generate a title that will help the user recognize this N9 thread weeks later.",
     );
-    expect(prompts).toContain("Regenerate the title for an existing T4 thread");
+    expect(prompts).toContain("Regenerate the title for an existing N9 thread");
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
 

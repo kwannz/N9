@@ -3,7 +3,7 @@
 // 核心不变量：目录列表去重且忽略空值；Windows 额外探测 %APPDATA%\npm 与 npm_config_prefix。
 
 /**
- * The vendors' own install scripts for the CLIs T4 can set up on first run. The server runs
+ * The vendors' own install scripts for the CLIs N9 can set up on first run. The server runs
  * these and the clients show them, so both read this one table. None needs Node or sudo.
  */
 const VENDOR_CLI_INSTALL_COMMANDS = {

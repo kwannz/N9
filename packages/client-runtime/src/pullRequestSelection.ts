@@ -1,8 +1,8 @@
 import {
   PULL_REQUEST_CHANGE_BATCH_LIMIT,
   type PullRequestLabelCandidate,
-} from "@t4tools/contracts";
-import { foldSearchText } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { foldSearchText } from "@n9tools/shared/path";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<

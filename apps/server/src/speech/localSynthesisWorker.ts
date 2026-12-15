@@ -6,7 +6,7 @@ import {
   type AudioCppAlignedWord,
   type AudioCppAudio,
   type AudioCppSynthesisRequest,
-} from "@t4tools/audio-cpp";
+} from "@n9tools/audio-cpp";
 import {
   ENCODE_SLICE_SAMPLES,
   mp3Kbps,

@@ -8,10 +8,10 @@ import {
   type ThreadPullRequestLink,
   type ThreadPullRequestSnapshot,
   type ThreadPullRequestStack,
-} from "@t4tools/contracts";
-import { canonicalizeGitCafePullRequestUrl } from "@t4tools/source-control-definitions/registry";
-import { makeDrainableWorker } from "@t4tools/shared/DrainableWorker";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
+} from "@n9tools/contracts";
+import { canonicalizeGitCafePullRequestUrl } from "@n9tools/source-control-definitions/registry";
+import { makeDrainableWorker } from "@n9tools/shared/DrainableWorker";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import {
   threadPullRequestKeyOf,
   normalizeThreadPullRequestKey,
@@ -36,7 +36,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import { PullRequestProviderError } from "@t4tools/source-control-core/server/PullRequestProvider";
+import { PullRequestProviderError } from "@n9tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t4tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@n9tools/contracts";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {

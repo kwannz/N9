@@ -1,4 +1,4 @@
-import type { BranchNamingMode } from "@t4tools/contracts";
+import type { BranchNamingMode } from "@n9tools/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

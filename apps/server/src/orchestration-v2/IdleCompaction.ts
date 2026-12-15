@@ -2,9 +2,9 @@
 // 边界与依赖：纯函数读取 contracts 投影类型，不触发调度、I/O 或 provider 调用。
 // 核心不变量：仅当 provider 报告 promptCacheExpiresAt 且未过期、上下文达阈值时返回窗口，与 driver 无关。
 
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t4tools/contracts";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t4tools/shared/claudeCompaction";
-import { derivePendingBackgroundWork } from "@t4tools/shared/orchestrationV2PendingBackgroundWork";
+import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@n9tools/contracts";
+import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@n9tools/shared/claudeCompaction";
+import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below

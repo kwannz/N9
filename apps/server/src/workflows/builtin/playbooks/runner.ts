@@ -3,7 +3,7 @@
 // 不变量：阶段投递一律 queue；只有全部门禁 VERIFIED 才前进；单席/单厂商照常裁决并标注；
 // 评审缺口、噪声底内复测与用户 Stop 都交人工，绝不静默通过也绝不死锁。
 
-import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
+import { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

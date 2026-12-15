@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t4tools/contracts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { ProviderDriverKind } from "@n9tools/contracts";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";

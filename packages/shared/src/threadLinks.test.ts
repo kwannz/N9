@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@n9tools/contracts";
 import { mFallback } from "gt-i18n";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";

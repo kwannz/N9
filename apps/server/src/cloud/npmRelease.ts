@@ -5,7 +5,7 @@ import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
@@ -13,8 +13,8 @@ import {
   latestReleaseManifestUrl,
   parseLatestReleaseMetadata,
   resolveServerReleaseFeed,
-} from "@t4tools/shared/cliRelease";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/shared/cliRelease";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

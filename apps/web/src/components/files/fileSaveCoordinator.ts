@@ -1,4 +1,4 @@
-import type { AtomCommandResult } from "@t4tools/client-runtime/state/runtime";
+import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
 
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;

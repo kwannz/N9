@@ -1,16 +1,16 @@
-import type { ClaudeSettings } from "@t4tools/contracts";
+import type { ClaudeSettings } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import {
   parseTimestampMs,
   tokenCount,
   type ProviderUsageReader,
   type TranscriptUsageFormat,
   type UsageRecord,
-} from "@t4tools/provider-core/server/usage";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/provider-core/server/usage";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";

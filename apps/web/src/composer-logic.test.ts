@@ -1,10 +1,10 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t4tools/contracts";
-import { serializeAssistantCitation } from "@t4tools/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@n9tools/contracts";
+import { serializeAssistantCitation } from "@n9tools/shared/assistantCitations";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, ThreadId } from "@t4tools/contracts";
+import { OrchestratorMcpFailure, ThreadId } from "@n9tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

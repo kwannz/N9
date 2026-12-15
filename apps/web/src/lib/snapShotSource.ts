@@ -1,4 +1,4 @@
-import type { SnapShotAccessibilityNode, SnapShotSource } from "@t4tools/contracts";
+import type { SnapShotAccessibilityNode, SnapShotSource } from "@n9tools/contracts";
 
 export function resizeSnapShotSource(
   source: SnapShotSource,

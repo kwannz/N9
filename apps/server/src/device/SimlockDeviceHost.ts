@@ -14,7 +14,7 @@ import {
   type ServerSettingsError,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -27,11 +27,11 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { truncate } from "@t4tools/shared/String";
-import type { NodeRuntimeUnavailableError } from "@t4tools/shared/nodeRuntime";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { truncate } from "@n9tools/shared/String";
+import type { NodeRuntimeUnavailableError } from "@n9tools/shared/nodeRuntime";
 
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -233,7 +233,7 @@ export const simlockIdentity = Effect.fn("SimlockDeviceHost.identity")(function*
     );
 });
 
-/** T4's own agent-device CLI, installed on first use. */
+/** N9's own agent-device CLI, installed on first use. */
 export type AgentDeviceCli = Effect.Effect<
   { readonly nodePath: string; readonly entryPath: string },
   DeviceHost.DeviceHostError | NodeRuntimeUnavailableError
@@ -332,7 +332,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     ),
   );
 
-  /** Runs T4's own agent-device CLI against the lease's session; its failure message is the reason. */
+  /** Runs N9's own agent-device CLI against the lease's session; its failure message is the reason. */
   const agentDevice = Effect.fn("SimlockDeviceHost.agentDevice")(function* (
     lease: Pick<Lease, "session" | "configPath">,
     args: ReadonlyArray<string>,

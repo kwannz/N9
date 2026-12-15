@@ -2,7 +2,7 @@ import type {
   PullRequestAction,
   PullRequestMergeMethod,
   PullRequestStackHead,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import { GraphQLClient, GraphQLClientError, GraphQLResolver } from "effect/graphql";

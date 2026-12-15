@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake endpoint and the real Pi binary are the fixture.
 // 职责：用本地假端点与真实 Pi 进程证明 I27 与 models.json 窗口：实例密钥优先、窗口按模型族写入。
-// 边界：假端点是唯一网络目标；不读 .env，不使用真实凭据，不启动 T4 服务。
+// 边界：假端点是唯一网络目标；不读 .env，不使用真实凭据，不启动 N9 服务。
 // 不变量：环境密钥为 K1、实例密钥为 K2 时假端点只收到 K2；每次 Pi 运行都有超时与 SIGKILL 兜底。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -172,7 +172,7 @@ async function readModelsConfig(agentDir: string): Promise<{
   return { models: parsed.providers["t4-harness"]?.models ?? [] };
 }
 
-describe("T4 Harness endpoint replay", () => {
+describe("N9 Harness endpoint replay", () => {
   it.live.skipIf(!piAvailable)(
     "I27: the kernel uses the instance key and ignores environment keys",
     () =>

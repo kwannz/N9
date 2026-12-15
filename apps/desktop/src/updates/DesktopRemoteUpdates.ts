@@ -5,7 +5,7 @@ import type {
   DesktopTelemetryRequestDesktopUpdate,
   DesktopUpdateRemoteOutcome,
   DesktopUpdateState,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -13,9 +13,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
-import { desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 

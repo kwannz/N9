@@ -5,7 +5,7 @@ import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useGT, useMessages } from "gt-react";
-import type { TaskListNow } from "@t4tools/client-runtime/state/thread-execution";
+import type { TaskListNow } from "@n9tools/client-runtime/state/thread-execution";
 import { InlineButton } from "../ui/button";
 import { TaskStepRows } from "./ThreadDetailsTasks";
 

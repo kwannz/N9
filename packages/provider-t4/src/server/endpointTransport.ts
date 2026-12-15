@@ -1,9 +1,9 @@
-// 职责：把 T4 Harness 实例的端点设置变成准入探针传输：按协议直接请求端点并归一化工具调用。
+// 职责：把 N9 Harness 实例的端点设置变成准入探针传输：按协议直接请求端点并归一化工具调用。
 // 边界：只做 HTTP 与线协议编解码；探测题的提示词与判定在 harness-core，缓存与写盘在调用方。
 // 不变量：密钥只进请求头，且不随重定向离开保存时的源；错误信息抹掉密钥字面量；
 // C8 与 C3 在线路层不可观测，按 unobserved 记，绝不伪造 pass。
 
-import type { ProbeUsage } from "@t4tools/harness-core/conformance/probes";
+import type { ProbeUsage } from "@n9tools/harness-core/conformance/probes";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";

@@ -9,7 +9,7 @@ import {
   ScheduledTaskId,
   type ServerConfig,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   changeDraftProject,

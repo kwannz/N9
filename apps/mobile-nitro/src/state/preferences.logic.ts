@@ -1,10 +1,10 @@
-import { HostPressureDismissal } from "@t4tools/client-runtime/host-pressure-dismissals";
+import { HostPressureDismissal } from "@n9tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
   PullRequestSavedView,
-} from "@t4tools/client-runtime/pull-request-list";
-import { SavedViewIdentity } from "@t4tools/client-runtime/saved-views";
-import { readSearchQueryHistory } from "@t4tools/client-runtime/search-query-history";
+} from "@n9tools/client-runtime/pull-request-list";
+import { SavedViewIdentity } from "@n9tools/client-runtime/saved-views";
+import { readSearchQueryHistory } from "@n9tools/client-runtime/search-query-history";
 import {
   EnvironmentId,
   IssueInvolvement,
@@ -13,11 +13,11 @@ import {
   ProjectId,
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
-} from "@t4tools/contracts";
-import { ToolCallVisibility } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { ToolCallVisibility } from "@n9tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t4tools/shared/mobileTheme";
+import { MOBILE_THEME_IDS, type MobileThemeId } from "@n9tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 

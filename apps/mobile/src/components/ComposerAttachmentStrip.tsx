@@ -2,9 +2,9 @@ import { useGT } from "gt-react-native";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
-import { wholeUploadPercent } from "@t4tools/client-runtime/upload-progress";
-import { imageMimeType } from "@t4tools/shared/image";
-import { videoMimeType } from "@t4tools/shared/video";
+import { wholeUploadPercent } from "@n9tools/client-runtime/upload-progress";
+import { imageMimeType } from "@n9tools/shared/image";
+import { videoMimeType } from "@n9tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Paths } from "expo-file-system";
@@ -27,7 +27,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { PresentationSource } from "./ui/NativePresentation";
 import type { FilePreviewSource } from "./ui/FilePreviewModal";
 import { isPdfFile } from "../lib/filePreview";
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import {
   retryComposerAttachmentUpload,
   useComposerAttachmentUploadState,

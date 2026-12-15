@@ -1,33 +1,33 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { formatMessageTimestamp } from "@t4tools/shared/messageTimestamp";
+} from "@n9tools/client-runtime/state/runtime";
+import { formatMessageTimestamp } from "@n9tools/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
-} from "@t4tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t4tools/client-runtime/state/subagentRuntime";
-import { notificationChildThreadId } from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@n9tools/client-runtime/state/subagentRuntime";
+import { notificationChildThreadId } from "@n9tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-} from "@t4tools/client-runtime/user-message";
+} from "@n9tools/client-runtime/user-message";
 import {
   isJsonToolText,
   threadReadTarget,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
-} from "@t4tools/client-runtime/work-log/item-detail";
+} from "@n9tools/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
@@ -36,16 +36,16 @@ import {
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
   workEntryRowLabel,
-} from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
 import {
   getQuestionAnswerHistory,
   userInputRequestQuestions,
-} from "@t4tools/client-runtime/work-log/user-input";
+} from "@n9tools/client-runtime/work-log/user-input";
 import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
-} from "@t4tools/client-runtime/work-log/presentation";
+} from "@n9tools/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -56,19 +56,19 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t4tools/shared/proposedPlanText";
-import { hostedThreadLink } from "@t4tools/shared/threadLinks";
+} from "@n9tools/shared/composerContextReferences";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@n9tools/shared/proposedPlanText";
+import { hostedThreadLink } from "@n9tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";

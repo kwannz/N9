@@ -1,12 +1,12 @@
-import type { ThreadStructure } from "@t4tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   RunId,
   ScopedThreadRef,
   ThreadId,
   WorktreeSetupSnapshot,
-} from "@t4tools/contracts";
-import { workspacePreparationRetryRunIds } from "@t4tools/client-runtime/state/turn-item-presentation";
+} from "@n9tools/contracts";
+import { workspacePreparationRetryRunIds } from "@n9tools/client-runtime/state/turn-item-presentation";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
@@ -22,7 +22,7 @@ import {
   resolveWorktreeSetupProgress,
   type HeldWorktreeSetup,
 } from "../ChatView.logic";
-import { worktreeSetupAgentStarted } from "@t4tools/client-runtime/worktree-setup";
+import { worktreeSetupAgentStarted } from "@n9tools/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
 const retryingWorkspacePreparationRunIds = new Set<RunId>();

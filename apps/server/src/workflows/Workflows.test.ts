@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t4tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import { ProjectId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

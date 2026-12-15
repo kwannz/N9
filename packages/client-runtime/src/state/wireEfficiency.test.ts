@@ -38,8 +38,8 @@ import {
   type ReviewDiffPreviewInput,
   type ServerConfig as ServerConfigType,
   type ServerLifecycleStreamEvent,
-} from "@t4tools/contracts";
-import { MAX_SOCKET_ACK_WINDOW } from "@t4tools/shared/socketFrameParts";
+} from "@n9tools/contracts";
+import { MAX_SOCKET_ACK_WINDOW } from "@n9tools/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

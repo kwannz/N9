@@ -16,7 +16,7 @@ export interface HarnessPromptCase {
   readonly source: string;
   readonly task: string;
   readonly priorAssistant: string;
-  /** The message T4 delivers next: a real tool result, or a control follow-up. */
+  /** The message N9 delivers next: a real tool result, or a control follow-up. */
   readonly followUp: string;
   readonly checks: ReadonlyArray<HarnessPromptCheck>;
 }

@@ -5,11 +5,11 @@ import {
   ThreadId,
   type DiscoveredLocalServer,
   type PreviewStopLocalServerInput,
-} from "@t4tools/contracts";
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
-import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t4tools/shared/preview";
+} from "@n9tools/contracts";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
+import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@n9tools/shared/preview";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -12,7 +12,7 @@ export interface ProcessPhaseCase {
   readonly task: string;
   /** The assistant's last reply before the follow-up, usually the failure mode being tested. */
   readonly priorAssistant: string;
-  /** The message T4 delivers next: a real gate continuation, or a control follow-up. */
+  /** The message N9 delivers next: a real gate continuation, or a control follow-up. */
   readonly followUp: string;
   readonly checks: ReadonlyArray<PhaseCheck>;
 }

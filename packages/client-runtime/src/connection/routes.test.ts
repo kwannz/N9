@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t4tools/contracts";
+import { EnvironmentId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { mFallback } from "gt-i18n";
@@ -116,7 +116,7 @@ describe("connection routes", () => {
     ).toBe("Tailscale");
   });
 
-  it("places a new route after faster kinds and ahead of T4 Connect", () => {
+  it("places a new route after faster kinds and ahead of N9 Connect", () => {
     expect(insertRoute([RELAY], LAN)).toEqual([LAN, RELAY]);
     expect(insertRoute([LAN, RELAY], TAILNET)).toEqual([LAN, TAILNET, RELAY]);
     expect(insertRoute([TAILNET], LAN)).toEqual([LAN, TAILNET]);
@@ -139,7 +139,7 @@ describe("learned routes", () => {
     routes?.map((route) => connectionRouteId(route.target)) ?? null;
   const profileOf = (route: ConnectionRoute) => Option.getOrThrow(route.profile);
 
-  it("learns a LAN address over T4 Connect, ahead of it, using the T4 Connect credential", () => {
+  it("learns a LAN address over N9 Connect, ahead of it, using the N9 Connect credential", () => {
     const routes = mergeLearnedRoutes({
       entry: relayOnly,
       activeRoute: RELAY,
@@ -245,7 +245,7 @@ describe("learned routes", () => {
       reported: [{ kind: "lan", httpBaseUrl: `${lanOrigin}/` }],
       allowInsecure: true,
     });
-    // The stale route is gone; the address is learned again with T4 Connect's credential.
+    // The stale route is gone; the address is learned again with N9 Connect's credential.
     expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:${lanOrigin}`, "public", "relay"]);
     expect(profileOf(routes![0]!)).toMatchObject({ authorization: "t4-connect" });
   });
@@ -322,7 +322,7 @@ describe("learned routes", () => {
     );
   });
 
-  it("keeps the T4 Connect credential when learning over a learned T4 Connect route", () => {
+  it("keeps the N9 Connect credential when learning over a learned N9 Connect route", () => {
     const first = mergeLearnedRoutes({
       entry: relayOnly,
       activeRoute: RELAY,

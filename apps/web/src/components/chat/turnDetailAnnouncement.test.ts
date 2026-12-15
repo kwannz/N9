@@ -1,4 +1,4 @@
-import { MessageId, RunId, type ScreenReaderAnnouncements } from "@t4tools/contracts";
+import { MessageId, RunId, type ScreenReaderAnnouncements } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";

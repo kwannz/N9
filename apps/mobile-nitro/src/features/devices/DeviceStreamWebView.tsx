@@ -1,5 +1,5 @@
-import type { DeviceStreamStatus } from "@t4tools/client-runtime/device/stream";
-import { isMarked, type Marked } from "@t4tools/client-runtime/errors";
+import type { DeviceStreamStatus } from "@n9tools/client-runtime/device/stream";
+import { isMarked, type Marked } from "@n9tools/client-runtime/errors";
 import { msg } from "gt-i18n";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Platform } from "nitro-ui-core";

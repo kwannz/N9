@@ -1,4 +1,4 @@
-import { OPTIONAL_NAVIGATION_ENTRIES } from "@t4tools/client-runtime/navigation-entries";
+import { OPTIONAL_NAVIGATION_ENTRIES } from "@n9tools/client-runtime/navigation-entries";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "./useLocalStorage";
 

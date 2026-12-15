@@ -1,5 +1,5 @@
-import { safeDecodeURIComponent } from "@t4tools/shared/markdownLinks";
-import { routineSpan } from "@t4tools/shared/observability";
+import { safeDecodeURIComponent } from "@n9tools/shared/markdownLinks";
+import { routineSpan } from "@n9tools/shared/observability";
 import { characterEntities } from "character-entities";
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import * as Cache from "effect/Cache";

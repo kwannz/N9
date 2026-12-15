@@ -1,8 +1,8 @@
-import { AuthSettingsWriteScope } from "@t4tools/contracts";
+import { AuthSettingsWriteScope } from "@n9tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { useRef, useState } from "react";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { SshDeviceHostConfig } from "@t4tools/contracts";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { SshDeviceHostConfig } from "@n9tools/contracts";
 import { deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {

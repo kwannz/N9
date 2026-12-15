@@ -7,12 +7,12 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { modelSelectionCommandType } from "@t4tools/shared/model";
-import { topOfPinnedRunOrderKey } from "@t4tools/shared/pinOrderKey";
+import { modelSelectionCommandType } from "@n9tools/shared/model";
+import { topOfPinnedRunOrderKey } from "@n9tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";

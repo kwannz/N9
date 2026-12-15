@@ -1,4 +1,4 @@
-import type { ThreadTitleMessage } from "@t4tools/provider-core/server/threadTitleContext";
+import type { ThreadTitleMessage } from "@n9tools/provider-core/server/threadTitleContext";
 
 const siteRequests = [
   "Let's go for whiter text and pull everything in. One column instead of two.",
@@ -214,10 +214,10 @@ export const threadTitleEvaluationCases = [
   {
     id: "research",
     source: "Maintainer title generation request",
-    request: "How can we improve title generation in T4?",
+    request: "How can we improve title generation in N9?",
     previousTitle: "Research title gen improvements",
     messages: [
-      { role: "user", text: "How can we improve title gen further in T4?" },
+      { role: "user", text: "How can we improve title gen further in N9?" },
       {
         role: "assistant",
         text: "Prioritize user messages, refine vague titles once, and resolve PR subjects.",

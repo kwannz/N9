@@ -18,9 +18,9 @@ import {
   mcpClientScopes,
   parseMcpApprovalCode,
   type RuntimeMode,
-} from "@t4tools/contracts";
-import { DEFAULT_HOSTED_APP_URL } from "@t4tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t4tools/shared/oauthScope";
+} from "@n9tools/contracts";
+import { DEFAULT_HOSTED_APP_URL } from "@n9tools/shared/connectAuth";
+import { encodeOAuthScope } from "@n9tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -33,7 +33,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http";
 
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -153,7 +153,7 @@ const ClientIdPayload = Schema.Struct({
   v: Schema.Literal(1),
   n: Schema.String,
   r: Schema.Array(Schema.String),
-  /** Registered as another T4 environment's peer link. */
+  /** Registered as another N9 environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
 });
 const decodeClientIdPayload = Schema.decodeUnknownOption(Schema.fromJsonString(ClientIdPayload));
@@ -218,7 +218,7 @@ export class McpOAuth extends Context.Service<
       readonly urls: McpOAuthUrls;
       readonly request: AuthMcpAuthorizationRequest;
     }) => Effect.Effect<AuthorizationRequest, McpOAuthPageError | McpOAuthRedirectError>;
-    /** A browser cookie session, or a T4 Connect session from the hosted app, that may approve. */
+    /** A browser cookie session, or an N9 Connect session from the hosted app, that may approve. */
     readonly approvingSession: (
       request: HttpServerRequest.HttpServerRequest,
       authorization: AuthorizationRequest,

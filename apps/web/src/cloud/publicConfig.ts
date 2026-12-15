@@ -1,9 +1,9 @@
 import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
-} from "@t4tools/shared/relayAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { normalizeSecureRelayUrl } from "@t4tools/shared/relayUrl";
+} from "@n9tools/shared/relayAuth";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
@@ -108,7 +108,7 @@ export function resolveRelayTracingConfig() {
 }
 
 export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
-  // Personal build: T4 Connect is unavailable, so every cloud entry point stays hidden.
+  // Personal build: N9 Connect is unavailable, so every cloud entry point stays hidden.
   if (!T4_HOSTED_SERVICES_ENABLED) return false;
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;

@@ -7,7 +7,7 @@ import Network
 final class T4SocksListener {
   typealias AccessRequest = (@escaping (String?) -> Void) -> Void
 
-  private let queue = DispatchQueue(label: "com.t4tools.preview-tunnel")
+  private let queue = DispatchQueue(label: "com.n9tools.preview-tunnel")
   private let requestAccess: AccessRequest
   private var listener: NWListener?
   private var connections: [ObjectIdentifier: T4SocksConnection] = [:]

@@ -12,7 +12,7 @@ import {
   type DynamicWorkflowListResult,
   type DynamicWorkflowRunDetail,
   type DynamicWorkflowStartResult,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

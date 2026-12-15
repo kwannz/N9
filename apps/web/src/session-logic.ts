@@ -1,6 +1,6 @@
-import type { ThreadStructureRuntime } from "@t4tools/client-runtime/state/shell";
+import type { ThreadStructureRuntime } from "@n9tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
-import { resolveThreadWorkingStartedAt } from "@t4tools/client-runtime/state/models";
+import { resolveThreadWorkingStartedAt } from "@n9tools/client-runtime/state/models";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -15,34 +15,34 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import { extractToolActivityPresentation } from "@t4tools/client-runtime/work-log/tool-presentation";
-import { classifyToolActivity, collectToolFilePaths } from "@t4tools/shared/toolActivity";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t4tools/shared/toolActivityCopy";
-import type { HtmlRenderReference } from "@t4tools/shared/htmlRender";
-import { turnItemDetailRevision } from "@t4tools/client-runtime/work-log/item-detail";
-import type { McpAppReference } from "@t4tools/shared/mcpApp";
+} from "@n9tools/contracts";
+import { extractToolActivityPresentation } from "@n9tools/client-runtime/work-log/tool-presentation";
+import { classifyToolActivity, collectToolFilePaths } from "@n9tools/shared/toolActivity";
+import { formatReadToolLabel, formatSearchToolLabel } from "@n9tools/shared/toolActivityCopy";
+import type { HtmlRenderReference } from "@n9tools/shared/htmlRender";
+import { turnItemDetailRevision } from "@n9tools/client-runtime/work-log/item-detail";
+import type { McpAppReference } from "@n9tools/shared/mcpApp";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
-} from "@t4tools/client-runtime/work-log/presentation";
-import type { ThreadCheckpointSummary } from "@t4tools/client-runtime/state/thread-checkpoints";
-import type { ThreadHistoryGapSeam } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/work-log/presentation";
+import type { ThreadCheckpointSummary } from "@n9tools/client-runtime/state/thread-checkpoints";
+import type { ThreadHistoryGapSeam } from "@n9tools/client-runtime/state/threads";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
-} from "@t4tools/client-runtime/state/thread-requests";
-import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t4tools/client-runtime/state/shell";
-import { threadRuntimeHasInterruptibleRun } from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/thread-requests";
+import type { ThreadRunSummary, ThreadRuntimeSummary } from "@n9tools/client-runtime/state/shell";
+import { threadRuntimeHasInterruptibleRun } from "@n9tools/client-runtime/state/thread-execution";
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
-} from "@t4tools/client-runtime/state/turn-item-presentation";
+} from "@n9tools/client-runtime/state/turn-item-presentation";
 
 import {
   isImageAttachment,
@@ -57,7 +57,7 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 
-export { workEntryDisplayIndicatesToolFailure } from "@t4tools/client-runtime/work-log/presentation";
+export { workEntryDisplayIndicatesToolFailure } from "@n9tools/client-runtime/work-log/presentation";
 
 export type WorkLogToolLifecycleStatus =
   | "idle"
@@ -68,7 +68,7 @@ export type WorkLogToolLifecycleStatus =
   | "stopped";
 
 export interface WorkLogEntry {
-  readonly questionAnswer?: import("@t4tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@n9tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;

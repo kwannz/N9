@@ -6,7 +6,7 @@ import {
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
-import { historyResponseItems } from "@t4tools/provider-core/server/handoffBudget";
+import { historyResponseItems } from "@n9tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
@@ -20,7 +20,7 @@ import {
   completeCodexTurnTokenUsage,
   type CodexTurnTokenUsageState,
 } from "../../provider/CodexTurnTokenUsage.ts";
-import type { ManagedServerProvider } from "@t4tools/provider-core/server/snapshot";
+import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
 import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
 import {
@@ -54,23 +54,23 @@ import {
   isDelegatedAppThread,
   ThreadId,
   type TurnItemId,
-} from "@t4tools/contracts";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { SKILL_MENTION_PATTERN } from "@t4tools/shared/composerInlineTokens";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { SKILL_MENTION_PATTERN } from "@n9tools/shared/composerInlineTokens";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
   dynamicToolTitle,
-} from "@t4tools/shared/toolActivity";
-import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t4tools/shared/model";
-import { appendGeneratedImageEmbeds } from "@t4tools/shared/generatedImageMarkdown";
-import { parseSemver } from "@t4tools/shared/semver";
-import { quoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
-import { mcpToolResultOutput } from "@t4tools/shared/toolOutput";
-import { oauthCallbackUrl } from "@t4tools/shared/oauthCallback";
+} from "@n9tools/shared/toolActivity";
+import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@n9tools/shared/model";
+import { appendGeneratedImageEmbeds } from "@n9tools/shared/generatedImageMarkdown";
+import { parseSemver } from "@n9tools/shared/semver";
+import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { mcpToolResultOutput } from "@n9tools/shared/toolOutput";
+import { oauthCallbackUrl } from "@n9tools/shared/oauthCallback";
 import type {
   ChatAttachment,
   OrchestrationV2AppThread,
@@ -98,7 +98,7 @@ import type {
   ProviderInstanceId,
   ResolvedMcpServer,
   RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -133,7 +133,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -148,46 +148,46 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
+} from "@n9tools/provider-core/server/instanceEnvironment";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   MCP_APP_EXTENSION_ID,
   MCP_APP_MIME_TYPE,
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
-} from "@t4tools/shared/mcpApp";
+} from "@n9tools/shared/mcpApp";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import { backgroundWorkNotification } from "@t4tools/provider-core/server/notification";
+} from "@n9tools/provider-core/server/adapterDriver";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import { backgroundWorkNotification } from "@n9tools/provider-core/server/notification";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
-} from "@t4tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
+} from "@n9tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t4tools/provider-core/server/attachmentPrompt";
+} from "@n9tools/provider-core/server/attachmentPrompt";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+} from "@n9tools/provider-core/server/subagentProjection";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { buildWorkspaceInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
@@ -1071,7 +1071,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             },
           )
         : undefined;
-    // Its own entry, so the folder list reaches the model without T4's MCP tools too.
+    // Its own entry, so the folder list reaches the model without N9's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
       workspaceInstructions === ""
@@ -1842,10 +1842,10 @@ const CODEX_BACKGROUND_COMPACTION_CONFIG = {
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T4_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T4_MCP_SERVER = "t4-code";
-// Holds T4 tools Codex must call directly, never from Code Mode. Calls arrive as
+// Holds N9 tools Codex must call directly, never from Code Mode. Calls arrive as
 // `t4-code-direct.<tool>`; t4McpToolPresentation.ts must keep resolving that form.
 const CODEX_T4_DIRECT_MCP_SERVER = "t4-code-direct";
-// The names this adapter registers T4's MCP server under, and so the ones Codex gives for it.
+// The names this adapter registers N9's MCP server under, and so the ones Codex gives for it.
 const CODEX_T4_MCP_SERVERS: ReadonlySet<string> = new Set([
   CODEX_T4_MCP_SERVER,
   CODEX_T4_DIRECT_MCP_SERVER,
@@ -1903,7 +1903,7 @@ function codexThreadRuntimeParams(input: {
     t4Server === undefined
       ? {}
       : {
-          // Override only T4's servers so launch-argument MCP servers survive;
+          // Override only N9's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
           ...codexUserMcpServers(tools.servers, input.threadId),
           [`mcp_servers.${CODEX_T4_MCP_SERVER}`]: {
@@ -2079,7 +2079,7 @@ const CODEX_THREAD_ENV_CONFIG_KEY = `shell_environment_policy.set.${PortScanner.
 
 /**
  * One app-server serves every Codex thread on an instance, so each frame is routed to the
- * T4 thread it belongs to. Frames tied to no thread, such as `initialize`, go to the global log.
+ * N9 thread it belongs to. Frames tied to no thread, such as `initialize`, go to the global log.
  */
 function makeCodexProtocolThreadRouter() {
   const threadIdsByNativeId = new Map<string, ThreadId>();
@@ -2395,7 +2395,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  // The elicitation handler shows T4's own requests and passes on the person's answer to each.
+  // The elicitation handler shows N9's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -2839,7 +2839,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // The projected goal records this pause across provider process restarts.
         const goalsPausedForWake = new Set<string>();
         // Threads loaded to continue a run a server restart cut off, until that run's turn starts.
-        // Codex continues an active goal on load in a turn no run owns. T4 stops that turn and keeps
+        // Codex continues an active goal on load in a turn no run owns. N9 stops that turn and keeps
         // the goal active for the run's turn. Until Codex accepts the load, another writer can own
         // the thread, so a load that ends before then pauses the goal once such a turn shows up.
         const restartLoads = new Map<
@@ -3104,7 +3104,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             shownMcpStartupFailures.set(nativeThreadId, shown);
             for (const [name, failure] of failures) {
               if (shown.get(name) === failure.message) continue;
-              // A server T4 relays fails its handshake when T4 must sign it in again; Codex can't
+              // A server N9 relays fails its handshake when N9 must sign it in again; Codex can't
               // tell that from any other failure, so the gateway says.
               const signIn =
                 failure.signIn || (yield* gatewaySignInRequired(context.projectionThreadId, name));
@@ -6966,7 +6966,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
-            // T4's Full access policy is granular, under which Codex still asks before commands it
+            // N9's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             if (
               context.input.runtimePolicy.runtimeMode === "full-access" &&
@@ -7201,12 +7201,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
 
-            // T4's own tools leave what they ask with the thread's MCP session while they wait.
-            // A request is T4's when it is one of those, whatever a server calls itself.
+            // N9's own tools leave what they ask with the thread's MCP session while they wait.
+            // A request is N9's when it is one of those, whatever a server calls itself.
             const ownRequest = CODEX_T4_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
-            // T4 asks only when a person has to answer, so its own request is never
+            // N9 asks only when a person has to answer, so its own request is never
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
@@ -7226,7 +7226,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId,
               requestKind: "mcp-elicitation",
               prompt: payload.message,
-              // T4 asking is the app itself, so there is no other app to name.
+              // N9 asking is the app itself, so there is no other app to name.
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
@@ -7269,7 +7269,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
             );
             const response = toMcpElicitationResponse(payload, resolved);
-            // The person's answer in the app is what T4's own request goes by, so it is
+            // The person's answer in the app is what N9's own request goes by, so it is
             // left with the request before Codex carries a reply back.
             if (ownRequest !== undefined) {
               yield* mcpSessions.answerApprovalRequests(
@@ -9100,7 +9100,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const owned = () => restartLoads.get(threadId) === load;
           if (!owned()) return;
           if (!load.loaded) {
-            // No answer yet: the goal is not T4's to pause, and Stop does not wait for Codex.
+            // No answer yet: the goal is not N9's to pause, and Stop does not wait for Codex.
             if (runEnded) load.ended = true;
             else restartLoads.delete(threadId);
             return;
@@ -9892,7 +9892,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
-              // Another writer can take an unloaded thread, so its goal is no longer T4's to pause.
+              // Another writer can take an unloaded thread, so its goal is no longer N9's to pause.
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.

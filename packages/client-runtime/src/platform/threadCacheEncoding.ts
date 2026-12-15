@@ -2,11 +2,11 @@ import {
   OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ThreadProjectionJson,
   OrchestrationV2TurnItemJson,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   omitLocalVisibleTurnItems,
   restoreLocalVisibleTurnItems,
-} from "@t4tools/shared/orchestrationV2BoundedSnapshot";
+} from "@n9tools/shared/orchestrationV2BoundedSnapshot";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

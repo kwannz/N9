@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t4tools/contracts";
+import type { ProviderReplayTranscript } from "@n9tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -10,7 +10,7 @@ import {
   projectionFor,
 } from "../shared.ts";
 
-/** fx 0.0.15 fails a sub-agent that Stop cut off; T4 shows it, and its child thread, as interrupted. */
+/** fx 0.0.15 fails a sub-agent that Stop cut off; N9 shows it, and its child thread, as interrupted. */
 export function assertFxSubagentStopOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,

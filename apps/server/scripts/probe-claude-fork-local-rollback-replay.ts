@@ -5,7 +5,7 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId, type ProviderReplayEntry } from "@t4tools/contracts";
+import { ProviderInstanceId, type ProviderReplayEntry } from "@n9tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,8 +15,8 @@ import {
   makeClaudeUserMessage,
   type ClaudeAgentSdkQueryOptions,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { randomUuidV4 } from "@t4tools/provider-core/server/randomUuid";
-import { makeCheckpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
+import { randomUuidV4 } from "@n9tools/provider-core/server/randomUuid";
+import { makeCheckpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
 
 const SCENARIO = "thread_fork_native_fork_local_rollback";
 const DEFAULT_OUTPUT = new URL(

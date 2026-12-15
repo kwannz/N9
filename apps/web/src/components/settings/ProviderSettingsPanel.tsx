@@ -4,20 +4,20 @@ import {
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { connectionErrorText, connectionStatusTitle } from "@t4tools/client-runtime/connection";
+import { connectionErrorText, connectionStatusTitle } from "@n9tools/client-runtime/connection";
 import {
   errorDisplayMessage,
   safeErrorLogAttributes,
   thrownErrorMessage,
-} from "@t4tools/client-runtime/errors";
+} from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   defaultInstanceIdForDriver,
   type EnvironmentId,
@@ -31,12 +31,12 @@ import {
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-} from "@t4tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@n9tools/contracts/settings";
 import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
-} from "@t4tools/shared/backgroundActivitySettings";
+} from "@n9tools/shared/backgroundActivitySettings";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -103,6 +103,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { NoexpAccountCard } from "./NoexpAccountCard";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -140,9 +141,11 @@ import {
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
+} from "./ProviderSettingsPanel.logic";
+import {
   deriveLocalAgentRows,
   type LocalAgentRow,
-} from "./ProviderSettingsPanel.logic";
+} from "@n9tools/client-runtime/state/local-agents";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function providerInstanceName(instance: ProviderInstanceConfig): string {
@@ -664,7 +667,7 @@ export function EnvironmentProviderSettings({
           (provider) =>
             provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
         )) &&
-      // Labs gates the empty row; an existing T4 Harness instance still lists below.
+      // Labs gates the empty row; an existing N9 Harness instance still lists below.
       (providerSettings.provider !== "t4" || settings.t4HarnessEnabled === true),
   );
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
@@ -681,6 +684,7 @@ export function EnvironmentProviderSettings({
       return;
     refreshingRef.current = true;
     setIsRefreshingProviders(true);
+    localAgents.refresh();
     const refreshedEnvironmentId = environmentId;
     void (async () => {
       const result = await refreshServerProviders({
@@ -835,10 +839,12 @@ export function EnvironmentProviderSettings({
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
 
+  // The instance list below already has each agent's switch; offer only the ones still off.
   const localAgentRows = deriveLocalAgentRows(
     localAgents.data?.agents ?? [],
     settings.providerInstances,
-  );
+    managedPolicy,
+  ).filter((row) => !row.on);
   const persistInstance = async (
     instanceId: ProviderInstanceId,
     next: ProviderInstanceConfig,
@@ -906,18 +912,10 @@ export function EnvironmentProviderSettings({
       persistInstance(instanceId, next),
   );
 
-  const actOnLocalAgent = async (row: LocalAgentRow) => {
-    const { action } = row;
-    const saved =
-      action.kind === "add"
-        ? await persistInstance(action.instanceId, action.instance)
-        : await enableInstance(action.instanceId, {
-            ...(settings.providerInstances?.[action.instanceId] ?? {
-              driver: ProviderDriverKind.make(row.entry.driver),
-            }),
-            enabled: true,
-          });
-    if (saved) setSelectedInstanceId(action.instanceId);
+  const actOnLocalAgent = async ({ action }: LocalAgentRow) => {
+    if (await persistInstance(action.instanceId, action.instance)) {
+      setSelectedInstanceId(action.instanceId);
+    }
   };
 
   const deleteInstance = useStableCallback(
@@ -1138,9 +1136,13 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
+        {canManageProviders && !readOnly ? (
+          <NoexpAccountCard environmentId={environmentId} onConfigured={setSelectedInstanceId} />
+        ) : null}
         {localAgentRows.length > 0 ? (
           <LocalAgentsDetected
             rows={localAgentRows}
+            environmentLabel={environmentLabel}
             canAct={canAddProvider}
             onAct={(row) => void actOnLocalAgent(row)}
           />
@@ -1301,10 +1303,12 @@ export function EnvironmentProviderSettings({
 
 function LocalAgentsDetected({
   rows,
+  environmentLabel,
   canAct,
   onAct,
 }: {
   readonly rows: ReadonlyArray<LocalAgentRow>;
+  readonly environmentLabel: string;
   readonly canAct: boolean;
   readonly onAct: (row: LocalAgentRow) => void;
 }) {
@@ -1312,7 +1316,7 @@ function LocalAgentsDetected({
   return (
     <SettingsGroup divided={false} className="overflow-hidden">
       <div className="px-3 pt-3 text-xs font-medium text-muted-foreground sm:px-4">
-        {gt`Found on this machine`}
+        {gt`Found on ${{ environment: environmentLabel }}`}
       </div>
       <ul className="divide-y divide-border/50">
         {rows.map((row) => (

@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { cursorSdkModelSelection } from "./sdkModel.ts";

@@ -1,17 +1,17 @@
 import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
-} from "@t4tools/client-runtime/composer-model-mentions";
-import { isProviderSkillUserInvocable } from "@t4tools/client-runtime/providerSkills";
-import { filePreviewKind } from "@t4tools/shared/filePreview";
-import { videoMimeType } from "@t4tools/shared/video";
+} from "@n9tools/client-runtime/composer-model-mentions";
+import { isProviderSkillUserInvocable } from "@n9tools/client-runtime/providerSkills";
+import { filePreviewKind } from "@n9tools/shared/filePreview";
+import { videoMimeType } from "@n9tools/shared/video";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   COMPOSER_CONTEXT_MAX_RECORDS,
@@ -21,22 +21,22 @@ import {
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
   type ComposerInlineToken,
-} from "@t4tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
+} from "@n9tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
 
-export { reidentifyComposerContext } from "@t4tools/shared/composerContextReferences";
+export { reidentifyComposerContext } from "@n9tools/shared/composerContextReferences";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);

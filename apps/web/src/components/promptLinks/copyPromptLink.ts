@@ -1,23 +1,23 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { promptLinkSourceControl } from "@t4tools/client-runtime/prompt-links";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { promptLinkSourceControl } from "@n9tools/client-runtime/prompt-links";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   type ModelSelection,
   repositoryGroupingKeyOf,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { trimMessageText } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { trimMessageText } from "@n9tools/shared/model";
 import {
   buildNewThreadLink,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   type PromptLinkRepository,
   sanitizeLinkedPrompt,
-} from "@t4tools/shared/promptLinks";
+} from "@n9tools/shared/promptLinks";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";

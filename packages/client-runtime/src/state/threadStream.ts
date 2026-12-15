@@ -2,8 +2,8 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
-} from "@t4tools/contracts";
-import { boundedSnapshotProjection } from "@t4tools/shared/orchestrationV2BoundedSnapshot";
+} from "@n9tools/contracts";
+import { boundedSnapshotProjection } from "@n9tools/shared/orchestrationV2BoundedSnapshot";
 
 import {
   applyOrchestrationV2ProjectionEvent,

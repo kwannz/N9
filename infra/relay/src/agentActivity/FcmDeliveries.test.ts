@@ -1,5 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
-import type { RelayAgentActivityState } from "@t4tools/contracts/relay";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import type { RelayAgentActivityState } from "@n9tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";

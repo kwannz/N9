@@ -15,11 +15,11 @@ import {
   type SubagentWorkflowGroup,
   type RuntimeSubagent,
   type WorkflowAgentStatusFilter,
-} from "@t4tools/client-runtime/state/subagentRuntime";
-import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
+} from "@n9tools/client-runtime/state/subagentRuntime";
+import type { SideThreadOpenIntent } from "@n9tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t4tools/contracts";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@n9tools/contracts";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronDownIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";

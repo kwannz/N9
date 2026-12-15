@@ -7,9 +7,9 @@ import {
   RelayWebClientId,
   type RelayPublicClientId,
   type RelayEnvironmentLinkChallengeRequest,
-} from "@t4tools/contracts/relay";
-import { encodeOAuthScope, parseAllowedOAuthScope } from "@t4tools/shared/oauthScope";
-import { normalizeRelayIssuer, RelayJwtError } from "@t4tools/shared/relayJwt";
+} from "@n9tools/contracts/relay";
+import { encodeOAuthScope, parseAllowedOAuthScope } from "@n9tools/shared/oauthScope";
+import { normalizeRelayIssuer, RelayJwtError } from "@n9tools/shared/relayJwt";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

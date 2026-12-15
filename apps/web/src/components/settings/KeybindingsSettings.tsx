@@ -1,7 +1,7 @@
 // 职责：设置页快捷键列表、搜索过滤、行编辑与冲突校验。
 // 边界：只处理设置 UI 与命令式保存；服务端配置合并与快捷键解析由共享模块负责。
 // 不变量：搜索键击仅重算可见行并保持已缓存行组件稳定，anchorId 由分组内行现算。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
@@ -36,15 +36,15 @@ import {
   type KeybindingWhenNode,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";

@@ -5,9 +5,9 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProviderModel,
-} from "@t4tools/contracts";
-import { isReasoningControl } from "@t4tools/client-runtime/model-traits";
-import { normalizeCustomModelSlug } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { isReasoningControl } from "@n9tools/client-runtime/model-traits";
+import { normalizeCustomModelSlug } from "@n9tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageResolver } from "../../i18n/messages";

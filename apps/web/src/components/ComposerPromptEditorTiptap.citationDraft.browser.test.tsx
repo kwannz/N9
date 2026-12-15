@@ -1,8 +1,8 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import { createRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 

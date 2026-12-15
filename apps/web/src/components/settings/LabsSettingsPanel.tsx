@@ -1,7 +1,7 @@
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
-} from "@t4tools/client-runtime/contract-labels";
+} from "@n9tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -10,8 +10,8 @@ import {
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
   type ModelSelection,
   type ProviderInstanceId,
-} from "@t4tools/contracts";
-import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { createModelSelection, pickModelSelection } from "@n9tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
 
@@ -65,7 +65,7 @@ export function LabsSettingsPanel() {
       <SettingsSection id="beta" title={gt`Beta`}>
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
-        {/* Clerk is only mounted when this build has T4 Connect. */}
+        {/* Clerk is only mounted when this build has N9 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <ProcessModelRows />
@@ -129,7 +129,7 @@ function ThreadPopoutWindowsRow() {
   );
 }
 
-/** Signed out of T4 Connect, the row offers to sign in instead of its switch. */
+/** Signed out of N9 Connect, the row offers to sign in instead of its switch. */
 function T4HarnessRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -181,7 +181,7 @@ function GuestLinksRow() {
   const messages = useMessages();
   const scope = useOptionalSettingsScope();
   const primaryPolicy = usePrimaryManagedPolicy();
-  // Guests arrive through T4 Connect, so a policy that turns Connect off turns this off too.
+  // Guests arrive through N9 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
     scope
       ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
@@ -193,7 +193,7 @@ function GuestLinksRow() {
       serverScoped
       {...searchableSetting("guest-links")}
       settingKeys={["guestSharingEnabled"]}
-      // Turning guest links off still works without T4 Connect.
+      // Turning guest links off still works without N9 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
       description={
         <T>

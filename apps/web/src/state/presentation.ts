@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentPresentation } from "@t4tools/client-runtime/connection";
+import type { EnvironmentPresentation } from "@n9tools/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
-} from "@t4tools/client-runtime/state/presentation";
-import type { EnvironmentId, HostPressure, ServerConfig } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/presentation";
+import type { EnvironmentId, HostPressure, ServerConfig } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";

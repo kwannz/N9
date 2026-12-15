@@ -2,8 +2,8 @@ import {
   ConnectionCatalogDocument,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
-} from "@t4tools/client-runtime/platform";
-import { ConnectionTransientError } from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/platform";
+import { ConnectionTransientError } from "@n9tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-react-native";
 import * as Option from "effect/Option";

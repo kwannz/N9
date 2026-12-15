@@ -1,11 +1,11 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t4tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
-} from "@t4tools/shared/htmlRender";
+} from "@n9tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";

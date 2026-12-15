@@ -6,8 +6,8 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { isThreadWorking } from "@t4tools/client-runtime/state/thread-inbox";
+} from "@n9tools/contracts";
+import { isThreadWorking } from "@n9tools/client-runtime/state/thread-inbox";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

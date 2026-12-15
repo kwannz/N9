@@ -1,5 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -12,13 +12,13 @@ import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { parseThreadKey, threadKey } from "@t4tools/client-runtime/state/entities";
-import { createThreadVisitTracker } from "@t4tools/client-runtime/state/thread-visits";
+import { parseThreadKey, threadKey } from "@n9tools/client-runtime/state/entities";
+import { createThreadVisitTracker } from "@n9tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -27,7 +27,7 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { threadHandoffClosesComposer } from "@t4tools/client-runtime/state/peerLinks";
+import { threadHandoffClosesComposer } from "@n9tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
@@ -37,19 +37,19 @@ import {
   isIndefiniteSnooze,
   isThreadWokeUnseen,
   snoozeWakeLabel,
-} from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T4ComposerEditor.types";
-import { type EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t4tools/client-runtime/handoff";
-import { queuedRunEditBlockedReason } from "@t4tools/client-runtime/queued-run-edit";
+import { type EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import type { HandoffEndpoints } from "@n9tools/client-runtime/handoff";
+import { queuedRunEditBlockedReason } from "@n9tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
   type CodexFeedbackSubmission,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
-import { resolveProviderSkillsForCwd } from "@t4tools/client-runtime/providerSkills";
+import { resolveProviderSkillsForCwd } from "@n9tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
@@ -65,17 +65,17 @@ import type {
   ServerConfig as T4ServerConfig,
   UsageLimitsReport,
   RunId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
-} from "@t4tools/shared/codexArtifactTemplates";
+} from "@n9tools/shared/codexArtifactTemplates";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
-} from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -87,17 +87,17 @@ import {
   presentProviderGoal,
   providerGoalControls,
   deriveTaskListNow,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { resolveSubagentPillSegment } from "@n9tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { formatModelSlugName, resolveSelectableModel } from "@t4tools/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { formatModelSlugName, resolveSelectableModel } from "@n9tools/shared/model";
+import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@n9tools/contracts";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@t4tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@n9tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -146,7 +146,7 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t4tools/shared/usageLimits";
+import { collectProviderUsageLimits } from "@n9tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -158,8 +158,8 @@ import {
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
-import { serializeAssistantCitation } from "@t4tools/shared/assistantCitations";
-import type { AssistantCitation } from "@t4tools/contracts";
+import { serializeAssistantCitation } from "@n9tools/shared/assistantCitations";
+import type { AssistantCitation } from "@n9tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -193,15 +193,15 @@ import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import type { PendingUserInputDraftAnswer } from "@t4tools/client-runtime/state/pending-user-input";
-import type { RunStopPresentation } from "@t4tools/client-runtime/state/thread-execution";
+import type { PendingUserInputDraftAnswer } from "@n9tools/client-runtime/state/pending-user-input";
+import type { RunStopPresentation } from "@n9tools/client-runtime/state/thread-execution";
 import type {
   PendingApproval,
   PendingUserInput,
   ThreadFeedEntry,
   ThreadFeedLatestRun,
-} from "@t4tools/client-runtime/work-log/thread-feed";
-import { threadFeedEntryMatchesSource } from "@t4tools/client-runtime/work-log/thread-feed";
+} from "@n9tools/client-runtime/work-log/thread-feed";
+import { threadFeedEntryMatchesSource } from "@n9tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -247,8 +247,8 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
-import type { OrchestrationV2ProviderSession } from "@t4tools/contracts";
-import { voiceInputBlocksSubmission } from "@t4tools/client-runtime/voice-input";
+import type { OrchestrationV2ProviderSession } from "@n9tools/contracts";
+import { voiceInputBlocksSubmission } from "@n9tools/client-runtime/voice-input";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {

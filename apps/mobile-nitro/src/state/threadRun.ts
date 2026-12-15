@@ -2,17 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-} from "@t4tools/client-runtime/queued-run-edit";
-import { resumeThread } from "@t4tools/client-runtime/state/resume-thread";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/queued-run-edit";
+import { resumeThread } from "@n9tools/client-runtime/state/resume-thread";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@n9tools/client-runtime/state/shell";
 import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t4tools/client-runtime/state/thread-workflows";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { runStopRequested } from "@n9tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -23,9 +23,9 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t4tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
-import { trimMessageText } from "@t4tools/shared/model";
+} from "@n9tools/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
+import { trimMessageText } from "@n9tools/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

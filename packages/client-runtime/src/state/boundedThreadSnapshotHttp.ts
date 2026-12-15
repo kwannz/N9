@@ -1,5 +1,5 @@
-import type { ThreadId } from "@t4tools/contracts";
-import { boundedSnapshotProjection } from "@t4tools/shared/orchestrationV2BoundedSnapshot";
+import type { ThreadId } from "@n9tools/contracts";
+import { boundedSnapshotProjection } from "@n9tools/shared/orchestrationV2BoundedSnapshot";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

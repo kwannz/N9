@@ -1,9 +1,9 @@
-import type { OrchestrationV2ProviderFailureClass } from "@t4tools/contracts";
+import type { OrchestrationV2ProviderFailureClass } from "@n9tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import { msg, T, useGT } from "gt-react";
 import { memo } from "react";
 import { m } from "../../i18n/messages";

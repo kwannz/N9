@@ -12,13 +12,13 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as SpawnWorker from "./SpawnWorker.ts";
 
 const envChdir = vi.hoisted(() => ({ supported: true }));
-vi.mock("@t4tools/shared/envTrampoline", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t4tools/shared/envTrampoline")>()),
+vi.mock("@n9tools/shared/envTrampoline", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@n9tools/shared/envTrampoline")>()),
   supportsEnvChdir: () => Promise.resolve(envChdir.supported),
 }));
 

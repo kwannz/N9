@@ -9,8 +9,8 @@ import {
   type PeerLinkSummary,
   resolveEnvironmentMachineKind,
   type ServerConfig,
-} from "@t4tools/contracts";
-import { isLocalLoopbackHost } from "@t4tools/shared/hostClassification";
+} from "@n9tools/contracts";
+import { isLocalLoopbackHost } from "@n9tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -87,18 +87,18 @@ export interface LinkableMachine {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly connected: boolean;
-  /** Found on the user's T4 Connect account rather than saved in this client. */
+  /** Found on the user's N9 Connect account rather than saved in this client. */
   readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
-  /** This client's saved connection to it; null when it has none (T4 Connect only, link-through). */
+  /** This client's saved connection to it; null when it has none (N9 Connect only, link-through). */
   readonly saved: {
     readonly enabled: boolean;
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
   /**
    * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes, then its T4 Connect address. The server
+   * reports, then its saved routes, then its N9 Connect address. The server
    * keeps only those that answer as this machine. Empty for a machine reached
    * only over SSH or loopback, which name this client's device.
    */
@@ -112,7 +112,7 @@ const isLoopbackUrl = (url: string) => {
 };
 
 /**
- * The catalog's machines other than the thread's own, in catalog order, then those only T4
+ * The catalog's machines other than the thread's own, in catalog order, then those only N9
  * Connect knows. `links` are the thread environment's; an expired one no longer counts as
  * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
  * browser does, so its Connect address is usable.

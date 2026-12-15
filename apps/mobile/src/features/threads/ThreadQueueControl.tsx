@@ -1,24 +1,24 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
-} from "@t4tools/client-runtime/queued-run-edit";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/queued-run-edit";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t4tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t4tools/client-runtime/user-message";
+} from "@n9tools/client-runtime/state/runtime";
+import { queuedRunMoves } from "@n9tools/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";

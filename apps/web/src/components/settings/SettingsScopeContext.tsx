@@ -1,5 +1,5 @@
-import { type EnvironmentId, T4_PROJECT_FILE_NAME, type T4ProjectFile } from "@t4tools/contracts";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+import { type EnvironmentId, T4_PROJECT_FILE_NAME, type T4ProjectFile } from "@n9tools/contracts";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";

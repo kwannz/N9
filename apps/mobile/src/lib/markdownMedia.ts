@@ -1,19 +1,19 @@
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
-} from "@t4tools/client-runtime/markdown-images";
+} from "@n9tools/client-runtime/markdown-images";
 import {
   audioMimeTypeFromExtension,
   mediaMimeTypeFromExtension,
-} from "@t4tools/shared/mediaPreview";
-import { splitFilePathPosition } from "@t4tools/shared/fileLinks";
-import { parseMarkdownFileLink } from "@t4tools/shared/markdownLinks";
+} from "@n9tools/shared/mediaPreview";
+import { splitFilePathPosition } from "@n9tools/shared/fileLinks";
+import { parseMarkdownFileLink } from "@n9tools/shared/markdownLinks";
 import {
   mediaFileReference,
   mediaUrlReference,
   mediaReferenceFileName,
-} from "@t4tools/client-runtime/media-reference";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/media-reference";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
 

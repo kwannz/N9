@@ -1,9 +1,9 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t4tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@n9tools/contracts";
 import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
-} from "@t4tools/provider-core/server/compatibility";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
+} from "@n9tools/provider-core/server/compatibility";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +23,7 @@ export interface TestProviderHostOptions {
 export class TestProviderHostSettings extends Context.Service<
   TestProviderHostSettings,
   { readonly set: (settings: ServerSettings) => Effect.Effect<void> }
->()("@t4tools/provider-testing/TestProviderHost/TestProviderHostSettings") {}
+>()("@n9tools/provider-testing/TestProviderHost/TestProviderHostSettings") {}
 
 export const layer = (
   options: TestProviderHostOptions = {},

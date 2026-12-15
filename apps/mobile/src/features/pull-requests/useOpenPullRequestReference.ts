@@ -1,6 +1,6 @@
-import { resolveChangeRequestLinkTarget } from "@t4tools/client-runtime/change-request-links";
-import { parsePullRequestReference } from "@t4tools/client-runtime/pull-request-link-input";
-import { parsePullRequestAnchor } from "@t4tools/shared/pullRequestAnchor";
+import { resolveChangeRequestLinkTarget } from "@n9tools/client-runtime/change-request-links";
+import { parsePullRequestReference } from "@n9tools/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@n9tools/shared/pullRequestAnchor";
 import { Keyboard } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";

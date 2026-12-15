@@ -4,13 +4,13 @@
  *
  * @module DesktopManagedPolicy
  */
-import type { ManagedPolicyDocument } from "@t4tools/contracts";
+import type { ManagedPolicyDocument } from "@n9tools/contracts";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,
   readManagedPolicy,
   WindowsRegistry,
-} from "@t4tools/shared/managedPolicyFile";
+} from "@n9tools/shared/managedPolicyFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,7 +29,7 @@ export class DesktopManagedPolicy extends Context.Service<
     /** The policy on this machine, undefined without one; fails when it cannot be used. */
     readonly read: Effect.Effect<FoundPolicy, ManagedPolicyFileError>;
   }
->()("@t4tools/desktop/app/DesktopManagedPolicy") {}
+>()("@n9tools/desktop/app/DesktopManagedPolicy") {}
 
 export const layer = Layer.effect(
   DesktopManagedPolicy,

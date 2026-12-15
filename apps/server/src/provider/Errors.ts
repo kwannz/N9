@@ -1,4 +1,4 @@
-import { missingWorkspaceMessage } from "@t4tools/contracts";
+import { missingWorkspaceMessage } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 
 export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderInstanceNotFoundError>()(
@@ -13,7 +13,7 @@ export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderIn
   }
 }
 
-export { ProviderDriverError } from "@t4tools/provider-core/server/errors";
+export { ProviderDriverError } from "@n9tools/provider-core/server/errors";
 
 export class ProviderWorkspaceMissingError extends Schema.TaggedError<ProviderWorkspaceMissingError>()(
   "ProviderWorkspaceMissingError",

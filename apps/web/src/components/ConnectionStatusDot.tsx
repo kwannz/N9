@@ -1,4 +1,4 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";

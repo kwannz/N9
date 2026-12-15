@@ -1,4 +1,4 @@
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { readWorkflowPane } from "../components/workflows/workflowPane.logic";

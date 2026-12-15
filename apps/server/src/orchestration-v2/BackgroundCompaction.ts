@@ -13,9 +13,9 @@ import type {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
-} from "@t4tools/contracts";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/contracts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 // Codex starts its own background compaction at 65% of its compaction point
 // (model_async_compact_threshold_percent), so other harnesses start there too.

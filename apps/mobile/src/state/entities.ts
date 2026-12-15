@@ -2,14 +2,14 @@
 // 边界：只桥接 client-runtime 状态与移动端查询；不包含 UI 渲染逻辑。
 // 不变量：链接解析优先使用 quiet shell，避免流式壳层更新影响链接定位。
 import { useAtomValue } from "@effect/atom-react";
-import { deriveReportedModelSelection } from "@t4tools/client-runtime/state/thread-execution";
+import { deriveReportedModelSelection } from "@n9tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/client-runtime/state/shell";
 import {
   allowsPreviewTunnel,
   EnvironmentId,
@@ -18,8 +18,8 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
-} from "@t4tools/contracts";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
@@ -27,8 +27,8 @@ import {
   threadLinkCandidates,
   threadLinkRefs,
   type ThreadLink,
-} from "@t4tools/shared/threadLinks";
-import { relabelThreadLinks } from "@t4tools/shared/threadLinksCopy";
+} from "@n9tools/shared/threadLinks";
+import { relabelThreadLinks } from "@n9tools/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";

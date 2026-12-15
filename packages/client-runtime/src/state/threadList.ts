@@ -1,5 +1,5 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t4tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t4tools/shared/paletteSearch";
+import { ProjectId, type EnvironmentId, type ThreadId } from "@n9tools/contracts";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@n9tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";

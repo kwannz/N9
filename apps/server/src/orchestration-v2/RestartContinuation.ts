@@ -1,8 +1,8 @@
 // 职责：服务重启或 provider 退出后的续跑判定、熔断与委派任务收尾。
 // 边界：通过 ThreadManagementService 读投影/派发新命令，不直接写投影或事件库。
 // 核心不变量：续跑链与进程丢失计数都使用 >= 上限熔断，避免无限重启循环。
-import { runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import { runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -11,7 +11,7 @@ import {
   type OrchestrationV2Run,
   type RunId,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type {

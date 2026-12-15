@@ -1,6 +1,6 @@
-import { spawnAndCollect } from "@t4tools/provider-core/server/snapshotProbe";
-import { defineSecretProviderDriver } from "@t4tools/secret-provider-core/server/driver";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+import { spawnAndCollect } from "@n9tools/provider-core/server/snapshotProbe";
+import { defineSecretProviderDriver } from "@n9tools/secret-provider-core/server/driver";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

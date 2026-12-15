@@ -25,18 +25,18 @@ import {
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
-} from "@t4tools/client-runtime/operations/projects";
+} from "@n9tools/client-runtime/operations/projects";
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
-} from "@t4tools/client-runtime/state/filesystem";
+} from "@n9tools/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
-} from "@t4tools/client-runtime/state/projects";
-import { executeAtomQuery, runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/projects";
+import { executeAtomQuery, runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -44,8 +44,8 @@ import {
   type EnvironmentId,
   ProjectId,
   type SourceControlProviderKind,
-} from "@t4tools/contracts";
-import { resolvePastedPath } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { resolvePastedPath } from "@n9tools/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

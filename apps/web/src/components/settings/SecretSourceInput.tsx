@@ -4,10 +4,10 @@ import {
   type SecretProviderConfig,
   type SecretProviderId,
   type SecretProviderKind,
-} from "@t4tools/contracts";
-import { builtInSecretProviderDefinitions } from "@t4tools/secret-provider-definitions/registry";
-import { invalidSecretReferenceText } from "@t4tools/client-runtime/secret-request";
-import { hasFeatureFlag } from "@t4tools/client-runtime/state/server";
+} from "@n9tools/contracts";
+import { builtInSecretProviderDefinitions } from "@n9tools/secret-provider-definitions/registry";
+import { invalidSecretReferenceText } from "@n9tools/client-runtime/secret-request";
+import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

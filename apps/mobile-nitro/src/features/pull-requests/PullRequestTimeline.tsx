@@ -1,5 +1,5 @@
-import type { ActivityFilter } from "@t4tools/client-runtime/pull-request-activity-filter";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import type { ActivityFilter } from "@n9tools/client-runtime/pull-request-activity-filter";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
   PullRequestCommit,
@@ -7,8 +7,8 @@ import type {
   PullRequestDetail,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t4tools/contracts";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+} from "@n9tools/contracts";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";

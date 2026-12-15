@@ -9,7 +9,7 @@ import type {
   OrchestrationV2ShellSnapshot,
   RoomMember,
   RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   mergeRoomTimelineIncrement,

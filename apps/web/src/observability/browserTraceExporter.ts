@@ -1,9 +1,9 @@
-import type { ServerObservability } from "@t4tools/contracts";
+import type { ServerObservability } from "@n9tools/contracts";
 import {
   keepRoutineSample,
   ROUTINE_ATTRIBUTE,
   SLOW_ROUTINE_SPAN_NANOS,
-} from "@t4tools/shared/routineSpan";
+} from "@n9tools/shared/routineSpan";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

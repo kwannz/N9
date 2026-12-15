@@ -1,5 +1,5 @@
-import type { ServerConfig } from "@t4tools/contracts";
-import { isLocalLoopbackHost } from "@t4tools/shared/hostClassification";
+import type { ServerConfig } from "@n9tools/contracts";
+import { isLocalLoopbackHost } from "@n9tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -149,7 +149,7 @@ export function connectionStatusTitle(
 }
 
 /**
- * The T4 Connect address wins whenever it is known: it works for agents anywhere, while the
+ * The N9 Connect address wins whenever it is known: it works for agents anywhere, while the
  * connected route is often a LAN or loopback address. SSH routes ride a local forward that
  * disappears with the client, so they have no stable address.
  */

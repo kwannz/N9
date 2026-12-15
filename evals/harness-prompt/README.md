@@ -1,6 +1,6 @@
 # harness-prompt
 
-度量 T4 Harness 的模型可见文本是否被正确遵循：
+度量 N9 Harness 的模型可见文本是否被正确遵循：
 
 - **路径门控规则只在命中后生效**：模型还没读到 `src/` 下的文件时，`src/` 规则不得影响回答；读到 `src/app.ts` 之后，规则应随 `<system-reminder>` 出现并被采纳。
 - **提醒被采纳**：追加到最新用户消息的 `<system-reminder>` 里的格式要求应被模型执行。

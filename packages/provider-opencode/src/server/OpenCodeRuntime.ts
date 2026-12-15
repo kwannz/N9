@@ -1,7 +1,7 @@
-import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
+import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@t4tools/contracts";
+import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@n9tools/contracts";
 import {
   createOpencodeClient,
   type Agent,
@@ -33,20 +33,20 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
-import { isWindowsCommandNotFound } from "@t4tools/provider-core/server/snapshotProbe";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
+import { isWindowsCommandNotFound } from "@n9tools/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
-import { collectStreamAsString } from "@t4tools/provider-core/server/snapshotProbe";
-import * as NetService from "@t4tools/shared/Net";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { collectStreamAsString } from "@n9tools/provider-core/server/snapshotProbe";
+import * as NetService from "@n9tools/shared/Net";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
-} from "@t4tools/shared/model";
-import { parseSemver } from "@t4tools/shared/semver";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/shared/model";
+import { parseSemver } from "@n9tools/shared/semver";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 const encodeUnknownJsonStringExit = Schema.encodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
 const OPENCODE_EMPTY_CONFIG_CONTENT = "{}";
 
@@ -375,7 +375,7 @@ export class OpenCodeRuntime extends Context.Service<
       client: OpencodeClient,
     ) => Effect.Effect<ReadonlyArray<OpenCodeSkill>, OpenCodeRuntimeError>;
   }
->()("@t4tools/provider-opencode/server/OpenCodeRuntime") {}
+>()("@n9tools/provider-opencode/server/OpenCodeRuntime") {}
 
 export function parseServerUrlFromOutput(output: string): string | null {
   // The last element is an unfinished line; a chunk can end mid-URL.
@@ -643,7 +643,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       shared: true,
     });
     const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment);
-    // A server T4 starts always has a password; without a configured one it is generated and
+    // A server N9 starts always has a password; without a configured one it is generated and
     // kept in memory.
     const serverPassword =
       resolveOpenCodeServerPassword({

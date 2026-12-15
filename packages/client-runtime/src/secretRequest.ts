@@ -7,8 +7,8 @@ import {
   type SecretRequestAnswerInput,
   type ServerConfig,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { builtInSecretProviderDefinitions } from "@t4tools/secret-provider-definitions/registry";
+} from "@n9tools/contracts";
+import { builtInSecretProviderDefinitions } from "@n9tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type Msg } from "gt-i18n";

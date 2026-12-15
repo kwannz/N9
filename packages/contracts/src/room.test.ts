@@ -158,7 +158,7 @@ describe("RoomBot and RoomAddMemberInput compatibility", () => {
     expect(Object.hasOwn(encoded, "avatar")).toBe(false);
   });
 
-  it("round-trips the optional T4 disk metadata fields", () => {
+  it("round-trips the optional N9 disk metadata fields", () => {
     const rich = {
       ...baseBot,
       sourceDir: "bug-investigation",

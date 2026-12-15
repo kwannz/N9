@@ -3,7 +3,7 @@ import {
   createProjectFaviconImageLoader,
   PROJECT_FAVICON_MAX_DATA_URL_LENGTH,
   PROJECT_FAVICON_THUMBNAIL_SIZE,
-} from "@t4tools/client-runtime/project-favicon-cache";
+} from "@n9tools/client-runtime/project-favicon-cache";
 
 const DATABASE_NAME = "t4code:project-favicons";
 const DATABASE_VERSION = 2;

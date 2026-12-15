@@ -1,5 +1,5 @@
-import { parseScopedProjectKey, scopedProjectKey } from "@t4tools/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@t4tools/contracts";
+import { parseScopedProjectKey, scopedProjectKey } from "@n9tools/client-runtime/environment";
+import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";

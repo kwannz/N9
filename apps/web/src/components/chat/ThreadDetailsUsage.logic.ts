@@ -4,7 +4,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshots,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -14,8 +14,8 @@ import {
   instanceHubs,
   sortUsageWindows,
   type LimitPoolWindow,
-} from "@t4tools/shared/usageLimits";
-import { limitsNotice } from "@t4tools/shared/usageLimitsCopy";
+} from "@n9tools/shared/usageLimits";
+import { limitsNotice } from "@n9tools/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }

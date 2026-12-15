@@ -6,10 +6,10 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProviderReplayEntry } from "@t4tools/contracts";
-import { KiroSettings } from "@t4tools/provider-kiro/settings";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+import type { ProviderReplayEntry } from "@n9tools/contracts";
+import { KiroSettings } from "@n9tools/provider-kiro/settings";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Config from "effect/Config";
@@ -21,26 +21,26 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t4tools/provider-kiro/testing";
-import { ACP_PROTOCOL } from "@t4tools/provider-acp/server/adapter";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@n9tools/provider-kiro/testing";
+import { ACP_PROTOCOL } from "@n9tools/provider-acp/server/adapter";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
 import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
 import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/OrchestratorScenario.ts";
 import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
-import { makeKiroAcpRuntime } from "@t4tools/provider-kiro/testing";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+import { checkpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
+import { makeKiroAcpRuntime } from "@n9tools/provider-kiro/testing";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 
 const wallClock = Clock.Clock.defaultValue();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-// Kiro broadcasts T4 never reads. They carry the account's governance flags,
+// Kiro broadcasts N9 never reads. They carry the account's governance flags,
 // the full text of Kiro's bundled steering documents, its powers, the user's
 // hooks, the session roster and memory sync state; the client ignores every
 // one of them (no handler is registered).
@@ -122,7 +122,7 @@ function makeWireTee() {
     };
   };
   // Kiro settles every turn through the session/prompt response, so it is
-  // done once each prompt T4 sent has been answered.
+  // done once each prompt N9 sent has been answered.
   const kiroHasPendingWork = () => {
     const pending = new Set<string>();
     for (const wireMessage of wire) {
@@ -194,7 +194,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
     const pending = direction === "outgoing" ? agentRequests : t4Requests;
     const method = pending.get(String(message.id));
     if (method === undefined) {
-      // A response to a request T4 never saw; T4's protocol drops it, so replay
+      // A response to a request N9 never saw; N9's protocol drops it, so replay
       // never sees it either.
       droppedFrames += 1;
       continue;
@@ -219,14 +219,14 @@ const T4_INSTRUCTIONS_BODY = /<t4_code_instructions>\n[\s\S]*?\n<\/t4_code_instr
 // keeps; its model stays pinned and the linking guidance does not.
 const PULL_REQUEST_LINKING_BODY = /<pull_request_linking>\n[\s\S]*?\n<\/pull_request_linking>/u;
 
-/** Replaces T4-owned request content so prompt wording changes do not invalidate recordings. */
+/** Replaces N9-owned request content so prompt wording changes do not invalidate recordings. */
 function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
   switch (frame.method) {
     case "initialize":
-      // Pin what T4 advertises (fs and terminal capabilities decide whether
-      // Kiro routes file and shell work through T4); the rest is <any>.
+      // Pin what N9 advertises (fs and terminal capabilities decide whether
+      // Kiro routes file and shell work through N9); the rest is <any>.
       return {
         ...frame,
         params: Object.fromEntries(
@@ -551,7 +551,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
       generatedBy: "live-kiro-recorder",
       kiroVersion: recorderEnv.T4_KIRO_VERSION ?? "unknown",
       normalization:
-        "Session ids are fixed sess_ UUIDs and other UUIDs (message and request ids) are numbered in first-seen order, the workspace is <workspace>, HOME is /home/kiro-replay and the recording user is kiro-replay. T4-owned prompt text, MCP servers and initialize params other than clientCapabilities and _meta are <any>. Kiro's log directory, user-scoped commands and agents, and the _kiro/* broadcasts T4 ignores (governance, steering documents, powers, tools, hooks, MCP status, session roster, memory sync) are removed. Timestamps are kept as recorded.",
+        "Session ids are fixed sess_ UUIDs and other UUIDs (message and request ids) are numbered in first-seen order, the workspace is <workspace>, HOME is /home/kiro-replay and the recording user is kiro-replay. N9-owned prompt text, MCP servers and initialize params other than clientCapabilities and _meta are <any>. Kiro's log directory, user-scoped commands and agents, and the _kiro/* broadcasts N9 ignores (governance, steering documents, powers, tools, hooks, MCP status, session roster, memory sync) are removed. Timestamps are kept as recorded.",
       droppedFrames,
     },
     entries: [

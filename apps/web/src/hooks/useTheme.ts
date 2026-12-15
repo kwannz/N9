@@ -1,6 +1,6 @@
 import { pipe } from "effect/Function";
-import type { DesktopBridge } from "@t4tools/contracts";
-import { safeErrorLogAttributes } from "@t4tools/client-runtime/errors";
+import type { DesktopBridge } from "@n9tools/contracts";
+import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import {

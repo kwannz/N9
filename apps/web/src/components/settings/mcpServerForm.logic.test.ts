@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@t4tools/contracts";
+import type { McpServerConfig } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";

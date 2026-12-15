@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t4tools/contracts";
-import { splitFilePathPosition } from "@t4tools/shared/fileLinks";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { splitFilePathPosition } from "@n9tools/shared/fileLinks";
 import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";

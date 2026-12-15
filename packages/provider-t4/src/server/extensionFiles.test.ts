@@ -1,4 +1,4 @@
-// 职责：验证 T4 Harness 扩展物化到隔离目录的顺序与内容，并守住构建产物的边界。
+// 职责：验证 N9 Harness 扩展物化到隔离目录的顺序与内容，并守住构建产物的边界。
 // 边界：只碰临时目录；打包校验复用 scripts 的构建函数，不启动 Pi。
 // 不变量：加载顺序等于构建入口顺序；提交的 bundle 与现打包结果逐字节一致；每个 bundle 有 default 导出且无机器路径。
 import { assert, it } from "@effect/vitest";
@@ -49,7 +49,7 @@ it("keeps every harness bundle loadable by Pi and free of machine paths", () => 
     // Pi 以 default export 加载 .mjs 扩展：导出被改名或删除时这里必须红。
     assert.match(bundle.source, /\bexport\s*\{[^}]*as default[^}]*\}/u, bundle.name);
     assert.isFalse(/^\/\/ node_modules\//mu.test(bundle.source), bundle.name);
-    assert.isFalse(/^import .*@t4tools\//mu.test(bundle.source), bundle.name);
+    assert.isFalse(/^import .*@n9tools\//mu.test(bundle.source), bundle.name);
     const forbiddenMachineRoot = new RegExp(
       ["Users", "home", "tmp"].map((segment) => `/${segment}/`).join("|"),
       "u",

@@ -3,16 +3,16 @@ import {
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
   runAtomCommand,
-} from "@t4tools/client-runtime/state/runtime";
-import { deriveThreadTitleSeed } from "@t4tools/client-runtime/operations";
+} from "@n9tools/client-runtime/state/runtime";
+import { deriveThreadTitleSeed } from "@n9tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
   submitCodexFeedback,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
-} from "@t4tools/client-runtime/unconfirmed-side-chat-fork";
+} from "@n9tools/client-runtime/unconfirmed-side-chat-fork";
 import {
   type ChatAttachment,
   CommandId,
@@ -22,10 +22,10 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   ThreadId,
-} from "@t4tools/contracts";
-import { stripAttachmentOnlyBootstrapPrompt } from "@t4tools/shared/composerContextReferences";
-import { orchestrationV2WorktreePending } from "@t4tools/shared/orchestrationV2ThreadError";
-import { hasProviderUsageLimits } from "@t4tools/shared/usageLimits";
+} from "@n9tools/contracts";
+import { stripAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
+import { orchestrationV2WorktreePending } from "@n9tools/shared/orchestrationV2ThreadError";
+import { hasProviderUsageLimits } from "@n9tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { videoMimeType } from "@t4tools/shared/video";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { videoMimeType } from "@n9tools/shared/video";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";

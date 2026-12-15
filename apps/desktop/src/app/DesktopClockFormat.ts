@@ -1,4 +1,4 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +10,7 @@ export class DesktopClockFormat extends Context.Service<
   {
     readonly hourCycle: "h12" | "h23" | undefined;
   }
->()("@t4tools/desktop/app/DesktopClockFormat") {}
+>()("@n9tools/desktop/app/DesktopClockFormat") {}
 
 // GNOME keeps the 12h/24h choice apart from LC_TIME. Its schema default ('24h') is what GNOME's
 // own clock shows, so it is only read inside a GNOME session.

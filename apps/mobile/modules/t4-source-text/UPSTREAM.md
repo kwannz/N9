@@ -6,5 +6,5 @@ version `2.2.0`, commit `addc08fea303608f070fe1eeba4bc075f181c4af`.
 
 The upstream project is Copyright (c) 2024-25 Bluesky PBC.
 
-T4 has substantially modified and renamed the implementation, limited it to selectable source-file text, and owns the resulting module going forward. This is not
+N9 has substantially modified and renamed the implementation, limited it to selectable source-file text, and owns the resulting module going forward. This is not
 an upstream package dependency or a compatibility fork.

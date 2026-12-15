@@ -1,10 +1,10 @@
-import type { OrchestrationV2TurnItem } from "@t4tools/contracts";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
+import type { OrchestrationV2TurnItem } from "@n9tools/contracts";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   readToolOutputImage,
   toolOutputImageBlocks,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 
 const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const;
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);

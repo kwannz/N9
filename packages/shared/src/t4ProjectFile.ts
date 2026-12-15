@@ -1,7 +1,7 @@
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { T4ProjectFile, T4_PROJECT_FILE_SCHEMA_URL } from "@t4tools/contracts";
+import { T4ProjectFile, T4_PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
 
 import { fromLenientJson } from "./schemaJson.ts";
 

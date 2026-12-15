@@ -2,7 +2,7 @@
 // 边界：纯策略解析测试；不读写真实策略文件，不启动 Electron。
 // 不变量：T4_HOSTED_SERVICES_ENABLED=false 不影响独立自更新；非法 Feed URL fail-closed。
 import { expect, it } from "vite-plus/test";
-import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
+import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 
 import { resolveUpdatePolicy } from "./DesktopUpdatePolicy.ts";
 

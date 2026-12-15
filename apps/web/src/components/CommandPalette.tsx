@@ -1,16 +1,16 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { threadPullRequestLinkMode } from "@t4tools/client-runtime/thread-pull-request-compatibility";
-import { visibleThreadPullRequests } from "@t4tools/shared/threadPullRequests";
+import { threadPullRequestLinkMode } from "@n9tools/client-runtime/thread-pull-request-compatibility";
+import { visibleThreadPullRequests } from "@n9tools/shared/threadPullRequests";
 
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
-import { processStartPlan } from "@t4tools/client-runtime/workflows";
+} from "@n9tools/client-runtime/environment";
+import { processStartPlan } from "@n9tools/client-runtime/workflows";
 import {
   canCreateProjectInEnvironment,
   getCloneDestinationBrowsePath,
@@ -32,21 +32,21 @@ import {
   sortAddProjectProviderSources,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
-} from "@t4tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import { connectionStatusText } from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/operations/projects";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { connectionStatusText } from "@n9tools/client-runtime/connection";
 import {
   canPreloadBrowsePath,
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
-} from "@t4tools/client-runtime/state/filesystem";
+} from "@n9tools/client-runtime/state/filesystem";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -59,8 +59,8 @@ import {
   type Project,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
-} from "@t4tools/contracts";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/contracts";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
@@ -166,9 +166,9 @@ import {
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
-import { visibleLinkedThreads } from "@t4tools/client-runtime/state/threads";
-import { hasAnyThreadSubagents } from "@t4tools/client-runtime/state/thread-subagents";
-import { filterSearchableThreads } from "@t4tools/client-runtime/state/thread-search";
+import { visibleLinkedThreads } from "@n9tools/client-runtime/state/threads";
+import { hasAnyThreadSubagents } from "@n9tools/client-runtime/state/thread-subagents";
+import { filterSearchableThreads } from "@n9tools/client-runtime/state/thread-search";
 import {
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
@@ -185,8 +185,8 @@ import {
   isScratchProject,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
-} from "@t4tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/state/projects";
+import { resolvePastedPath } from "@n9tools/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -200,8 +200,8 @@ import {
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { getLatestThreadForProject, sortThreads } from "@t4tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t4tools/client-runtime/state/thread-settled";
+import { getLatestThreadForProject, sortThreads } from "@n9tools/client-runtime/state/thread-sort";
+import { effectiveSnoozed } from "@n9tools/client-runtime/state/thread-settled";
 import {
   cn,
   getLocalFileManagerName,
@@ -307,14 +307,14 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
   isPickableProjectMember,
   pickableProjectGroups,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { threadRecentUse } from "@t4tools/shared/paletteSearch";
+import { threadRecentUse } from "@n9tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];

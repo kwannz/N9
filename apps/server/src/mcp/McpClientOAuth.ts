@@ -1,7 +1,7 @@
-// T4 signs agents' MCP servers in itself and keeps the tokens in its secret store.
+// N9 signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t4tools/contracts";
+import type { ResolvedMcpServer } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
@@ -25,7 +25,7 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
   {
     server: Schema.String,
     detail: Schema.String,
-    /** T4 refused where the server sends its sign-in; no other client may sign it in either. */
+    /** N9 refused where the server sends its sign-in; no other client may sign it in either. */
     untrusted: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
@@ -98,7 +98,7 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "temporarily_unavailable",
 ]);
 const DISCOVERY_TTL_MS = 10 * 60_000;
-/** Metadata and token responses are small JSON; a larger body is not one T4 will hold. */
+/** Metadata and token responses are small JSON; a larger body is not one N9 will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
 /**
  * Token errors that mean the grant itself is gone. A refused client (`invalid_client`,
@@ -254,13 +254,13 @@ export class McpClientOAuth extends Context.Service<
     readonly status: (
       server: ResolvedMcpServer,
     ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
-    /** A fresh access token; undefined when T4 holds no usable sign-in for the server's URL. */
+    /** A fresh access token; undefined when N9 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
-    /** Forgets T4's sign-in to the server, and any sign-in still waiting for its address. */
+    /** Forgets N9's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
 >()("t4/mcp/McpClientOAuth") {}
@@ -479,7 +479,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(() => fail(server, `Couldn't reach ${server.name}'s sign-in server.`)));
     const clientId = stringOf(response.body?.client_id);
     if (clientId === undefined) {
-      return yield* fail(server, `${server.name} didn't register T4 as a client.`);
+      return yield* fail(server, `${server.name} didn't register N9 as a client.`);
     }
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
@@ -769,7 +769,7 @@ const make = Effect.gen(function* () {
     return (yield* freshToken(server, refused))?.accessToken;
   });
 
-  /** Whether T4 holds a sign-in for this server at its current URL; reads only the store. */
+  /** Whether N9 holds a sign-in for this server at its current URL; reads only the store. */
   const holdsToken = Effect.fn("McpClientOAuth.holdsToken")(function* (server: ResolvedMcpServer) {
     const stored = yield* readStored(server);
     if (Option.isNone(stored)) return false;

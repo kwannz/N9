@@ -21,26 +21,26 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@t4tools/desktop", "@t4tools/mobile", "@t4tools/web", "t4"]],
+  [/^scripts\/lib\//, ["@n9tools/desktop", "@n9tools/mobile", "@n9tools/web", "t4"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
-  [/^apps\/desktop\/gnome-extension\//, ["@t4tools/scripts"]],
-  [/^native\/browser-secret\//, ["@t4tools/desktop"]],
-  [/^native\/kde-snap-shot\//, ["@t4tools/desktop"]],
-  [/^native\/libghostty-vt\//, ["@t4tools/web", "@t4tools/mobile-nitro"]],
+  [/^apps\/desktop\/gnome-extension\//, ["@n9tools/scripts"]],
+  [/^native\/browser-secret\//, ["@n9tools/desktop"]],
+  [/^native\/kde-snap-shot\//, ["@n9tools/desktop"]],
+  [/^native\/libghostty-vt\//, ["@n9tools/web", "@n9tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t4-connect-troubleshooting\.md$/, ["t4"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
-  [/^apps\/mobile\/gt\.config\.json$/, ["@t4tools/mobile-nitro"]],
-  [/^apps\/mobile\/src\/i18n\/translations\//, ["@t4tools/mobile-nitro"]],
-  [/^apps\/mobile\/assets\//, ["@t4tools/mobile-nitro"]],
+  [/^apps\/mobile\/gt\.config\.json$/, ["@n9tools/mobile-nitro"]],
+  [/^apps\/mobile\/src\/i18n\/translations\//, ["@n9tools/mobile-nitro"]],
+  [/^apps\/mobile\/assets\//, ["@n9tools/mobile-nitro"]],
   [
     /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
-    ["@t4tools/mobile-nitro"],
+    ["@n9tools/mobile-nitro"],
   ],
-  [/^apps\/mobile\/modules\/(t4-highlights|t4-terminal)\//, ["@t4tools/mobile-nitro"]],
+  [/^apps\/mobile\/modules\/(t4-highlights|t4-terminal)\//, ["@n9tools/mobile-nitro"]],
   [
     /^apps\/mobile\/modules\/t4-preview-tunnel\/ios\/T4SocksListener\.swift$/,
-    ["@t4tools/mobile-nitro"],
+    ["@n9tools/mobile-nitro"],
   ],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
@@ -48,18 +48,18 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
-  "@t4tools/evals": ["t4"],
-  "@t4tools/provider-pi": ["@t4tools/client-runtime"],
-  "@t4tools/scripts": [
-    "@t4tools/desktop",
-    "@t4tools/mobile",
-    "@t4tools/web",
+  "@n9tools/evals": ["t4"],
+  "@n9tools/provider-pi": ["@n9tools/client-runtime"],
+  "@n9tools/scripts": [
+    "@n9tools/desktop",
+    "@n9tools/mobile",
+    "@n9tools/web",
     "t4",
-    "@t4tools/provider-cursor",
+    "@n9tools/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t4: ["@t4tools/web"] };
+const BUILD_ONLY_DEPS = { t4: ["@n9tools/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -79,7 +79,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t4", "@t4tools/web", "@t4tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["t4", "@n9tools/web", "@n9tools/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -128,7 +128,7 @@ function ownersOf(file, packages) {
   if (path.posix.basename(file) === "package.json") return null;
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
-  if (RUST.test(file)) return ["@t4tools/scripts", ...extra];
+  if (RUST.test(file)) return ["@n9tools/scripts", ...extra];
 
   const owner = packages
     .filter((pkg) => file.startsWith(`${pkg.dir}/`))
@@ -169,7 +169,7 @@ function decide(files, packages, full) {
         }
       }
     }
-    scriptsChanged = affected.has("@t4tools/scripts");
+    scriptsChanged = affected.has("@n9tools/scripts");
     for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
       if (deps.some((dep) => affected.has(dep))) affected.add(name);
     }
@@ -188,12 +188,12 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      build: has("@t4tools/desktop") || has("t4") || has("@t4tools/web") || desktopLaunch,
+      build: has("@n9tools/desktop") || has("t4") || has("@n9tools/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
-      test_web: has("@t4tools/web"),
+      test_web: has("@n9tools/web"),
       test_server: has("t4"),
       rust: everything || rust,
       release_smoke: scriptsChanged,

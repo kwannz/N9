@@ -1,13 +1,13 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@t4tools/client-runtime/state/runtime";
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { planProjectRemoval } from "@t4tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t4tools/contracts";
+import { mapAtomCommandResult, settlePromise } from "@n9tools/client-runtime/state/runtime";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { planProjectRemoval } from "@n9tools/client-runtime/state/projects";
+import { type EnvironmentId, type SidebarProjectGroupingMode } from "@n9tools/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -26,7 +26,7 @@ import { readLocalApi } from "../../localApi";
 import {
   derivePhysicalProjectKey,
   SCRATCH_PROJECT_TITLE,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,

@@ -1,24 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { PrimaryConnectionTarget } from "@t4tools/client-runtime/connection";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { PrimaryConnectionTarget } from "@n9tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import type { VcsListRefsInput, VcsRef } from "@t4tools/contracts";
+import type { VcsListRefsInput, VcsRef } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentPresentation } from "../../state/environments";
-import type { ProjectReadFileResult, ServerProvider } from "@t4tools/contracts";
+import type { ProjectReadFileResult, ServerProvider } from "@n9tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t4tools/client-runtime/environment";
-import { createModelSelection } from "@t4tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t4tools/contracts/settings";
+} from "@n9tools/client-runtime/environment";
+import { createModelSelection } from "@n9tools/shared/model";
+import { DEFAULT_UNIFIED_SETTINGS } from "@n9tools/contracts/settings";
 import {
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";

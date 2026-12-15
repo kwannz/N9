@@ -4,8 +4,8 @@ import {
   editIssueCommentDraft,
   finishIssueCommentPost,
   issueCommentDraftAtom,
-} from "@t4tools/client-runtime/state/issues";
-import type { EnvironmentId, IssueCommentAudience } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/issues";
+import type { EnvironmentId, IssueCommentAudience } from "@n9tools/contracts";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { Platform, View } from "react-native";

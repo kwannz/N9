@@ -8,8 +8,8 @@ export const config: VercelConfig = {
   },
   // Vercel's cached node_modules is linked to the workspace's .pnpm-store.
   installCommand:
-    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --filter '@t4tools/marketing...'",
-  buildCommand: "vp run --filter @t4tools/marketing build",
+    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --filter '@n9tools/marketing...'",
+  buildCommand: "vp run --filter @n9tools/marketing build",
   outputDirectory: "dist",
   // One URL per page: `/download/` and `/download` both served 200 before, which splits ranking signals.
   trailingSlash: false,

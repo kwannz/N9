@@ -1,9 +1,9 @@
 // 职责：等待审批的动态 workflow 运行卡：脚本名、来源路径、阶段清单、预算/规模徽章，以及 Once/Always/Deny。
 // 边界：只读 dynamicWorkflow.get 与 approve/deny 命令；运行状态以线程投影为准，卡片只在其 awaiting 时挂载。
 // 不变量：权限不足或无 runId 时不出操作按钮；Always 只在服务端说可记住时出现；阶段折叠保持原顺序。
-import type { DynamicWorkflowApprovalPhase, EnvironmentId } from "@t4tools/contracts";
-import { DynamicWorkflowRequestError } from "@t4tools/contracts";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+import type { DynamicWorkflowApprovalPhase, EnvironmentId } from "@n9tools/contracts";
+import { DynamicWorkflowRequestError } from "@n9tools/contracts";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";

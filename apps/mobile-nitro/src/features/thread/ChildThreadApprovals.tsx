@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ChildThreadApproval } from "@t4tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t4tools/contracts";
+import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 

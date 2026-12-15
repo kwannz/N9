@@ -1,4 +1,4 @@
-import type { AuthClientMetadata, AuthPairingLink } from "@t4tools/contracts";
+import type { AuthClientMetadata, AuthPairingLink } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";

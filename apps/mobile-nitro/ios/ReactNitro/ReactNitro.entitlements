@@ -14,7 +14,7 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.t4tools.nitrotrial</string>
+		<string>group.com.n9tools.nitrotrial</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>

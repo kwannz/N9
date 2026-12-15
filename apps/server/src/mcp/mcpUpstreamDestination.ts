@@ -8,7 +8,7 @@ const isLoopbackHost = (hostname: string): boolean => {
 };
 
 /**
- * Where T4 may send an upstream credential: HTTPS anywhere, plain HTTP only to this machine.
+ * Where N9 may send an upstream credential: HTTPS anywhere, plain HTTP only to this machine.
  * A URL with userinfo is refused, since fetch would turn it into another credential.
  */
 export const parseCredentialDestination = (text: string): URL | undefined => {

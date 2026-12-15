@@ -1,6 +1,6 @@
-import type { PullRequestReviewCommentDraft } from "@t4tools/contracts";
+import type { PullRequestReviewCommentDraft } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
-import { PullRequestReviewCommentDraft as CommentSchema } from "@t4tools/contracts";
+import { PullRequestReviewCommentDraft as CommentSchema } from "@n9tools/contracts";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & {
   readonly id: string;

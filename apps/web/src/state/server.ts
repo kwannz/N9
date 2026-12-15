@@ -8,16 +8,16 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerProvider,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   AVAILABLE_CONNECTION_STATE,
   presentConnectionState,
   type EnvironmentPresentation,
-} from "@t4tools/client-runtime/connection";
-import { createServerEnvironmentAtoms } from "@t4tools/client-runtime/state/server";
-import { createOutdatedServerUpdateCommand } from "@t4tools/client-runtime/state/outdatedServerUpdate";
-import { createEnvironmentServerConfigsAtom } from "@t4tools/client-runtime/state/shell";
-import { mergeWithDefaultKeybindings } from "@t4tools/shared/keybindings";
+} from "@n9tools/client-runtime/connection";
+import { createServerEnvironmentAtoms } from "@n9tools/client-runtime/state/server";
+import { createOutdatedServerUpdateCommand } from "@n9tools/client-runtime/state/outdatedServerUpdate";
+import { createEnvironmentServerConfigsAtom } from "@n9tools/client-runtime/state/shell";
+import { mergeWithDefaultKeybindings } from "@n9tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 

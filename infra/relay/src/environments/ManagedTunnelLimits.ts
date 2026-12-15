@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
-import { DEFAULT_MANAGED_TUNNEL_LIMIT, T4CHAT_PLAN_TUNNEL_LIMITS } from "@t4tools/contracts/relay";
+import { DEFAULT_MANAGED_TUNNEL_LIMIT, T4CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
 
 import * as RelayDb from "../db.ts";
 import {

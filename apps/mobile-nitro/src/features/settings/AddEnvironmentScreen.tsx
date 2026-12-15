@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t4tools/client-runtime/connection";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { hasRelayRoute } from "@n9tools/client-runtime/connection";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -48,7 +48,7 @@ export function AddEnvironmentScreen() {
       mountedRef.current = false;
     };
   }, []);
-  // A pairing link (`t4nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
+  // A pairing link (`n9nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);

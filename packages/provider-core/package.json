@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/provider-core",
+  "name": "@n9tools/provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -46,6 +46,10 @@
     "./server/handoffBudget": {
       "types": "./src/server/handoffBudget.ts",
       "import": "./src/server/handoffBudget.ts"
+    },
+    "./server/todoList": {
+      "types": "./src/server/todoList.ts",
+      "import": "./src/server/todoList.ts"
     },
     "./server/IdAllocator": {
       "types": "./src/server/IdAllocator.ts",
@@ -196,8 +200,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/shared": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

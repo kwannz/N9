@@ -1,9 +1,9 @@
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { threadGroups } from "@t4tools/client-runtime/state/thread-groups";
-import { canSnooze } from "@t4tools/client-runtime/state/thread-settled";
-import { resolveThreadCurrentPullRequestLink } from "@t4tools/client-runtime/thread-pull-requests";
-import type { TimestampFormat } from "@t4tools/contracts/settings";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { threadGroups } from "@n9tools/client-runtime/state/thread-groups";
+import { canSnooze } from "@n9tools/client-runtime/state/thread-settled";
+import { resolveThreadCurrentPullRequestLink } from "@n9tools/client-runtime/thread-pull-requests";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
@@ -16,7 +16,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ScopedProjectRef, ThreadGroup } from "@t4tools/contracts";
+import type { ScopedProjectRef, ThreadGroup } from "@n9tools/contracts";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,

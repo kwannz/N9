@@ -1,4 +1,4 @@
-import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   composerChipSizeSuffix,
   contextChipIcon,
@@ -8,7 +8,7 @@ import {
   UNAVAILABLE_CONTEXT_CHIP_PRESENTATION,
 } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
-import { formatComposerModelMention } from "@t4tools/client-runtime/composer-model-mentions";
+import { formatComposerModelMention } from "@n9tools/client-runtime/composer-model-mentions";
 import type {
   SelectableMarkdownModel,
   SelectableMarkdownSkill,
@@ -16,9 +16,9 @@ import type {
 import {
   formatComposerContextHref,
   parseComposerContextHref,
-} from "@t4tools/shared/composerContextReferences";
-import { hasThreadLinks, parseThreadLinkHref } from "@t4tools/shared/threadLinks";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t4tools/shared/markdownLinks";
+} from "@n9tools/shared/composerContextReferences";
+import { hasThreadLinks, parseThreadLinkHref } from "@n9tools/shared/threadLinks";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@n9tools/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
   href: string,

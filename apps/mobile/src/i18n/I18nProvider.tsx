@@ -1,4 +1,4 @@
-import { resolveLocaleSelection } from "@t4tools/client-runtime/locales";
+import { resolveLocaleSelection } from "@n9tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";

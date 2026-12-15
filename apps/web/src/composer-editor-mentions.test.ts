@@ -1,5 +1,5 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t4tools/contracts";
-import { serializeAssistantCitation } from "@t4tools/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@n9tools/contracts";
+import { serializeAssistantCitation } from "@n9tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -6,7 +6,7 @@ import {
   T4_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
-} from "@t4tools/shared/themePalettes";
+} from "@n9tools/shared/themePalettes";
 import {
   readDefaultMobileThemeVariables,
   readGeneratedMobileThemeVariables,

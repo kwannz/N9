@@ -1,6 +1,6 @@
-import type { DesktopSshPasswordPromptRequest } from "@t4tools/contracts";
-import { DesktopSshPasswordPromptResolutionInputSchema } from "@t4tools/contracts";
-import type { SshPasswordRequest } from "@t4tools/ssh/auth";
+import type { DesktopSshPasswordPromptRequest } from "@n9tools/contracts";
+import { DesktopSshPasswordPromptResolutionInputSchema } from "@n9tools/contracts";
+import type { SshPasswordRequest } from "@n9tools/ssh/auth";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -190,7 +190,7 @@ export class DesktopSshPasswordPrompts extends Context.Service<
       input: DesktopSshPasswordPromptResolutionInput,
     ) => Effect.Effect<void, DesktopSshPasswordPromptResolveError>;
   }
->()("@t4tools/desktop/ssh/DesktopSshPasswordPrompts") {}
+>()("@n9tools/desktop/ssh/DesktopSshPasswordPrompts") {}
 
 interface PendingSshPasswordPrompt {
   readonly requestId: string;

@@ -1,4 +1,4 @@
-// 职责：T4 Harness 的运行模式、严格度排序与 auto 归一化。
+// 职责：N9 Harness 的运行模式、严格度排序与 auto 归一化。
 // 边界：纯数据与纯函数，不读环境变量、不依赖 Pi 类型。
 // 不变量：auto 与未知值一律归为 approval-required（fail closed）；排序越靠后自主权越大。
 
@@ -18,7 +18,7 @@ const MODE_RANK: Record<T4HarnessRuntimeMode, number> = {
 };
 
 /**
- * 线程模式与托管上限都走这里。Pi 把 `auto` 当审批模式，但 T4 Harness 不提供 auto；
+ * 线程模式与托管上限都走这里。Pi 把 `auto` 当审批模式，但 N9 Harness 不提供 auto；
  * 未知值同样降为 approval-required，避免拼写错误变成放行。
  */
 export function normalizeT4HarnessRuntimeMode(

@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -32,4 +32,4 @@ export class ThreadSnapshotLoader extends Context.Service<
       options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
   }
->()("@t4tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}
+>()("@n9tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}

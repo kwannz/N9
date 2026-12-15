@@ -1,4 +1,4 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -19,7 +19,7 @@ const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_user
 export const APPARMOR_PROFILE_PATH = "/etc/apparmor.d/t4-chrome-headless-shell";
 
 /** Match Ubuntu's Chrome profile; unconfined adds nothing beyond userns. */
-export const APPARMOR_PROFILE = `# Written by \`t4 browser setup\`: lets T4's headless browser use Chrome's sandbox.
+export const APPARMOR_PROFILE = `# Written by \`t4 browser setup\`: lets N9's headless browser use Chrome's sandbox.
 abi <abi/4.0>,
 include <tunables/global>
 
@@ -75,7 +75,7 @@ export class PreviewBrowserRootError extends Schema.TaggedError<PreviewBrowserRo
   {},
 ) {
   override get message(): string {
-    return "N9 server is running as root; Chrome's sandbox cannot start. Run N9 as a nonroot user. Otherwise set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the N9 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T4CODE_SERVER_BROWSER_SANDBOX=0 t4 serve`. Systemd: add `Environment=T4CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t4 browser setup` cannot fix root sandboxing.";
+    return "N9 server is running as root; Chrome's sandbox cannot start. Run N9 as a nonroot user. Otherwise set `N9_SERVER_BROWSER_SANDBOX=0` in the N9 server's environment and restart the server; this disables Chrome's sandbox. Manual: `N9_SERVER_BROWSER_SANDBOX=0 n9 serve`. Systemd: add `Environment=N9_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `n9 browser setup` cannot fix root sandboxing.";
   }
 }
 

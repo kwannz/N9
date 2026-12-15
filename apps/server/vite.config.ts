@@ -83,7 +83,7 @@ export default mergeConfig(
       tasks: {
         build: {
           command: "node scripts/cli.ts build",
-          dependsOn: ["@t4tools/web#build"],
+          dependsOn: ["@n9tools/web#build"],
           cache: false,
         },
       },

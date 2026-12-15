@@ -4,7 +4,7 @@
  * 不变量：没有投影组时仍展示脚本；用量只在投影报告了 token 时出现。
  */
 import { T, useGT, useMessages } from "gt-react";
-import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
+import type { SideThreadOpenIntent } from "@n9tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -13,14 +13,14 @@ import {
   workflowOpeningHeadline,
   type RuntimeSubagent,
   type WorkflowOpening,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import type {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProvider,
-} from "@t4tools/contracts";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/contracts";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 

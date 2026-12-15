@@ -13,7 +13,7 @@ import {
   type PullRequestListInput,
   type PullRequestListEntry,
   type PullRequestRefreshSignal,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";

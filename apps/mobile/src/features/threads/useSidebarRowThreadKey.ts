@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey } from "@t4tools/client-runtime/environment";
-import { resolveListedAncestorThreadRef } from "@t4tools/client-runtime/state/threads";
+import { parseScopedThreadKey } from "@n9tools/client-runtime/environment";
+import { resolveListedAncestorThreadRef } from "@n9tools/client-runtime/state/threads";
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";

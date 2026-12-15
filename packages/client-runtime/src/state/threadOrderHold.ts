@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- the hold re-reads the list's sections at the wall clock, like the list.
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { deadlineStore, minuteTick } from "../clock.ts";

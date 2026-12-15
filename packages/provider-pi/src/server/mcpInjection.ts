@@ -1,12 +1,12 @@
-// 职责：解析 Pi 启动参数、构建 RPC 启动命令，并落盘 T4 MCP 扩展。
+// 职责：解析 Pi 启动参数、构建 RPC 启动命令，并落盘 N9 MCP 扩展。
 // 边界：只做参数/环境与缓存文件准备；不启动 Pi 进程，不实现 MCP 协议或扩展本体。
-// 不变量：T4 保留参数一律拒绝；扩展落盘原子替换；短生命周期压缩扩展按文件名精确识别。
-import { trimUnescapedCliArgEdges } from "@t4tools/contracts";
-import { tokenizeCliArgs } from "@t4tools/shared/cliArgs";
+// 不变量：N9 保留参数一律拒绝；扩展落盘原子替换；短生命周期压缩扩展按文件名精确识别。
+import { trimUnescapedCliArgEdges } from "@n9tools/contracts";
+import { tokenizeCliArgs } from "@n9tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import type { McpProviderSessionConfig } from "@t4tools/provider-core/server/mcpSession";
+import type { McpProviderSessionConfig } from "@n9tools/provider-core/server/mcpSession";
 import {
   PI_T4_MCP_EXTENSION_FILENAME,
   PI_T4_MCP_EXTENSION_SOURCE,
@@ -268,13 +268,13 @@ export function buildPiRpcLaunch(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
-  // Flavor extensions (T4 Harness); loaded after T4's bridge and never in short-lived helpers.
+  // Flavor extensions (N9 Harness); loaded after N9's bridge and never in short-lived helpers.
   readonly extraExtensions?: ReadonlyArray<string> | undefined;
   // Explicit extensions still loaded while auto-discovery is disabled (compaction copy only).
   readonly shortLivedExtensions?: ReadonlyArray<string> | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
-  // T4 stops these processes as soon as they answer. They run --offline because Pi's startup
+  // N9 stops these processes as soon as they answer. They run --offline because Pi's startup
   // catalog refresh renews expired OAuth tokens, and a stop mid-request loses the rotated one.
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
@@ -333,7 +333,7 @@ export function buildPiRpcLaunch(input: {
     }
   }
   const environment = { ...input.environment };
-  // MCP credentials belong to this T4 session; discard inherited server/parent credentials.
+  // MCP credentials belong to this N9 session; discard inherited server/parent credentials.
   delete environment[T4_MCP_URL_ENV];
   delete environment[T4_MCP_BEARER_ENV];
   delete environment[T4_MCP_BROWSER_TOOLS_ENV];

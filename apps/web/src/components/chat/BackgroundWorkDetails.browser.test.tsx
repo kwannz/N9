@@ -6,9 +6,9 @@ import {
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import type { CommandOutputView } from "@t4tools/client-runtime/state/command-output";
-import { EMPTY_TERMINAL_OUTPUT } from "@t4tools/shared/terminalOutput";
+} from "@n9tools/contracts";
+import type { CommandOutputView } from "@n9tools/client-runtime/state/command-output";
+import { EMPTY_TERMINAL_OUTPUT } from "@n9tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

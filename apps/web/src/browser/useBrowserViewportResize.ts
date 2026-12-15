@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting, PreviewViewportSize } from "@t4tools/contracts";
+import type { PreviewViewportSetting, PreviewViewportSize } from "@n9tools/contracts";
 import {
   useEffect,
   useRef,

@@ -1,6 +1,6 @@
-import { errorDisplayMessage, thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
@@ -23,13 +23,13 @@ import {
   type DesktopWslState,
   EnvironmentId,
   resolveEnvironmentMachineKind,
-} from "@t4tools/contracts";
-import { orderPinnedEnvironmentsFirst } from "@t4tools/client-runtime/state/presentation";
+} from "@n9tools/contracts";
+import { orderPinnedEnvironmentsFirst } from "@n9tools/client-runtime/state/presentation";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
@@ -162,7 +162,7 @@ import {
   RevokeConnectDeviceDialog,
 } from "./RevokeConnectDeviceDialog";
 
-// Sessions T4 Connect minted for a device signed in to the linked account.
+// Sessions N9 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -783,7 +783,7 @@ function ConnectionsSettingsContent({
     }
   };
 
-  // Removing a T4 Connect route preserves account registration; use a separate dialog pointing to
+  // Removing an N9 Connect route preserves account registration; use a separate dialog pointing to
   // deregistration.
   const [pendingT4ConnectRemoval, setPendingT4ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
@@ -800,7 +800,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     if (confirmed === true) await removeSavedBackend(environment);
   };
 
-  // T4 Connect devices waiting for approval have their own list.
+  // N9 Connect devices waiting for approval have their own list.
   const visibleDesktopPairingLinks = desktopPairingLinks.filter(
     (pairingLink) => pairingLink.connectDeviceRequest === undefined,
   );
@@ -815,7 +815,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
   const [pendingConnectRevoke, setPendingConnectRevoke] =
     useState<ConnectDeviceRevokeRequest | null>(null);
-  // With approval off a revoked T4 Connect device signs straight back in, so offer to turn it
+  // With approval off a revoked N9 Connect device signs straight back in, so offer to turn it
   // on. Older servers have no such setting, and revoking there goes ahead as before.
   const connectApprovalOff =
     accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;

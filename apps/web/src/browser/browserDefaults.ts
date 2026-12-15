@@ -6,7 +6,7 @@ import {
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   ensureClientSettingsHydrated,

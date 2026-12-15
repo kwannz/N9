@@ -1,4 +1,4 @@
-import { parseNewThreadLink } from "@t4tools/client-runtime/prompt-links";
+import { parseNewThreadLink } from "@n9tools/client-runtime/prompt-links";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

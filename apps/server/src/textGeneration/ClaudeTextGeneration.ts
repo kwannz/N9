@@ -8,21 +8,21 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { type ClaudeSettings, TextGenerationError } from "@t4tools/contracts";
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
-import { deepMerge } from "@t4tools/shared/Struct";
+import { type ClaudeSettings, TextGenerationError } from "@n9tools/contracts";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { deepMerge } from "@n9tools/shared/Struct";
 
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
   toJsonSchemaObject,
-} from "@t4tools/provider-core/server/textGenerationUtils";
+} from "@n9tools/provider-core/server/textGenerationUtils";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,

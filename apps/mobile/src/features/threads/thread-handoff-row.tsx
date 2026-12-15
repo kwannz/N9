@@ -1,18 +1,18 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
-} from "@t4tools/client-runtime/handoff";
-import { resolveModelShortName } from "@t4tools/client-runtime/provider-clients";
+} from "@n9tools/client-runtime/handoff";
+import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "@t4tools/client-runtime/state/provider-instance-display";
-import { resolveEnvironmentMachineKind } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/provider-instance-display";
+import { resolveEnvironmentMachineKind } from "@n9tools/contracts";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -20,7 +20,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   ProviderInstanceId,
   ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useMemo } from "react";

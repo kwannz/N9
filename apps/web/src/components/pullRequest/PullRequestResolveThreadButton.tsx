@@ -3,8 +3,8 @@ import type {
   PullRequestDetailView,
   PullRequestRef,
   PullRequestConversationThread,
-} from "@t4tools/contracts";
-import { canResolvePullRequestThread } from "@t4tools/client-runtime/pull-request-editing";
+} from "@n9tools/contracts";
+import { canResolvePullRequestThread } from "@n9tools/client-runtime/pull-request-editing";
 import { msg, useGT } from "gt-react";
 import { useState } from "react";
 

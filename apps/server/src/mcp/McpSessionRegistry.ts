@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId } from "@t4tools/contracts";
+import { ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -11,8 +11,8 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
-import { routineSpan } from "@t4tools/shared/observability";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
+import { routineSpan } from "@n9tools/shared/observability";
 
 export interface McpCredentialRequest {
   readonly threadId: ThreadId;

@@ -4,10 +4,10 @@ import {
   connectReachabilityHelpUrl,
   type EnvironmentConnectReachability,
   formatConnectReachable,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
-import { readTailscaleExitNode, type TailscaleExitNode } from "@t4tools/tailscale";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
+import { readTailscaleExitNode, type TailscaleExitNode } from "@n9tools/tailscale";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -87,14 +87,14 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart N9. If it stays, run `t4 connect` again.";
+  const restart = "Restart N9. If it stays, run `n9 connect` again.";
 
   if (!facts.managedTunnelConfigured) {
-    // A running server reads the link `t4 connect` stores only at startup.
+    // A running server reads the link `n9 connect` stores only at startup.
     return fail(
       "not_linked",
       "The server has not set up an N9 Connect tunnel.",
-      "Run `t4 connect`, then restart N9 so it applies the link.",
+      "Run `n9 connect`, then restart N9 so it applies the link.",
     );
   }
   if (connector === null) {
@@ -158,7 +158,7 @@ export function classifyReachability(
     return fail(
       "dns_failed",
       "The N9 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). N9 Connect may have removed this environment.",
-      "Link this environment again. Turn N9 Connect off and on in Settings > Sharing & access, or run `t4 connect link` and then restart N9.",
+      "Link this environment again. Turn N9 Connect off and on in Settings > Sharing & access, or run `n9 connect link` and then restart N9.",
     );
   }
   if (status !== null) {
@@ -246,7 +246,7 @@ const canOpenTcp = (host: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
-/** Turning T4 Connect off and on stores the same config again but starts a new connector. */
+/** Turning N9 Connect off and on stores the same config again but starts a new connector. */
 export interface CheckedTunnel {
   readonly configured: boolean;
   readonly connectorPid: number | null;
@@ -497,7 +497,7 @@ const make = Effect.gen(function* () {
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
     }
-    // Without T4 Connect nothing measures reachability, so a running server counts. A machine
+    // Without N9 Connect nothing measures reachability, so a running server counts. A machine
     // that sleeps runs no check, and that leaves the gap.
     if (result.status === "reachable" || result.cause === "not_linked") {
       yield* saveUptime(secrets);

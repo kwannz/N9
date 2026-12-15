@@ -1,13 +1,13 @@
 // 职责：Web 端桌面更新状态到按钮/提示/发布链接的纯展示逻辑。
 // 边界：只读 DesktopUpdateState 与构建期仓库/Feed 配置；不构成 RPC，不写状态。
 // 不变量：版本与链接始终经过合法性校验；未配置仓库时回退到共享受信 Generic Feed 地址。
-import { desktopTrackMismatchText } from "@t4tools/client-runtime/state/server";
+import { desktopTrackMismatchText } from "@n9tools/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t4tools/contracts";
-import { DEFAULT_RELEASE_FEED_URL, desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
+} from "@n9tools/contracts";
+import { DEFAULT_RELEASE_FEED_URL, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";

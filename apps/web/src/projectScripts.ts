@@ -5,8 +5,8 @@ import {
   type ProjectId,
   type ProjectScript,
   type ServerSettings,
-} from "@t4tools/contracts";
-import { resolveProjectScripts } from "@t4tools/shared/projectScripts";
+} from "@n9tools/contracts";
+import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 

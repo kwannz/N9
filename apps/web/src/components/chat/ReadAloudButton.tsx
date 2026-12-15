@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
 import { useClientSettings } from "../../hooks/useSettings";
-import { readAloudButtonAction } from "@t4tools/client-runtime/read-aloud";
+import { readAloudButtonAction } from "@n9tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

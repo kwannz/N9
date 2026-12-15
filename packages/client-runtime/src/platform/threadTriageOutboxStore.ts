@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -88,7 +88,7 @@ export function makeThreadTriageOutboxStore(
 }
 
 export class ThreadTriageOutboxStore extends Context.Reference<ThreadTriageOutboxStoreShape>(
-  "@t4tools/client-runtime/state/ThreadTriageOutboxStore",
+  "@n9tools/client-runtime/state/ThreadTriageOutboxStore",
   {
     defaultValue: () => {
       let value: string | null = null;

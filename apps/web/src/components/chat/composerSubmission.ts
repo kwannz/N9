@@ -1,5 +1,5 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t4tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t4tools/shared/assistantCitations";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@n9tools/contracts";
+import { expandAssistantCitationsForProvider } from "@n9tools/shared/assistantCitations";
 import { msg, plural, part } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";

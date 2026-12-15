@@ -1,7 +1,7 @@
 // 职责：按成员展示工作账本里的未完成事项：欠答复、等答复与收到的未回应移交。
 // 边界：只渲染服务端派生的 RoomWorkLedger；不在客户端推断谁欠谁。
 // 不变量：账本未加载时不说“全都追平了”；没有未完成事项的成员不显示；被移除成员不会出现。
-import type { RoomMember, RoomWorkLedger, RoomWorkItem } from "@t4tools/contracts";
+import type { RoomMember, RoomWorkLedger, RoomWorkItem } from "@n9tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 
 import { groupWorkLedger, type WorkLedgerGroup } from "./roomContext.logic";

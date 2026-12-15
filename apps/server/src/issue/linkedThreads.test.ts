@@ -1,4 +1,4 @@
-import { IssueTrackerKind } from "@t4tools/contracts";
+import { IssueTrackerKind } from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

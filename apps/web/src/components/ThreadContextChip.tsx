@@ -1,8 +1,8 @@
 // 职责：渲染线程上下文 chip，链接到目标线程并展示项目与标题。
 // 边界：只读取线程/项目元数据与路由；不负责右侧面板内容渲染。
 // 不变量：列表与链接使用 quiet shell，避免流式时间戳变化触发无效重渲染。
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import type { ThreadContextRecord, ProjectId } from "@t4tools/contracts";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import type { ThreadContextRecord, ProjectId } from "@n9tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";

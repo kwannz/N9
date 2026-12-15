@@ -1,9 +1,9 @@
-import type { ConnectionTarget } from "@t4tools/client-runtime/connection";
+import type { ConnectionTarget } from "@n9tools/client-runtime/connection";
 import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 

@@ -21,7 +21,7 @@ import {
   normalizeBlockerKeys,
   parseBlockerKeyText,
   toggleBlockerKey,
-} from "@t4tools/shared/issueDependencies";
+} from "@n9tools/shared/issueDependencies";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 

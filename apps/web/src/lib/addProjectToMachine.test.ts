@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@n9tools/contracts";
 import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -11,7 +11,7 @@ const { clonesAtom, startReply, startHandled } = vi.hoisted(() => ({
   startHandled: { resolve: () => {} },
 }));
 
-vi.mock("@t4tools/client-runtime/state/runtime", async () => {
+vi.mock("@n9tools/client-runtime/state/runtime", async () => {
   const { AsyncResult } = await import("effect/reactivity");
   return {
     executeAtomQuery: vi.fn(),

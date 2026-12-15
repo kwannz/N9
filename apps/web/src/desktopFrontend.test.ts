@@ -11,7 +11,7 @@ import {
   DESKTOP_FRONTEND_WATCH_PATH,
   desktopViteClient,
   frontendProof,
-} from "@t4tools/shared/devProxy";
+} from "@n9tools/shared/devProxy";
 import { createServer } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 

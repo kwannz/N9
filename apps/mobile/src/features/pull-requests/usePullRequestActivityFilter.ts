@@ -7,7 +7,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   DEFAULT_ACTIVITY_FILTER,
   type ActivityFilter,
-} from "@t4tools/client-runtime/pull-request-activity-filter";
+} from "@n9tools/client-runtime/pull-request-activity-filter";
 
 const SHOW_EVERYTHING: PullRequestActivityVisibility = { bots: true, resolved: true };
 

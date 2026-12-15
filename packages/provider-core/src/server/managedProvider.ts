@@ -2,8 +2,8 @@ import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerProvider,
   ServerSettingsError,
-} from "@t4tools/contracts";
-import { resolveServerBackgroundActivitySettings } from "@t4tools/shared/backgroundActivitySettings";
+} from "@n9tools/contracts";
+import { resolveServerBackgroundActivitySettings } from "@n9tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

@@ -9,10 +9,10 @@ import {
   t4OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
-describe("T4 device instructions", () => {
+describe("N9 device instructions", () => {
   it.each([
-    ["device", "## T4 devices"],
-    ["browser", "## T4 browser"],
+    ["device", "## N9 devices"],
+    ["browser", "## N9 browser"],
   ] as const)(
     "reach OpenCode and Cursor only when the session holds %s access",
     (tool, heading) => {
@@ -97,7 +97,7 @@ describe("T4 device instructions", () => {
         state: next,
         previousState: state,
       });
-      assert.equal(text.includes("## T4 browser"), hasBrowserTools);
+      assert.equal(text.includes("## N9 browser"), hasBrowserTools);
       assert.equal(
         t4AcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
         "Again.",
@@ -108,7 +108,7 @@ describe("T4 device instructions", () => {
           state,
           previousState: { ...state, hasBrowserTools: true },
         }),
-        "## T4 browser",
+        "## N9 browser",
       );
     }
     assert.include(withDevices, T4_CODE_DEVICE_TOOL_INSTRUCTIONS);
@@ -116,7 +116,7 @@ describe("T4 device instructions", () => {
       t4AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(t4AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T4 devices");
+    assert.notInclude(t4AcpPromptWithInstructions({ prompt: "Hi.", state }), "## N9 devices");
     const withProxy = t4AcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },

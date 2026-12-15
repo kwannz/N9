@@ -1,4 +1,4 @@
-import { windowsPowerShellPath } from "@t4tools/shared/windowsSystem";
+import { windowsPowerShellPath } from "@n9tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 

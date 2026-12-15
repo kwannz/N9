@@ -1,6 +1,6 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type MessageId, type RunId } from "@t4tools/contracts";
-import { CHAT_LIST_ANCHOR_OFFSET } from "@t4tools/shared/chatList";
+import { type MessageId, type RunId } from "@n9tools/contracts";
+import { CHAT_LIST_ANCHOR_OFFSET } from "@n9tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
 import {
   type SetStateAction,
@@ -35,9 +35,9 @@ import {
   shouldReleaseTimelineAnchorForToolActivity,
 } from "../ChatView.logic";
 import type { Dispatch, RefObject } from "react";
-import type { ThreadStructure } from "@t4tools/client-runtime/state/shell";
-import type { deriveThreadActivityRun } from "@t4tools/client-runtime/state/thread-execution";
-import type { EnvironmentThreadStatus } from "@t4tools/client-runtime/state/threads";
+import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
+import type { deriveThreadActivityRun } from "@n9tools/client-runtime/state/thread-execution";
+import type { EnvironmentThreadStatus } from "@n9tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
 
 interface TimelineAnchor {

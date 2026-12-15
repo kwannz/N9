@@ -2,14 +2,14 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
-} from "@t4tools/contracts";
-import { causeErrorTag } from "@t4tools/shared/observability";
+} from "@n9tools/contracts";
+import { causeErrorTag } from "@n9tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
@@ -27,9 +27,10 @@ const mergeProviderModels = (
   ];
 };
 
+// Clients default new threads to the first healthy driver here, so Claude Code leads.
 const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
-  "codex",
   "claudeAgent",
+  "codex",
   "cursor",
   "opencode",
   "antigravity",

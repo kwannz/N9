@@ -325,7 +325,7 @@ describe("headlessServeOutput", () => {
         [
           "N9 server is ready.",
           "Connection string: http://127.0.0.1:3773",
-          "Run `t4 pair` on this machine to connect a device.",
+          "Run `n9 pair` on this machine to connect a device.",
           "",
         ].join("\n"),
       );

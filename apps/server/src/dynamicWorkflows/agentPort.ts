@@ -1,14 +1,14 @@
 /**
- * 职责：把动态 workflow 的 agent() 接到 T4 子线程：启动、停滞重来、用量上限、结构化结果。
+ * 职责：把动态 workflow 的 agent() 接到 N9 子线程：启动、停滞重来、用量上限、结构化结果。
  * 边界：只经 WorkflowAgents 进出线程域；不执行脚本，也不让脚本影响审批。
  * 不变量：子线程模式封顶于发起线程（I32）；停滞最多重来 5 次；结构化校验最多 maxSchemaAttempts 次；
  *          effort 仅在模型声明该档位时下发，agentType 未解析时绝不启动子线程。
  */
-import { RuntimeMode, isRuntimeModeAbove } from "@t4tools/contracts";
+import { RuntimeMode, isRuntimeModeAbove } from "@n9tools/contracts";
 import type {
   OrchestrationV2ProviderFailureClass,
   ProviderOptionDescriptor,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   AgentOptions,
   AgentOutcome,
@@ -16,8 +16,8 @@ import type {
   AgentRequest,
   AgentUsage,
   JsonValue,
-} from "@t4tools/dynamic-workflow/hooks";
-import { validateJsonSchema } from "@t4tools/dynamic-workflow/schemaCheck";
+} from "@n9tools/dynamic-workflow/hooks";
+import { validateJsonSchema } from "@n9tools/dynamic-workflow/schemaCheck";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -96,7 +96,7 @@ export interface AgentTypeDefinition {
   readonly name: string;
   readonly body: string;
   readonly model?: string | undefined;
-  /** 文件里的工具限制；T4 目前没有能强制执行它的 provider，因此这类类型直接失败。 */
+  /** 文件里的工具限制；N9 目前没有能强制执行它的 provider，因此这类类型直接失败。 */
   readonly toolRestrictions?: ReadonlyArray<string> | undefined;
 }
 

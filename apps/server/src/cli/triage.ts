@@ -4,9 +4,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t4tools/shared/windowsSystem";
-import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
+import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";

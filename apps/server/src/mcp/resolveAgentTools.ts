@@ -9,15 +9,15 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ThreadToolOverrides,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   applyThreadToolOverrides,
   isSkillDisabled,
   isT4McpServer,
-} from "@t4tools/shared/agentTools";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/shared/agentTools";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@t4tools/provider-core/server/mcpSession";
+import type { McpProviderSessionTools } from "@n9tools/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -37,7 +37,7 @@ export function resolveAgentTools(
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  // A server T4 itself gives the agent has its own switch; the list only reaches the agent's own.
+  // A server N9 itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(
     (name) => !isT4McpServer(settings, name),
   );
@@ -69,7 +69,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
 /**
  * What a thread's sessions get, for a client to show. Skills come from the
  * providers' own scans; one a provider's config already turns off is left out,
- * since T4 can only add "off" rules.
+ * since N9 can only add "off" rules.
  */
 export function listAgentTools(input: {
   readonly settings: ServerSettings;

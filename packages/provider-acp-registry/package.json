@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/provider-acp-registry",
+  "name": "@n9tools/provider-acp-registry",
   "private": true,
   "type": "module",
   "exports": {
@@ -32,17 +32,17 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-acp": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "@noble/hashes": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-acp": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t4tools/provider-testing": "workspace:*",
+    "@n9tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

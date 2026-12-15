@@ -1,6 +1,6 @@
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { T4McpToolSummaryAction } from "@t4tools/shared/t4McpToolPresentation";
+import type { T4McpToolSummaryAction } from "@n9tools/shared/t4McpToolPresentation";
 
 export interface T4ToolSummaryCall {
   readonly input: unknown;

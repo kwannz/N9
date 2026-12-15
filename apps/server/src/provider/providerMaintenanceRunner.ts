@@ -6,10 +6,10 @@ import {
   type ServerProvider,
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
-} from "@t4tools/contracts";
-import { stripAppImageRuntimeEnv } from "@t4tools/shared/appImageRuntimeEnv";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -38,10 +38,10 @@ import {
   resolveLatestProviderUpdateAction,
   resolveLatestProviderVersion,
   type ProviderMaintenanceCommandAction,
-} from "@t4tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t4tools/provider-core/server/ProviderLatestVersions";
-import type { ProviderMaintenanceCapabilities } from "@t4tools/provider-core/server/maintenanceResolver";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
+} from "@n9tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@n9tools/provider-core/server/ProviderLatestVersions";
+import type { ProviderMaintenanceCapabilities } from "@n9tools/provider-core/server/maintenanceResolver";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 
 const UPDATE_OUTPUT_MAX_BYTES = 10_000;

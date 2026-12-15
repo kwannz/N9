@@ -1,10 +1,10 @@
-// 职责：守住角色表/需求模型到分类端点的解析、T4 Harness 与通用 Provider 分类适配器。
+// 职责：守住角色表/需求模型到分类端点的解析、N9 Harness 与通用 Provider 分类适配器。
 // 边界：纯解析测试与假 fetch/假文本生成测试，不触真实网络；分类调用本身由 autoRoute 注入假分类器覆盖。
 // 不变量：解析不到就不路由，绝不把任务发给未登记的端点或模型；强制模式始终使用 ROUTE_SYSTEM_FORCED。
 
-import type { ServerSettings } from "@t4tools/contracts";
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import type { ServerSettings } from "@n9tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -80,7 +80,7 @@ const targetSettings = (input: {
 };
 
 describe("process classifier target", () => {
-  it("resolves the judgment model on an enabled T4 Harness instance", () => {
+  it("resolves the judgment model on an enabled N9 Harness instance", () => {
     const resolved = classifierTargetFor(settings({}), model);
     expect(resolved?.instanceId).toBe("harness");
     expect(resolved?.target).toMatchObject({

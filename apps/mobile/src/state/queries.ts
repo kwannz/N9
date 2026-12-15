@@ -1,17 +1,17 @@
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
-} from "@t4tools/shared/composerPullRequestMatches";
-import { foldPullRequestCompletionSearch } from "@t4tools/shared/pullRequestComposerTrigger";
-import { resolveFilesystemReadAccess } from "@t4tools/client-runtime/state/filesystem";
+} from "@n9tools/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@n9tools/shared/pullRequestComposerTrigger";
+import { resolveFilesystemReadAccess } from "@n9tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t4tools/client-runtime/state/vcs";
+import { mergeBranchRefPages, type VcsRefTarget } from "@n9tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -20,7 +20,7 @@ import type {
   VcsListRefsInput,
   VcsListRefsResult,
   VcsRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
@@ -30,13 +30,13 @@ import {
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
-} from "@t4tools/client-runtime/state/thread-search";
-import { trimAsciiWhitespace } from "@t4tools/contracts";
-import { messageSearchTokens } from "@t4tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t4tools/shared/String";
+} from "@n9tools/client-runtime/state/thread-search";
+import { trimAsciiWhitespace } from "@n9tools/contracts";
+import { messageSearchTokens } from "@n9tools/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@n9tools/shared/String";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { turnItemDetailRevision } from "@t4tools/client-runtime/work-log/item-detail";
+import { turnItemDetailRevision } from "@n9tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useMemo, useState } from "react";
@@ -52,7 +52,7 @@ import { composerPullRequests } from "./pull-requests";
 import {
   buildCheckpointDiffTargets,
   type CheckpointDiffTarget,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import { normalizeComposerPathSearchQuery } from "./queryTargets";
 
 const COMPOSER_PATH_SEARCH_DEBOUNCE_MS = 200;

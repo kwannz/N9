@@ -1,4 +1,4 @@
-import type { PullRequestReviewPosition } from "@t4tools/contracts";
+import type { PullRequestReviewPosition } from "@n9tools/contracts";
 
 import { HUNK_HEADER, headerPath } from "./pullRequestReviewGuideNormalize.ts";
 

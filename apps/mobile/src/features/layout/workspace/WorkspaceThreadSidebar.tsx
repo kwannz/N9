@@ -1,8 +1,8 @@
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use } from "react";
 

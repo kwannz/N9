@@ -7,12 +7,12 @@ import {
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   unlinkManagedRelayT4Chat,
-} from "@t4tools/client-runtime/relay";
+} from "@n9tools/client-runtime/relay";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
   runAtomCommand,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
   T4CHAT_PLAN_TUNNEL_LIMITS,
@@ -20,8 +20,8 @@ import {
   type RelayClientEnvironmentRecord,
   type RelayHostRequest,
   type RelayT4ChatLinkResponse,
-} from "@t4tools/contracts/relay";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/contracts/relay";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

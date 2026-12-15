@@ -1,5 +1,5 @@
-import { EnvironmentRegistry, removedWithRelay } from "@t4tools/client-runtime/connection";
-import { createRuntimeCommand } from "@t4tools/client-runtime/state/runtime";
+import { EnvironmentRegistry, removedWithRelay } from "@n9tools/client-runtime/connection";
+import { createRuntimeCommand } from "@n9tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";

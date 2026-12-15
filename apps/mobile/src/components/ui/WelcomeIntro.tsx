@@ -11,7 +11,7 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from "react-native-reanimated";
-import { brandSkyAt, skyTint, watchBrandSky } from "@t4tools/shared/brandSky";
+import { brandSkyAt, skyTint, watchBrandSky } from "@n9tools/shared/brandSky";
 import {
   contentOpacity,
   duration,
@@ -19,7 +19,7 @@ import {
   layers,
   maxLoadWait,
   motion,
-} from "@t4tools/client-runtime/welcome-motion";
+} from "@n9tools/client-runtime/welcome-motion";
 import { useAppActive } from "../../lib/appState";
 
 function SkyTint({ fallback = false }: { fallback?: boolean }) {

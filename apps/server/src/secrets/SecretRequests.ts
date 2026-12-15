@@ -11,8 +11,8 @@ import {
   type SecretReference,
   type SecretRequestAnswerInput,
   type ThreadId,
-} from "@t4tools/contracts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+} from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

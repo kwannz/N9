@@ -1,4 +1,4 @@
-import { clampMcpAppHeight } from "@t4tools/shared/mcpApp";
+import { clampMcpAppHeight } from "@n9tools/shared/mcpApp";
 
 export const MCP_APP_INLINE_MAX_HEIGHT = 420;
 

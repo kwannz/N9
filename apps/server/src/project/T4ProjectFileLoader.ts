@@ -6,8 +6,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { T4_PROJECT_FILE_NAME, type T4ProjectFile } from "@t4tools/contracts";
-import { T4ProjectFileFromJson } from "@t4tools/shared/t4ProjectFile";
+import { T4_PROJECT_FILE_NAME, type T4ProjectFile } from "@n9tools/contracts";
+import { T4ProjectFileFromJson } from "@n9tools/shared/t4ProjectFile";
 
 const decodeT4ProjectFileJson = Schema.decodeEffect(T4ProjectFileFromJson);
 

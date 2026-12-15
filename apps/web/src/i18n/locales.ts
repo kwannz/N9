@@ -1,4 +1,4 @@
-import { orderSupportedLocales, resolveLocale } from "@t4tools/client-runtime/locales";
+import { orderSupportedLocales, resolveLocale } from "@n9tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 

@@ -8,9 +8,9 @@ import {
   CommandId,
   EnvironmentId,
   type ServerLifecycleStreamEvent,
-} from "@t4tools/contracts";
-import { DEFAULT_SIGNAL_EXPORT } from "@t4tools/shared/observability";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
+} from "@n9tools/contracts";
+import { DEFAULT_SIGNAL_EXPORT } from "@n9tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Effect from "effect/Effect";
@@ -55,7 +55,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
 it.effect.each([
-  "disabled-codex",
+  "disabled-claude",
   "disabled-default",
   "launch-failure",
   "project-failure",
@@ -64,7 +64,7 @@ it.effect.each([
   Effect.gen(function* () {
     const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
-      scenario === "disabled-default" ? "custom" : "codex",
+      scenario === "disabled-default" ? "custom" : "claudeAgent",
     );
     const events: ServerLifecycleStreamEvent[] = [];
     const recovery = {
@@ -144,7 +144,7 @@ it.effect.each([
             scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
           providerInstances: {
             [instanceId]: {
-              driver: ProviderDriverKind.make("codex"),
+              driver: ProviderDriverKind.make("claudeAgent"),
               enabled: false,
               config: {},
             },

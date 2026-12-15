@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- 看门狗需要真实墙钟唤醒宿主等待，本文件刻意不依赖 Effect runtime。
 /**
  * 职责：在 QuickJS-WASM 里执行 workflow 脚本，把 agent()/parallel()/workflow() 接到宿主端口并记录重放日志。
- * 边界：只依赖 quickjs-emscripten 与本地模块；不导入 T4 服务端、文件系统、网络或环境变量。
+ * 边界：只依赖 quickjs-emscripten 与本地模块；不导入 N9 服务端、文件系统、网络或环境变量。
  * 不变量：活跃代理不超并发上限；每个 handle 都 dispose；中断锁存后不再泵微任务；返回值单遍序列化。
  */
 import {

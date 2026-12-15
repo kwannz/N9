@@ -1,6 +1,6 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { EnvironmentShellStatus } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentThreadStatus } from "@t4tools/client-runtime/state/threads";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { EnvironmentShellStatus } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentThreadStatus } from "@n9tools/client-runtime/state/threads";
 import * as Option from "effect/Option";
 
 export function threadRouteIsHydrating(input: {

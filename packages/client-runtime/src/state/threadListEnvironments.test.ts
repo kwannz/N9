@@ -1,5 +1,5 @@
-import { EnvironmentId, type ServerConfig } from "@t4tools/contracts";
-import type { SnoozePresetSetting } from "@t4tools/contracts/settings";
+import { EnvironmentId, type ServerConfig } from "@n9tools/contracts";
+import type { SnoozePresetSetting } from "@n9tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 

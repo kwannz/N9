@@ -9,10 +9,10 @@ import {
   type ProcessExit,
   type SpawnedMspConnection,
 } from "@muse-code/sdk";
-import type { RuntimeMode } from "@t4tools/contracts";
-import { envTrampoline, supportsEnvChdir } from "@t4tools/shared/envTrampoline";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t4tools/shared/shell";
+import type { RuntimeMode } from "@n9tools/contracts";
+import { envTrampoline, supportsEnvChdir } from "@n9tools/shared/envTrampoline";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -161,7 +161,7 @@ export function museServeArgs(
 
 export function museInitializeParams(readOnly = false) {
   return {
-    clientInfo: { name: "t4_code", title: "T4", version: "1" },
+    clientInfo: { name: "t4_code", title: "N9", version: "1" },
     capabilities: { requestedCapabilities: readOnly ? [] : ["sessionMcp"] },
   };
 }

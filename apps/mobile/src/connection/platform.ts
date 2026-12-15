@@ -1,10 +1,10 @@
-import { ClientCapabilities, PlatformConnectionSource } from "@t4tools/client-runtime/platform";
+import { ClientCapabilities, PlatformConnectionSource } from "@n9tools/client-runtime/platform";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
   Wakeups,
-} from "@t4tools/client-runtime/connection";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t4tools/client-runtime/relay";
+} from "@n9tools/client-runtime/connection";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@n9tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";

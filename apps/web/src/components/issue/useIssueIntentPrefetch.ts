@@ -1,4 +1,4 @@
-import type { IssueRef } from "@t4tools/contracts";
+import type { IssueRef } from "@n9tools/contracts";
 
 import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { issueEnvironment } from "~/state/issues";

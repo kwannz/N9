@@ -1,4 +1,4 @@
-import type { ClientSettings, VoiceMicrophoneEntry } from "@t4tools/contracts";
+import type { ClientSettings, VoiceMicrophoneEntry } from "@n9tools/contracts";
 
 import type { BrowserMicrophone } from "./browserMicrophones";
 

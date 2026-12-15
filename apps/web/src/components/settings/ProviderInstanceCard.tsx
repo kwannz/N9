@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Fragment, useId, useState, type ReactElement, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   AuthProvidersManageScope,
   isProviderDriverKind,
@@ -39,7 +39,7 @@ import {
   type SecretReference,
   type ServerProvider,
   type ServerProviderModel,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -77,12 +77,12 @@ import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentScope } from "../../state/session";
-import { disallowedProviderMessage, isManagedDriverAllowed } from "@t4tools/contracts";
+import { disallowedProviderMessage, isManagedDriverAllowed } from "@n9tools/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type {
   ProviderClientDefinition,
   ProviderEnvironmentField,
-} from "@t4tools/provider-core/client";
+} from "@n9tools/provider-core/client";
 import {
   deriveProviderSettingsFields,
   ProviderSettingsForm,

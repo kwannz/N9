@@ -4,6 +4,9 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
+import { applyN9EnvAliases } from "@n9tools/shared/n9Env";
+
+import { legacyCliNotice } from "./cliName.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -52,6 +55,15 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  // Before anything reads the environment: N9_<X> wins over T4CODE_<X>, which children inherit.
+  applyN9EnvAliases(process.env);
+  const notice = legacyCliNotice({
+    argv: process.argv,
+    isExecutable: NodeSea.isSea(),
+    interactive: process.stderr.isTTY === true,
+  });
+  if (notice !== undefined) process.stderr.write(notice);
+
   // oxlint-disable-next-line t4code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and

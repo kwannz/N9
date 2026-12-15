@@ -1,6 +1,6 @@
-import { cutLineNoteStart } from "@t4tools/shared/diffCutLines";
-import { diffChangeMarker, findDiffExcerpt } from "@t4tools/shared/diffExcerpt";
-import { isFileReviewSectionId } from "@t4tools/shared/reviewCommentFormat";
+import { cutLineNoteStart } from "@n9tools/shared/diffCutLines";
+import { diffChangeMarker, findDiffExcerpt } from "@n9tools/shared/diffExcerpt";
+import { isFileReviewSectionId } from "@n9tools/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";

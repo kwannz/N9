@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t4tools/contracts";
-import * as RelayTracing from "@t4tools/shared/relayTracing";
+import type { ManagedPolicyDocument } from "@n9tools/contracts";
+import * as RelayTracing from "@n9tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -20,7 +20,7 @@ const tracesTo = (policy?: ManagedPolicyDocument) =>
     Effect.map(Option.isSome),
   );
 
-it.effect("never exports relay traces to T4 Connect", () =>
+it.effect("never exports relay traces to N9 Connect", () =>
   Effect.gen(function* () {
     assert.isFalse(yield* tracesTo());
     assert.isFalse(

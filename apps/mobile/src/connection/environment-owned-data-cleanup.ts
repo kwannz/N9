@@ -1,7 +1,7 @@
-import { safeErrorLogAttributes } from "@t4tools/client-runtime/errors";
-import { Persistence } from "@t4tools/client-runtime/platform";
-import { clearIssueCommentDraftsEnvironment } from "@t4tools/client-runtime/state/issues";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
+import { Persistence } from "@n9tools/client-runtime/platform";
+import { clearIssueCommentDraftsEnvironment } from "@n9tools/client-runtime/state/issues";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

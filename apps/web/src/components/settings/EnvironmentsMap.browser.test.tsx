@@ -1,5 +1,5 @@
-import { EnvironmentId, type PeerLinkSummary } from "@t4tools/contracts";
-import { PrimaryConnectionTarget } from "@t4tools/client-runtime/connection";
+import { EnvironmentId, type PeerLinkSummary } from "@n9tools/contracts";
+import { PrimaryConnectionTarget } from "@n9tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import { Option } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";

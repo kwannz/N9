@@ -1,11 +1,11 @@
-import { managedRuntimeModeDenial } from "@t4tools/client-runtime/contract-labels";
+import { managedRuntimeModeDenial } from "@n9tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type WorktreeSubmodules,
-} from "@t4tools/contracts";
-import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+} from "@n9tools/contracts";
+import { createModelSelection, pickModelSelection } from "@n9tools/shared/model";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 

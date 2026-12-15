@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
-} from "@t4tools/client-runtime/pull-request-list";
+} from "@n9tools/client-runtime/pull-request-list";
 import {
   EnvironmentId,
   ProjectId,
@@ -11,7 +11,7 @@ import {
   type PullRequestListEntry,
   type PullRequestListResult,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { mFallback } from "gt-i18n";
 
 import {

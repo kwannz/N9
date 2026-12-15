@@ -1,4 +1,4 @@
-name: Deploy T4 Connect relay
+name: Deploy N9 Connect relay
 
 on:
   push:

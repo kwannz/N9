@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { serverUpdateFailureText } from "@t4tools/client-runtime/state/server";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { serverUpdateFailureText } from "@n9tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
@@ -9,10 +9,10 @@ import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t4tools/client-runtime/contract-labels";
-import { sessionPermissionsUnavailableMessage } from "@t4tools/shared/authScopeOptions";
+} from "@n9tools/contracts";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { managedUpdatesDenial } from "@n9tools/client-runtime/contract-labels";
+import { sessionPermissionsUnavailableMessage } from "@n9tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";

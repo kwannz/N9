@@ -1,4 +1,4 @@
-import { EnvironmentId, type ThreadPullRequestLink } from "@t4tools/contracts";
+import { EnvironmentId, type ThreadPullRequestLink } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";

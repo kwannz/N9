@@ -3,9 +3,9 @@ import {
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
-import { modelSelectionsEqual } from "@t4tools/shared/model";
-import { runRanAfter } from "@t4tools/shared/orchestrationV2ThreadError";
+} from "@n9tools/contracts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
+import { runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
 
 /**
  * Clients hide pending queued messages, fold async answers into their question, and replace

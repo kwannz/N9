@@ -3,7 +3,7 @@ import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   toolOutputImages,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
@@ -11,7 +11,7 @@ import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t4tools/shared/toolActivity";
+} from "@n9tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -38,9 +38,9 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
-import { imageMimeTypeFromBytes } from "@t4tools/shared/image";
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
-import { pastedUrl } from "@t4tools/shared/oauthCallback";
+import { imageMimeTypeFromBytes } from "@n9tools/shared/image";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
+import { pastedUrl } from "@n9tools/shared/oauthCallback";
 import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
@@ -88,28 +88,28 @@ import type {
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import { parseCliArgs } from "@t4tools/shared/cliArgs";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
+import { parseCliArgs } from "@n9tools/shared/cliArgs";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
 import {
   claudeMcpToolName,
   claudeMcpToolNamePart,
   claudeMcpToolPrefix,
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
-} from "@t4tools/shared/mcpApp";
-import { AgentScope } from "@t4tools/shared/AgentScope";
+} from "@n9tools/shared/mcpApp";
+import { AgentScope } from "@n9tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { applyClaudePromptEffortPrefix } from "@t4tools/shared/model";
-import { quoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { applyClaudePromptEffortPrefix } from "@n9tools/shared/model";
+import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,
-} from "@t4tools/shared/claudeCompaction";
+} from "@n9tools/shared/claudeCompaction";
 import {
   type AgentFeedbackMode,
   type ChatAttachment,
@@ -158,7 +158,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
@@ -219,9 +219,10 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
-import { spawnAndCollect } from "@t4tools/provider-core/server/snapshotProbe";
-import { signalProcessGroup } from "@t4tools/provider-core/server/processGroup";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
+import { spawnAndCollect } from "@n9tools/provider-core/server/snapshotProbe";
+import { signalProcessGroup } from "@n9tools/provider-core/server/processGroup";
+import { todoListPlanStatus, todoListSteps } from "@n9tools/provider-core/server/todoList";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
@@ -243,48 +244,48 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
-import * as ProviderEventLoggers from "@t4tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import {
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
-import type { ManagedServerProvider } from "@t4tools/provider-core/server/snapshot";
+import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import {
   T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T4_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@t4tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t4tools/provider-core/server/runtimeInstructions";
+} from "@n9tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
-} from "@t4tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSession from "@t4tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+} from "@n9tools/provider-core/server/mcpToolPresentation";
+import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
   providerProcessExitGuidance,
-} from "@t4tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t4tools/provider-core/server/selectionTransition";
-import { providerMessageTextWithAttachmentPaths } from "@t4tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+} from "@n9tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
+import { providerMessageTextWithAttachmentPaths } from "@n9tools/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriverCreateInput,
-} from "@t4tools/provider-core/server/adapterDriver";
+} from "@n9tools/provider-core/server/adapterDriver";
 import {
   type BackgroundWorkReport,
   backgroundWorkNotification,
-} from "@t4tools/provider-core/server/notification";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+} from "@n9tools/provider-core/server/notification";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t4tools/provider-core/server/subagentProjection";
+} from "@n9tools/provider-core/server/subagentProjection";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
@@ -1309,7 +1310,7 @@ function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOu
 }
 
 /**
- * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases T4
+ * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases N9
  * can't list, and an alias may contain `__`, so any `mcp__` rule or wildcard may cover any MCP tool.
  * A false match only refuses a card's call, or asks first.
  */
@@ -1329,7 +1330,7 @@ function claudeRulesMayCoverMcpTools(
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T4's prompt, needs readable
+ * Card calls skip Claude's permission check, so `readOnlyHint`, which skips N9's prompt, needs readable
  * rules (null when not) with no ask or deny rule that may cover the tool.
  */
 function claudeMcpToolForApps(
@@ -1783,7 +1784,7 @@ const forkClaudeSessionInWorker = Effect.fn("forkClaudeSessionInWorker")(functio
 
 const CLAUDE_CAN_USE_TOOL_SHADOWED_WARNING = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 
-// query() warns when canUseTool meets bypassPermissions or bare allowedTools. T4 installs
+// query() warns when canUseTool meets bypassPermissions or bare allowedTools. N9 installs
 // canUseTool in every mode on purpose (AskUserQuestion, ask rules), so it is per-session noise.
 function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
   const emitWarning = process.emitWarning;
@@ -2684,7 +2685,7 @@ export function claudeQueryEnvironment(
 }
 
 // Claude Code's auto tool search sends every MCP schema in full while they fit under a share of the
-// context window, which T4's tools do on 1M models. auto:0 already means on and auto:100 off.
+// context window, which N9's tools do on 1M models. auto:0 already means on and auto:100 off.
 function claudeToolSearchOverride(value: string | undefined): "true" | undefined {
   if (value === undefined) return undefined;
   if (value === "auto") return "true";
@@ -2952,9 +2953,9 @@ export function makeClaudeQueryOptions(input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
-  /** The thread's T4 MCP session holds the `preview` capability. */
+  /** The thread's N9 MCP session holds the `preview` capability. */
   readonly browserToolsAvailable?: boolean;
-  /** The thread's T4 MCP session holds the `device` capability. */
+  /** The thread's N9 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
@@ -3102,7 +3103,7 @@ export function makeClaudeQueryOptions(input: {
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
-    // T4 names threads; a supplied title skips Claude's redundant naming request.
+    // N9 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
     permissionMode:
@@ -3259,7 +3260,7 @@ const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
  * Reads the --settings launch argument: a value starting with a brace is inline
  * JSON, anything else is a file path that expands a leading ~ and is otherwise
  * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath T4's own settings.
+ * makeClaudeQueryOptions merges the result beneath N9's own settings.
  */
 export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunchArgSettings")(
   function* (input: {
@@ -3317,13 +3318,13 @@ export const CLAUDE_READ_ONLY_T4_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t4-code__t4_submit_output",
 ];
 
-// The name this adapter registers T4's MCP server under, and so the one Claude gives for it.
+// The name this adapter registers N9's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T4_MCP_SERVER = "t4-code";
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T4_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
-// allowedTools pre-approves calls; tools controls availability. Pre-approve T4 tools for headless modes,
+// allowedTools pre-approves calls; tools controls availability. Pre-approve N9 tools for headless modes,
 // limited to annotated read-only tools in read-only sandboxes.
 
 export function claudeMcpQueryOverrides(input: {
@@ -4623,7 +4624,7 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     const sources = [resolved.effective, home, remote, launch].map(claudeBypassAvailability);
     const autoDisabledBy = new Set<ProviderRuntimeModeLimitReason>();
     if (claudeBypassAvailability(remote).autoDisabled) autoDisabledBy.add("managed-settings");
-    // T4's own launch arguments and a custom Claude home are the person's, like user settings.
+    // N9's own launch arguments and a custom Claude home are the person's, like user settings.
     if ([home, launch].some((source) => claudeBypassAvailability(source).autoDisabled)) {
       autoDisabledBy.add("user-settings");
     }
@@ -5550,7 +5551,7 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string;
   readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, T4's mode is the only one; Claude cannot switch it. */
+  /** Under an administrator's ceiling, N9's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
@@ -6608,37 +6609,6 @@ function claudeSdkUserInputAnswers(
   );
 }
 
-function claudeTodoSteps(input: unknown): ReadonlyArray<OrchestrationV2PlanStep> {
-  const value =
-    typeof input === "object" && input !== null && Reflect.get(input, "type") === "record"
-      ? Reflect.get(input, "value")
-      : input;
-  const todos =
-    typeof value === "object" && value !== null ? Reflect.get(value, "todos") : undefined;
-  if (!Array.isArray(todos)) return [];
-  return todos.flatMap((todo, index) => {
-    if (typeof todo !== "object" || todo === null) return [];
-    const text =
-      typeof Reflect.get(todo, "content") === "string"
-        ? String(Reflect.get(todo, "content")).trim()
-        : "";
-    if (text.length === 0) return [];
-    const nativeStatus = Reflect.get(todo, "status");
-    return [
-      {
-        id: `todo-${index}`,
-        text,
-        status:
-          nativeStatus === "completed"
-            ? "completed"
-            : nativeStatus === "in_progress"
-              ? "running"
-              : "pending",
-      },
-    ];
-  });
-}
-
 type ClaudeTaskList = ReadonlyMap<string, Omit<OrchestrationV2PlanStep, "id">>;
 
 function claudeTaskField(value: unknown, key: string): unknown {
@@ -6651,7 +6621,7 @@ function claudeTaskString(value: unknown, key: string): string | undefined {
 }
 
 // A Claude Code mod can hold a tool call until the user acts in its terminal
-// pane. T4 cannot provide the requested pane interaction.
+// pane. N9 cannot provide the requested pane interaction.
 // Passive panes never request focus and keep working.
 function claudeFocusRequestedPanePlugin(message: SDKMessage): string | null {
   if (message.type !== "system" || claudeTaskField(message, "subtype") !== "ui_panes") return null;
@@ -6769,7 +6739,7 @@ const claudeTaskListDirectory = Effect.fnUntraced(function* (
   return path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
 });
 
-// Sessions started before T4 set CLAUDE_CODE_TASK_LIST_ID keep their tasks under the session id.
+// Sessions started before N9 set CLAUDE_CODE_TASK_LIST_ID keep their tasks under the session id.
 const adoptClaudeSessionTaskList = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
@@ -6887,7 +6857,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             : session.gatewaySignInRequired(server),
         ),
       );
-  // `onElicitation` shows T4's own requests and passes on the person's answer to each.
+  // `onElicitation` shows N9's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -7376,8 +7346,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, OrchestrationV2ProviderThread>(),
         );
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
-        // The title T4 last applied to each native session, so a turn renames it only when the
-        // thread title changed. A native `/rename` T4 never applied survives later turns.
+        // The title N9 last applied to each native session, so a turn renames it only when the
+        // thread title changed. A native `/rename` N9 never applied survives later turns.
         const appliedSessionTitles = new Map<string, string>();
         // Claude's compaction point for sessions with no window configured, read from the live
         // session once per turn. Only background compaction uses it: token usage leaves it out.
@@ -9233,7 +9203,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       previous?.status !== "failed"
                     ? "cancelled"
                     : member.state === "stopped"
-                      ? // A single-agent stop is T4's control; Claude's native task has no such state.
+                      ? // A single-agent stop is N9's control; Claude's native task has no such state.
                         "cancelled"
                       : member.state;
             const settled = status !== "pending" && status !== "running";
@@ -10233,9 +10203,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
           const ordinal = yield* resolveItemOrdinal(input.context, projectionNativeItemId);
           const steps = [...(input.steps ?? [])];
-          const todoStatus = steps.every((step) => step.status === "completed")
-            ? "completed"
-            : "active";
+          const todoStatus = todoListPlanStatus(steps);
           const plan: OrchestrationV2PlanArtifact =
             input.kind === "todo_list"
               ? {
@@ -13863,7 +13831,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 context,
                 nativeItemId: toolUse.id,
                 kind: "todo_list",
-                steps: claudeTodoSteps(nativeToolInput),
+                steps: todoListSteps(nativeToolInput),
               }).pipe(Effect.orDie);
             }
             yield* ensureToolCallStarted({
@@ -14876,14 +14844,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // request was dismissed and may be asked another way.
             return { action: "cancel" } satisfies ElicitationResult;
           }
-          // T4's own tools leave what they ask with the thread's MCP session while they wait.
-          // A request is T4's when it is one of those, whatever a server calls itself.
+          // N9's own tools leave what they ask with the thread's MCP session while they wait.
+          // A request is N9's when it is one of those, whatever a server calls itself.
           const ownRequest =
             request.serverName === CLAUDE_T4_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
-          // T4 asks only when a person has to answer, so its own request is never answered
+          // N9 asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
           if (
             ownRequest === undefined &&
@@ -14897,7 +14865,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* releaseHeldRootFrames(context);
           }
 
-          // The SDK's requestId names this control request; T4 allocates its own
+          // The SDK's requestId names this control request; N9 allocates its own
           // runtime request id from it.
           const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
           const artifacts = yield* buildApprovalRequestArtifacts({
@@ -14906,7 +14874,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeRequestId,
             requestKind: "mcp-elicitation",
             prompt: request.message,
-            // T4 asking is the app itself, so there is no other app to name.
+            // N9 asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
@@ -14985,7 +14953,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
             });
           }
-          // The person's answer in the app is what T4's own request goes by, so it is
+          // The person's answer in the app is what N9's own request goes by, so it is
           // left with the request before the CLI carries a reply back.
           if (ownRequest !== undefined) {
             yield* mcpSessions.answerApprovalRequests(
@@ -15327,7 +15295,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
-          // re-prompts in a loop while T4 work that will wake this thread is still running.
+          // re-prompts in a loop while N9 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
@@ -15804,7 +15772,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       (server) =>
                         (server.status === "pending" ||
                           server.status === "needs-auth" ||
-                          // A server T4 relays fails when T4 must sign it in again.
+                          // A server N9 relays fails when N9 must sign it in again.
                           server.status === "failed") &&
                         // claude.ai connectors the user never connected need a sign-in too.
                         !server.name.startsWith("claude.ai "),
@@ -17379,7 +17347,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     detail: `Claude session ${nativeThreadId} has no conversation to resume.`,
                   });
                 }
-                // A session imported from the terminal has history but no T4
+                // A session imported from the terminal has history but no N9
                 // provider turns; opening it with sessionId fails "already in use".
                 if (transcript === "conversation") {
                   yield* Ref.update(openedNativeThreads, (current) =>

@@ -1,5 +1,5 @@
-import { parseDelimitedPreview } from "@t4tools/shared/delimitedPreview";
-import { splitMarkdown } from "@t4tools/shared/markdownChunks";
+import { parseDelimitedPreview } from "@n9tools/shared/delimitedPreview";
+import { splitMarkdown } from "@n9tools/shared/markdownChunks";
 import { expect, it, vi } from "vite-plus/test";
 
 import {

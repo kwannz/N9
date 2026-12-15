@@ -1,11 +1,11 @@
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   EnvironmentId,
   type PreviewEvent,
   type PreviewListResult,
   type PreviewSessionSnapshot,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

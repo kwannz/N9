@@ -6,12 +6,12 @@ import {
   ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
-import { resolveWorktreeCleanup } from "@t4tools/shared/projectSettings";
+import { resolveWorktreeCleanup } from "@n9tools/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 

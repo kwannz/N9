@@ -1,12 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t4tools/client-runtime/state/server";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -14,8 +14,8 @@ import {
   type ProviderThreadId,
   type ServerSettings,
   type ThreadId,
-} from "@t4tools/contracts";
-import { isAgentMcpServerOff, isT4McpServer } from "@t4tools/shared/agentTools";
+} from "@n9tools/contracts";
+import { isAgentMcpServerOff, isT4McpServer } from "@n9tools/shared/agentTools";
 import { T4UIKit } from "app-t4uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";

@@ -1,15 +1,15 @@
-import { EnvironmentRegistry } from "@t4tools/client-runtime/connection";
+import { EnvironmentRegistry } from "@n9tools/client-runtime/connection";
 import {
   EnvironmentRpcSubscriptionObserver,
   request,
   type EnvironmentRpcSubscriptionObservation,
-} from "@t4tools/client-runtime/rpc";
+} from "@n9tools/client-runtime/rpc";
 import {
   type BackgroundScope,
   type ClientActivityReportInput,
   type EnvironmentId,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

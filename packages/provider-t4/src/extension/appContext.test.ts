@@ -1,10 +1,10 @@
-// 职责：T4 Harness appContext 消费与静态身份前缀的测试：去重重发、身份冻结、信封转义与压缩不变式。
+// 职责：N9 Harness appContext 消费与静态身份前缀的测试：去重重发、身份冻结、信封转义与压缩不变式。
 // 边界：不启动 Pi，文件内容由内存字符串提供。
 // 不变量：未变的条目只有 reset 后才重发；身份冻结在前缀里且压缩前后哈希不变；正文不能伪造信封。
 import { describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";
 
-import { serializeMessagesForSummary } from "@t4tools/harness-core/compaction";
+import { serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
 import {
   APP_CONTEXT_RENDER_LIMIT,
   createT4AppContextBinding,
@@ -30,7 +30,7 @@ class FileReader {
   }
 }
 
-describe("T4 Harness appContext", () => {
+describe("N9 Harness appContext", () => {
   it("parses identity separately from note entries", () => {
     const parsed = parseAppContextFile(
       file([

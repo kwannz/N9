@@ -1,7 +1,7 @@
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 
 import {
   answerContextRecords,

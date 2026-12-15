@@ -1,8 +1,8 @@
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t4tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t4tools/shared/assistantCitations";
+} from "@n9tools/contracts";
+import { expandAssistantCitationsForProvider } from "@n9tools/shared/assistantCitations";
 
 export function assistantCitationDraftWithinLimit(text: string): boolean {
   return (

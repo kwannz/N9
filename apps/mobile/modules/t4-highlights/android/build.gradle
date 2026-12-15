@@ -2,7 +2,7 @@ apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply from: '../nitrogen/generated/android/t4highlights+autolinking.gradle'
 
-group = 'com.t4tools.highlights'
+group = 'com.n9tools.highlights'
 version = '0.0.0'
 
 android {

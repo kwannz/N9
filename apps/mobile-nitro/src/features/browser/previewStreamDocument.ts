@@ -1,11 +1,11 @@
-import type { DeviceHubAccess } from "@t4tools/client-runtime/device/hub-access";
-import type { PreviewStreamHostSetup } from "@t4tools/contracts";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/device/hub-access";
+import type { PreviewStreamHostSetup } from "@n9tools/contracts";
 import type {
   PreviewStreamControl,
   PreviewStreamDownload,
   PreviewStreamFileChooser,
   PreviewStreamSelectMenu,
-} from "@t4tools/client-runtime/preview/server-browser-stream";
+} from "@n9tools/client-runtime/preview/server-browser-stream";
 
 export interface PreviewStreamConfiguration {
   readonly access: DeviceHubAccess;

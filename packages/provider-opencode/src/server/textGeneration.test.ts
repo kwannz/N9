@@ -1,4 +1,4 @@
-import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@t4tools/contracts";
+import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@n9tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,13 +12,13 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import * as NetService from "@t4tools/shared/Net";
+import * as NetService from "@n9tools/shared/Net";
 import { beforeEach, expect } from "vite-plus/test";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCodeTextGeneration from "./textGeneration.ts";
-import type { ProviderTextGeneration } from "@t4tools/provider-core/server/textGeneration";
+import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 
 const runtimeMock = {
   state: {

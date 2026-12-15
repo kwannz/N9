@@ -1,6 +1,6 @@
-import { canCreateProjectInEnvironment } from "@t4tools/client-runtime/operations/projects";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@t4tools/contracts";
+import { canCreateProjectInEnvironment } from "@n9tools/client-runtime/operations/projects";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@n9tools/contracts";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";

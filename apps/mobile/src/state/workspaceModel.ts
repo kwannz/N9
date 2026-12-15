@@ -5,4 +5,4 @@ export {
   type WorkspaceConnectionState,
   type WorkspaceEnvironment,
   type WorkspaceState,
-} from "@t4tools/client-runtime/state/workspace";
+} from "@n9tools/client-runtime/state/workspace";

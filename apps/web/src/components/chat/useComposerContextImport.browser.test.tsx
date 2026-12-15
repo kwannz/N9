@@ -1,12 +1,12 @@
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,
-} from "@t4tools/shared/composerContextReferences";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/shared/composerContextReferences";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   makeThreadRequestsResolvedAnnouncer,
   type PendingThreadRequests,
-} from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/client-runtime/state/thread-requests";
 import { Atom } from "effect/reactivity";
 import { useEffect } from "react";
 import {
@@ -16,7 +16,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";

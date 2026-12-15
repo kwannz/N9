@@ -1,6 +1,6 @@
-import { findThreadSearchOccurrences } from "@t4tools/shared/threadSearch";
+import { findThreadSearchOccurrences } from "@n9tools/shared/threadSearch";
 import { useEffect, useEffectEvent, useRef } from "react";
-import { THREAD_FIND_BLOCK_TAGS } from "@t4tools/shared/threadFindBlockTags";
+import { THREAD_FIND_BLOCK_TAGS } from "@n9tools/shared/threadFindBlockTags";
 
 import { observeResize } from "~/lib/observeResize";
 

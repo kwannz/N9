@@ -1,4 +1,4 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -45,7 +45,7 @@ export interface SshPasswordPromptShape {
 }
 
 export class SshPasswordPrompt extends Context.Service<SshPasswordPrompt, SshPasswordPromptShape>()(
-  "@t4tools/ssh/auth/SshPasswordPrompt",
+  "@n9tools/ssh/auth/SshPasswordPrompt",
 ) {
   static readonly disabledLayer = Layer.succeed(
     SshPasswordPrompt,
@@ -77,7 +77,7 @@ function joinSshAskpassPath(
 }
 
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# Invoked by ssh via SSH_ASKPASS when T4 re-runs ssh with a cached password
+# Invoked by ssh via SSH_ASKPASS when N9 re-runs ssh with a cached password
 # from the renderer's in-app prompt. We never expose a native dialog here - if
 # T4_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
 if [ "\${T4_SSH_AUTH_SECRET+x}" = "x" ]; then

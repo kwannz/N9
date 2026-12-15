@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t4tools/contracts";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useMessages } from "gt-react";
 

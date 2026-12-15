@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { DesktopUpdateChannel } from "@t4tools/contracts";
-import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t4tools/shared/cliRelease";
-import { isMacPlatform } from "@t4tools/shared/keybindings";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { DesktopUpdateChannel } from "@n9tools/contracts";
+import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import { isMacPlatform } from "@n9tools/shared/keybindings";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import { AsyncResult } from "effect/reactivity";

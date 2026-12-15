@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t4tools/contracts";
-import { buildProjectGroups } from "@t4tools/client-runtime/state/project-grouping";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { buildProjectGroups } from "@n9tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,

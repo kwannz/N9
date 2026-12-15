@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { splitFilePathPosition } from "@t4tools/shared/fileLinks";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { splitFilePathPosition } from "@n9tools/shared/fileLinks";
 import { isMacPlatform, isWindowsPlatform } from "./lib/utils";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@n9tools/contracts";
 import { msg } from "gt-react";
 import type { DragEvent } from "react";
 

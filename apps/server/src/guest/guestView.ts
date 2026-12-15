@@ -3,7 +3,7 @@ import type {
   GuestThreadModel,
   OrchestrationV2AppThread,
   ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 /** The thread's model as the owner's composer labels it, from the configured providers. */
 export function guestThreadModel(

@@ -25,9 +25,9 @@ import java.util.concurrent.Executors
 internal object T4AndroidWidgetStore {
   const val PREFS_NAME = "t4-widgets"
   const val EXPIRY_PREFS_NAME = "t4-widget-expiry"
-  const val ACTION_EXPIRE_PREFIX = "com.t4tools.nitrotrial.WIDGET_EXPIRE."
-  const val EXTRA_KIND = "com.t4tools.nitrotrial.WIDGET_KIND"
-  const val EXTRA_DEADLINES = "com.t4tools.nitrotrial.WIDGET_DEADLINES"
+  const val ACTION_EXPIRE_PREFIX = "com.n9tools.nitrotrial.WIDGET_EXPIRE."
+  const val EXTRA_KIND = "com.n9tools.nitrotrial.WIDGET_KIND"
+  const val EXTRA_DEADLINES = "com.n9tools.nitrotrial.WIDGET_DEADLINES"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t4-widget-sync").apply { isDaemon = true }
@@ -326,7 +326,7 @@ internal object T4AndroidIncomingShareStore {
 }
 
 internal object T4AndroidAppShortcutsStore {
-  const val EXTRA_SHORTCUT_HREF = "com.t4tools.nitrotrial.SHORTCUT_HREF"
+  const val EXTRA_SHORTCUT_HREF = "com.n9tools.nitrotrial.SHORTCUT_HREF"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t4-shortcuts").apply { isDaemon = true }
@@ -372,7 +372,7 @@ internal object T4AndroidAppShortcutsStore {
           ?: return@mapNotNull null
         launchIntent.action = Intent.ACTION_VIEW
         val cleanHref = if (item.href.startsWith("/")) item.href else "/${item.href}"
-        launchIntent.data = Uri.parse("t4nitro:/$cleanHref")
+        launchIntent.data = Uri.parse("n9nitro:/$cleanHref")
         launchIntent.putExtra(EXTRA_SHORTCUT_HREF, cleanHref)
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 

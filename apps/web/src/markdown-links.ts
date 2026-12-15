@@ -1,13 +1,13 @@
-import { isLocalEditorFileUrl } from "@t4tools/contracts";
-import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t4tools/shared/path";
+import { isLocalEditorFileUrl } from "@n9tools/contracts";
+import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@n9tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
-} from "@t4tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t4tools/shared/fileLinks";
+} from "@n9tools/shared/markdownLinks";
+import { parseFileUrlHref, splitFilePathPosition } from "@n9tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";

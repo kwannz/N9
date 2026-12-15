@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Serves a fake GitHub Release over real HTTP to the published launcher.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,7 +13,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 
-import { parseLatestReleaseMetadata } from "@t4tools/shared/cliRelease";
+import { parseLatestReleaseMetadata } from "@n9tools/shared/cliRelease";
 
 import { buildNpmLauncher } from "./build-npm-launcher.ts";
 
@@ -133,7 +133,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         );
         assert.equal(manifest.name, "t4");
         assert.equal(manifest.version, VERSION);
-        assert.deepStrictEqual(manifest.bin, { t4: "./bin/t4.mjs" });
+        assert.deepStrictEqual(manifest.bin, { n9: "./bin/t4.mjs", t4: "./bin/t4.mjs" });
         assert.isUndefined(manifest.dependencies);
         assert.isUndefined(manifest.optionalDependencies);
         assert.isAbove(parseLatestReleaseMetadata(manifest)?.databaseMigration ?? 0, 0);

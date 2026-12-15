@@ -14,11 +14,11 @@ import * as NodePath from "node:path";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要常量位
 import * as NodeFS from "node:fs";
 
-import { preflight, PreflightError } from "@t4tools/dynamic-workflow/preflight";
-import type { WorkflowMeta } from "@t4tools/dynamic-workflow/meta";
+import { preflight, PreflightError } from "@n9tools/dynamic-workflow/preflight";
+import type { WorkflowMeta } from "@n9tools/dynamic-workflow/meta";
 import * as DateTime from "effect/DateTime";
 
-import type { DynamicWorkflowSavedScope } from "@t4tools/contracts";
+import type { DynamicWorkflowSavedScope } from "@n9tools/contracts";
 
 const SAVED_WORKFLOW_EXTENSION = ".js";
 const SAVED_WORKFLOW_MAX_BYTES = 524288;
@@ -219,11 +219,11 @@ export async function resolveProjectWorkflowLocation(input: {
   };
 }
 
-/** 个人可写目录：T4 主目录下的 `dynamic-workflows/`。 */
+/** 个人可写目录：N9 主目录下的 `dynamic-workflows/`。 */
 export const personalWorkflowDirectory = (baseDir: string): string =>
   NodePath.join(baseDir, "dynamic-workflows");
 
-/** Claude Code 的用户命令目录，T4 只读不写，方便同一台机器上两边共用命令。 */
+/** Claude Code 的用户命令目录，N9 只读不写，方便同一台机器上两边共用命令。 */
 export const claudePersonalWorkflowDirectory = (homeDir: string): string =>
   NodePath.join(homeDir, ".claude", "workflows");
 
@@ -483,7 +483,7 @@ async function scanSavedWorkflowDirectory(
 }
 
 /**
- * 列出各位置里可用的命令。较早的位置优先（项目 → 个人 T4 → `~/.claude`），同名取先出现者。
+ * 列出各位置里可用的命令。较早的位置优先（项目 → 个人 N9 → `~/.claude`），同名取先出现者。
  * 目录结果缓存 5 秒，菜单反复打开不做线性重解析；保存会立即清缓存。
  */
 export async function listSavedWorkflows(

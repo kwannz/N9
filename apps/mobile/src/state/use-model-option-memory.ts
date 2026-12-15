@@ -1,4 +1,4 @@
-import type { ProviderOptionSelection } from "@t4tools/contracts";
+import type { ProviderOptionSelection } from "@n9tools/contracts";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,

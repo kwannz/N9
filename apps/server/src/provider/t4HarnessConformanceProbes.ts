@@ -1,4 +1,4 @@
-// 职责：T4 Harness 准入探针的生产 runner：端点协议传输跑 C1–C10，真实运行时替身代理跑 C11。
+// 职责：N9 Harness 准入探针的生产 runner：端点协议传输跑 C1–C10，真实运行时替身代理跑 C11。
 // 边界：不读写缓存，只返回结果；设置校验、合并与写盘在 t4HarnessConformance.ts。
 // 不变量：C11 的结果按 harness-core 的 checkC11Result 深校验，平凡返回一律 fail。
 
@@ -8,17 +8,17 @@ import {
   checkC11Result,
   evaluateC11,
   type C11Observation,
-} from "@t4tools/harness-core/conformance/dynamicWorkflow";
-import type { ProbeResult } from "@t4tools/harness-core/conformance/probes";
+} from "@n9tools/harness-core/conformance/dynamicWorkflow";
+import type { ProbeResult } from "@n9tools/harness-core/conformance/probes";
 import {
   makeT4HarnessEndpointTransport,
   requestT4HarnessModelText,
   runT4HarnessConformance,
-} from "@t4tools/provider-t4/server";
-import { T4HarnessConformanceError } from "@t4tools/contracts";
-import type { AgentPort, JsonValue } from "@t4tools/dynamic-workflow/hooks";
-import { preflight } from "@t4tools/dynamic-workflow/preflight";
-import { runWorkflow } from "@t4tools/dynamic-workflow/runtime";
+} from "@n9tools/provider-t4/server";
+import { T4HarnessConformanceError } from "@n9tools/contracts";
+import type { AgentPort, JsonValue } from "@n9tools/dynamic-workflow/hooks";
+import { preflight } from "@n9tools/dynamic-workflow/preflight";
+import { runWorkflow } from "@n9tools/dynamic-workflow/runtime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

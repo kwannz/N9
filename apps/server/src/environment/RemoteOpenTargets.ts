@@ -1,8 +1,8 @@
-import { type RemoteOpenTarget } from "@t4tools/contracts";
-import { isLocalLoopbackHost, isTailnetHost } from "@t4tools/shared/hostClassification";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
-import { readTailscaleSshEnabled, readTailscaleStatus } from "@t4tools/tailscale";
+import { type RemoteOpenTarget } from "@n9tools/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@n9tools/shared/hostClassification";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
+import { readTailscaleSshEnabled, readTailscaleStatus } from "@n9tools/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

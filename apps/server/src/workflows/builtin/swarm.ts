@@ -2,7 +2,7 @@
 // 边界：只依赖 workflow/agent 原语；每个切片在自己的 worktree 工作，服务端不执行结果里的命令。
 // 核心不变量：缺提交号或方法的结果丢弃并重派一次；再缺记缺口；缺口使整轮 INCONCLUSIVE。
 
-import { RuntimeMode } from "@t4tools/contracts";
+import { RuntimeMode } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

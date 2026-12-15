@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
-import type { TimestampFormat } from "@t4tools/contracts/settings";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
 import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t4tools/shared/remote";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@n9tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -29,7 +29,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
@@ -513,7 +513,7 @@ export function resolveAccessEnvironmentId(input: {
   );
 }
 
-/** A short name for a T4 Connect device: its label, or what it runs on. */
+/** A short name for an N9 Connect device: its label, or what it runs on. */
 export function connectDeviceName(
   {
     client,
@@ -525,7 +525,7 @@ export function connectDeviceName(
   return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
 }
 
-/** How a T4 Connect device describes itself. It can say anything, so the code is what to trust. */
+/** How an N9 Connect device describes itself. It can say anything, so the code is what to trust. */
 export function describeConnectDeviceClient(
   {
     client,

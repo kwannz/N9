@@ -1,7 +1,7 @@
 // 职责：侧边栏项目列表顶栏与视图选项菜单（按项目归类、双行会话、空项目与项目排序）。
 // 边界：内部独立订阅与写回 ClientSettings，避免菜单开关触发 Sidebar 线程行重渲染。
 // 不变量：分组开启或关闭时均保留同一菜单入口，确保反向切换无单向门。
-import { SidebarProjectSortOrder } from "@t4tools/contracts";
+import { SidebarProjectSortOrder } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { SlidersHorizontalIcon } from "lucide-react";

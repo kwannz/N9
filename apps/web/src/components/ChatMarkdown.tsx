@@ -2,11 +2,11 @@
 // 边界：只处理 Markdown 展示、上下文与交互；块切分状态机在 markdownStreamBlocks，标题 id 规划在 markdownStreamBlocks.headings。
 // 不变量：流式分块渲染结果必须与整篇渲染等价；稳定块不得因尾部追加而重解析或重建标题/链接映射。
 import { m } from "../i18n/messages";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t4tools/shared/fileLinks";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t4tools/shared/fileLinks";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@n9tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
@@ -16,22 +16,22 @@ import {
   extractMarkdownLinkHrefs,
   inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
-} from "@t4tools/shared/markdownLinks";
-import { maskMarkdownFrontmatter } from "@t4tools/shared/markdownFrontmatter";
-import { taskListMarkerOffset } from "@t4tools/shared/markdownTaskEdits";
-import { isHostPath, resolveWorkspaceFilePath } from "@t4tools/shared/path";
+} from "@n9tools/shared/markdownLinks";
+import { maskMarkdownFrontmatter } from "@n9tools/shared/markdownFrontmatter";
+import { taskListMarkerOffset } from "@n9tools/shared/markdownTaskEdits";
+import { isHostPath, resolveWorkspaceFilePath } from "@n9tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t4tools/contracts";
-import { chatMarkdownImageSource } from "@t4tools/shared/markdownHast";
+} from "@n9tools/contracts";
+import { chatMarkdownImageSource } from "@n9tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import {
   Code2Icon,
   EyeIcon,
@@ -59,23 +59,23 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ThreadPullRequestKey,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/state/runtime";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import type {
   CodexArtifactTemplate,
   CodexArtifactTemplateKind,
-} from "@t4tools/shared/codexArtifactTemplates";
-import { codexArtifactTemplatePresentationLabel } from "@t4tools/shared/codexArtifactTemplatesCopy";
+} from "@n9tools/shared/codexArtifactTemplates";
+import { codexArtifactTemplatePresentationLabel } from "@n9tools/shared/codexArtifactTemplatesCopy";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
-} from "@t4tools/client-runtime/markdown-images";
-import { mediaUrlReference } from "@t4tools/client-runtime/media-reference";
-import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t4tools/shared/mediaPreview";
+} from "@n9tools/client-runtime/markdown-images";
+import { mediaUrlReference } from "@n9tools/client-runtime/media-reference";
+import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@n9tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import * as Cause from "effect/Cause";
@@ -93,15 +93,15 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { parseAssistantCitationHref } from "@t4tools/shared/assistantCitations";
-import { parseComposerContextHref } from "@t4tools/shared/composerContextReferences";
-import { parseThreadLinkHref } from "@t4tools/shared/threadLinks";
-import { parseWorkflowRunHref } from "@t4tools/shared/workflowRunLinks";
+import { parseAssistantCitationHref } from "@n9tools/shared/assistantCitations";
+import { parseComposerContextHref } from "@n9tools/shared/composerContextReferences";
+import { parseThreadLinkHref } from "@n9tools/shared/threadLinks";
+import { parseWorkflowRunHref } from "@n9tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { configuredHostedAppUrl } from "../hostedPairing";
-import { artifactTemplateFromHastProperties } from "@t4tools/shared/codexArtifactTemplates";
+import { artifactTemplateFromHastProperties } from "@n9tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
   renderCodexInlineDirectivesAsMarkdown,
@@ -161,7 +161,7 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { repositoryFilePath } from "@t4tools/client-runtime/state/thread-repositories";
+import { repositoryFilePath } from "@n9tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -190,13 +190,13 @@ import {
   pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
-} from "@t4tools/client-runtime/workspace-basename-lookup";
-import { resolvePullRequestPreviewTarget } from "@t4tools/client-runtime/change-request-links";
+} from "@n9tools/client-runtime/workspace-basename-lookup";
+import { resolvePullRequestPreviewTarget } from "@n9tools/client-runtime/change-request-links";
 import {
   mayContainStandaloneIssueLink,
   resolveIssueLinkTarget,
-} from "@t4tools/client-runtime/issue-links";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+} from "@n9tools/client-runtime/issue-links";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
   startDeferredChangeRequestLinkOpen,
@@ -227,8 +227,8 @@ import {
   withProperties,
 } from "./chat/markdownIslands";
 import type { Element as HastElement, Root as HastRoot } from "hast";
-import { matchInlineSkills } from "@t4tools/shared/inlineSkills";
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
+import { matchInlineSkills } from "@n9tools/shared/inlineSkills";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
 import {
   splitMarkdownBlocksDocument,
   type FinishedBlockPrefix,

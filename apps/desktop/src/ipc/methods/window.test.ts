@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { ManagedPolicyFileError } from "@t4tools/shared/managedPolicyFile";
+import type { ManagedPolicyLimits } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { ManagedPolicyFileError } from "@n9tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";

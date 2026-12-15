@@ -1,19 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
+import {
+  deriveLocalAgentRows,
+  deriveProviderInstanceToggles,
+} from "@n9tools/client-runtime/state/local-agents";
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderAuthResponse,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
   type ServerProvider,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -32,8 +38,9 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
-import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { NoexpAccountSection } from "./NoexpAccountSection.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
@@ -91,24 +98,118 @@ function EnvironmentProviders(props: {
     );
   }
   return (
-    <GroupedSection title={props.target.label}>
-      {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
+    <>
+      <LocalAgentsDetected target={props.target} />
+      <ProviderInstanceSwitches target={props.target} providers={props.providers} />
+      <NoexpAccountSection target={props.target} />
+      <GroupedSection title={props.target.label}>
+        {accounts.map((provider) => (
+          <ProviderAccount
+            key={provider.instanceId}
+            environmentId={props.target.environmentId}
+            environmentLabel={props.target.label}
+            provider={provider}
+          />
+        ))}
+        {accounts.length === 0 && claudeAccounts.length === 0 ? (
+          <TextBlock
+            lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
+          />
+        ) : null}
+        {claudeAccounts.map((provider) => (
+          <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
+        ))}
+        {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
+      </GroupedSection>
+    </>
+  );
+}
+
+/** Saves one provider instance; `pending` names the write in flight so rows can wait for it. */
+function useUpsertProviderInstance(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const [pending, setPending] = useState<string | null>(null);
+  const upsert = async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
+    setPending(instanceId);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.mutateProviderInstance,
+      {
+        environmentId,
+        input: {
+          patch: {},
+          providerInstanceMutation: { operation: "upsert", instanceId, instance },
+        },
+      },
+      { reportFailure: false, reportDefect: false },
+    );
+    setPending(null);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    void showAlert(
+      m(msg("Could not update provider instance")),
+      failure instanceof Error
+        ? (errorDisplayMessage(failure, m) ?? failure.message)
+        : m(msg("The settings update failed.")),
+    );
+  };
+  return { pending, upsert };
+}
+
+/** Agent CLIs found on the environment's PATH that are still off; the switch turns one on. */
+function LocalAgentsDetected(props: { readonly target: SettingsTarget }) {
+  const m = useMessages();
+  const { environmentId } = props.target;
+  const detected = useAtomValue(serverEnvironment.detectLocalAgents({ environmentId, input: {} }));
+  const { pending, upsert } = useUpsertProviderInstance(environmentId);
+  // Agents already on are listed with their instances, where the switch turns them off.
+  const rows = deriveLocalAgentRows(
+    AsyncResult.getOrElse(detected, () => null)?.agents ?? [],
+    props.target.serverConfig.settings.providerInstances,
+    props.target.serverConfig.managedPolicy,
+  ).filter((row) => !row.on);
+  if (rows.length === 0) return null;
+  return (
+    <GroupedSection title={m(msg`Found on ${{ environment: props.target.label }}`)}>
+      {rows.map((row) => (
+        <ToggleRow
+          key={row.entry.command}
+          title={row.entry.label}
+          description={row.path}
+          value={false}
+          disabled={pending !== null}
+          onChange={() => void upsert(row.action.instanceId, row.action.instance)}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
-        <TextBlock
-          lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
+    </GroupedSection>
+  );
+}
+
+/** Every listed provider instance with its on/off switch, as in web Settings. */
+function ProviderInstanceSwitches(props: {
+  readonly target: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const m = useMessages();
+  const { pending, upsert } = useUpsertProviderInstance(props.target.environmentId);
+  const toggles = deriveProviderInstanceToggles(
+    props.providers,
+    props.target.serverConfig.settings.providerInstances,
+    props.target.serverConfig.managedPolicy,
+  );
+  if (toggles.length === 0) return null;
+  return (
+    <GroupedSection title={m(msg("Provider instances"))}>
+      {toggles.map((toggle) => (
+        <ToggleRow
+          key={toggle.instanceId}
+          title={toggle.label}
+          {...(toggle.locked ? { description: m(msg("Managed by your organization")) } : {})}
+          value={toggle.on}
+          disabled={toggle.locked || pending !== null}
+          onChange={() => void upsert(toggle.instanceId, toggle.flipped)}
         />
-      ) : null}
-      {claudeAccounts.map((provider) => (
-        <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
   );
 }

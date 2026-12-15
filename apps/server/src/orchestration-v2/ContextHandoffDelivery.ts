@@ -2,16 +2,16 @@ import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
   RunId,
-} from "@t4tools/contracts";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { ContextHandoffBudgetError } from "@t4tools/provider-core/server/failure";
+} from "@n9tools/contracts";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { ContextHandoffBudgetError } from "@n9tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
   renderHistory,
   selectHistory,
-} from "@t4tools/provider-core/server/handoffBudget";
+} from "@n9tools/provider-core/server/handoffBudget";
 
 // A first word with a second slash is a path, not a command.
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;

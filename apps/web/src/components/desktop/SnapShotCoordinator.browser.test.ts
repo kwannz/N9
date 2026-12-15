@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   type DesktopBridge,
   type DesktopSnapShotEvent,
@@ -6,8 +6,8 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
-} from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

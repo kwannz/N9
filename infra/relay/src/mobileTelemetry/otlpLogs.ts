@@ -1,4 +1,4 @@
-import { mobileSourceMapKey, type MobilePlatform } from "@t4tools/shared/mobileSourceMaps";
+import { mobileSourceMapKey, type MobilePlatform } from "@n9tools/shared/mobileSourceMaps";
 
 import { stripBundlePaths, symbolicateStack, type CompactSourceMap } from "./sourceMap.ts";
 

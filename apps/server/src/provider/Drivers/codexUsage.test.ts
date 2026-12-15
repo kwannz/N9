@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { totalTokens } from "@t4tools/provider-core/server/usage";
+import { totalTokens } from "@n9tools/provider-core/server/usage";
 
 import {
   type CodexScanState,

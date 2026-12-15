@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- loopback HTTP fixture and real launcher subprocess need Node built-ins.
 // 职责：在本地模拟 Generic HTTPS 静态 Feed，端到端证明下载校验、__service-preflight、launcher committed 与失败回滚。
-// 边界：仅用 127.0.0.1 loopback HTTP 与临时目录/真实 SQLite；不访问公网、不触碰真实 T4 数据。
+// 边界：仅用 127.0.0.1 loopback HTTP 与临时目录/真实 SQLite；不访问公网、不触碰真实 N9 数据。
 // 不变量：正常路径必须经 SHA256SUMS 与 preflight 后由 launcher 提交；试运行失败必须还原 SQLite 快照并回退旧版本。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -11,7 +11,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

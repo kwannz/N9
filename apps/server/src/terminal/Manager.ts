@@ -43,16 +43,16 @@ import {
   ClaudeSettings,
   CodexSettings,
   ProviderInstanceId,
-} from "@t4tools/contracts";
-import { makeKeyedCoalescingWorker } from "@t4tools/shared/KeyedCoalescingWorker";
-import * as KeyedLock from "@t4tools/shared/KeyedLock";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { stripAppImageRuntimeEnv } from "@t4tools/shared/appImageRuntimeEnv";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution, mergePathEntries } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import { makeKeyedCoalescingWorker } from "@n9tools/shared/KeyedCoalescingWorker";
+import * as KeyedLock from "@n9tools/shared/KeyedLock";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution, mergePathEntries } from "@n9tools/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@t4tools/provider-acp-registry/server";
-import { getTerminalLabel } from "@t4tools/shared/terminalLabels";
+import { acpRegistryManagedBinaryDirectories } from "@n9tools/provider-acp-registry/server";
+import { getTerminalLabel } from "@n9tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -82,18 +82,18 @@ import * as ServerConfig from "../config.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t4tools/provider-core/server/instanceEnvironment";
+} from "@n9tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
-import { expandHomeVariable } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomeVariable } from "@n9tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
-import * as PtyAdapter from "@t4tools/shared/PtyAdapter";
+import * as PtyAdapter from "@n9tools/shared/PtyAdapter";
 
 export {
   TerminalCwdError,
@@ -1958,7 +1958,7 @@ function createTerminalSpawnEnv(
     spawnEnv[key] = value;
   }
   // The server inherits its launcher's identity (e.g. Apple_Terminal); shells
-  // and tools inside the integrated terminal should see T4 instead.
+  // and tools inside the integrated terminal should see N9 instead.
   spawnEnv.TERM_PROGRAM = "t4code";
   spawnEnv.TERM_PROGRAM_VERSION = packageJson.version;
   if (runtimeEnv) {

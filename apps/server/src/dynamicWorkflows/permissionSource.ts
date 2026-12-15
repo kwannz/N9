@@ -9,7 +9,7 @@ import type {
   OrchestrationV2CreationSource,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type { WorkflowPermission } from "./permission.ts";
 import { keywordPermission } from "./permission.ts";

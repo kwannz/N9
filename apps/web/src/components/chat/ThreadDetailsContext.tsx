@@ -6,18 +6,18 @@ import {
   keptProviderTurns,
   latestProviderTurnTokenUsage,
   type ContextWindowSnapshot,
-} from "@t4tools/client-runtime/state/context-window";
+} from "@n9tools/client-runtime/state/context-window";
 import {
   createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   createThreadContextEnvironmentCommands,
   requestThreadContext,
-} from "@t4tools/client-runtime/rpc/thread-context";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import { providerClients } from "@t4tools/client-runtime/provider-clients";
+} from "@n9tools/client-runtime/rpc/thread-context";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { providerClients } from "@n9tools/client-runtime/provider-clients";
 import {
   CommandId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -25,14 +25,14 @@ import {
   type OrchestrationV2ThreadContext,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useFormattingLocale } from "../../i18n/I18nProvider";

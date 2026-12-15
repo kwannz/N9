@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date effecttsgo/global-fetch effecttsgo/node-builtin-import -- A standalone recording script talks to the chosen endpoint directly.
-// 职责：为 T4 Harness 的端点协议录制一条真实流式响应，产出 packages/provider-t4/fixtures 下的夹具。
+// 职责：为 N9 Harness 的端点协议录制一条真实流式响应，产出 packages/provider-t4/fixtures 下的夹具。
 // 边界：只经 --key-env 从环境取密钥；密钥只进请求头，不进 URL、输出、日志或夹具。
 // 不变量（I26）：密钥变量名与目标厂商必须同族；--dry-run 与错误输出永不包含密钥字面量。
 import * as NodeFSP from "node:fs/promises";

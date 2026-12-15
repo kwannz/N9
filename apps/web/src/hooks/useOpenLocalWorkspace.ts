@@ -1,10 +1,10 @@
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
-} from "@t4tools/client-runtime/state/projects";
+} from "@n9tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopAppActivationRequest } from "@t4tools/contracts";
+import type { DesktopAppActivationRequest } from "@n9tools/contracts";
 import { msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";

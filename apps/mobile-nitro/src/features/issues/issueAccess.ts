@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWriteAccess } from "@t4tools/client-runtime/issue-presentation";
-import { noIssuePicks } from "@t4tools/client-runtime/issue-selection";
+import { issueWriteAccess } from "@n9tools/client-runtime/issue-presentation";
+import { noIssuePicks } from "@n9tools/client-runtime/issue-selection";
 import {
   type IssueAssigneeCandidate,
   type IssueDetail,
   type IssueLabelCandidate,
   type IssueRef,
   IssueTrackerKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

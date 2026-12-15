@@ -1,8 +1,8 @@
-import { WS_METHODS } from "@t4tools/contracts";
+import { WS_METHODS } from "@n9tools/contracts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

@@ -1,5 +1,5 @@
-import type { RelayClientDeviceRecord } from "@t4tools/contracts/relay";
-import type { TimestampFormat } from "@t4tools/contracts/settings";
+import type { RelayClientDeviceRecord } from "@n9tools/contracts/relay";
+import type { TimestampFormat } from "@n9tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

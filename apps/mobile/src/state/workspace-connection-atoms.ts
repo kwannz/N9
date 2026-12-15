@@ -1,1 +1,1 @@
-export { createWorkspaceConnectionAtoms } from "@t4tools/client-runtime/state/workspace";
+export { createWorkspaceConnectionAtoms } from "@n9tools/client-runtime/state/workspace";

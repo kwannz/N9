@@ -1,8 +1,8 @@
-import type { ThreadId } from "@t4tools/contracts";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { safeDecodeURIComponent } from "@t4tools/shared/markdownLinks";
-import { isNetworkPath } from "@t4tools/shared/path";
+import type { ThreadId } from "@n9tools/contracts";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { safeDecodeURIComponent } from "@n9tools/shared/markdownLinks";
+import { isNetworkPath } from "@n9tools/shared/path";
 import {
   clampHtmlRenderHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -13,12 +13,12 @@ import {
   htmlRenderThemeFragment,
   injectHtmlRenderBootstrap,
   type HtmlRenderReference,
-} from "@t4tools/shared/htmlRender";
+} from "@n9tools/shared/htmlRender";
 import {
   T4_CODE_DARK_THEME_COLORS,
   T4_CODE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
-} from "@t4tools/shared/themePalettes";
+} from "@n9tools/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

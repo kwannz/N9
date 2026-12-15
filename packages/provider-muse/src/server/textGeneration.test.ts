@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
-import { ProviderInstanceId, type ServerProviderModel } from "@t4tools/contracts";
+import { ProviderInstanceId, type ServerProviderModel } from "@n9tools/contracts";
 import { MuseSettings } from "../settings.ts";
-import { createModelSelection } from "@t4tools/shared/model";
+import { createModelSelection } from "@n9tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";

@@ -33,11 +33,11 @@ import {
   RelayUnregisterDeviceEndpoint,
   type RelayHostRequest,
   type RelayHostRequestId,
-} from "@t4tools/contracts/relay";
-import { encodeOAuthScope, oauthScopeSetEquals } from "@t4tools/shared/oauthScope";
-import { decodeRelayJwt } from "@t4tools/shared/relayJwt";
-import { withRelayClientTracing } from "@t4tools/shared/relayTracing";
-import { normalizeSecureRelayUrl } from "@t4tools/shared/relayUrl";
+} from "@n9tools/contracts/relay";
+import { encodeOAuthScope, oauthScopeSetEquals } from "@n9tools/shared/oauthScope";
+import { decodeRelayJwt } from "@n9tools/shared/relayJwt";
+import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
+import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -368,7 +368,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
       input: ManagedRelayDpopProofInput,
     ) => Effect.Effect<string, ManagedRelayDpopProofCreationError>;
   }
->()("@t4tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
+>()("@n9tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
 export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -473,7 +473,7 @@ export class ManagedRelayClient extends Context.Service<
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
   }
->()("@t4tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
+>()("@n9tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
 
 const isRelayProtectedError = Schema.is(RelayProtectedError);
 const isRequestFailure = Schema.is(ManagedRelayRequestFailedError);

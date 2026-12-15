@@ -9,7 +9,7 @@ import {
   IssueTrackerKind,
   IssueTrackerProjectBinding,
   ProjectId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import {
   PersistenceDecodeError,

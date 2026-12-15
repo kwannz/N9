@@ -1,17 +1,17 @@
-import { availableScratchWorkspaceRoot } from "@t4tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import { availableScratchWorkspaceRoot } from "@n9tools/client-runtime/operations/projects";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
   type ProjectId,
   resolveEnvironmentMachineKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";

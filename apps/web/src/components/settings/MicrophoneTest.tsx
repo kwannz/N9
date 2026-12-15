@@ -1,6 +1,6 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { MICROPHONE_PERMISSION_ERROR } from "@t4tools/client-runtime/voice-input";
+import { MICROPHONE_PERMISSION_ERROR } from "@n9tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";

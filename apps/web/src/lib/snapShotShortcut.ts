@@ -5,8 +5,8 @@ import {
   type KeybindingShortcut,
   type SnapShotModifier,
   type SnapShotShortcut,
-} from "@t4tools/contracts";
-import { parseKeybindingShortcut } from "@t4tools/shared/keybindings";
+} from "@n9tools/contracts";
+import { parseKeybindingShortcut } from "@n9tools/shared/keybindings";
 
 import { formatShortcutKeyLabel, formatShortcutLabel, shortcutConflictKey } from "../keybindings";
 import { isMacPlatform, isWindowsPlatform } from "./utils";

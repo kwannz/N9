@@ -1,9 +1,9 @@
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
-import type { AssistantCitation, ResponseContextRecord } from "@t4tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import type { AssistantCitation, ResponseContextRecord } from "@n9tools/contracts";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";

@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-  namespace = "com.t4tools.nitrotrial"
+  namespace = "com.n9tools.nitrotrial"
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    applicationId = "com.t4tools.nitrotrial"
+    applicationId = "com.n9tools.nitrotrial"
     minSdk = 26
     targetSdk = 36
     versionCode = 1

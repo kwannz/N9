@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import * as ThreadUndo from "@t4tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@n9tools/client-runtime/state/thread-undo";
 
 describe("thread action ownership", () => {
   it("does not revive the first Undo after a later pin and unpin", () => {

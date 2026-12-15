@@ -5,8 +5,8 @@ import {
   type EnvironmentId,
   type ScopedProjectRef,
   type SidebarProjectGroupingMode,
-} from "@t4tools/contracts";
-import type { ClientSettings } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import type { ClientSettings } from "@n9tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";

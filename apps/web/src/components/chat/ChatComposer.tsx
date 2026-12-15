@@ -55,7 +55,7 @@ import type {
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
@@ -67,16 +67,16 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t4tools/contracts";
-import type { EnvironmentConnectionPresentation } from "@t4tools/client-runtime/connection";
-import { selectThreadWorkflowQuestions } from "@t4tools/client-runtime/workflows";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/contracts";
+import type { EnvironmentConnectionPresentation } from "@n9tools/client-runtime/connection";
+import { selectThreadWorkflowQuestions } from "@n9tools/client-runtime/workflows";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { formatComposerModelMention } from "@t4tools/client-runtime/composer-model-mentions";
-import { isPasteAsTextShortcut } from "@t4tools/client-runtime/text-paste";
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { serializeComposerFileLink } from "@t4tools/shared/composerTrigger";
+import { formatComposerModelMention } from "@n9tools/client-runtime/composer-model-mentions";
+import { isPasteAsTextShortcut } from "@n9tools/client-runtime/text-paste";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { serializeComposerFileLink } from "@n9tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -84,8 +84,8 @@ import {
   resolveLocalFilePath,
 } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import { createModelSelection, normalizeModelSlug } from "@t4tools/shared/model";
-import { USAGE_LIMITS_COMMAND } from "@t4tools/shared/usageLimits";
+import { createModelSelection, normalizeModelSlug } from "@n9tools/shared/model";
+import { USAGE_LIMITS_COMMAND } from "@n9tools/shared/usageLimits";
 import {
   lazy,
   memo,
@@ -205,7 +205,7 @@ import {
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   shouldUseCompactComposerPrimaryActions,
   shouldUseCompactComposerFooter,
@@ -248,12 +248,12 @@ import { useThreadContextDrop, threadContextDropTargetProps } from "./threadCont
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
-import { encodeComposerContextFragment } from "@t4tools/shared/composerContextClipboard";
+import { encodeComposerContextFragment } from "@n9tools/shared/composerContextClipboard";
 import type {
   ComposerContextRecord,
   OrchestrationV2Run,
   ThreadPullRequestLink,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
   type ComposerCommandItem,
@@ -300,7 +300,7 @@ import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { assistantCitationLabel } from "@t4tools/shared/assistantCitations";
+import { assistantCitationLabel } from "@n9tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
@@ -308,7 +308,7 @@ import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
-import type { UnifiedSettings } from "@t4tools/contracts/settings";
+import type { UnifiedSettings } from "@n9tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import {
   type ComposerPromptHistory,
@@ -320,12 +320,12 @@ import {
   composerRunsDraftLocally,
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
-} from "@t4tools/client-runtime/state/composer-dispatch";
-import { parseCodexFeedbackCommand } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/composer-dispatch";
+import { parseCodexFeedbackCommand } from "@n9tools/client-runtime/state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t4tools/client-runtime/providerSkills";
+} from "@n9tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
@@ -1335,7 +1335,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
-    // T4 Harness threads carry `t4-harness/<slug>` while the option row holds the bare slug.
+    // N9 Harness threads carry `t4-harness/<slug>` while the option row holds the bare slug.
     const matched = currentOptions.find(
       (option) =>
         option.slug === selectedModelForPicker || option.aliases?.includes(selectedModelForPicker),

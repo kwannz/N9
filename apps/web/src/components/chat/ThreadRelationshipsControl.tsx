@@ -4,22 +4,22 @@
  * 不变量：app_owned 与 provider_native 的运行走同一套呈现，但只有 app_owned 能按存档继续。
  */
 import { useAtomValue } from "@effect/atom-react";
-import { threadKey } from "@t4tools/client-runtime/state/entities";
+import { threadKey } from "@n9tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   deriveWorkflowGroups,
   deriveWorkflowRunSummaries,
   isUltracodeEnabled,
   projectedSubagentsToRuntime,
-} from "@t4tools/client-runtime/state/subagentRuntime";
-import { formatSubagentDisplayTitle } from "@t4tools/client-runtime/state/subagent-display";
-import { deriveProviderSubagentStatus } from "@t4tools/client-runtime/state/thread-execution";
+} from "@n9tools/client-runtime/state/subagentRuntime";
+import { formatSubagentDisplayTitle } from "@n9tools/client-runtime/state/subagent-display";
+import { deriveProviderSubagentStatus } from "@n9tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
@@ -30,15 +30,15 @@ import {
   selectLatestSubagentsByChildThread,
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
-} from "@t4tools/client-runtime/state/thread-relationships";
+} from "@n9tools/client-runtime/state/thread-relationships";
 import {
   declaresNativeWorkflowStop,
   partitionProjectionSubagents,
-} from "@t4tools/client-runtime/state/thread-subagents";
+} from "@n9tools/client-runtime/state/thread-subagents";
 import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
-} from "@t4tools/client-runtime/state/thread-workflows";
+} from "@n9tools/client-runtime/state/thread-workflows";
 import {
   isProviderNativeSubagentThread,
   NodeId,
@@ -50,8 +50,8 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
-} from "@t4tools/contracts";
-import { deriveSubagentElapsedMs } from "@t4tools/shared/orchestrationTiming";
+} from "@n9tools/contracts";
+import { deriveSubagentElapsedMs } from "@n9tools/shared/orchestrationTiming";
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -74,7 +74,7 @@ import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import type { SideThreadOpenIntent } from "@t4tools/client-runtime/side-thread";
+import type { SideThreadOpenIntent } from "@n9tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,

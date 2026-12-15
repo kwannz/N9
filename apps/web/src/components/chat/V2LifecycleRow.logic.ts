@@ -1,4 +1,4 @@
-import type { OrchestrationV2Subagent } from "@t4tools/contracts";
+import type { OrchestrationV2Subagent } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 const ACTIVE_SUBAGENT_STATUSES = new Set<OrchestrationV2Subagent["status"]>([

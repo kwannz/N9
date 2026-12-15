@@ -3,9 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as fc from "fast-check";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
+import { resolveDesktopBaseDir } from "./DesktopStatePaths.ts";
 
 const defaultInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -68,8 +71,50 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t4/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t4/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.n9/dev");
+      assert.equal(production.stateDir, "/Users/alice/.n9/userdata");
     }),
   );
+
+  it.effect("keeps a pre-rename ~/.t4 home until ~/.n9 exists", () =>
+    Effect.gen(function* () {
+      const legacy = yield* makeEnvironment({
+        pathExists: (path) => path === "/Users/alice/.t4",
+      });
+      assert.equal(legacy.baseDir, "/Users/alice/.t4");
+    }),
+  );
+
+  it("resolves the base dir from T4CODE_HOME, then ~/.n9, then a legacy-only ~/.t4", () => {
+    const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/u);
+    fc.assert(
+      fc.property(
+        fc.array(segment, { minLength: 1, maxLength: 3 }),
+        fc.option(fc.string(), { nil: undefined }),
+        fc.boolean(),
+        fc.boolean(),
+        (homeSegments, configured, hasHome, hasLegacy) => {
+          const homeDirectory = `/${homeSegments.join("/")}`;
+          const existing = new Set([
+            ...(hasHome ? [`${homeDirectory}/.n9`] : []),
+            ...(hasLegacy ? [`${homeDirectory}/.t4`] : []),
+          ]);
+          const baseDir = resolveDesktopBaseDir({
+            homeDirectory,
+            joinPath: (first, ...rest) => [first, ...rest].join("/"),
+            t4Home: Option.fromUndefinedOr(configured),
+            pathExists: (path) => existing.has(path),
+          });
+          const trimmed = configured?.trim() ?? "";
+          const expected =
+            trimmed.length > 0
+              ? trimmed
+              : !hasHome && hasLegacy
+                ? `${homeDirectory}/.t4`
+                : `${homeDirectory}/.n9`;
+          assert.equal(baseDir, expected);
+        },
+      ),
+    );
+  });
 });

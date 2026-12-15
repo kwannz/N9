@@ -2,7 +2,7 @@
 // 边界：只测 startResultLine；不连接服务器、不启动运行。
 // 不变量：有 approval.sourcePath 时一定出现 `source <path>`，没有时一定不出现。
 import { assert, it } from "@effect/vitest";
-import type { DynamicWorkflowApproval, DynamicWorkflowStartResult } from "@t4tools/contracts";
+import type { DynamicWorkflowApproval, DynamicWorkflowStartResult } from "@n9tools/contracts";
 import * as fc from "fast-check";
 
 import { startResultLine } from "./dynamicWorkflow.ts";

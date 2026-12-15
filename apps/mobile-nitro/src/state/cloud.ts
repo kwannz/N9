@@ -2,7 +2,7 @@ import {
   hasRelayRoute,
   RelayConnectionRegistration,
   RelayConnectionTarget,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
@@ -10,15 +10,15 @@ import {
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   setManagedRelaySession,
-} from "@t4tools/client-runtime/relay";
-import { createRelayEnvironmentDiscoveryAtoms } from "@t4tools/client-runtime/state/relay";
+} from "@n9tools/client-runtime/relay";
+import { createRelayEnvironmentDiscoveryAtoms } from "@n9tools/client-runtime/state/relay";
 import {
   createRuntimeCommand,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
-import type { RelayHostRequest } from "@t4tools/contracts/relay";
+} from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
+import type { RelayHostRequest } from "@n9tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { T4Clerk } from "app-t4clerk";
 import * as Effect from "effect/Effect";

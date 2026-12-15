@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t4tools/contracts";
+import { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
@@ -7,7 +7,7 @@ import {
   pullRequestCompletions,
   type PullRequestCompletion,
   type PullRequestCompletionSupport,
-} from "@t4tools/shared/pullRequestComposerTrigger";
+} from "@n9tools/shared/pullRequestComposerTrigger";
 import { useState } from "react";
 import type { TextInputSelectionChangeEvent } from "react-native";
 

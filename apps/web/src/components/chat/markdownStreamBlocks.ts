@@ -6,7 +6,7 @@ import {
   isFenceClose,
   parseFenceOpen,
   type FenceMarker,
-} from "@t4tools/shared/markdownFenceHelpers";
+} from "@n9tools/shared/markdownFenceHelpers";
 
 // Raw HTML/container directives/display math/footnotes tie blocks to the whole document.
 const DOCUMENT_WIDE_LINE_START = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)/;

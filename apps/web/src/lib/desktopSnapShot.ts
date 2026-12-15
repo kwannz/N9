@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@t4tools/contracts";
+import type { DesktopBridge } from "@n9tools/contracts";
 
 const SNAP_SHOT_FOCUS_EVENT = "t4code:focus-composer";
 

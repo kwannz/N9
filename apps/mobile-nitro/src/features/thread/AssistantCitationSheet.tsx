@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { fileQuotePreview } from "@t4tools/client-runtime/user-message";
+import { fileQuotePreview } from "@n9tools/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -8,11 +8,11 @@ import {
   type MessageId,
   type ReviewCommentContextRecord,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import { T4UIKit } from "app-t4uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

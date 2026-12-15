@@ -1,4 +1,4 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t4tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@n9tools/contracts";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {

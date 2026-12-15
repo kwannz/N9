@@ -8,8 +8,8 @@ import {
   worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t4tools/contracts";
-import { mergeWithDefaultKeybindings } from "@t4tools/shared/keybindings";
+} from "@n9tools/contracts";
+import { mergeWithDefaultKeybindings } from "@n9tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 

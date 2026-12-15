@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- A plain Node child; the poll runs outside any Effect fiber.
-import { SNAP_SHOT_MODIFIERS, type SnapShotModifier } from "@t4tools/contracts";
+import { SNAP_SHOT_MODIFIERS, type SnapShotModifier } from "@n9tools/contracts";
 
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
 import { WINDOWS_MODIFIER_PAIR_VIRTUAL_KEYS } from "./snapShot.ts";

@@ -1,7 +1,7 @@
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { type ToolActivityIcon } from "@t4tools/contracts";
-import { toolActivityFaviconUrl } from "@t4tools/shared/favicon";
-import { getProjectFaviconCacheKey } from "@t4tools/shared/projectFavicon";
+import { type ToolActivityIcon } from "@n9tools/contracts";
+import { toolActivityFaviconUrl } from "@n9tools/shared/favicon";
+import { getProjectFaviconCacheKey } from "@n9tools/shared/projectFavicon";
 import { use, useState } from "react";
 import { T4Wordmark } from "../T4Wordmark";
 import {

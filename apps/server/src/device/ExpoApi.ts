@@ -18,7 +18,7 @@ import {
 } from "effect/graphql";
 import { HttpClient } from "effect/http";
 import * as Headers from "effect/http/Headers";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
 import { ExpoApiGraphQLGroup, type T4EasSimulatorSession } from "./ExpoApi.graphql.ts";

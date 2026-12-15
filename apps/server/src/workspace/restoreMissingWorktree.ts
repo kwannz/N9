@@ -4,7 +4,7 @@ import {
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

@@ -1,10 +1,10 @@
 import * as React from "react";
-import { Marked } from "@t4tools/client-runtime/errors";
+import { Marked } from "@n9tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
-} from "@t4tools/shared/composerContextClipboard";
+} from "@n9tools/shared/composerContextClipboard";
 import { msg, type Msg } from "gt-react";
 
 import { m } from "../i18n/messages";

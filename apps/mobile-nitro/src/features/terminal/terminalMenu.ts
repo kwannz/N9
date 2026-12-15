@@ -1,15 +1,15 @@
-import { type KnownTerminalSession } from "@t4tools/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t4tools/contracts";
-import { fileBasename, isWindowsAbsolutePath } from "@t4tools/shared/path";
-import { nextTerminalId } from "@t4tools/shared/terminalLabels";
-import { resolveTerminalSessionLabel } from "@t4tools/shared/terminalLabelsCopy";
+import { type KnownTerminalSession } from "@n9tools/client-runtime/state/terminal";
+import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@n9tools/contracts";
+import { fileBasename, isWindowsAbsolutePath } from "@n9tools/shared/path";
+import { nextTerminalId } from "@n9tools/shared/terminalLabels";
+import { resolveTerminalSessionLabel } from "@n9tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
-export { resolveTerminalSessionLabel } from "@t4tools/shared/terminalLabelsCopy";
+export { resolveTerminalSessionLabel } from "@n9tools/shared/terminalLabelsCopy";
 
 export interface TerminalMenuSession {
   readonly terminalId: string;

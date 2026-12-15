@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { minuteTick } from "@t4tools/client-runtime/clock";
-import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import { minuteTick } from "@n9tools/client-runtime/clock";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
   shownHostPressureKinds,
-} from "@t4tools/client-runtime/host-pressure-dismissals";
-import { isAtomCommandInterrupted, runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/host-pressure-dismissals";
+import { isAtomCommandInterrupted, runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
@@ -16,8 +16,8 @@ import {
   type HostPressureKind,
   type RunId,
   hostPressureRanking,
-} from "@t4tools/contracts";
-import { formatBytes } from "@t4tools/shared/formatBytes";
+} from "@n9tools/contracts";
+import { formatBytes } from "@n9tools/shared/formatBytes";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -45,7 +45,7 @@ import { hostPressureAgentUsage } from "./hostPressureAgentUsage.ts";
 
 export type OpenThread = (target: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: import("@t4tools/contracts").ThreadId;
+  readonly threadId: import("@n9tools/contracts").ThreadId;
   readonly title?: string;
 }) => void;
 

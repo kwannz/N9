@@ -7,7 +7,7 @@ import {
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
   trimAsciiWhitespace,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -20,12 +20,12 @@ import type {
   StorageCleanupReport,
   TaskFolder,
   ThreadId,
-} from "@t4tools/contracts";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
-import { unquoteGitPatchPath } from "@t4tools/shared/gitPatchPath";
-import { resolveWorktreeCleanup } from "@t4tools/shared/projectSettings";
-import { resolveWorktreeT4Home } from "@t4tools/shared/devHome";
-import { makeDrainableWorker } from "@t4tools/shared/DrainableWorker";
+} from "@n9tools/contracts";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { unquoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
+import { resolveWorktreeCleanup } from "@n9tools/shared/projectSettings";
+import { resolveWorktreeT4Home } from "@n9tools/shared/devHome";
+import { makeDrainableWorker } from "@n9tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -69,9 +69,9 @@ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import { isNetworkPath, isWslSharePath } from "@t4tools/shared/path";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import { isNetworkPath, isWslSharePath } from "@n9tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -311,7 +311,7 @@ export function storageCleanupPullRequestMerged(
     readonly defaultBranch: string;
     readonly headSha: string;
     readonly integrated: boolean;
-    /** T4 checked this pull request out onto the branch, under a fork-safe name. */
+    /** N9 checked this pull request out onto the branch, under a fork-safe name. */
     readonly checkedOut?: boolean;
   },
 ): boolean {
@@ -2280,7 +2280,7 @@ const make = Effect.gen(function* () {
   ) {
     if (days === null || !(yield* fs.exists(root))) return removed;
     const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : new Set();
-    // A symlinked parent (a linked T4 home) is fine; a symlinked folder is not.
+    // A symlinked parent (a linked N9 home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
     if (realRoot !== path.join(realParent, path.basename(root))) return removed;
@@ -2353,7 +2353,7 @@ const make = Effect.gen(function* () {
     const targets = new Map<string, Set<string>>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
-      // another T4 home can own refs in the same Git repository.
+      // another N9 home can own refs in the same Git repository.
       const prefixes = [`refs/t4/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(

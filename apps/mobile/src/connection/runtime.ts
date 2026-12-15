@@ -1,10 +1,10 @@
-import { Connection } from "@t4tools/client-runtime/connection";
-import { ShellSnapshotLoader } from "@t4tools/client-runtime/state/shell";
-import { PullRequestDiffLoader } from "@t4tools/client-runtime/state/pull-requests";
+import { Connection } from "@n9tools/client-runtime/connection";
+import { ShellSnapshotLoader } from "@n9tools/client-runtime/state/shell";
+import { PullRequestDiffLoader } from "@n9tools/client-runtime/state/pull-requests";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";

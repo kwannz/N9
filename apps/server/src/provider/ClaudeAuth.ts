@@ -2,12 +2,12 @@ import {
   type ProviderAuthMethod,
   type ProviderInstanceId,
   ProviderSetupError,
-} from "@t4tools/contracts";
-import type { ProviderAuthController } from "@t4tools/provider-core/server/auth";
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
-import * as ProviderAuthFlow from "@t4tools/provider-core/server/providerAuthFlow";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import type { ProviderAuthController } from "@n9tools/provider-core/server/auth";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
+import * as ProviderAuthFlow from "@n9tools/provider-core/server/providerAuthFlow";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
- * to its stdin. T4 never reads, stores, or sends Claude's credentials: success is the CLI's
+ * to its stdin. N9 never reads, stores, or sends Claude's credentials: success is the CLI's
  * exit code plus `claude auth status`.
  */
 const CLAUDE_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [

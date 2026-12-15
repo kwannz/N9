@@ -1,11 +1,11 @@
-import { ManagedRelay } from "@t4tools/client-runtime/relay";
-import { createRuntimeCommand, runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { ManagedRelay } from "@n9tools/client-runtime/relay";
+import { createRuntimeCommand, runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@n9tools/contracts";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
   RelayLiveActivityRegistrationRequest,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -129,7 +129,7 @@ function isLiveActivitiesEnabled(): boolean {
 }
 
 function appUrlScheme(bundleId: string): string {
-  return bundleId.endsWith(".dev") ? "t4nitro-dev" : "t4nitro";
+  return bundleId.endsWith(".dev") ? "n9nitro-dev" : "n9nitro";
 }
 
 async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {

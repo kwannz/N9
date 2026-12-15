@@ -1,5 +1,5 @@
-import { mediaReferenceFileName } from "@t4tools/client-runtime/media-reference";
-import { splitPullRequestBody } from "@t4tools/client-runtime/pull-request-markdown";
+import { mediaReferenceFileName } from "@n9tools/client-runtime/media-reference";
+import { splitPullRequestBody } from "@n9tools/client-runtime/pull-request-markdown";
 import {
   PullRequestImageAttachment,
   PullRequestMedia,

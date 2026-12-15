@@ -1,7 +1,7 @@
 // 职责：验证连接诊断分层文案、结构化 code 暴露与草稿本地保活提示。
 // 边界：只渲染 ConnectionDegradationStatus，不访问真实连接状态或 RPC。
 // 不变量：degradedLevel/recoveryAction 原值必须出现在 data 属性；断连横幅始终明示草稿保活。
-import type { ConnectionDiagnosis } from "@t4tools/client-runtime/connection";
+import type { ConnectionDiagnosis } from "@n9tools/client-runtime/connection";
 import { describe, expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ConnectionDegradationStatus } from "./ConnectionDegradation";

@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t4tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
@@ -147,10 +147,10 @@ vi.mock("./attachments", async () => {
   };
 });
 vi.mock("./assets", () => ({ assetEnvironment: { createUrl: (input: unknown) => input } }));
-vi.mock("@t4tools/client-runtime/state/runtime", async (importOriginal) => {
+vi.mock("@n9tools/client-runtime/state/runtime", async (importOriginal) => {
   const Effect = await import("effect/Effect");
   return {
-    ...(await importOriginal<typeof import("@t4tools/client-runtime/state/runtime")>()),
+    ...(await importOriginal<typeof import("@n9tools/client-runtime/state/runtime")>()),
     createEnvironmentRpcCommand: () => Symbol("rpc-command"),
     awaitAtomResult: (
       _registry: unknown,

@@ -12,8 +12,8 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { utf8ByteLength } from "@t4tools/shared/tokenEstimate";
+} from "@n9tools/contracts";
+import { utf8ByteLength } from "@n9tools/shared/tokenEstimate";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,9 +29,9 @@ import {
   limitCommandOutput,
   renderHistory,
   selectHistory,
-} from "@t4tools/provider-core/server/handoffBudget";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { createOrchestrationV2TurnItemVisibility } from "@t4tools/shared/orchestrationV2Timeline";
+} from "@n9tools/provider-core/server/handoffBudget";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { createOrchestrationV2TurnItemVisibility } from "@n9tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 

@@ -3,12 +3,12 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-} from "@t4tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@n9tools/contracts/settings";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { createModelSelection } from "@t4tools/shared/model";
-import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
+import { createModelSelection } from "@n9tools/shared/model";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";

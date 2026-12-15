@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/evals",
+  "name": "@n9tools/evals",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,9 +24,9 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t4tools/contracts": "workspace:*",
-    "@t4tools/provider-core": "workspace:*",
-    "@t4tools/shared": "workspace:*",
+    "@n9tools/contracts": "workspace:*",
+    "@n9tools/provider-core": "workspace:*",
+    "@n9tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,12 +1,12 @@
-import { classifyMarkdownImageSource } from "@t4tools/client-runtime/markdown-images";
-import { resolveMediaSource } from "@t4tools/client-runtime/media-source";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { classifyMarkdownImageSource } from "@n9tools/client-runtime/markdown-images";
+import { resolveMediaSource } from "@n9tools/client-runtime/media-source";
+import type { AssetResource, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-} from "@t4tools/shared/markdownLinks";
-import { mediaMimeTypeFromExtension } from "@t4tools/shared/mediaPreview";
-import { fileBasename } from "@t4tools/shared/path";
+} from "@n9tools/shared/markdownLinks";
+import { mediaMimeTypeFromExtension } from "@n9tools/shared/mediaPreview";
+import { fileBasename } from "@n9tools/shared/path";
 
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";

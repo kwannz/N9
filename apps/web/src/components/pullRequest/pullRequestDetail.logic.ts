@@ -3,19 +3,19 @@ import {
   pullRequestAnchorMatchesUrl,
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
-} from "@t4tools/shared/pullRequestAnchor";
+} from "@n9tools/shared/pullRequestAnchor";
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
-import { GITHUB_ALERT_MARKER } from "@t4tools/shared/markdownGithubAlerts";
-import { expandGithubEmojiAliases } from "@t4tools/client-runtime/pull-request-markdown";
+import { GITHUB_ALERT_MARKER } from "@n9tools/shared/markdownGithubAlerts";
+import { expandGithubEmojiAliases } from "@n9tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
-} from "@t4tools/client-runtime/source-control-clients";
-import { projectChangeRequestUrl } from "@t4tools/client-runtime/change-request-links";
+} from "@n9tools/client-runtime/source-control-clients";
+import { projectChangeRequestUrl } from "@n9tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 import {
@@ -46,12 +46,12 @@ import {
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type VcsRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
-} from "@t4tools/client-runtime/thread-pull-requests";
+} from "@n9tools/client-runtime/thread-pull-requests";
 
 import { msg, select } from "gt-react";
 

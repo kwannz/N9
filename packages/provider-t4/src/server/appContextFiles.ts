@@ -1,9 +1,9 @@
-// 职责：把每轮 appContext 条目写到按线程命名的文件，供 Pi 进程内的 T4 Harness 扩展读取。
+// 职责：把每轮 appContext 条目写到按线程命名的文件，供 Pi 进程内的 N9 Harness 扩展读取。
 // 边界：只做文件写入与 session 方法的包装；条目内容由编排层生成，驱动不解释其语义。
 // 不变量：文件名由 appContextPath 统一决定；唯一临时文件 + 重试 rename 原子替换；写失败只丢上下文，不失败回合。
 
-import { randomUuidV4 } from "@t4tools/provider-core/server/randomUuid";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import { randomUuidV4 } from "@n9tools/provider-core/server/randomUuid";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

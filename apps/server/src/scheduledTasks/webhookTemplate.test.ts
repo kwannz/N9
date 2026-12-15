@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { collectComposerContextReferences } from "@t4tools/shared/composerContextReferences";
-import { SKILL_MENTION_PATTERN } from "@t4tools/shared/composerInlineTokens";
+import { collectComposerContextReferences } from "@n9tools/shared/composerContextReferences";
+import { SKILL_MENTION_PATTERN } from "@n9tools/shared/composerInlineTokens";
 
 import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
 

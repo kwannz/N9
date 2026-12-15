@@ -1,23 +1,23 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { FxSettings } from "@t4tools/provider-fx/settings";
+import { FxSettings } from "@n9tools/provider-fx/settings";
 import {
   FX_ACP_CANCEL_BEHAVIOR,
   FX_DRIVER_KIND,
   makeFxAdapterV2,
-} from "@t4tools/provider-fx/testing";
-import { ProviderInstanceId } from "@t4tools/contracts";
+} from "@n9tools/provider-fx/testing";
+import { ProviderInstanceId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { resolveSelfInvocation } from "@t4tools/shared/nodeRuntime";
+import { resolveSelfInvocation } from "@n9tools/shared/nodeRuntime";
 
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import type { ProviderReplayGate } from "@t4tools/provider-testing/replayGate";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import type { ProviderReplayGate } from "@n9tools/provider-testing/replayGate";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 import {

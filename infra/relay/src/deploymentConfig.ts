@@ -1,4 +1,4 @@
-import type { RelayManagedEndpoint } from "@t4tools/contracts/relay";
+import type { RelayManagedEndpoint } from "@n9tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
 const DNS_LABEL_MAX_LENGTH = 63;

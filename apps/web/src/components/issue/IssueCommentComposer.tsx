@@ -4,9 +4,9 @@ import {
   editIssueCommentDraft,
   finishIssueCommentPost,
   issueCommentDraftAtom,
-} from "@t4tools/client-runtime/state/issues";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/issues";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@n9tools/contracts";
 import { msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";

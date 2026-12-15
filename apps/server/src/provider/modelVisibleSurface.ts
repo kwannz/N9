@@ -5,8 +5,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { BotId, MessageId, ProviderInstanceId, RoomId, RoomMemberId } from "@t4tools/contracts";
-import { McpProviderSessions } from "@t4tools/provider-core/server/McpProviderSessions";
+import { BotId, MessageId, ProviderInstanceId, RoomId, RoomMemberId } from "@n9tools/contracts";
+import { McpProviderSessions } from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T4_CODE_DEVICE_TOOL_INSTRUCTIONS,
@@ -16,20 +16,20 @@ import {
   t4CodeOrchestrationSections,
   t4OrchestrationPrompt,
   t4OrchestrationSystemPrompt,
-} from "@t4tools/provider-core/server/orchestrationInstructions";
+} from "@n9tools/provider-core/server/orchestrationInstructions";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
-} from "@t4tools/provider-core/server/textGenerationPrompts";
+} from "@n9tools/provider-core/server/textGenerationPrompts";
 import {
   buildRuntimeInstructions,
   buildWorkspaceInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
-} from "@t4tools/provider-core/server/runtimeInstructions";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+} from "@n9tools/provider-core/server/runtimeInstructions";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,16 +39,16 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t4code/no-raw-mcp-registration -- read-only inspection of McpHttpServer's registered tool schemas for model-visible snapshots.
 import { McpSchema, McpServer } from "effect/ai";
 
-import { WORKER_CONTRACT } from "@t4tools/pstack/workerContract";
-import { PI_T4_MCP_EXTENSION_SOURCE } from "@t4tools/provider-pi/server";
-import { buildSummaryRequest, serializeMessagesForSummary } from "@t4tools/harness-core/compaction";
+import { WORKER_CONTRACT } from "@n9tools/pstack/workerContract";
+import { PI_T4_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server";
+import { buildSummaryRequest, serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
 import {
   renderInstructionSections,
   renderPathRulesReminder,
   renderSystemReminder,
   T4_HARNESS_IDENTITY,
-} from "@t4tools/harness-core/context";
-import { deniedByPolicyMessage } from "@t4tools/harness-core/permissions";
+} from "@n9tools/harness-core/context";
+import { deniedByPolicyMessage } from "@n9tools/harness-core/permissions";
 import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -114,7 +114,7 @@ import { SourceControlRepositoryService } from "../sourceControl/SourceControlRe
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
-import { PROBES, PROBE_IDS } from "@t4tools/harness-core/conformance/probes";
+import { PROBES, PROBE_IDS } from "@n9tools/harness-core/conformance/probes";
 import { Workflows } from "../workflows/Workflows.ts";
 import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED } from "../workflows/process/router.ts";
 import {

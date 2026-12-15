@@ -3,13 +3,13 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
-} from "@t4tools/client-runtime/link-request";
-import { linkBackOffer, type LinkBackOffer } from "@t4tools/client-runtime/link-batch";
+} from "@n9tools/client-runtime/link-request";
+import { linkBackOffer, type LinkBackOffer } from "@n9tools/client-runtime/link-batch";
 import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
-} from "@t4tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/peerLinks";
+import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -84,7 +84,7 @@ export function usePeerLinkHosts() {
 
 /**
  * The user's other machines, for picking one to link `environmentId` to,
- * including those only on their T4 Connect account. Reads that environment's
+ * including those only on their N9 Connect account. Reads that environment's
  * links only while `enabled`, since listing them asks every linked machine
  * whether it answers.
  */

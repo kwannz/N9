@@ -2,7 +2,7 @@ import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
   readAloudLevel,
   smoothReadAloudLevel,
-} from "@t4tools/shared/read-aloud";
+} from "@n9tools/shared/read-aloud";
 
 const SAMPLES = 1024;
 

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The scenario launches a local ACP fixture.
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
@@ -39,7 +39,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 
 test(
-  "A failed history import protects the native session once its T4 thread exists",
+  "A failed history import protects the native session once its N9 thread exists",
   WEB,
   async ({ t4, app, screen }) => {
     const instanceId = ProviderInstanceId.make("scenario-failed-import-agent");

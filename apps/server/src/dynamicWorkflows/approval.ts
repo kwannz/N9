@@ -4,7 +4,7 @@
  * 不变量：Full access 永不询问；Auto 在 Ultracode 关闭时只问第一次（同项目、名称、脚本摘要），
  *           开启时常设许可直接放行；Supervised 与 Auto-accept edits 每次都问，即使此前选过「始终」。
  */
-import type { RuntimeMode } from "@t4tools/contracts";
+import type { RuntimeMode } from "@n9tools/contracts";
 
 const LARGE_RUN_AGENT_THRESHOLD = 25;
 const LARGE_RUN_TOKEN_THRESHOLD = 1_500_000;

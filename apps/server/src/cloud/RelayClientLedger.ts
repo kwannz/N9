@@ -1,5 +1,5 @@
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { writeFileStringAtomically } from "@t4tools/shared/atomicWrite";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

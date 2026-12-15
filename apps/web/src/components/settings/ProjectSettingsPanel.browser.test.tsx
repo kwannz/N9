@@ -2,7 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import type {
   DeleteProjectInput,
   UpdateProjectInput,
-} from "@t4tools/client-runtime/state/projects";
+} from "@n9tools/client-runtime/state/projects";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -12,9 +12,9 @@ import {
   ProviderInstanceId,
   type AuthEnvironmentScope,
   type AuthSessionState,
-} from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t4tools/shared/keybindings";
+} from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n9tools/shared/keybindings";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -55,7 +55,7 @@ const state = vi.hoisted(() => ({
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
-vi.mock(import("@t4tools/client-runtime/state/session"), async (original) => {
+vi.mock(import("@n9tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,
@@ -132,7 +132,7 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   getProjectFileQueryAtom: () => missingProjectFile,
 }));
 
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";

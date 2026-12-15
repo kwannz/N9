@@ -3,7 +3,7 @@
 // 不变量：折叠/恢复状态使用结构化 code；按钮始终反映当前可执行动作。
 import { useUsageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
 import { ComposerBannerStack } from "./ComposerBannerStack";
-import type { RunId } from "@t4tools/contracts";
+import type { RunId } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 

@@ -5,22 +5,22 @@ import type {
   OrchestrationV2ProviderSession,
   ProviderDriverKind,
   ThreadId,
-} from "@t4tools/contracts";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t4tools/client-runtime/state/shell";
+} from "@n9tools/contracts";
+import type { EnvironmentThreadShell, ThreadStructure } from "@n9tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
   type SideThreadOpenIntent,
-} from "@t4tools/client-runtime/side-thread";
+} from "@n9tools/client-runtime/side-thread";
 import {
   compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
   type RunStopPresentation,
-} from "@t4tools/client-runtime/state/thread-execution";
-import { childThreadInputsTitle } from "@t4tools/client-runtime/state/threads";
-import { commandDisplayText } from "@t4tools/client-runtime/work-log/command-label";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
+} from "@n9tools/client-runtime/state/thread-execution";
+import { childThreadInputsTitle } from "@n9tools/client-runtime/state/threads";
+import { commandDisplayText } from "@n9tools/client-runtime/work-log/command-label";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { msg, T, Var } from "gt-react";
 import {

@@ -1,4 +1,4 @@
-import type { ProjectIconColor } from "@t4tools/contracts";
+import type { ProjectIconColor } from "@n9tools/contracts";
 import { projectIconColorClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 

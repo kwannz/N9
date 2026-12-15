@@ -1,6 +1,6 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t4tools/contracts";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
-import { resolveSymlinkTarget } from "@t4tools/shared/symlink";
+import { ClientSettingsSchema, type ClientSettings } from "@n9tools/contracts";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
+import { resolveSymlinkTarget } from "@n9tools/shared/symlink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -70,7 +70,7 @@ export class DesktopClientSettings extends Context.Service<
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
   }
->()("@t4tools/desktop/settings/DesktopClientSettings") {}
+>()("@n9tools/desktop/settings/DesktopClientSettings") {}
 
 const readClientSettings = (
   fileSystem: FileSystem.FileSystem,

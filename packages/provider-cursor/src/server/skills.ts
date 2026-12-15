@@ -1,6 +1,6 @@
 // Scan skills without opening an ACP session and starting its MCP servers.
 
-import type { ServerProviderSkill } from "@t4tools/contracts";
+import type { ServerProviderSkill } from "@n9tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,13 +8,13 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { parse as parseYamlDocument } from "yaml";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   SKILL_MENTION_PATTERN,
   SKILL_TRAILING_BOUNDARY,
-} from "@t4tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t4tools/shared/markdownLinks";
-import { routineSpan } from "@t4tools/shared/routineSpan";
+} from "@n9tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@n9tools/shared/markdownLinks";
+import { routineSpan } from "@n9tools/shared/routineSpan";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
@@ -309,7 +309,7 @@ export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   return inspection.skills;
 });
 
-/** Cursor invokes Agent Skills with `/name`; T4 composers insert `$name`. */
+/** Cursor invokes Agent Skills with `/name`; N9 composers insert `$name`. */
 export function hasCursorSkillMention(prompt: string): boolean {
   return HAS_SKILL_MENTION_PATTERN.test(prompt);
 }

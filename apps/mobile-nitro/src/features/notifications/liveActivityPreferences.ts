@@ -1,9 +1,9 @@
-import { EnvironmentSupervisor } from "@t4tools/client-runtime/connection";
-import { managedCapabilityDenial } from "@t4tools/client-runtime/contract-labels";
-import { findErrorTraceId } from "@t4tools/client-runtime/errors";
-import { ManagedRelay, relayRequestFailureDetail } from "@t4tools/client-runtime/relay";
-import { executeConnectedEnvironmentHttpRequest } from "@t4tools/client-runtime/state/environmentHttpAuth";
-import { createEnvironmentCommand } from "@t4tools/client-runtime/state/runtime";
+import { EnvironmentSupervisor } from "@n9tools/client-runtime/connection";
+import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
+import { findErrorTraceId } from "@n9tools/client-runtime/errors";
+import { ManagedRelay, relayRequestFailureDetail } from "@n9tools/client-runtime/relay";
+import { executeConnectedEnvironmentHttpRequest } from "@n9tools/client-runtime/state/environmentHttpAuth";
+import { createEnvironmentCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
@@ -14,8 +14,8 @@ import {
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
   type EnvironmentId,
-} from "@t4tools/contracts";
-import { RelayOkResponse, type RelayManagedEndpointProviderKind } from "@t4tools/contracts/relay";
+} from "@n9tools/contracts";
+import { RelayOkResponse, type RelayManagedEndpointProviderKind } from "@n9tools/contracts/relay";
 import type { HttpClientResponse } from "effect/http";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

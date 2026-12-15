@@ -12,7 +12,7 @@ import {
   type RoomContextOverview,
   type RoomMember,
   type RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 // oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
 import { expect, it, vi } from "vite-plus/test";

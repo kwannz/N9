@@ -3,7 +3,7 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   type OrchestrationV2ThreadProjection,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

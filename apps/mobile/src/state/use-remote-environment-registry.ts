@@ -1,13 +1,13 @@
 import * as Dialog from "../components/ui/Dialog";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { Discovery } from "@t4tools/client-runtime/relay";
-import type { EnvironmentId } from "@t4tools/contracts";
+import { Discovery } from "@n9tools/client-runtime/relay";
+import type { EnvironmentId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg, type Msg } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 
 import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
 import { m } from "../i18n/messages";

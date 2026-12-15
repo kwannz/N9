@@ -1,8 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { resolveAssetUrl } from "@t4tools/client-runtime/state/assets";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";

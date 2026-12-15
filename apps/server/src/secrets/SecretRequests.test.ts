@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   ProjectId,
   type OrchestrationV2ServerCommand,
@@ -10,10 +10,10 @@ import {
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
-import { defineSecretProviderDriver } from "@t4tools/secret-provider-core/server/driver";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
-import { defineSecretProvider } from "@t4tools/secret-provider-core/shared/definition";
+} from "@n9tools/contracts";
+import { defineSecretProviderDriver } from "@n9tools/secret-provider-core/server/driver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import { defineSecretProvider } from "@n9tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

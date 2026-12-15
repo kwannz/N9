@@ -6,9 +6,9 @@ import {
   SecretProviderId,
   ThreadId,
   type SimlockDeviceHostConfig,
-} from "@t4tools/contracts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -56,7 +56,7 @@ const CATALOG = {
   ],
 };
 
-/** The gateway's HTTP API and T4's agent-device CLI, recording what was asked of them. */
+/** The gateway's HTTP API and N9's agent-device CLI, recording what was asked of them. */
 const fakePool = (
   options: {
     /** What the agent-device CLI prints before exiting 1 from `open`. */

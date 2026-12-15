@@ -2,7 +2,7 @@ import type {
   EnvironmentId,
   VcsListRefsResult,
   VcsRef as ContractVcsRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface VcsRefTarget {
   readonly environmentId: EnvironmentId | null;

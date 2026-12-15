@@ -5,7 +5,7 @@ import {
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

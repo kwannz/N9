@@ -2,7 +2,7 @@
 // 边界：纯文本生成；许可来源与消息来源过滤由 permission.ts / permissionSource.ts 判定。
 // 不变量：文本只陈述许可与建议，不承诺绕过运行前审批；相同来源与规模生成逐字节相同的文本。
 
-import type { DynamicWorkflowScaleSuggestion } from "@t4tools/contracts";
+import type { DynamicWorkflowScaleSuggestion } from "@n9tools/contracts";
 
 import type { WorkflowPermissionSource } from "./permission.ts";
 

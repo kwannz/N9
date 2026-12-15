@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
-import type { DeviceToolVersions as ToolVersions } from "@t4tools/contracts";
+import type { DeviceToolVersions as ToolVersions } from "@n9tools/contracts";
 import { InlineButton } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 

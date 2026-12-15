@@ -1,5 +1,5 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t4tools/contracts";
-import { canonicalRepositoryPath } from "@t4tools/shared/git";
+import { makeProviderSettingsSchema, SourceControlProviderKind } from "@n9tools/contracts";
+import { canonicalRepositoryPath } from "@n9tools/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -12,7 +12,7 @@ import {
   projectChangeRequestHost,
   repositoryUrlFromPagePath,
   type SourceControlMediaUrl,
-} from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/source-control-core/shared/definition";
 
 import { icon } from "./icon.ts";
 

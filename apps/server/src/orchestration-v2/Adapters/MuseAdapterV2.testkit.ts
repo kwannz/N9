@@ -7,27 +7,27 @@ import {
   ProviderReplayEntry,
   type ProviderReplayEntry as ProviderReplayEntryType,
   type ProviderReplayTranscript,
-} from "@t4tools/contracts";
-import { MuseSettings } from "@t4tools/provider-muse/settings";
+} from "@n9tools/contracts";
+import { MuseSettings } from "@n9tools/provider-muse/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import {
   museInitializeParams,
   museServeArgs,
   museWorkspaceRoot,
   type MuseSdkHost,
   type MuseSdkHostOptions,
-} from "@t4tools/provider-muse/testing";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+} from "@n9tools/provider-muse/testing";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
-import { materializeReplayTranscriptWorkspace } from "@t4tools/provider-testing/replayTranscript";
-import { makeMuseAdapterV2 } from "@t4tools/provider-muse/server";
+import { materializeReplayTranscriptWorkspace } from "@n9tools/provider-testing/replayTranscript";
+import { makeMuseAdapterV2 } from "@n9tools/provider-muse/server";
 
 export const MUSE_PROVIDER_KIND = "muse";
 export const MUSE_MSP_REPLAY_PROTOCOL = "muse.msp-jsonl";
@@ -338,7 +338,7 @@ class MuseReplayController {
       if (host === undefined) return emitted;
       this.cursor += 1;
       emitted = true;
-      // Output a host wrote after T4 released it was never observed.
+      // Output a host wrote after N9 released it was never observed.
       if (!host.open) continue;
       const frame = entry.frame;
       // Responses carry the client's request id; server requests carry their own.

@@ -3,8 +3,8 @@
 // 不变量：停滞固定 6 次尝试后报 stalled；用量上限等满两次后第三次报 usage_limit；
 //          正常完成时才报 ok，且子线程登记与注销各一次。
 import { assert, it } from "@effect/vitest";
-import type { RuntimeMode } from "@t4tools/contracts";
-import type { AgentRequest } from "@t4tools/dynamic-workflow/hooks";
+import type { RuntimeMode } from "@n9tools/contracts";
+import type { AgentRequest } from "@n9tools/dynamic-workflow/hooks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

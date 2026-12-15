@@ -1,5 +1,22 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 
+/** Custom schemes the app answers to; `t4code*` stays so links minted before the N9 rename still open. */
+export const APP_LINK_SCHEMES = [
+  "n9",
+  "n9-dev",
+  "n9-preview",
+  "t4code",
+  "t4code-dev",
+  "t4code-preview",
+] as const;
+
+const SCHEME_ONLY_LINK = /^(?:n9|t4code)(?:-dev|-preview)?:\/*$/;
+
+/** Whether a `URL.protocol` (with its trailing colon) is one of {@link APP_LINK_SCHEMES}. */
+export function isAppLinkProtocol(protocol: string): boolean {
+  return APP_LINK_SCHEMES.some((scheme) => protocol === `${scheme}:`);
+}
+
 /**
  * The Expo dev client launches the app via
  * <scheme>://expo-development-client/?url=<packager> — that URL addresses
@@ -12,7 +29,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^t4code(-dev|-preview)?:\/*$/.test(url) &&
+    !SCHEME_ONLY_LINK.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }

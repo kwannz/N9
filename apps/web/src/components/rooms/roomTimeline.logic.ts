@@ -11,11 +11,11 @@ import {
   type RoomMessageAuthor,
   type RoomTellHandoff,
   type RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   roomTimelineAfterSequence,
   mergeRoomTimelineIncrement,
-} from "@t4tools/client-runtime/state/rooms";
+} from "@n9tools/client-runtime/state/rooms";
 
 /** 一次渲染的条目上限：房间很长时只画最新的一段，避免长列表拖慢首屏。 */
 const ROOM_TIMELINE_RENDER_LIMIT = 300;

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { trimAsciiWhitespace, type VcsRef } from "@t4tools/contracts";
-import { sanitizeFeatureBranchName } from "@t4tools/shared/git";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { trimAsciiWhitespace, type VcsRef } from "@n9tools/contracts";
+import { sanitizeFeatureBranchName } from "@n9tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";

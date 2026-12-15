@@ -1,4 +1,4 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t4tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/shared/mcpApp";
 
 /**
  * apps/mobile's mcpAppRelayDocument. Android exposes ReactNativeWebView to every frame; only the

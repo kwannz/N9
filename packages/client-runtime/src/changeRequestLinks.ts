@@ -3,9 +3,9 @@ import type {
   ProjectId,
   PullRequestRef,
   RepositoryIdentity,
-} from "@t4tools/contracts";
-import { canonicalRepositoryPath } from "@t4tools/shared/git";
-import type { ChangeRequestLink } from "@t4tools/source-control-core/shared/definition";
+} from "@n9tools/contracts";
+import { canonicalRepositoryPath } from "@n9tools/shared/git";
+import type { ChangeRequestLink } from "@n9tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 

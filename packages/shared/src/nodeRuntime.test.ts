@@ -54,7 +54,7 @@ describe("Node runtime selection", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("uses installed Node instead of the standalone T4 executable", () =>
+  it.effect("uses installed Node instead of the standalone N9 executable", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       expect(

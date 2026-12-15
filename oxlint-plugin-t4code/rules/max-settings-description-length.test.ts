@@ -11,7 +11,7 @@ const long = "Agents ".repeat(30);
 describe("t4code/max-settings-description-length", () => {
   rule.valid(
     "allows a short description",
-    `const row = <SettingsRow title="Theme" description="Choose how T4 looks." />;`,
+    `const row = <SettingsRow title="Theme" description="Choose how N9 looks." />;`,
   );
 
   rule.valid(

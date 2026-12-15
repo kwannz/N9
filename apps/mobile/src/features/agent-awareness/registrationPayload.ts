@@ -1,4 +1,4 @@
-import type { RelayDeviceRegistrationRequest } from "@t4tools/contracts/relay";
+import type { RelayDeviceRegistrationRequest } from "@n9tools/contracts/relay";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";

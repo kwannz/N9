@@ -1,8 +1,8 @@
-// 职责：右侧面板内嵌的 T4 Bots 侧聊天框：房间切换、全屏入口、新建群聊引导卡与紧凑 RoomView。
+// 职责：右侧面板内嵌的 N9 Bots 侧聊天框：房间切换、全屏入口、新建群聊引导卡与紧凑 RoomView。
 // 边界：只消费 roomEnvironment 的读模型与 create/addMember 命令；宿主线程固定为当前右侧面板所属 threadRef。
 // 不变量：无房间或点击新建时展示从 t4-bots/ 同步的 Bot 引导卡；创建时先 create 再逐个 addMember（省略 threadId，由服务端自动创建专属线程）。
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { RoomId, RoomSummary, ScopedThreadRef } from "@t4tools/contracts";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { RoomId, RoomSummary, ScopedThreadRef } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";

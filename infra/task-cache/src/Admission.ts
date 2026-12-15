@@ -19,7 +19,7 @@ export class Admission extends Context.Service<
       task: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | AdmissionRejected, R>;
   }
->()("@t4tools/task-cache/Admission") {}
+>()("@n9tools/task-cache/Admission") {}
 
 export interface AdmissionOptions {
   readonly reads: number;

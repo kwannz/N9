@@ -1,4 +1,4 @@
-import { AuthSessionId } from "@t4tools/contracts";
+import { AuthSessionId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

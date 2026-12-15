@@ -1,14 +1,14 @@
-import { resolvePullRequestDetailChecks } from "@t4tools/client-runtime/pull-request-checks";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import { resolvePullRequestDetailChecks } from "@n9tools/client-runtime/pull-request-checks";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { selectEnvironmentQueryData } from "@t4tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t4tools/contracts";
+import { selectEnvironmentQueryData } from "@n9tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId, PullRequestRef } from "@n9tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,

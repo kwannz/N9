@@ -12,7 +12,7 @@ import {
   ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
-} from "@t4tools/client-runtime/pull-request-review-drafts";
+} from "@n9tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import { m } from "../../i18n/messages";
 

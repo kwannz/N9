@@ -1,8 +1,8 @@
 import { msg, select, part, type Msg } from "gt-i18n";
 
 /**
- * Whole sentences for each T4 MCP tool row, keyed by the tool's labels from
- * `@t4tools/shared/t4McpToolPresentation`.
+ * Whole sentences for each N9 MCP tool row, keyed by the tool's labels from
+ * `@n9tools/shared/t4McpToolPresentation`.
  */
 export interface T4ToolSentence {
   readonly detail: (values: { status: string }) => string | Msg;

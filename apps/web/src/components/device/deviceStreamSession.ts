@@ -1,13 +1,13 @@
-import { createCanvasFrameSink } from "@t4tools/client-runtime/device/frame";
-import type { DuoControlState } from "@t4tools/client-runtime/device/duo-control";
+import { createCanvasFrameSink } from "@n9tools/client-runtime/device/frame";
+import type { DuoControlState } from "@n9tools/client-runtime/device/duo-control";
 import {
   createDeviceStreamClient,
   type DeviceScreenSize,
   type DeviceStreamClient,
   type DeviceStreamStatus,
-} from "@t4tools/client-runtime/device/stream";
-import type { DeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
-import type { DevicePlatform, EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/device/stream";
+import type { DeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
+import type { DevicePlatform, EnvironmentId } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { m } from "~/i18n/messages";

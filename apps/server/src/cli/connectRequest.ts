@@ -1,5 +1,5 @@
-import { hostRequestCode } from "@t4tools/shared/hostRequest";
-import * as RelayClient from "@t4tools/shared/relayClient";
+import { hostRequestCode } from "@n9tools/shared/hostRequest";
+import * as RelayClient from "@n9tools/shared/relayClient";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -86,7 +86,7 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
 });
 
 /**
- * `t4 connect --for <email>`: files a request, makes sure the background server runs, and exits.
+ * `n9 connect --for <email>`: files a request, makes sure the background server runs, and exits.
  * The server links after approval, even across restarts.
  */
 export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(function* (flags: {
@@ -165,7 +165,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t4 connect --for <email>` to ask again."
+        record.lastError ?? "Run `n9 connect --for <email>` to ask again."
       }`;
   }
 };
@@ -249,6 +249,6 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t4 connect --for`."),
+  Command.withDescription("Check or cancel a request made with `n9 connect --for`."),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );

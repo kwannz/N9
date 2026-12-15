@@ -1,5 +1,5 @@
 {
-  "name": "@t4tools/oxlint-plugin-t4code",
+  "name": "@n9tools/oxlint-plugin-t4code",
   "private": true,
   "type": "module",
   "scripts": {

@@ -42,13 +42,13 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
 } from "./presentation.ts";
-import type { ToolCallVisibility } from "@t4tools/contracts/settings";
+import type { ToolCallVisibility } from "@n9tools/contracts/settings";
 import {
   resolveT4McpToolDefinition,
   type T4McpToolLogo,
   type T4McpToolPresentation,
-} from "@t4tools/shared/t4McpToolPresentation";
-import { resolveT4McpToolPresentation } from "@t4tools/shared/t4McpToolPresentationCopy";
+} from "@n9tools/shared/t4McpToolPresentation";
+import { resolveT4McpToolPresentation } from "@n9tools/shared/t4McpToolPresentationCopy";
 import type {
   ChatAttachment,
   MessageId,
@@ -65,29 +65,29 @@ import type {
   RunAttemptId,
   ScheduledTaskId,
   TurnItemId,
-} from "@t4tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t4tools/contracts";
+} from "@n9tools/contracts";
+import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@n9tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
   isJavaScriptReplTool,
-} from "@t4tools/shared/toolActivity";
+} from "@n9tools/shared/toolActivity";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
-} from "@t4tools/shared/toolActivityCopy";
-import { claudeResumeCompactionAge } from "@t4tools/shared/claudeCompaction";
-import { formatDuration } from "@t4tools/shared/orchestrationTimingCopy";
-import { truncate } from "@t4tools/shared/String";
-import type { HtmlRenderReference } from "@t4tools/shared/htmlRender";
-import type { McpAppReference } from "@t4tools/shared/mcpApp";
+} from "@n9tools/shared/toolActivityCopy";
+import { claudeResumeCompactionAge } from "@n9tools/shared/claudeCompaction";
+import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
+import { truncate } from "@n9tools/shared/String";
+import type { HtmlRenderReference } from "@n9tools/shared/htmlRender";
+import type { McpAppReference } from "@n9tools/shared/mcpApp";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
-} from "@t4tools/shared/toolOutput";
+} from "@n9tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel } from "../contractLabels.ts";
@@ -140,7 +140,7 @@ export interface ThreadFeedActivity {
 }
 
 export interface ThreadFeedMessage {
-  readonly context?: import("@t4tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?: import("@n9tools/contracts").OrchestrationMessageContext | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -152,8 +152,8 @@ export interface ThreadFeedMessage {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly linkedSender?: import("@t4tools/contracts").OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t4tools/contracts").OrchestrationV2IdleCompaction;
+  readonly linkedSender?: import("@n9tools/contracts").OrchestrationV2LinkedSender;
+  readonly idleCompaction?: import("@n9tools/contracts").OrchestrationV2IdleCompaction;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;

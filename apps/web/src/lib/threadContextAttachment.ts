@@ -1,7 +1,7 @@
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@t4tools/contracts";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
-import { toKindScopedComposerContextId } from "@t4tools/shared/composerContextReferences";
-import { threadTranscriptHeader } from "@t4tools/shared/threadTranscript";
+import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@n9tools/contracts";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
+import { toKindScopedComposerContextId } from "@n9tools/shared/composerContextReferences";
+import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
 import * as DateTime from "effect/DateTime";
 
 export function threadContextAttachment(

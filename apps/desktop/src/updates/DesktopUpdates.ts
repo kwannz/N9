@@ -11,8 +11,8 @@ import {
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
-} from "@t4tools/contracts";
-import { errorTag } from "@t4tools/shared/observability";
+} from "@n9tools/contracts";
+import { errorTag } from "@n9tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -51,8 +51,8 @@ import {
 import {
   desktopUpdateChannelOf,
   resolveConfiguredReleaseFeedUrl,
-} from "@t4tools/shared/cliRelease";
-import { compareSemverVersions } from "@t4tools/shared/semver";
+} from "@n9tools/shared/cliRelease";
+import { compareSemverVersions } from "@n9tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -240,7 +240,7 @@ export class DesktopUpdates extends Context.Service<
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
->()("@t4tools/desktop/updates/DesktopUpdates") {}
+>()("@n9tools/desktop/updates/DesktopUpdates") {}
 
 const {
   logInfo: logUpdaterInfo,

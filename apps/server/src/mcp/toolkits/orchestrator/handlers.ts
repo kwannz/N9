@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t4tools/contracts";
+import { OrchestratorMcpFailure } from "@n9tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -75,7 +75,7 @@ const handlers = {
         );
       }),
   ),
-  // Claude can start a turn by itself before T4 starts its run, so a live-run check would refuse the mark.
+  // Claude can start a turn by itself before N9 starts its run, so a live-run check would refuse the mark.
   t4_background_wait: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();

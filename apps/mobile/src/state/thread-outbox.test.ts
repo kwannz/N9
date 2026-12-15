@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentNotRegisteredError } from "@t4tools/client-runtime/connection";
-import { isTransportConnectionErrorMessage } from "@t4tools/client-runtime/errors";
-import { EnvironmentRpcUnavailableError } from "@t4tools/client-runtime/rpc";
+import { EnvironmentNotRegisteredError } from "@n9tools/client-runtime/connection";
+import { isTransportConnectionErrorMessage } from "@n9tools/client-runtime/errors";
+import { EnvironmentRpcUnavailableError } from "@n9tools/client-runtime/rpc";
 import {
   CommandId,
   EnvironmentAuthorizationError,
@@ -11,7 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";

@@ -1,4 +1,4 @@
-import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t4tools/contracts";
+import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@n9tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -136,7 +136,7 @@ function McpServerForm({
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
     setSaving(true);
     setFailure(null);
-    // T4's sign-in belongs to the server's address: a new one would strand the old grant, out of
+    // N9's sign-in belongs to the server's address: a new one would strand the old grant, out of
     // reach of Sign out and Remove, and moving back would revive it. So it goes first.
     const previous = mode.kind === "edit" ? mode.config.transport : undefined;
     const moved =

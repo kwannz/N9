@@ -1,12 +1,12 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import { availableScratchWorkspaceRoot } from "@t4tools/client-runtime/operations/projects";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import { availableScratchWorkspaceRoot } from "@n9tools/client-runtime/operations/projects";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
-} from "@t4tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t4tools/contracts";
-import { fileBasename, foldLatinDiacritics } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@n9tools/contracts";
+import { fileBasename, foldLatinDiacritics } from "@n9tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";

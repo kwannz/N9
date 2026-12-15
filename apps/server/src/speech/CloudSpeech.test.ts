@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t4tools/contracts";
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -55,7 +55,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
-            speechCustomWords: ["T4", ...words].map((term) => ({ term, aliases: [] })),
+            speechCustomWords: ["N9", ...words].map((term) => ({ term, aliases: [] })),
             speechHints: ["Server"],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
@@ -94,7 +94,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           provider
         ],
       );
-      expect(form.getAll(fields.keyterms)).toEqual(["Server", "T4", ...words.slice(0, 98)]);
+      expect(form.getAll(fields.keyterms)).toEqual(["Server", "N9", ...words.slice(0, 98)]);
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(

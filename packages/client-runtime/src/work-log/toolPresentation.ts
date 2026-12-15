@@ -1,11 +1,11 @@
-import { viewedImagePreviewPath } from "@t4tools/shared/mediaPreview";
-import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t4tools/shared/toolActivity";
+import { viewedImagePreviewPath } from "@n9tools/shared/mediaPreview";
+import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@n9tools/shared/toolActivity";
 import type {
   ToolActivityIcon,
   ToolActivityNativeAppReference,
   ToolActivitySource,
   ToolActivitySurface,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;

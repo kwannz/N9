@@ -1,7 +1,7 @@
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { groupIconFallbacks } from "@t4tools/client-runtime/state/project-grouping";
-import type { ContextMenuSource } from "@t4tools/contracts";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { groupIconFallbacks } from "@n9tools/client-runtime/state/project-grouping";
+import type { ContextMenuSource } from "@n9tools/contracts";
 import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";

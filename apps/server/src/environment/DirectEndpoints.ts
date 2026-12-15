@@ -1,9 +1,9 @@
-import type { ServerDirectEndpoint } from "@t4tools/contracts";
+import type { ServerDirectEndpoint } from "@n9tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
-} from "@t4tools/tailscale";
+} from "@n9tools/tailscale";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -17,12 +17,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   formatHostForUrl,
   isTailnetHost,
   isWildcardHost,
-} from "@t4tools/shared/hostClassification";
+} from "@n9tools/shared/hostClassification";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";

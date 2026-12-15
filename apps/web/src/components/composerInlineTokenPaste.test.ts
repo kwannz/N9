@@ -1,10 +1,10 @@
-import { threadChipCopyTarget } from "@t4tools/client-runtime/thread-reference";
-import { type ComposerContextClipboardFragment, EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { threadChipCopyTarget } from "@n9tools/client-runtime/thread-reference";
+import { type ComposerContextClipboardFragment, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
-} from "@t4tools/shared/composerContextClipboard";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextClipboard";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";

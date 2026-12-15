@@ -1,12 +1,12 @@
-import type { AgentFeedbackMode } from "@t4tools/contracts";
+import type { AgentFeedbackMode } from "@n9tools/contracts";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
-  "on-request": "Use `t4_feedback` only when the user asks you to send T4 feedback.",
-  auto: "`t4_feedback` reports are wanted and cheap. Send one, then continue, when a T4 tool or `t4` command fails or gives a wrong result, the user corrects how you use T4, or a T4 capability you looked for is missing. Once per problem; also when the user asks. Only about T4, never the user's code or other tools.",
+  "on-request": "Use `t4_feedback` only when the user asks you to send N9 feedback.",
+  auto: "`t4_feedback` reports are wanted and cheap. Send one, then continue, when an N9 tool or `t4` command fails or gives a wrong result, the user corrects how you use N9, or an N9 capability you looked for is missing. Once per problem; also when the user asks. Only about N9, never the user's code or other tools.",
 } satisfies Record<AgentFeedbackMode, string>;
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
@@ -35,7 +35,7 @@ export function buildRuntimeInstructions(runtime: {
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T4 through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T4's files viewer.</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in N9 through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in N9's files viewer.</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =

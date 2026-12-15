@@ -1,4 +1,4 @@
-import { ReadAloudSettings } from "@t4tools/contracts";
+import { ReadAloudSettings } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,16 +6,16 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { SavedViewIdentity } from "@t4tools/client-runtime/saved-views";
-import { readSearchQueryHistory } from "@t4tools/client-runtime/search-query-history";
+import { SavedViewIdentity } from "@n9tools/client-runtime/saved-views";
+import { readSearchQueryHistory } from "@n9tools/client-runtime/search-query-history";
 import {
   PullRequestListControls,
   PullRequestSavedView,
-} from "@t4tools/client-runtime/pull-request-list";
+} from "@n9tools/client-runtime/pull-request-list";
 import {
   HostPressureDismissal,
   type HostPressureDismissals,
-} from "@t4tools/client-runtime/host-pressure-dismissals";
+} from "@n9tools/client-runtime/host-pressure-dismissals";
 import {
   EnvironmentId,
   IssueInvolvement,
@@ -25,8 +25,8 @@ import {
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
-} from "@t4tools/contracts";
-import { ToolCallVisibility } from "@t4tools/contracts/settings";
+} from "@n9tools/contracts";
+import { ToolCallVisibility } from "@n9tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -242,7 +242,7 @@ export class MobilePreferencesStore extends Context.Service<
       transform: (current: Preferences) => Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
   }
->()("@t4tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
+>()("@n9tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);

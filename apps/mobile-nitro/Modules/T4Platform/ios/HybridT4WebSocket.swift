@@ -5,7 +5,7 @@ final class HybridT4WebSocket: HybridT4WebSocketSpec, @unchecked Sendable {
   private let task: URLSessionWebSocketTask
   private let delegate: T4WebSocketDelegate?
   private let preconnected: T4PreconnectedWebSocket?
-  private let queue = DispatchQueue(label: "com.t4tools.platform.websocket")
+  private let queue = DispatchQueue(label: "com.n9tools.platform.websocket")
 
   // Accessed only on `queue`.
   private var isOpened = false

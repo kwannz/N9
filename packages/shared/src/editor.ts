@@ -1,4 +1,4 @@
-import type { EDITORS } from "@t4tools/contracts";
+import type { EDITORS } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

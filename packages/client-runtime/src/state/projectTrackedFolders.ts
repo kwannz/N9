@@ -2,7 +2,7 @@ import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectTrackedFolder,
   type WorkspaceScannedFolder,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 /**
  * Folders a project's `.code-workspace` file lists that the project does not cover yet. The

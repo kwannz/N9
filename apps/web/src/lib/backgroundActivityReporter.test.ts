@@ -2,8 +2,8 @@ import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentRegistry,
   type SupervisorConnectionState,
-} from "@t4tools/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@n9tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -18,10 +18,10 @@ import { vi } from "vite-plus/test";
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
 
-vi.mock("@t4tools/client-runtime/rpc", async (importOriginal) => {
+vi.mock("@n9tools/client-runtime/rpc", async (importOriginal) => {
   const { void: sent } = await import("effect/Effect");
   return {
-    ...(await importOriginal<typeof import("@t4tools/client-runtime/rpc")>()),
+    ...(await importOriginal<typeof import("@n9tools/client-runtime/rpc")>()),
     request: (_method: string, input: ClientActivityReportInput) => {
       reports.push(input);
       return sent;

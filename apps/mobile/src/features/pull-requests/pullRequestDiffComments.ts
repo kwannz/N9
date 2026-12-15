@@ -1,10 +1,10 @@
-import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t4tools/contracts";
+import type { PullRequestReviewPosition, PullRequestReviewThread } from "@n9tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
-import type { PendingReviewComment } from "@t4tools/client-runtime/pull-request-review-drafts";
+import type { PendingReviewComment } from "@n9tools/client-runtime/pull-request-review-drafts";
 
 export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosition | null {
   if (row.kind !== "line") return null;

@@ -20,8 +20,8 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
-} from "@t4tools/client-runtime/platform";
-import { TokenStore } from "@t4tools/client-runtime/authorization";
+} from "@n9tools/client-runtime/platform";
+import { TokenStore } from "@n9tools/client-runtime/authorization";
 import { msg } from "gt-react";
 import {
   ConnectionTransientError,
@@ -32,9 +32,9 @@ import {
   StoredPullRequestRoutingPermission,
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
-} from "@t4tools/client-runtime/connection";
-import { EnvironmentQueryStore } from "@t4tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/connection";
+import { EnvironmentQueryStore } from "@n9tools/client-runtime/state/query-persistence";
+import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

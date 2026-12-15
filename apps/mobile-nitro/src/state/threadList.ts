@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deadlineStore, minuteTick } from "@t4tools/client-runtime/clock";
-import { enabledEnvironmentIds } from "@t4tools/client-runtime/state/connections";
-import { createOrchestrationEnvironmentAtoms } from "@t4tools/client-runtime/state/orchestration";
-import { createEnvironmentSummaryAtoms } from "@t4tools/client-runtime/state/presentation";
+import { deadlineStore, minuteTick } from "@n9tools/client-runtime/clock";
+import { enabledEnvironmentIds } from "@n9tools/client-runtime/state/connections";
+import { createOrchestrationEnvironmentAtoms } from "@n9tools/client-runtime/state/orchestration";
+import { createEnvironmentSummaryAtoms } from "@n9tools/client-runtime/state/presentation";
 import {
   createEnvironmentServerConfigsAtom,
   createEnvironmentShellSummaryAtom,
-} from "@t4tools/client-runtime/state/shell";
-import { nextSnoozeWakeAfter } from "@t4tools/client-runtime/state/thread-list";
-import { createThreadListEnvironmentsAtom } from "@t4tools/client-runtime/state/thread-list-environments";
+} from "@n9tools/client-runtime/state/shell";
+import { nextSnoozeWakeAfter } from "@n9tools/client-runtime/state/thread-list";
+import { createThreadListEnvironmentsAtom } from "@n9tools/client-runtime/state/thread-list-environments";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
@@ -18,15 +18,15 @@ import {
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import {
   createWorkspaceConnectionAtoms,
   isEnvironmentShellPending,
   projectWorkspaceState,
-} from "@t4tools/client-runtime/state/workspace";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t4tools/contracts";
-import { messageSearchTokens } from "@t4tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t4tools/shared/String";
+} from "@n9tools/client-runtime/state/workspace";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@n9tools/contracts";
+import { messageSearchTokens } from "@n9tools/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@n9tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 

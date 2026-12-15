@@ -1,4 +1,4 @@
-import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@t4tools/contracts";
+import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@n9tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

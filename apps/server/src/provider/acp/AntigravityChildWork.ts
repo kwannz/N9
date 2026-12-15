@@ -8,12 +8,12 @@ import * as NodeURL from "node:url";
 import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import type {
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
-} from "@t4tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t4tools/provider-acp/server/runtimeModel";
+} from "@n9tools/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@n9tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -51,7 +51,7 @@ const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 
-/** T4's title for a batch whose launch text it never saw. */
+/** N9's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
 
 interface AntigravityChildLaunch {
@@ -173,7 +173,7 @@ export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, 
   return fields;
 }
 
-// Keep a leading byte order mark: T4 stores launch text with it.
+// Keep a leading byte order mark: N9 stores launch text with it.
 const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const messages = (bytes: Uint8Array, field: number) =>
   protoFields(bytes).flatMap(([number, value]) => (number === field ? [value] : []));
@@ -355,7 +355,7 @@ function findInvokeRecord(
     // An unreadable record could be an identical launch, so uniqueness is unproven.
     if (record === undefined) return undefined;
     if (record.toolCallId !== undefined && claimed.has(record.toolCallId)) continue;
-    // T4 stored the launch from the bounded tool payload, so bound the record the same way.
+    // N9 stored the launch from the bounded tool payload, so bound the record the same way.
     const described = describeAntigravitySubagentLaunches(
       record.launches.map((launch) => ({
         role: boundAntigravityToolText(launch.role),
@@ -1997,7 +1997,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
 
 /**
  * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
- * Children outlive T4's process and the run that launched them; agy resumes them after a restart
+ * Children outlive N9's process and the run that launched them; agy resumes them after a restart
  * and wakes them on `send_message`, so a later run adopts them from these records.
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(

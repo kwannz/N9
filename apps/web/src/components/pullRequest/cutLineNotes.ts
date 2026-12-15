@@ -1,4 +1,4 @@
-import { cutLineNoteStart } from "@t4tools/shared/diffCutLines";
+import { cutLineNoteStart } from "@n9tools/shared/diffCutLines";
 
 const HIGHLIGHT_NAME = "t4-cut-line-note";
 

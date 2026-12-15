@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import { ProjectId, WS_METHODS } from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import { ProjectId, WS_METHODS } from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";

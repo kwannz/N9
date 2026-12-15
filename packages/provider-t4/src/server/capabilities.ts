@@ -1,16 +1,16 @@
-// 职责：T4 Harness 对外声明的运行模式与审批能力，并逐项列出声明值供测试核对。
+// 职责：N9 Harness 对外声明的运行模式与审批能力，并逐项列出声明值供测试核对。
 // 边界：纯数据与读取函数；不启动 Pi、不读设置；驱动构造 Pi 适配器时注入这份覆盖。
 // 不变量：运行模式不含 auto；声明的审批能力必须与权限扩展的实际行为一致。
 
-import type { OrchestrationV2ProviderCapabilities, RuntimeMode } from "@t4tools/contracts";
+import type { OrchestrationV2ProviderCapabilities, RuntimeMode } from "@n9tools/contracts";
 
-/** T4 Harness 只覆盖这两节；与 Pi 适配器的注入类型结构一致。 */
+/** N9 Harness 只覆盖这两节；与 Pi 适配器的注入类型结构一致。 */
 type T4HarnessCapabilityOverrides = Pick<
   OrchestrationV2ProviderCapabilities,
   "runtimePolicy" | "approvals"
 >;
 
-/** 线程模式选择器只应提供这三种；`auto` 在 T4 Harness 上按 approval-required 运行。 */
+/** 线程模式选择器只应提供这三种；`auto` 在 N9 Harness 上按 approval-required 运行。 */
 export const T4_HARNESS_SUPPORTED_RUNTIME_MODES: ReadonlyArray<RuntimeMode> = [
   "approval-required",
   "auto-accept-edits",
@@ -18,7 +18,7 @@ export const T4_HARNESS_SUPPORTED_RUNTIME_MODES: ReadonlyArray<RuntimeMode> = [
 ];
 
 /**
- * 覆盖 Pi 的基础能力声明。权限由 T4 注入的扩展在每次工具调用前强制，
+ * 覆盖 Pi 的基础能力声明。权限由 N9 注入的扩展在每次工具调用前强制，
  * 因此沿用 Pi 的 client-boundary 边界，而不是声称内核原生支持。
  */
 export const T4_HARNESS_CAPABILITY_OVERRIDES = {

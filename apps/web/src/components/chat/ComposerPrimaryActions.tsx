@@ -32,8 +32,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
-} from "@t4tools/client-runtime/state/composer-dispatch";
-import { createHitstopGate } from "@t4tools/client-runtime/ux/hitstopGate";
+} from "@n9tools/client-runtime/state/composer-dispatch";
+import { createHitstopGate } from "@n9tools/client-runtime/ux/hitstopGate";
 
 interface PendingActionState {
   questionIndex: number;

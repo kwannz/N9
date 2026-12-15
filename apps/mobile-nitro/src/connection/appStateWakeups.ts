@@ -1,4 +1,4 @@
-import type { Wakeups } from "@t4tools/client-runtime/connection";
+import type { Wakeups } from "@n9tools/client-runtime/connection";
 
 export const NITRO_LONG_BACKGROUND_AFTER_MS = 10_000;
 /** A process that becomes active this soon after it started is launching, not returning. */

@@ -1,16 +1,16 @@
-import type { ClaudeSettings, ServerProviderSkill } from "@t4tools/contracts";
+import type { ClaudeSettings, ServerProviderSkill } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { tokenizeCliArgs } from "@t4tools/shared/cliArgs";
-import { fromLenientJson } from "@t4tools/shared/schemaJson";
-import { SKILL_MENTION_PATTERN } from "@t4tools/shared/composerInlineTokens";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { tokenizeCliArgs } from "@n9tools/shared/cliArgs";
+import { fromLenientJson } from "@n9tools/shared/schemaJson";
+import { SKILL_MENTION_PATTERN } from "@n9tools/shared/composerInlineTokens";
 import { parse as parseYamlDocument } from "yaml";
 
-import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
+import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
@@ -809,7 +809,7 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** The `env` values T4 reads from Claude's user and managed settings; later files win. */
+/** The `env` values N9 reads from Claude's user and managed settings; later files win. */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,

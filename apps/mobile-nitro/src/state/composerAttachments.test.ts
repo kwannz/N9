@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t4tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -40,8 +40,8 @@ vi.mock("./server.ts", () => ({
   serverEnvironment: { configValueAtom: () => configAtom.current },
   sessionHasScope: () => true,
 }));
-vi.mock("@t4tools/client-runtime/state/attachments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t4tools/client-runtime/state/attachments")>()),
+vi.mock("@n9tools/client-runtime/state/attachments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@n9tools/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({}),
   runAttachmentUploadCycle,
 }));

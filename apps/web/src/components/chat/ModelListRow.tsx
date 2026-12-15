@@ -1,5 +1,5 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t4tools/contracts";
-import { customModelContextWindow } from "@t4tools/client-runtime/state/context-window";
+import { type ProviderDriverKind, type ProviderInstanceId } from "@n9tools/contracts";
+import { customModelContextWindow } from "@n9tools/client-runtime/state/context-window";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";

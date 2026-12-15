@@ -4,9 +4,9 @@ import {
   type EnvironmentMachineKind,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t4tools/shared/paletteSearch";
-import { fileBasename } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@n9tools/shared/paletteSearch";
+import { fileBasename } from "@n9tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";

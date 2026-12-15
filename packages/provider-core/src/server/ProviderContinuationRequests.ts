@@ -5,8 +5,8 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { Quiescence } from "@t4tools/shared/Quiescence";
+} from "@n9tools/contracts";
+import { Quiescence } from "@n9tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -45,7 +45,7 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
   readonly take: Effect.Effect<ProviderContinuationRequest>;
   readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
-}>("@t4tools/provider-core/server/ProviderContinuationRequests", {
+}>("@n9tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
 

@@ -13,10 +13,10 @@ import {
   type DesktopUpdateChannel,
   type DesktopUpdateStatusReport,
   type ResourceTelemetrySourceStatus,
-} from "@t4tools/contracts";
-import { resolveServerBackgroundActivitySettings } from "@t4tools/shared/backgroundActivitySettings";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { applyShellEnvironment } from "@t4tools/shared/shell";
+} from "@n9tools/contracts";
+import { resolveServerBackgroundActivitySettings } from "@n9tools/shared/backgroundActivitySettings";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { applyShellEnvironment } from "@n9tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

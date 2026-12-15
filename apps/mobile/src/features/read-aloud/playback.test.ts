@@ -1,5 +1,5 @@
-import { startSpeechSynthesis } from "@t4tools/client-runtime/voice-input";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t4tools/contracts";
+import { startSpeechSynthesis } from "@n9tools/client-runtime/voice-input";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
@@ -41,7 +41,7 @@ vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: {} }));
 vi.mock("../../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: () => null },
 }));
-vi.mock("@t4tools/client-runtime/voice-input", () => ({
+vi.mock("@n9tools/client-runtime/voice-input", () => ({
   startSpeechSynthesis: vi.fn(() => ({ kind: "audio" })),
   getSpeechSynthesisTimings: vi.fn(() => ({ kind: "timings" })),
   getSpeechSynthesisModels: vi.fn((_prepared: unknown, provider: string) => ({
@@ -50,7 +50,7 @@ vi.mock("@t4tools/client-runtime/voice-input", () => ({
   })),
 }));
 vi.mock("../voice-input/voiceDestination", async () => {
-  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@t4tools/contracts");
+  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@n9tools/contracts");
   return {
     runSpeech: async (operation: { kind: string; provider?: string }) =>
       operation.kind === "catalog"

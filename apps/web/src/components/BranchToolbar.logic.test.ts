@@ -1,6 +1,6 @@
-import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@t4tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { dedupeRemoteBranchesWithLocalMatches } from "@t4tools/shared/git";
+import { dedupeRemoteBranchesWithLocalMatches } from "@n9tools/shared/git";
 import {
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,

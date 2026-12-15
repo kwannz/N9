@@ -1,7 +1,7 @@
 // 职责：房间移交单的高信息胶囊：默认一行（做了什么、证据数、未决问题数、首个文件提交），展开看证据链与下一步。
 // 边界：纯呈现契约里的 RoomTellHandoff 或摘要正文拆出的 done/nextStep；不解析正文里的其他结构。
 // 不变量：胶囊永远只有一行；折叠时不隐藏任何未决问题；证据列表按原顺序完整展示。
-import type { RoomEvidenceRef, RoomTellHandoff } from "@t4tools/contracts";
+import type { RoomEvidenceRef, RoomTellHandoff } from "@n9tools/contracts";
 import { msg, plural, part, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 

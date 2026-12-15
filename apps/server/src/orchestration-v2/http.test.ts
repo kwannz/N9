@@ -31,11 +31,11 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
-import { boundedSnapshotProjection } from "@t4tools/shared/orchestrationV2BoundedSnapshot";
-import { restoreHistoryPageBodies } from "@t4tools/shared/orchestrationV2DedupedBodies";
-import { threadTranscriptHeader } from "@t4tools/shared/threadTranscript";
+import { boundedSnapshotProjection } from "@n9tools/shared/orchestrationV2BoundedSnapshot";
+import { restoreHistoryPageBodies } from "@n9tools/shared/orchestrationV2DedupedBodies";
+import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

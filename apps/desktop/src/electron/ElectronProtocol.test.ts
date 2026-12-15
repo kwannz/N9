@@ -9,11 +9,14 @@ import {
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
   frontendProof,
-} from "@t4tools/shared/devProxy";
+} from "@n9tools/shared/devProxy";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
+import * as fc from "fast-check";
+import { promptLinkAppPath } from "@n9tools/shared/promptLinks";
+import { readPairingAppLink } from "@n9tools/shared/remote";
 
 const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
@@ -322,4 +325,56 @@ describe("ElectronProtocol", () => {
       assert.deepEqual(unhandleMock.mock.calls, [["t4code-dev"]]);
     }).pipe(Effect.provide(layerProtocol)),
   );
+
+  describe("app link schemes", () => {
+    const tail = fc.string({ unit: "grapheme-ascii", maxLength: 40 });
+    const channel = fc.option(fc.stringMatching(/^-[a-z]{1,8}$/u), { nil: undefined });
+    const casing = fc.constantFrom("n9", "N9");
+
+    it("registers the N9 scheme ahead of the legacy one for each build", () => {
+      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(false), ["n9", "t4code"]);
+      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(true), ["n9-dev", "t4code-dev"]);
+      for (const isDevelopment of [false, true]) {
+        assert.include(
+          ElectronProtocol.getDesktopLinkSchemes(isDevelopment),
+          ElectronProtocol.getDesktopScheme(isDevelopment),
+        );
+      }
+    });
+
+    it("maps every n9 link onto the legacy scheme and leaves other values alone", () => {
+      fc.assert(
+        fc.property(casing, channel, tail, (scheme, suffix, rest) => {
+          assert.equal(
+            ElectronProtocol.canonicalizeDesktopAppLink(`${scheme}${suffix ?? ""}:${rest}`),
+            `t4code${suffix ?? ""}:${rest}`,
+          );
+        }),
+      );
+      fc.assert(
+        fc.property(fc.string({ maxLength: 60 }), (value) => {
+          const canonical = ElectronProtocol.canonicalizeDesktopAppLink(value);
+          assert.equal(ElectronProtocol.canonicalizeDesktopAppLink(canonical), canonical);
+          if (!/^n9(-[a-z]+)?:/iu.test(value)) assert.equal(canonical, value);
+        }),
+      );
+    });
+
+    it("lets the shared link parsers read n9 links exactly like t4code links", () => {
+      const appPath = fc.constantFrom(
+        "//threads/env-1/thread-1",
+        "//new?prompt=hi",
+        "//settings/usage?tab=usage",
+        "//pair?pairingUrl=https%3A%2F%2Fexample.test%2Fpair%23token",
+      );
+      fc.assert(
+        fc.property(casing, fc.constantFrom("", "-dev"), appPath, (scheme, suffix, rest) => {
+          const n9 = ElectronProtocol.canonicalizeDesktopAppLink(`${scheme}${suffix}:${rest}`);
+          const legacy = `t4code${suffix}:${rest}`;
+          assert.equal(promptLinkAppPath(n9), promptLinkAppPath(legacy));
+          assert.equal(readPairingAppLink(n9), readPairingAppLink(legacy));
+        }),
+      );
+    });
+  });
 });

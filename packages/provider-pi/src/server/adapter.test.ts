@@ -20,7 +20,7 @@ import {
   type OrchestrationV2ProviderThread,
   OrchestrationV2UserInputQuestion,
   type OrchestrationV2ProviderTurn,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as PlatformError from "effect/PlatformError";
 import * as DateTime from "effect/DateTime";
@@ -44,16 +44,16 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as fc from "fast-check";
 
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as ProviderContinuationRequests from "@t4tools/provider-core/server/ProviderContinuationRequests";
-import * as McpProviderSessions from "@t4tools/provider-core/server/McpProviderSessions";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import { handoffBudget } from "@t4tools/provider-core/server/handoffBudget";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { AgentScope } from "@t4tools/shared/AgentScope";
-import { toolOutputImages, compactDynamicToolOutput } from "@t4tools/shared/toolOutput";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
+import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import { handoffBudget } from "@n9tools/provider-core/server/handoffBudget";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { AgentScope } from "@n9tools/shared/AgentScope";
+import { toolOutputImages, compactDynamicToolOutput } from "@n9tools/shared/toolOutput";
 import {
   makePiAdapterV2,
   PiAdapterV2Driver,
@@ -200,7 +200,7 @@ interface FakePi {
     readonly model?: string;
     readonly thinking?: string;
   }) => void;
-  /** T4 extension's service tier as each prompt was sent; Pi resets it with each session. */
+  /** N9 extension's service tier as each prompt was sent; Pi resets it with each session. */
   readonly promptServiceTiers: ReadonlyArray<string | null>;
   /** Pi reloads extensions without the adapter seeing it, e.g. a user extension's ctx.newSession(). */
   readonly reloadExtensions: (newSessionFile?: string) => void;
@@ -1418,7 +1418,7 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("stops provider-initiated work that has no T4 turn owner", () =>
+  it.effect("stops provider-initiated work that has no N9 turn owner", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const { runtime, takeEvent } = yield* openRuntime(fake);
@@ -1529,7 +1529,7 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("injects the T4 MCP extension and bearer when a session exists", () =>
+  it.effect("injects the N9 MCP extension and bearer when a session exists", () =>
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-pi-mcp"),
@@ -2617,6 +2617,105 @@ describe("PiAdapterV2", () => {
         assert.equal(nested.node.parentNodeId, caller.node.id);
         assert.equal(nested.item.parentItemId, caller.item.id);
       }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("projects todo_write calls to a todo_list plan when the flavor emits todo lists", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makePiAdapterV2({
+        instanceId: PI_INSTANCE_ID,
+        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        environment: {},
+        injection: { capabilities: { planning: { emitsTodoList: true } } },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(emitted, event)),
+        Effect.forkScoped,
+      );
+      const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(emitted);
+            if (predicate(event)) return event;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+
+      const takeTodoProjection = Effect.fnUntraced(function* () {
+        const plan = yield* takeEvent(
+          (event) => event.type === "plan.updated" && event.plan.status !== "superseded",
+        );
+        const item = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "todo_list",
+        );
+        const tool = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+        );
+        if (
+          plan.type !== "plan.updated" ||
+          plan.plan.kind !== "todo_list" ||
+          item.type !== "turn_item.updated" ||
+          item.turnItem.type !== "todo_list" ||
+          tool.type !== "turn_item.updated"
+        )
+          return yield* Effect.die("Expected a todo_list projection and its tool item");
+        return { plan: plan.plan, item: item.turnItem, tool: tool.turnItem };
+      });
+
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "call_todo_1",
+        toolName: "todo_write",
+        args: {
+          todos: [
+            { content: "Read the adapter", status: "completed" },
+            { content: "Write the test", status: "in_progress" },
+            { content: "Run checks", status: "pending" },
+          ],
+        },
+      });
+      const first = yield* takeTodoProjection();
+      assert.equal(first.plan.status, "active");
+      assert.deepEqual(first.plan.steps, [
+        { id: "todo-0", text: "Read the adapter", status: "completed" },
+        { id: "todo-1", text: "Write the test", status: "running" },
+        { id: "todo-2", text: "Run checks", status: "pending" },
+      ]);
+      assert.equal(first.item.planId, first.plan.id);
+      assert.deepEqual(first.item.steps, first.plan.steps);
+      assert.equal(first.tool.nativeItemRef?.nativeId, "call_todo_1");
+
+      // A later call replaces the list: the earlier plan is superseded, the new one completes.
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "call_todo_2",
+        toolName: "todo_write",
+        args: { todos: [{ content: "Run checks", status: "completed" }] },
+      });
+      const superseded = yield* takeEvent((event) => event.type === "plan.updated");
+      assert.isTrue(
+        superseded.type === "plan.updated" &&
+          superseded.plan.id === first.plan.id &&
+          superseded.plan.status === "superseded",
+      );
+      const second = yield* takeTodoProjection();
+      assert.notEqual(second.plan.id, first.plan.id);
+      assert.equal(second.plan.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -4208,7 +4307,7 @@ describe("PiAdapterV2", () => {
       assert.deepEqual(forkedEntries(), []);
       assert.equal(missing._tag, "Failure");
 
-      // An adopted wake precedes its T4 turn, but follows turn 1 and its steer.
+      // An adopted wake precedes its N9 turn, but follows turn 1 and its steer.
       fake.queueEntries(UNCAPTURED_TURN_TREE);
       yield* rollBackToFirst(uncapturedTurns(providerThread.id));
       assert.deepEqual(forkedEntries(), ["u2"]);
@@ -5708,7 +5807,7 @@ describe("PiAdapterV2", () => {
         );
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));
-        // The extension reports its compaction point only once T4 asks, before each turn.
+        // The extension reports its compaction point only once N9 asks, before each turn.
         assert.isTrue(
           fake
             .allRequests()

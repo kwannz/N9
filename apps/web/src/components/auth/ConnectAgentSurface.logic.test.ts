@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { AuthMcpClientAccess, RuntimeMode } from "@t4tools/contracts";
+import { AuthMcpClientAccess, RuntimeMode } from "@n9tools/contracts";
 
 import {
   agentRedirectUrl,

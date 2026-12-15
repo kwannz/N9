@@ -1,5 +1,5 @@
-import type { EnvironmentSpeechStatus } from "@t4tools/contracts";
-import { effectiveSpeechLanguage } from "@t4tools/shared/speech";
+import type { EnvironmentSpeechStatus } from "@n9tools/contracts";
+import { effectiveSpeechLanguage } from "@n9tools/shared/speech";
 import { useGT, useLocale } from "gt-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

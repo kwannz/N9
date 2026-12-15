@@ -1,7 +1,7 @@
 // 职责：房间页：环境与房间列表、建群入口，以及选中房间的完整视图。
 // 边界：环境用 `env` 查询参数钉住；房间选择写回 `room`；所有数据来自 client-runtime 的 rooms state。
 // 不变量：切换环境会清掉另一个环境的房间选择；Labs 关闭时入口不出现，但直链给出开启提示。
-import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@t4tools/contracts";
+import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@n9tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

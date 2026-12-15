@@ -1,5 +1,5 @@
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
-import { DEFAULT_SIGNAL_EXPORT } from "@t4tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
+import { DEFAULT_SIGNAL_EXPORT } from "@n9tools/shared/observability";
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration uses temporary Node paths.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -15,9 +15,9 @@ import {
   ThreadId,
   type OrchestrationV2AppThread,
   type ProjectId,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import * as NetService from "@t4tools/shared/Net";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as NetService from "@n9tools/shared/Net";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -2,10 +2,10 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@n9tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg } from "gt-react-native";
 

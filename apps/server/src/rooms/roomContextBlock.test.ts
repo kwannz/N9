@@ -9,7 +9,7 @@ import {
   RoomMemberId,
   type RoomBotNote,
   type RoomWorkLedger,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -3,8 +3,8 @@
 // 核心不变量：候选实例缺失/禁用/不可用/C 档时安全回退到线程模型；服务端写入字段永远覆盖客户端值。
 
 import { it as effectIt } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
-import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import { ProjectId, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
+import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";

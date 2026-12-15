@@ -4,8 +4,8 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { ManagedRelay } from "@t4tools/client-runtime/relay";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { ManagedRelay } from "@n9tools/client-runtime/relay";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
 import {

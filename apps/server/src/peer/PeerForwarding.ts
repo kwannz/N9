@@ -10,7 +10,7 @@ import {
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
   RuntimeMode,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +38,7 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 type Scope = McpInvocationContext.McpInvocationScope;
 
 /**
- * Runs T4 MCP tools in a linked environment for an agent here. The tool's own
+ * Runs N9 MCP tools in a linked environment for an agent here. The tool's own
  * declaration checks the agent here first; the linked environment then holds
  * the call to the link's access, narrowed to the agent's modes, which every
  * forwarded call carries.

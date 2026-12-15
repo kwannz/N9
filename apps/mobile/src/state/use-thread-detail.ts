@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { PendingThreadRequests } from "@t4tools/client-runtime/state/thread-requests";
-import type { EnvironmentThreadStructure } from "@t4tools/client-runtime/state/models";
-import type { EnvironmentThread } from "@t4tools/client-runtime/state/shell";
+import type { PendingThreadRequests } from "@n9tools/client-runtime/state/thread-requests";
+import type { EnvironmentThreadStructure } from "@n9tools/client-runtime/state/models";
+import type { EnvironmentThread } from "@n9tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, useEnvironmentThread } from "./threads";

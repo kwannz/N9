@@ -3,9 +3,9 @@ import {
   canEditPullRequestMaintainerEdits,
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
-} from "@t4tools/client-runtime/pull-request-editing";
-import type { ChangeRequestTerminology } from "@t4tools/client-runtime/source-control-clients";
-import { squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/pull-request-editing";
+import type { ChangeRequestTerminology } from "@n9tools/client-runtime/source-control-clients";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   PullRequestAction,
@@ -13,7 +13,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestRef,
   ScopedThreadRef,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   ArrowUpRightIcon,
   BookOpenIcon,

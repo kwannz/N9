@@ -1,4 +1,4 @@
-import type { ProjectCloneStage } from "@t4tools/contracts";
+import type { ProjectCloneStage } from "@n9tools/contracts";
 
 export interface GitCloneProgressLine {
   readonly stage: ProjectCloneStage;

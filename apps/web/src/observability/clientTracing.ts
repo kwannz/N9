@@ -5,11 +5,11 @@ import * as Scope from "effect/Scope";
 import { HttpClient } from "effect/http";
 import { OtlpExporter, OtlpSerialization } from "effect/observability";
 
-import { settleAsyncResult, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { safeErrorLogAttributes } from "@t4tools/client-runtime/errors";
+import { settleAsyncResult, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { releaseChannelOf, releaseResourceAttributes } from "@t4tools/shared/releaseResource";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { releaseChannelOf, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
 import { browserTraceUploadAtom } from "../state/browserTraceUpload";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { makeBrowserTraceExporter } from "./browserTraceExporter";

@@ -1,4 +1,4 @@
-// 职责：逐项核对 T4 Harness 的能力声明表，并守住“不提供 auto 模式”。
+// 职责：逐项核对 N9 Harness 的能力声明表，并守住“不提供 auto 模式”。
 // 边界：纯数据测试；声明的真实行为由 extension/permissions.test.ts 的回放证明。
 // 不变量：每一项声明值与覆盖对象一致；声明表无重复路径；支持的模式恰为三种。
 
@@ -12,7 +12,7 @@ import {
   t4HarnessCapabilityValue,
 } from "./capabilities.ts";
 
-describe("T4 Harness runtime mode declaration", () => {
+describe("N9 Harness runtime mode declaration", () => {
   it("offers supervised, auto-accept edits and full access only", () => {
     expect([...T4_HARNESS_SUPPORTED_RUNTIME_MODES]).toEqual([
       "approval-required",
@@ -26,7 +26,7 @@ describe("T4 Harness runtime mode declaration", () => {
   });
 });
 
-describe("T4 Harness capability declarations", () => {
+describe("N9 Harness capability declarations", () => {
   it.each(
     T4_HARNESS_CAPABILITY_DECLARATIONS.map(
       (declaration) => [declaration.path, declaration.value, declaration.proof] as const,

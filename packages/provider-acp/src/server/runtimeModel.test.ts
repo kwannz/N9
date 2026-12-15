@@ -1298,7 +1298,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T4 identity from fx calls titled with a display name", () => {
+  it("recovers N9 identity from fx calls titled with a display name", () => {
     // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
@@ -1319,8 +1319,8 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("unwraps fx tool_call proxy calls to the T4 tool they run", () => {
-    // Captured from fx 0.0.20 when it loads T4's tools lazily through tool_search.
+  it("unwraps fx tool_call proxy calls to the N9 tool they run", () => {
+    // Captured from fx 0.0.20 when it loads N9's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "mcp_t4-code_tool_call-1796988930686612895-11",
@@ -1366,7 +1366,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T4 identity from acp-mcp-call fallback commands", () => {
+  it("recovers N9 identity from acp-mcp-call fallback commands", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "exec-1",
@@ -1384,7 +1384,7 @@ describe("extractMcpToolCallIdentity", () => {
     ).toEqual({ server: "t4-code", tool: "delegate_task", input: { task: "x" } });
   });
 
-  it("recovers T4 identity from pi-acp title-only fallback execs", () => {
+  it("recovers N9 identity from pi-acp title-only fallback execs", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call_JdxnvzjHHrbvyASTLVekLYWV|fc_08f5a805a7159aa6016a7ec4afad548191",
@@ -1409,7 +1409,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T4 identity across the registry agents' naming conventions", () => {
+  it("recovers N9 identity across the registry agents' naming conventions", () => {
     for (const title of [
       "t4-code___delegate_task",
       "t4-code-delegate_task",
@@ -1441,7 +1441,7 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
-  it("unwraps T4 tool_call proxy invocations to the target tool and arguments", () => {
+  it("unwraps N9 tool_call proxy invocations to the target tool and arguments", () => {
     const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
     expect(
       extractMcpToolCallIdentity(
@@ -1482,7 +1482,7 @@ describe("extractMcpToolCallIdentity", () => {
       input: { threadId: "thread-1" },
     });
 
-    // A bare non-T4 `tool_call` title must not be misclassified as a T4 proxy call.
+    // A bare non-N9 `tool_call` title must not be misclassified as an N9 proxy call.
     expect(
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
@@ -1497,7 +1497,7 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("recovers T4 identity from Kiro's @-scoped titles", () => {
+  it("recovers N9 identity from Kiro's @-scoped titles", () => {
     for (const tool of ["html_render", "t4_thread_read", "delegate_task"]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1544,7 +1544,7 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("unwraps T4 tool_call when Antigravity routes it through call_mcp_tool", () => {
+  it("unwraps N9 tool_call when Antigravity routes it through call_mcp_tool", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call-mcp-proxy-1",

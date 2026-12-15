@@ -1,22 +1,15 @@
 import {
   AuthProvidersManageScope,
-  defaultInstanceIdForDriver,
   EnvironmentId,
-  LOCAL_AGENT_CATALOG,
-  ProviderDriverKind,
-  type ProviderInstanceConfig,
-  resolveProviderInstanceEnabled,
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
-} from "@t4tools/contracts";
-import * as fc from "fast-check";
+} from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
-  deriveLocalAgentRows,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
@@ -131,67 +124,5 @@ describe("buildProviderEnvironmentOptions", () => {
     expect(ordered.map((env) => env.environmentId)).toEqual([beta, zeta, primary, alpha]);
     // Implicit selection ignores pin order so pinning does not silently switch the active server.
     expect(resolveSelectedProviderEnvironmentId(ordered, null, null)).toBe(alpha);
-  });
-});
-
-describe("deriveLocalAgentRows", () => {
-  const entryArb = fc.record({
-    detected: fc.boolean(),
-    // undefined: never configured; otherwise an instance with this enabled flag.
-    configured: fc.option(fc.boolean(), { nil: undefined }),
-  });
-  const scenarioArb = fc.array(entryArb, {
-    minLength: LOCAL_AGENT_CATALOG.length,
-    maxLength: LOCAL_AGENT_CATALOG.length,
-  });
-
-  it("offers exactly the detected agents not yet on, with the matching action", () => {
-    fc.assert(
-      fc.property(scenarioArb, (scenario) => {
-        const instances: Record<string, ProviderInstanceConfig> = {};
-        const detected = [];
-        for (const [index, entry] of LOCAL_AGENT_CATALOG.entries()) {
-          const { detected: isDetected, configured } = scenario[index]!;
-          if (isDetected) detected.push({ command: entry.command, path: `/bin/${entry.command}` });
-          if (configured === undefined) continue;
-          const driver = ProviderDriverKind.make(entry.driver);
-          if ("acpArgs" in entry) {
-            instances[`${entry.command}-acp`] = {
-              driver,
-              enabled: configured,
-              config: { source: "local", commandPath: `/opt/${entry.command}` },
-            };
-          } else {
-            instances[defaultInstanceIdForDriver(driver)] = { driver, enabled: configured };
-          }
-        }
-
-        const rows = deriveLocalAgentRows(detected, instances);
-        const expected = LOCAL_AGENT_CATALOG.filter((entry, index) => {
-          const { detected: isDetected, configured } = scenario[index]!;
-          if (!isDetected) return false;
-          if ("acpArgs" in entry) return configured === undefined;
-          const driver = ProviderDriverKind.make(entry.driver);
-          return !resolveProviderInstanceEnabled(
-            instances[defaultInstanceIdForDriver(driver)] ?? { driver },
-          );
-        });
-        expect(rows.map((row) => row.entry.command)).toEqual(
-          expected.map((entry) => entry.command),
-        );
-        for (const row of rows) {
-          expect(row.path).toBe(`/bin/${row.entry.command}`);
-          if ("acpArgs" in row.entry) {
-            expect(row.action.kind).toBe("add");
-            expect(Object.hasOwn(instances, row.action.instanceId)).toBe(false);
-          } else {
-            expect(row.action).toEqual({
-              kind: "enable",
-              instanceId: defaultInstanceIdForDriver(ProviderDriverKind.make(row.entry.driver)),
-            });
-          }
-        }
-      }),
-    );
   });
 });

@@ -1,4 +1,4 @@
-import type { TerminalGrid, TerminalOutputState } from "@t4tools/client-runtime/state/terminal";
+import type { TerminalGrid, TerminalOutputState } from "@n9tools/client-runtime/state/terminal";
 import { T4TerminalView } from "app-t4terminal";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";

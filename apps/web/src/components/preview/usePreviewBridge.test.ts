@@ -1,4 +1,4 @@
-import { ThreadId, type DesktopPreviewTabState } from "@t4tools/contracts";
+import { ThreadId, type DesktopPreviewTabState } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildReportInput } from "./usePreviewBridge";

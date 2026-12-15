@@ -26,7 +26,7 @@ final class T4PreconnectedWebSocket: @unchecked Sendable {
   private var completedError: Error?
   private weak var owner: HybridT4WebSocket?
   private var timeoutWorkItem: DispatchWorkItem?
-  private static let launchLog = OSLog(subsystem: "com.t4tools.nitrotrial", category: .pointsOfInterest)
+  private static let launchLog = OSLog(subsystem: "com.n9tools.nitrotrial", category: .pointsOfInterest)
 
   init(request: URLRequest, authorization: String, ttl: TimeInterval) {
     self.authorization = authorization
@@ -117,11 +117,11 @@ private final class T4PreconnectDelegate: NSObject, URLSessionWebSocketDelegate,
 public final class T4StartupPrefetch: @unchecked Sendable {
   public static let shared = T4StartupPrefetch()
 
-  private static let keychainService = "com.t4tools.nitrotrial.secure-store"
+  private static let keychainService = "com.n9tools.nitrotrial.secure-store"
   private static let catalogKey = "t4code.connection-catalog.v1"
   private static let prefetchTTL: TimeInterval = 5.0
   private static let maxPrefetchHosts = 4
-  private static let launchLog = OSLog(subsystem: "com.t4tools.nitrotrial", category: .pointsOfInterest)
+  private static let launchLog = OSLog(subsystem: "com.n9tools.nitrotrial", category: .pointsOfInterest)
 
   private struct DirectTarget {
     let environmentId: String

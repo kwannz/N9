@@ -2,7 +2,7 @@
 // 边界与依赖：测试纯 handoffBudget 模块与上下文交付选择，不调用真实模型。
 // 核心不变量：预算单位一致、字节/估算 token 上界成立，ASCII/CJK/emoji/混合文本均不越界。
 
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
@@ -16,7 +16,7 @@ import {
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -34,8 +34,8 @@ import {
   renderHistory,
   selectHistory,
   historicalMessage,
-} from "@t4tools/provider-core/server/handoffBudget";
-import { estimateTokens } from "@t4tools/shared/tokenEstimate";
+} from "@n9tools/provider-core/server/handoffBudget";
+import { estimateTokens } from "@n9tools/shared/tokenEstimate";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 

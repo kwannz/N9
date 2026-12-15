@@ -1,13 +1,13 @@
 import * as NodeOS from "node:os";
 
-import { parsePersistedServerObservabilitySettings } from "@t4tools/shared/serverSettings";
-import { currentDesktopBootstrapToken } from "@t4tools/shared/desktopBootstrapToken";
+import { parsePersistedServerObservabilitySettings } from "@n9tools/shared/serverSettings";
+import { currentDesktopBootstrapToken } from "@n9tools/shared/desktopBootstrapToken";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
-} from "@t4tools/shared/desktopReadinessProof";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+} from "@n9tools/shared/desktopReadinessProof";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -63,7 +63,7 @@ export class DesktopBackendConfiguration extends Context.Service<
     readonly resolvePrimaryLabel: Effect.Effect<string>;
     readonly currentBootstrapToken: Effect.Effect<string, PlatformError.PlatformError>;
   }
->()("@t4tools/desktop/backend/DesktopBackendConfiguration") {}
+>()("@n9tools/desktop/backend/DesktopBackendConfiguration") {}
 
 interface BackendObservabilitySettings {
   readonly otlpTracesUrl: Option.Option<string>;
@@ -101,7 +101,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OTEL_SDK_DISABLED",
   "T4CODE_OTLP_HEADERS",
   "T4CODE_OTLP_PROTOCOL",
-  // Untranslated T4 URLs must override bootstrap endpoints inside WSL, as they do on Windows.
+  // Untranslated N9 URLs must override bootstrap endpoints inside WSL, as they do on Windows.
   "T4CODE_OTLP_TRACES_URL",
   "T4CODE_OTLP_METRICS_URL",
   "T4CODE_OTLP_LOGS_URL",

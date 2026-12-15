@@ -1,26 +1,26 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import { queuedRunEditBlockedReason } from "@t4tools/client-runtime/queued-run-edit";
-import { queuedRunMoves } from "@t4tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t4tools/client-runtime/user-message";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
+import { queuedRunEditBlockedReason } from "@n9tools/client-runtime/queued-run-edit";
+import { queuedRunMoves } from "@n9tools/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type RunId,
   type ThreadId,
-} from "@t4tools/contracts";
-import { assistantCitationsToPlainText } from "@t4tools/shared/assistantCitations";
+} from "@n9tools/contracts";
+import { assistantCitationsToPlainText } from "@n9tools/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
-} from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
-} from "@t4tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
+} from "@n9tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
 import { T4UIKit } from "app-t4uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";

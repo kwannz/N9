@@ -1,5 +1,5 @@
-import type { ChangeRequestProjectIdentity } from "@t4tools/source-control-core/shared/definition";
-import { recognizeRemoteWith } from "@t4tools/source-control-core/shared/definition";
+import type { ChangeRequestProjectIdentity } from "@n9tools/source-control-core/shared/definition";
+import { recognizeRemoteWith } from "@n9tools/source-control-core/shared/definition";
 import { describe, expect, it } from "vite-plus/test";
 
 import { definition } from "./definition.ts";

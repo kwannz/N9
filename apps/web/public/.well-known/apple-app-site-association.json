@@ -3,9 +3,9 @@
     "details": [
       {
         "appIDs": [
-          "ARK85ZXQ4Z.com.t4tools.t4code",
-          "ARK85ZXQ4Z.com.t4tools.t4code.preview",
-          "ARK85ZXQ4Z.com.t4tools.t4code.dev"
+          "ARK85ZXQ4Z.com.n9tools.n9",
+          "ARK85ZXQ4Z.com.n9tools.n9.preview",
+          "ARK85ZXQ4Z.com.n9tools.n9.dev"
         ],
         "components": [{ "/": "/threads/*" }]
       }

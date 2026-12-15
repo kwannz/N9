@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { T4HarnessConformanceRunResult } from "@t4tools/contracts";
+import type { T4HarnessConformanceRunResult } from "@n9tools/contracts";
 
 import {
   conformanceActionView,

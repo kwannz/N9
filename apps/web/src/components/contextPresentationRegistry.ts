@@ -1,4 +1,4 @@
-import { COMPOSER_CONTEXT_KINDS, type KnownComposerContextKind } from "@t4tools/contracts";
+import { COMPOSER_CONTEXT_KINDS, type KnownComposerContextKind } from "@n9tools/contracts";
 
 export interface ContextPresentationCapability {
   details: "none" | "tooltip" | "popover";

@@ -31,7 +31,7 @@ import {
   type ThreadPullRequestLink,
   isLiveSubagentShell,
   isListedThreadLineage,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -44,8 +44,8 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as fc from "fast-check";
-import { projectThreadAwarenessV2 } from "@t4tools/shared/agentAwareness";
-import { MCP_APP_OUTPUT_KEY } from "@t4tools/shared/mcpApp";
+import { projectThreadAwarenessV2 } from "@n9tools/shared/agentAwareness";
+import { MCP_APP_OUTPUT_KEY } from "@n9tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -8364,7 +8364,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 
   it.effect.each([
-    ["T4's idle compaction", "agent", "server", undefined, true, "/compact"],
+    ["N9's idle compaction", "agent", "server", undefined, true, "/compact"],
     ["compacting on return", "user", "web", "onReturn", true, "/compact"],
     ["a typed /compact", "user", "mobile", undefined, false, "/compact"],
   ] as const)(

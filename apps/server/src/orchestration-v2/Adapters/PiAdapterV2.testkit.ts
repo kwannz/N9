@@ -6,7 +6,7 @@ import {
   type ResolvedProviderInstanceEnvironment,
   type ProviderReplayTranscript,
   type ProviderReplayEntry as ProviderReplayEntryType,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,13 +16,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import type { ProviderReplayGate } from "@t4tools/provider-testing/replayGate";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
-import { ProviderAdapterDriverCreateError } from "@t4tools/provider-core/server/adapterDriver";
+import type { ProviderReplayGate } from "@n9tools/provider-testing/replayGate";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import { ProviderAdapterDriverCreateError } from "@n9tools/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
-import { PI_PROVIDER, PiAdapterV2Driver } from "@t4tools/provider-pi/server";
+import { PI_PROVIDER, PiAdapterV2Driver } from "@n9tools/provider-pi/server";
 
 export const PI_RPC_REPLAY_PROTOCOL = "pi.rpc-jsonl";
 export const PI_REPLAY_ANY = "<any>";

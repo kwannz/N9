@@ -1,8 +1,8 @@
-// 职责：向客户端描述 T4 Harness 驱动（标签、图标、设置表单），不引入任何服务端模块。
+// 职责：向客户端描述 N9 Harness 驱动（标签、图标、设置表单），不引入任何服务端模块。
 // 边界：只导出浏览器安全的定义；不含 Pi 或 Node 依赖。
 // 不变量：hasDefaultInstance 为 false，实例必须由用户在 Labs 开启后手动添加；
 // featured 为 true，让“添加提供方”首屏就能选中它。
-import { defineProviderClient } from "@t4tools/provider-core/client";
+import { defineProviderClient } from "@n9tools/provider-core/client";
 
 import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "./settings.ts";
 

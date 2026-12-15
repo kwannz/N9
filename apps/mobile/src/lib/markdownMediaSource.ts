@@ -1,8 +1,8 @@
-import { classifyMarkdownImageSource } from "@t4tools/client-runtime/markdown-images";
+import { classifyMarkdownImageSource } from "@n9tools/client-runtime/markdown-images";
 import {
   resolveMediaSource,
   type ResolveMediaSourceInput,
-} from "@t4tools/client-runtime/media-source";
+} from "@n9tools/client-runtime/media-source";
 
 export function resolveMobileMarkdownMediaSource(href: string, input: ResolveMediaSourceInput) {
   const media = resolveMediaSource(href, input);

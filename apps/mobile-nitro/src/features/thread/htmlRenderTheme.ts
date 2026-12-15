@@ -3,14 +3,14 @@ import {
   HTML_RENDER_DEFAULT_FONTS,
   htmlRenderTheme,
   type HtmlRenderTheme,
-} from "@t4tools/shared/htmlRender";
+} from "@n9tools/shared/htmlRender";
 import {
   DEFAULT_MOBILE_THEME_ID,
   getMobileThemeColors,
   getMobileThemeVariables,
   type MobileThemeAppearance,
   nativeColors,
-} from "@t4tools/shared/mobileTheme";
+} from "@n9tools/shared/mobileTheme";
 import { preferencesAtom } from "../../state/preferences.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
 import {

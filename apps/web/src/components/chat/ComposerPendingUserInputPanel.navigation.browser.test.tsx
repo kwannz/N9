@@ -6,8 +6,8 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
-} from "@t4tools/contracts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t4tools/client-runtime/state/thread-requests";
+} from "@n9tools/contracts";
+import { makeThreadRequestsResolvedAnnouncer } from "@n9tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -18,7 +18,7 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 }));
 
 import { act, fakeTimers, render } from "../../../test/render";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";

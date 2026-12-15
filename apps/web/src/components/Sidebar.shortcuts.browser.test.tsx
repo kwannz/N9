@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopedThreadKey, scopeThreadRef } from "@t4tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t4tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@n9tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import type * as Context from "effect/Context";
@@ -51,7 +51,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t4tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@n9tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next", when: "!previewFocus && !previewOpen" },
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },

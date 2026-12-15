@@ -3,9 +3,9 @@
 // 不变量：显式 acceptsAppContext 声明优先于驱动名单；不支持 appContext 的驱动绝不丢弃 MCP/workflow 条目；
 //           resume 仅在没有内联上下文时调用 resumeTurn；/compact 与无附件斜杠命令保持原始消息且不内联。
 import { assert, describe, it } from "@effect/vitest";
-import { MessageId, ProviderDriverKind } from "@t4tools/contracts";
-import type * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
-import { escapeEnvelopeBody } from "@t4tools/harness-core/compaction";
+import { MessageId, ProviderDriverKind } from "@n9tools/contracts";
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { escapeEnvelopeBody } from "@n9tools/harness-core/compaction";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as fc from "fast-check";

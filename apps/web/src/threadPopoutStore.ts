@@ -1,6 +1,6 @@
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { AssistantCitation, ScopedThreadRef } from "@t4tools/contracts";
-import { isMacPlatform } from "@t4tools/shared/keybindings";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { AssistantCitation, ScopedThreadRef } from "@n9tools/contracts";
+import { isMacPlatform } from "@n9tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";

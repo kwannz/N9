@@ -1,5 +1,5 @@
-import { pullRequestChecksRefreshIntervalMs } from "@t4tools/client-runtime/pull-request-checks";
-import type { PullRequestCheck } from "@t4tools/contracts";
+import { pullRequestChecksRefreshIntervalMs } from "@n9tools/client-runtime/pull-request-checks";
+import type { PullRequestCheck } from "@n9tools/contracts";
 
 import { useLiveRefresh } from "./useLiveRefresh";
 

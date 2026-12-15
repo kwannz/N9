@@ -1,4 +1,4 @@
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -12,7 +12,7 @@ import {
   type SearchRange,
   type SearchTermsMatch,
   type ThreadSearchSubject,
-} from "@t4tools/shared/paletteSearch";
+} from "@n9tools/shared/paletteSearch";
 
 export interface CommandPaletteItem {
   readonly key: string;

@@ -1,6 +1,6 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/models";
-import { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/models";
+import { EnvironmentId } from "@n9tools/contracts";
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";

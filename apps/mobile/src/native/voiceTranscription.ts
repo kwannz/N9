@@ -1,4 +1,4 @@
-import type { VoiceTranscriber } from "@t4tools/client-runtime/voice-input";
+import type { VoiceTranscriber } from "@n9tools/client-runtime/voice-input";
 
 export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
   return null;

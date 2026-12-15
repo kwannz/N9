@@ -7,13 +7,13 @@ import {
   ProviderDriverKind,
   settingsSecretLiteral,
   TextGenerationError,
-} from "@t4tools/contracts";
-import { brokenVersionDetail } from "@t4tools/provider-core/server/compatibility";
+} from "@n9tools/contracts";
+import { brokenVersionDetail } from "@n9tools/provider-core/server/compatibility";
 import type { OpenCodeSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t4tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@n9tools/shared/model";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as TextGenerationOperations from "@t4tools/provider-core/server/textGenerationOperations";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
@@ -230,7 +230,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           try: (signal) =>
             client.session.create(
               {
-                title: `T4 ${input.operation}`,
+                title: `N9 ${input.operation}`,
                 // OpenCode Zen refuses free-model requests that carry no tools, so keep read.
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },

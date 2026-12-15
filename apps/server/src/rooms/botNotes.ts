@@ -1,7 +1,7 @@
 // 职责：bot 记事的服务端存取：规范化、按 bot 读取、总字节裁剪、去重追加与删除。
 // 边界：只碰 bot_notes 表，不读 bot 文件夹的 Markdown；人设仍由 bots 表提供。
 // 不变量：同一 bot 内相同正文至多一条；正文 trim 后非空且不超过上限；读取按最新优先裁剪到总字节预算且不拆分 UTF-8 字符。
-import type { BotId, RoomBotNote } from "@t4tools/contracts";
+import type { BotId, RoomBotNote } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";

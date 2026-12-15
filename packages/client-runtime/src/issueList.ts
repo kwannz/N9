@@ -9,9 +9,9 @@ import type {
   IssueTrackerSummary,
   ProjectId,
   SourceControlProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";

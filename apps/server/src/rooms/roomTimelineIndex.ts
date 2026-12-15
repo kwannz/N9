@@ -7,7 +7,7 @@ import type {
   RoomMessageAuthor,
   RoomPendingDelivery,
   RoomTimelineItem,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 
 export interface RoomTimelineIndexRow {
   readonly messageId: string;

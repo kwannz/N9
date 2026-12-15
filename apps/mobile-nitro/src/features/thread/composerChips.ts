@@ -1,26 +1,26 @@
-import { collectComposerModelMentions } from "@t4tools/client-runtime/composer-model-mentions";
-import { formatAttachmentSize } from "@t4tools/client-runtime/state/attachments";
-import type { ComposerContextRecord } from "@t4tools/contracts";
+import { collectComposerModelMentions } from "@n9tools/client-runtime/composer-model-mentions";
+import { formatAttachmentSize } from "@n9tools/client-runtime/state/attachments";
+import type { ComposerContextRecord } from "@n9tools/contracts";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
-} from "@t4tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
   type ComposerInlineToken,
-} from "@t4tools/shared/composerInlineTokens";
-import { imageMimeType } from "@t4tools/shared/image";
-import { resolveMarkdownFileIcon } from "@t4tools/shared/markdownFileIcon";
-import { markdownMathRanges } from "@t4tools/shared/markdownMath";
+} from "@n9tools/shared/composerInlineTokens";
+import { imageMimeType } from "@n9tools/shared/image";
+import { resolveMarkdownFileIcon } from "@n9tools/shared/markdownFileIcon";
+import { markdownMathRanges } from "@n9tools/shared/markdownMath";
 import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
-} from "@t4tools/shared/mobileTheme";
-import { fileDisplayName } from "@t4tools/shared/path";
-import { videoMimeType } from "@t4tools/shared/video";
+} from "@n9tools/shared/mobileTheme";
+import { fileDisplayName } from "@n9tools/shared/path";
+import { videoMimeType } from "@n9tools/shared/video";
 import { msg } from "gt-i18n";
 
 import { currentFormattingLocale, m as mNow, type MessageResolver } from "../../i18n/messages.ts";

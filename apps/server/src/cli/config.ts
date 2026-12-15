@@ -1,14 +1,14 @@
-import * as NetService from "@t4tools/shared/Net";
-import { isWildcardHost, normalizeHostname } from "@t4tools/shared/hostClassification";
+import * as NetService from "@n9tools/shared/Net";
+import { isWildcardHost, normalizeHostname } from "@n9tools/shared/hostClassification";
 import {
   OtlpHeadersFromString,
   OtlpProtocol,
   type SignalExport,
-} from "@t4tools/shared/observability";
-import * as OtelEnvironment from "@t4tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
-import { parsePersistedServerObservabilitySettings } from "@t4tools/shared/serverSettings";
-import { DesktopBackendBootstrap, PortSchema } from "@t4tools/contracts";
+} from "@n9tools/shared/observability";
+import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { parsePersistedServerObservabilitySettings } from "@n9tools/shared/serverSettings";
+import { DesktopBackendBootstrap, PortSchema } from "@n9tools/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -47,7 +47,7 @@ const hostFlag = Flag.String("host").pipe(
 );
 export const baseDirFlag = Flag.String("base-dir").pipe(
   Flag.withDescription(
-    "Explicit N9 data directory; runtime state is stored under userdata (equivalent to T4CODE_HOME).",
+    "Explicit N9 data directory; runtime state is stored under userdata (equivalent to N9_HOME).",
   ),
   Flag.optional,
 );
@@ -73,7 +73,7 @@ const autoBootstrapProjectFromCwdFlag = Flag.Boolean("auto-bootstrap-project-fro
 );
 const logWebSocketEventsFlag = Flag.Boolean("log-websocket-events").pipe(
   Flag.withDescription(
-    "Emit server-side logs for outbound WebSocket push traffic (equivalent to T4CODE_LOG_WS_EVENTS).",
+    "Emit server-side logs for outbound WebSocket push traffic (equivalent to N9_LOG_WS_EVENTS).",
   ),
   Flag.withAlias("log-ws-events"),
   Flag.optional,
@@ -91,13 +91,13 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
 );
 const requireE2eeFlag = Flag.Boolean("require-e2ee").pipe(
   Flag.withDescription(
-    "Answer plaintext API, OAuth and RPC requests from other machines with 426, so remote clients must use end-to-end encryption (equivalent to T4CODE_REQUIRE_E2EE).",
+    "Answer plaintext API, OAuth and RPC requests from other machines with 426, so remote clients must use end-to-end encryption (equivalent to N9_REQUIRE_E2EE).",
   ),
   Flag.optional,
 );
 const lanFlag = Flag.Boolean("lan").pipe(
   Flag.withDescription(
-    "Accept connections from your local network and tailnet, not only this machine (equivalent to T4CODE_LAN).",
+    "Accept connections from your local network and tailnet, not only this machine (equivalent to N9_LAN).",
   ),
   Flag.optional,
 );
@@ -197,7 +197,7 @@ const DevAuthTokenConfig = Config.Redacted("T4CODE_DEV_AUTH_TOKEN").pipe(
           new Config.ConfigError(
             new Schema.SchemaError(
               new SchemaIssue.InvalidValue({
-                message: "T4CODE_DEV_AUTH_TOKEN must contain at least 32 characters.",
+                message: "N9_DEV_AUTH_TOKEN must contain at least 32 characters.",
               }),
             ),
           ),
@@ -373,7 +373,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       (runtime.value.ownerId === undefined ||
         isServerOwnershipHeld(derivedPaths.serverRuntimeStatePath))
     ) {
-      // Bare `t4 pair` prefers a linked worktree's `.t4`, so always name this home.
+      // Bare `n9 pair` prefers a linked worktree's `.t4`, so always name this home.
       const { command: pairCommand } = yield* resolveHostCliCommand("pair", [
         "--base-dir",
         baseDir,
@@ -459,7 +459,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     }),
   );
   // Private networks only, so clients learn a LAN address and prefer it over
-  // T4 Connect. `t4 service install` writes T4CODE_LAN=false for a new
+  // N9 Connect. `n9 service install` writes T4CODE_LAN=false for a new
   // service; one installed before T4CODE_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =

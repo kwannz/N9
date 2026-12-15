@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t4tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";

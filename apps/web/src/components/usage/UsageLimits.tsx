@@ -7,10 +7,10 @@ import {
   ServerProviderResetCredits,
   ServerProviderUsageWindow,
   UsageProviderKind,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { normalizeProviderAccentColor } from "@t4tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t4tools/client-runtime/state/usage";
+import { normalizeProviderAccentColor } from "@n9tools/client-runtime/state/provider-instance-display";
+import { resetCreditFailureText } from "@n9tools/client-runtime/state/usage";
 import {
   type LimitPace,
   paceOf,
@@ -18,7 +18,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
-} from "@t4tools/shared/usageLimits";
+} from "@n9tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
@@ -41,7 +41,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t4tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices } from "@n9tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

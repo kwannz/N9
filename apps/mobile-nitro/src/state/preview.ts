@@ -1,10 +1,10 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
-import { parseScopedThreadKey, scopedThreadKey } from "@t4tools/client-runtime/environment";
-import { PREVIEW_STREAM_BASE_PATH } from "@t4tools/client-runtime/preview/server-browser-stream";
-import { createPreviewEnvironmentAtoms } from "@t4tools/client-runtime/state/preview";
-import { createPreviewTunnelUrlReader } from "@t4tools/client-runtime/state/previewTunnel";
-import { resolveDeviceHubAccess } from "@t4tools/client-runtime/state/deviceHubAccess";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import { PREVIEW_STREAM_BASE_PATH } from "@n9tools/client-runtime/preview/server-browser-stream";
+import { createPreviewEnvironmentAtoms } from "@n9tools/client-runtime/state/preview";
+import { createPreviewTunnelUrlReader } from "@n9tools/client-runtime/state/previewTunnel";
+import { resolveDeviceHubAccess } from "@n9tools/client-runtime/state/deviceHubAccess";
 import {
   allowsPreviewTunnel,
   type EnvironmentId,
@@ -12,7 +12,7 @@ import {
   type PreviewListResult,
   type PreviewSessionSnapshot,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,7 +1,7 @@
-import type { ProviderDriverKind, ServerProvider } from "@t4tools/contracts";
+import type { ProviderDriverKind, ServerProvider } from "@n9tools/contracts";
 
-import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
-import type { ServerProviderDraft } from "@t4tools/provider-core/server/snapshotProbe";
+import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
+import type { ServerProviderDraft } from "@n9tools/provider-core/server/snapshotProbe";
 
 export const withInstanceIdentity =
   (input: {

@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t4tools/contracts";
+import type { ServerProvider } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";

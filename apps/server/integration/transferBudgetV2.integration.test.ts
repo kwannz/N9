@@ -32,7 +32,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ShellStreamItem,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

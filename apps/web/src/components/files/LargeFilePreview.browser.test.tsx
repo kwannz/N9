@@ -1,7 +1,7 @@
 // 职责：验证超大文件默认展示静态轻量提示，并可通过按需展开入口离开轻量态。
 // 边界：只渲染 LargeFilePreview / FileSurfaceOversizedNotice 与公开 props，不启动真实 Worker。
 // 不变量：未展开前不挂载查看器；展开入口暴露 aria-expanded。
-import { EnvironmentId, ThreadId } from "@t4tools/contracts";
+import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";

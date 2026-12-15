@@ -1,4 +1,4 @@
-import type { ShortcutKeyboardLayoutMap } from "@t4tools/shared/keybindings";
+import type { ShortcutKeyboardLayoutMap } from "@n9tools/shared/keybindings";
 
 interface KeyboardLayoutSource extends Partial<
   Pick<EventTarget, "addEventListener" | "removeEventListener">

@@ -1,9 +1,9 @@
-import type { ThreadId, WorktreeSetupSnapshot } from "@t4tools/contracts";
+import type { ThreadId, WorktreeSetupSnapshot } from "@n9tools/contracts";
 import {
   holdWorktreeSetupSnapshot,
   worktreeSetupSettledTurn,
   type HeldWorktreeSetup,
-} from "@t4tools/client-runtime/worktree-setup";
+} from "@n9tools/client-runtime/worktree-setup";
 import type { ThreadFeedRow } from "./pending-thread-feed";
 
 /** A subscription can close or replay an older value during the setup handoff. */

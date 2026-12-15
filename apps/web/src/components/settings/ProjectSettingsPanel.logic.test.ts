@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t4tools/contracts";
-import { planProjectRemoval } from "@t4tools/client-runtime/state/projects";
+import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@n9tools/contracts";
+import { planProjectRemoval } from "@n9tools/client-runtime/state/projects";
 
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";

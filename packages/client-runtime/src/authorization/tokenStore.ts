@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t4tools/contracts";
-import { RelayManagedEndpoint } from "@t4tools/contracts/relay";
+import { EnvironmentId } from "@n9tools/contracts";
+import { RelayManagedEndpoint } from "@n9tools/contracts/relay";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
 export class RemoteDpopAccessToken extends Schema.Class<RemoteDpopAccessToken>(
-  "@t4tools/client-runtime/authorization/RemoteDpopAccessToken",
+  "@n9tools/client-runtime/authorization/RemoteDpopAccessToken",
 )({
   environmentId: EnvironmentId,
   accountId: Schema.optionalKey(Schema.String),
@@ -28,7 +28,7 @@ export class RemoteDpopAccessTokenStore extends Context.Service<
     readonly put: (token: RemoteDpopAccessToken) => Effect.Effect<void, ConnectionAttemptError>;
     readonly remove: (environmentId: EnvironmentId) => Effect.Effect<void, ConnectionAttemptError>;
   }
->()("@t4tools/client-runtime/authorization/tokenStore/RemoteDpopAccessTokenStore") {}
+>()("@n9tools/client-runtime/authorization/tokenStore/RemoteDpopAccessTokenStore") {}
 
 export const make = (service: RemoteDpopAccessTokenStore["Service"]) =>
   RemoteDpopAccessTokenStore.of(service);

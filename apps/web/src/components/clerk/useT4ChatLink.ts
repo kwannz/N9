@@ -1,8 +1,8 @@
-import { findErrorTraceId, thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { msg } from "gt-react";
 import { useState } from "react";
 
@@ -33,7 +33,7 @@ function reportFailure(title: string, cause: unknown) {
   });
 }
 
-/** Starts and removes the T4 Chat link that raises the T4 Connect tunnel cap. */
+/** Starts and removes the T4 Chat link that raises the N9 Connect tunnel cap. */
 export function useT4ChatLink() {
   const linkState = useManagedRelayT4ChatLink();
   const createLinkRequest = useAtomCommand(createManagedRelayT4ChatLinkRequestCommand, {

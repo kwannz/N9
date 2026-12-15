@@ -1,5 +1,5 @@
-import type { ChatAttachment, EnvironmentId, ThreadId } from "@t4tools/contracts";
-import { imageMimeType } from "@t4tools/shared/image";
+import type { ChatAttachment, EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { imageMimeType } from "@n9tools/shared/image";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import { remoteAttachmentImageSource } from "../../lib/filePreviewGallery";
 import { markdownImageSources } from "../../lib/markdownImageSources";

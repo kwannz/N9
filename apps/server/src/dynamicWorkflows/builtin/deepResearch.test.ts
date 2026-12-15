@@ -8,9 +8,9 @@ import type {
   AgentPort,
   AgentRequest,
   JsonValue,
-} from "@t4tools/dynamic-workflow/hooks";
-import { preflight } from "@t4tools/dynamic-workflow/preflight";
-import { runWorkflow, type DynamicWorkflowRunResult } from "@t4tools/dynamic-workflow/runtime";
+} from "@n9tools/dynamic-workflow/hooks";
+import { preflight } from "@n9tools/dynamic-workflow/preflight";
+import { runWorkflow, type DynamicWorkflowRunResult } from "@n9tools/dynamic-workflow/runtime";
 
 import { readBuiltinDeepResearchSource } from "../builtin.ts";
 

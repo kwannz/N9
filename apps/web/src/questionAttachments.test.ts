@@ -1,8 +1,8 @@
 import {
   makeThreadRequestsResolvedAnnouncer,
   userInputDraftKey,
-} from "@t4tools/client-runtime/state/thread-requests";
-import { scopedThreadKey, scopeProjectRef } from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/state/thread-requests";
+import { scopedThreadKey, scopeProjectRef } from "@n9tools/client-runtime/environment";
 import {
   ApprovalRequestId,
   EnvironmentId,
@@ -10,8 +10,8 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
-} from "@t4tools/contracts";
-import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
+} from "@n9tools/contracts";
+import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   addPreparingComposerImages,

@@ -1,4 +1,4 @@
-// 职责：T4 Harness 权限绑定的回放与边界：审批出现、拒绝后工具返回拒绝且回合继续、
+// 职责：N9 Harness 权限绑定的回放与边界：审批出现、拒绝后工具返回拒绝且回合继续、
 // 三种模式、受保护路径、不可逆操作每次询问、项目层只收紧与坏策略 fail closed。
 // 边界：不启动 Pi；用结构化的假 ExtensionApi 回放真实的事件顺序，另有一例真实符号链接。
 // 不变量：任何路径都不存在“拒绝后中断回合”或“自动放行受保护/不可逆操作”的分支。
@@ -8,7 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { deniedByPolicyMessage, EMPTY_PERMISSION_POLICY } from "@t4tools/harness-core/permissions";
+import { deniedByPolicyMessage, EMPTY_PERMISSION_POLICY } from "@n9tools/harness-core/permissions";
 import { describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";
 
@@ -104,7 +104,7 @@ describe("permission binding replay", () => {
     expect(harness.confirmCalls[1]!.title).toBe("Allow edit?");
   });
 
-  it("protects the T4 home when it lives at T4CODE_HOME under the workspace", async () => {
+  it("protects the N9 home when it lives at T4CODE_HOME under the workspace", async () => {
     const harness = makeHarness("/data");
     registerT4HarnessPermissions(harness.pi, {
       // service 安装只把 T4CODE_HOME 传给 server 进程；扩展缺省只看 ~/.t4 会漏掉真实主目录。
@@ -451,7 +451,7 @@ describe("permission binding replay", () => {
   });
 });
 
-/** T4 的会话级「始终允许」键：`provider-pi/src/server/adapter.ts` 按标题长度+标题+文案去重。 */
+/** N9 的会话级「始终允许」键：`provider-pi/src/server/adapter.ts` 按标题长度+标题+文案去重。 */
 const sessionApprovalKey = (call: ConfirmCall): string =>
   `${call.title.length}:${call.title}${call.detail}`;
 

@@ -294,8 +294,8 @@ function runAgent(): void {
         };
       case "session/new":
       case "session/load": {
-        // T4 starts one agent process per thread, so ids must be unique across processes.
-        // Loading after a restart keeps the thread usable; T4 already holds its history.
+        // N9 starts one agent process per thread, so ids must be unique across processes.
+        // Loading after a restart keeps the thread usable; N9 already holds its history.
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();

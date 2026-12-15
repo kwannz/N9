@@ -1,4 +1,4 @@
-import { readAloudText } from "@t4tools/shared/read-aloud";
+import { readAloudText } from "@n9tools/shared/read-aloud";
 import { expect, it, vi } from "vite-plus/test";
 
 const settings = vi.hoisted(() => ({ mathRenderingEnabled: true }));

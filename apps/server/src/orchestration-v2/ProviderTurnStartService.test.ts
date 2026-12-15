@@ -37,8 +37,8 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t4tools/contracts";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+} from "@n9tools/contracts";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -75,7 +75,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as ProviderAdapter from "@t4tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 const now = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
 const threadId = ThreadId.make("thread:turn-start");
@@ -1736,7 +1736,7 @@ describe("ProviderTurnStartService inline context handoff seam", () => {
       expect(fixture.turnCalls).toHaveLength(1);
       const sent = fixture.turnCalls![0]!;
       expect(sent.message.text).toContain(prefix);
-      expect(sent.message.text).toContain("Note: T4 stopped your previous turn");
+      expect(sent.message.text).toContain("Note: N9 stopped your previous turn");
       expect(sent.message.text.endsWith("user body")).toBe(true);
       expect(sent.inlineContextLength).toBe(sent.message.text.length - "user body".length);
     }),

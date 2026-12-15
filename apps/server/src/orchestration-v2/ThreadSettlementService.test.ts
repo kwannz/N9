@@ -2,7 +2,7 @@
 // 边界与依赖：通过内存替身驱动真实 ThreadSettlementService，不改被测状态机逻辑。
 // 核心不变量：中断/异常后槽位必清理并驱动 rerun；属性测试覆盖任意 enqueue/finish 交错。
 
-import { SourceControlProviderKind } from "@t4tools/contracts";
+import { SourceControlProviderKind } from "@n9tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
@@ -25,8 +25,8 @@ import {
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
-} from "@t4tools/contracts";
-import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
+} from "@n9tools/contracts";
+import { applyServerSettingsPatch } from "@n9tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

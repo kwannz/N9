@@ -15,9 +15,9 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   ThreadId,
-} from "@t4tools/contracts";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
-import { computeDefaultConcurrency } from "@t4tools/dynamic-workflow/limits";
+} from "@n9tools/contracts";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import { computeDefaultConcurrency } from "@n9tools/dynamic-workflow/limits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

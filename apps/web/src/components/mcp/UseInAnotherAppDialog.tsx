@@ -1,11 +1,11 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
-} from "@t4tools/client-runtime/contract-labels";
-import { offersLinkedEnvironments } from "@t4tools/client-runtime/link-request";
+} from "@n9tools/client-runtime/contract-labels";
+import { offersLinkedEnvironments } from "@n9tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
@@ -14,7 +14,7 @@ import {
   type EnvironmentId,
   mcpClientScopes,
   sessionGrantsScope,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
@@ -296,7 +296,7 @@ function useGate(environment: EnvironmentPresentation) {
   );
   const runReachabilityCheck = async () => {
     setCheck("running");
-    // A saved machine's address comes from T4 Connect's list, which can be stale.
+    // A saved machine's address comes from N9 Connect's list, which can be stale.
     if (!thisMachine) void refreshDiscovery();
     const prior = readCachedCloudLinkState({ environmentId });
     const result = await runCheck({ target: { environmentId } });
@@ -328,11 +328,11 @@ function useGate(environment: EnvironmentPresentation) {
     // A tunnel that went away takes its check with it, so a new one is checked before it opens.
     else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
-  // T4 Connect lists machines only once something asks, and a saved machine's gate reads that list.
+  // N9 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
     if (!thisMachine && !discovery.listed && !discovery.refreshing) void refreshDiscovery();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- asks T4 Connect for its machine list once the wizard opens signed in
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- asks N9 Connect for its machine list once the wizard opens signed in
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
@@ -873,7 +873,7 @@ function LinkedLine({
   );
 }
 
-/** Opens Sharing & access on this environment, where its clients and T4 Connect tunnels live. */
+/** Opens Sharing & access on this environment, where its clients and N9 Connect tunnels live. */
 function ManageAccessButton({
   environment,
   label,

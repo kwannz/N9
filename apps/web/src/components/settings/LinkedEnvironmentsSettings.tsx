@@ -3,25 +3,25 @@ import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
   linkWithMintedCode,
-} from "@t4tools/client-runtime/link-batch";
+} from "@n9tools/client-runtime/link-batch";
 import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
   linkPairing,
   staleLinkChoices,
   linkRequestFailureMessage,
-} from "@t4tools/client-runtime/link-request";
+} from "@n9tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type PeerLinkSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { peerLinkHealth, type PeerLinkHealth } from "@t4tools/client-runtime/state/peerLinks";
+} from "@n9tools/client-runtime/state/runtime";
+import { peerLinkHealth, type PeerLinkHealth } from "@n9tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

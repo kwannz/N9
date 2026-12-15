@@ -1,15 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { resolveFilesystemReadAccess } from "@t4tools/client-runtime/state/filesystem";
+import { resolveFilesystemReadAccess } from "@n9tools/client-runtime/state/filesystem";
 import {
   revisionedQuery,
   workingTreeStatusRevision,
-} from "@t4tools/client-runtime/state/revisionedQuery";
+} from "@n9tools/client-runtime/state/revisionedQuery";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
-import { deriveThreadCheckpointSummaries } from "@t4tools/client-runtime/state/thread-checkpoints";
-import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@t4tools/contracts";
+import { deriveThreadCheckpointSummaries } from "@n9tools/client-runtime/state/thread-checkpoints";
+import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@n9tools/contracts";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useCheckpointDiff } from "../../state/queries";
@@ -17,7 +17,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
-import { reviewTurnDiffText } from "@t4tools/client-runtime/state/thread-repositories";
+import { reviewTurnDiffText } from "@n9tools/client-runtime/state/thread-repositories";
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";

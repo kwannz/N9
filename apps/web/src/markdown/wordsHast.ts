@@ -7,19 +7,19 @@ import {
 import wordsWasm from "@pierre/words/wasm";
 import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
-import { resolveCodexArtifactTemplate } from "@t4tools/shared/codexArtifactTemplates";
-import { resolveCodexFileCitationLink } from "@t4tools/shared/codexFileCitations";
-import type { ReferenceAutolink } from "@t4tools/client-runtime/source-control-clients";
-import { expandGithubEmojiAliases } from "@t4tools/client-runtime/pull-request-markdown";
-import { resolveChangeRequestMediaUrl } from "@t4tools/client-runtime/pull-request-references";
-import { expandIndentedCodeTabs } from "@t4tools/shared/markdownListIndentation";
-import { GITHUB_ALERT_MARKER } from "@t4tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t4tools/shared/markdownLinks";
+import { resolveCodexArtifactTemplate } from "@n9tools/shared/codexArtifactTemplates";
+import { resolveCodexFileCitationLink } from "@n9tools/shared/codexFileCitations";
+import type { ReferenceAutolink } from "@n9tools/client-runtime/source-control-clients";
+import { expandGithubEmojiAliases } from "@n9tools/client-runtime/pull-request-markdown";
+import { resolveChangeRequestMediaUrl } from "@n9tools/client-runtime/pull-request-references";
+import { expandIndentedCodeTabs } from "@n9tools/shared/markdownListIndentation";
+import { GITHUB_ALERT_MARKER } from "@n9tools/shared/markdownGithubAlerts";
+import { absoluteFilePathMatches } from "@n9tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
   sanitizeChatHast,
-} from "@t4tools/shared/markdownHast";
+} from "@n9tools/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
@@ -1144,8 +1144,8 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   };
   findCode(parse(text, options));
   const nonce = Math.random().toString(36).slice(2);
-  const marker = new RegExp(String.raw`^\[!T4-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
-  const anywhere = new RegExp(String.raw`\[!T4-INSIGHT-${nonce}-(\d+)\]`, "g");
+  const marker = new RegExp(String.raw`^\[!N9-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
+  const anywhere = new RegExp(String.raw`\[!N9-INSIGHT-${nonce}-(\d+)\]`, "g");
   const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
   const skipped = new Set<number>();
   for (;;) {
@@ -1170,7 +1170,7 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
             indent = opening[1] ?? "";
             opened++;
             unopened.add(lineIndex);
-            output = `> [!T4-INSIGHT-${nonce}-${lineIndex}]${ending}`;
+            output = `> [!N9-INSIGHT-${nonce}-${lineIndex}]${ending}`;
           }
         } else {
           const closing = inCode ? null : INSIGHT_CLOSING.exec(value);

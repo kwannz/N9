@@ -1,6 +1,6 @@
 import * as NodeNet from "node:net";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t4tools/shared/shell";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@n9tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -177,7 +177,7 @@ describe("ConnectReachability stale connector recovery", () => {
 });
 
 describe("ConnectReachability latest result", () => {
-  // Turning T4 Connect off and on stores the same config but starts a new connector.
+  // Turning N9 Connect off and on stores the same config but starts a new connector.
   it.effect("hides a result checked against a connector that has since been replaced", () =>
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();

@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.description = 'Native terminal surface bridge used by the N9 React Native app.'
   s.homepage = 'https://t4tools.com'
   s.license = { :type => 'UNLICENSED' }
-  s.author = { 'T4' => 'hello@t4tools.com' }
+  s.author = { 'N9' => 'hello@t4tools.com' }
   s.platforms = { :ios => '16.1' }
   s.source = { :path => '.' }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'

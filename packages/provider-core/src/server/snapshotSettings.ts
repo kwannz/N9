@@ -1,4 +1,4 @@
-import type { ServerSettings, ServerSettingsError } from "@t4tools/contracts";
+import type { ServerSettings, ServerSettingsError } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";

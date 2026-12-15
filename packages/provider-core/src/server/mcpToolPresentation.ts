@@ -1,5 +1,5 @@
-import type { ToolActivityIcon, ToolActivitySource } from "@t4tools/contracts";
-import { resolveT4McpToolDefinition } from "@t4tools/shared/t4McpToolPresentation";
+import type { ToolActivityIcon, ToolActivitySource } from "@n9tools/contracts";
+import { resolveT4McpToolDefinition } from "@n9tools/shared/t4McpToolPresentation";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;

@@ -2,7 +2,7 @@ import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "@t4tools/client-runtime/state/provider-instance-display";
+} from "@n9tools/client-runtime/state/provider-instance-display";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 
@@ -12,21 +12,21 @@ import type {
   ProjectId,
   RuntimeMode,
   ServerConfig as T4ServerConfig,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
-} from "@t4tools/shared/model";
-import { resolveModelShortName } from "@t4tools/client-runtime/provider-clients";
-import { resolveProvidersForCwd } from "@t4tools/client-runtime/providerSkills";
-import { resolveUnstartedThreadModelSelection } from "@t4tools/client-runtime/state/unstarted-thread-model";
+} from "@n9tools/shared/model";
+import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients";
+import { resolveProvidersForCwd } from "@n9tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@n9tools/client-runtime/state/unstarted-thread-model";
 
 import { isProviderOffered } from "./providerOptions";
 

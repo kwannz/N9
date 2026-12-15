@@ -1,12 +1,12 @@
-import { scopedThreadKey } from "@t4tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { scopedThreadKey } from "@n9tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
   ThreadWorkspaceDestination,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import {

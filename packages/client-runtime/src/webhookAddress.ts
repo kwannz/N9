@@ -1,5 +1,5 @@
-import type { ScheduledTaskWebhookEndpoint } from "@t4tools/contracts";
-import { isLocalLoopbackHost } from "@t4tools/shared/hostClassification";
+import type { ScheduledTaskWebhookEndpoint } from "@n9tools/contracts";
+import { isLocalLoopbackHost } from "@n9tools/shared/hostClassification";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

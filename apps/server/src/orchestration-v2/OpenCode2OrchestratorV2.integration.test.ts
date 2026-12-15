@@ -15,7 +15,7 @@ import {
   type ProviderReplayEntry,
   type RuntimeMode,
   ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -23,13 +23,13 @@ import {
   OPENCODE2_HTTP_PROTOCOL,
   OpenCode2OrchestratorReplayHarness,
 } from "./Adapters/OpenCode2AdapterV2.testkit.ts";
-import { OPENCODE_PROVIDER } from "@t4tools/provider-opencode/testing";
+import { OPENCODE_PROVIDER } from "@n9tools/provider-opencode/testing";
 import { provideDeterministicTestRuntime } from "./testkit/DeterministicRuntime.ts";
 import type { OrchestratorV2ScenarioStep } from "./testkit/OrchestratorScenario.ts";
 import { runOrchestratorV2ProviderReplayScenario } from "./testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t4tools/provider-testing/replayWorkspace";
-import { readProviderReplayTranscript } from "@t4tools/provider-testing/replayTranscript";
-import * as IdAllocator from "@t4tools/provider-core/server/IdAllocator";
+import { checkpointWorkspace } from "@n9tools/provider-testing/replayWorkspace";
+import { readProviderReplayTranscript } from "@n9tools/provider-testing/replayTranscript";
+import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 
@@ -64,7 +64,7 @@ const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry
 const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntry =>
   entry.type === "runtime_exit" ? entry : { ...entry, label };
 /**
- * MCP rules are last-match-wins; allow this thread after denying all T4 servers.
+ * MCP rules are last-match-wins; allow this thread after denying all N9 servers.
  * No thread's own MCP servers are allowed, since these threads have none.
  */
 const mcpRules = (name: string) => [

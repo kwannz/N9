@@ -1,6 +1,6 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t4tools/contracts";
-import { groupIconFallbacks } from "@t4tools/client-runtime/state/project-grouping";
-import { projectSearchPathTerm } from "@t4tools/shared/paletteSearch";
+import type { EnvironmentId, EnvironmentMachineKind } from "@n9tools/contracts";
+import { groupIconFallbacks } from "@n9tools/client-runtime/state/project-grouping";
+import { projectSearchPathTerm } from "@n9tools/shared/paletteSearch";
 import { T, useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";

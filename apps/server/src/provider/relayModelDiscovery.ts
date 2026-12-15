@@ -15,7 +15,7 @@ import {
   type ProviderRelayDiscoveryProtocol,
   type SecretReference,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Agent, fetch as undiciFetch } from "undici";
 
-import * as SecretResolver from "@t4tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 
 import { ServerSettingsService } from "../serverSettings.ts";
 

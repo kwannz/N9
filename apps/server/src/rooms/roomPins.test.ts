@@ -2,14 +2,14 @@
 // 边界：用临时 SQLite 文件跑真实分支迁移，不启动 RoomService。
 // 不变量：超过条数或总字节上限的追加被拒绝且不改表；同一房间读取顺序稳定；每条置顶都带作者。
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, RoomId, type RoomMessageAuthor, type RoomPin } from "@t4tools/contracts";
+import { BotId, RoomId, type RoomMessageAuthor, type RoomPin } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create a real temporary SQLite file on the Node filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import {

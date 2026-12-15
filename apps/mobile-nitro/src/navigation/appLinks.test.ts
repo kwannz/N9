@@ -1,9 +1,57 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 
 import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 
+const APP_SCHEMES = [
+  "n9nitro",
+  "n9nitro-dev",
+  "n9",
+  "n9-dev",
+  "n9-preview",
+  "t4nitro",
+  "t4nitro-dev",
+  "t4code",
+  "t4code-dev",
+  "t4code-preview",
+] as const;
+
+const linkPath = fc.oneof(
+  fc.constantFrom(
+    "threads/env%201/thread-1",
+    "threads/env/thread/files",
+    "settings/usage?tab=limits",
+    "settings/language",
+    "workflows/env/run",
+    "connections/new?pairingUrl=https%3A%2F%2Fhost%2Fpair",
+    "pull-requests/env/proj/acme%2Fapp/42?host=github.com",
+  ),
+  fc.webPath().map((path) => path.replace(/^\/+/, "")),
+);
+
 describe("parseAppLink", () => {
+  it("parses every N9 and legacy T4 scheme exactly like the bare app path", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...APP_SCHEMES), linkPath, (scheme, path) => {
+        expect(parseAppLink(`${scheme}://${path}`)).toEqual(parseAppLink(`/${path}`));
+      }),
+    );
+  });
+
+  it("rejects schemes that only share a prefix with an app scheme", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...APP_SCHEMES),
+        fc.stringMatching(/^[a-z][a-z0-9]{0,5}$/),
+        (scheme, suffix) => {
+          fc.pre(!(APP_SCHEMES as ReadonlyArray<string>).includes(`${scheme}${suffix}`));
+          expect(parseAppLink(`${scheme}${suffix}://threads/env/thread`)).toBeNull();
+        },
+      ),
+    );
+  });
+
   it("maps apps/mobile paths across t4nitro, t4code, and https://app.t4.codes", () => {
     expect(parseAppLink("t4nitro://threads/env%201/thread-1")).toEqual({
       kind: "thread",

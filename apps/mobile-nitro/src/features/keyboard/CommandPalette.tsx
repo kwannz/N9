@@ -1,8 +1,8 @@
-import { canShareWithGuest } from "@t4tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t4tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { canShareWithGuest } from "@n9tools/client-runtime/state/guest-share";
+import { threadRuntimeCanArchive } from "@n9tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t4tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
   filterSearchableThreads,
@@ -10,12 +10,12 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
-} from "@t4tools/client-runtime/state/thread-search";
+} from "@n9tools/client-runtime/state/thread-search";
 import {
   type EnvironmentId,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -23,8 +23,8 @@ import {
   projectSearchPathTerm,
   rankMessageMatches,
   threadRecentUse,
-} from "@t4tools/shared/paletteSearch";
-import { searchMatchHintLabel } from "@t4tools/shared/paletteSearchCopy";
+} from "@n9tools/shared/paletteSearch";
+import { searchMatchHintLabel } from "@n9tools/shared/paletteSearchCopy";
 import { T4UIKit } from "app-t4uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

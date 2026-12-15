@@ -3,11 +3,11 @@ import {
   type AntigravitySettings,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
-} from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { compareSemverVersions } from "@t4tools/shared/semver";
-import { resolveSpawnCommand } from "@t4tools/shared/shell";
-import { sortUsageWindows } from "@t4tools/shared/usageLimits";
+} from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { compareSemverVersions } from "@n9tools/shared/semver";
+import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { sortUsageWindows } from "@n9tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,11 +18,11 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { collectUint8StreamText } from "@t4tools/provider-core/server/collectStreamText";
+import { collectUint8StreamText } from "@n9tools/provider-core/server/collectStreamText";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
-} from "@t4tools/provider-core/server/usageLimits";
+} from "@n9tools/provider-core/server/usageLimits";
 
 import {
   antigravityUsageEnvironment,

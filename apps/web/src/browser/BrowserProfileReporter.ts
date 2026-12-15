@@ -1,6 +1,6 @@
-import { type AtomCommandResult, runAtomCommand } from "@t4tools/client-runtime/state/runtime";
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t4tools/contracts";
-import type { ClientSettings } from "@t4tools/contracts/settings";
+import { type AtomCommandResult, runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { AuthPreviewOperateScope, type EnvironmentId } from "@n9tools/contracts";
+import type { ClientSettings } from "@n9tools/contracts/settings";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "~/connection/catalog";

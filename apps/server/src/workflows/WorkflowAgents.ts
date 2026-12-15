@@ -4,8 +4,8 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t4tools/contracts";
-import { isWindowsDrivePath } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { isWindowsDrivePath } from "@n9tools/shared/path";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";

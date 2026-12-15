@@ -22,14 +22,14 @@ Open **Settings → Maintenance → Diagnostics** (select an environment) to ins
 
 On mobile, startup crashes from the last 7 days are recorded under **Settings → Diagnostics** for bug reports.
 
-## Inspect local trace files (`t4 trace`)
+## Inspect local trace files (`n9 trace`)
 
 Summarize latency, rates, interrupts, and failures from the server's rotated trace files directly from the host terminal:
 
 ```sh
-t4 trace summary                    # Top 25 busiest spans
-t4 trace summary --since 30m        # Spans ended in the last 30 minutes
-t4 trace summary --since 2h --limit 50
+n9 trace summary                    # Top 25 busiest spans
+n9 trace summary --since 30m        # Spans ended in the last 30 minutes
+n9 trace summary --since 2h --limit 50
 ```
 
-Pass `--base-dir <path>` (or set `T4CODE_HOME`) for a non-default data directory.
+Pass `--base-dir <path>` (or set `N9_HOME`) for a non-default data directory.

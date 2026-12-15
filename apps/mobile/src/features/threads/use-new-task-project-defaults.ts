@@ -1,10 +1,10 @@
-import { resolveFilesystemReadAccess } from "@t4tools/client-runtime/state/filesystem";
-import { isScratchProject } from "@t4tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import type { ProjectReadFileResult } from "@t4tools/contracts";
-import { DEFAULT_SERVER_SETTINGS, T4_PROJECT_FILE_NAME } from "@t4tools/contracts";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t4tools/shared/projectSettings";
-import { parseT4ProjectFile } from "@t4tools/shared/t4ProjectFile";
+import { resolveFilesystemReadAccess } from "@n9tools/client-runtime/state/filesystem";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import type { ProjectReadFileResult } from "@n9tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, T4_PROJECT_FILE_NAME } from "@n9tools/contracts";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
 
 import { m } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";

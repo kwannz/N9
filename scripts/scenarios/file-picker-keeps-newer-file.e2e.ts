@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { EnvironmentId, ProjectSearchEntriesInput } from "@t4tools/contracts";
+import type { EnvironmentId, ProjectSearchEntriesInput } from "@n9tools/contracts";
 import { expect } from "e2e";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadGroup } from "@t4tools/contracts";
+import type { EnvironmentId, ThreadGroup } from "@n9tools/contracts";
 
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 

@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
-import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@t4tools/shared/personalBuild";
+import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
+import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -617,7 +617,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     return { removed, remaining: (yield* fs.readDirectory(versionsDir)).toSorted() };
   });
 
-  // The SSH launcher runs `t4 serve` straight from the pinned runtime, with no boot service.
+  // The SSH launcher runs `n9 serve` straight from the pinned runtime, with no boot service.
   it.effect("prunes for a server started from its home's pinned runtime", () =>
     Effect.gen(function* () {
       const { removed, remaining } = yield* pruneOnStart({ executable: "own runtime" });

@@ -1,8 +1,8 @@
-import { parsePullRequestAnchor } from "@t4tools/shared/pullRequestAnchor";
-import { resolveChangeRequestLinkTarget } from "@t4tools/client-runtime/change-request-links";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, type IssueRef } from "@t4tools/contracts";
+import { parsePullRequestAnchor } from "@n9tools/shared/pullRequestAnchor";
+import { resolveChangeRequestLinkTarget } from "@n9tools/client-runtime/change-request-links";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, type IssueRef } from "@n9tools/contracts";
 
 /** The PullRequest route for a change request link from a project, or null for the browser. */
 export function nativePullRequestDestination(

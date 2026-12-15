@@ -1,5 +1,5 @@
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
@@ -8,13 +8,13 @@ import { m } from "../i18n/messages";
 import {
   formatFilePathForClipboard,
   type MediaActionId,
-} from "@t4tools/client-runtime/media-actions";
+} from "@n9tools/client-runtime/media-actions";
 import {
   AuthFilesystemReadScope,
   type EnvironmentId,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";

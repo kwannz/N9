@@ -9,20 +9,20 @@ import {
   MAX_OPEN_BINARY_CHANNELS,
   decodeBinaryChannelFrame,
   encodeBinaryChannelFrame,
-} from "@t4tools/shared/remoteE2ee/binaryChannel";
+} from "@n9tools/shared/remoteE2ee/binaryChannel";
 import {
   type AesGcmProvider,
   type E2eeSession,
   type RandomBytes,
   createClientHandshake,
-} from "@t4tools/shared/remoteE2ee/session";
+} from "@n9tools/shared/remoteE2ee/session";
 import {
   E2EE_SOCKET_PATH,
   MAX_TUNNEL_CHUNK_BYTES,
   type TunnelMessage,
   decodeTunnelMessage,
   encodeTunnelMessage,
-} from "@t4tools/shared/remoteE2ee/tunnel";
+} from "@n9tools/shared/remoteE2ee/tunnel";
 
 // oxlint-disable effecttsgo/global-timers -- Platform fetch and socket callbacks run outside an Effect runtime.
 

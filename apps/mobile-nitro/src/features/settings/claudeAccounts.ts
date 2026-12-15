@@ -1,7 +1,7 @@
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
-} from "@t4tools/client-runtime/provider-instance-ids";
+} from "@n9tools/client-runtime/provider-instance-ids";
 import {
   defaultInstanceIdForDriver,
   isManagedSettingPath,
@@ -11,7 +11,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   type ServerSettings,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

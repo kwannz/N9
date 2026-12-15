@@ -5,14 +5,14 @@ import {
   RelayConnectionTarget,
   SshConnectionTarget,
   type ConnectionCatalogEntry,
-} from "@t4tools/client-runtime/connection";
-import type { EnvironmentCatalogState } from "@t4tools/client-runtime/state/connections";
-import { presentThreadShell } from "@t4tools/client-runtime/state/models";
-import { resolveThreadListStatus } from "@t4tools/client-runtime/state/thread-status";
+} from "@n9tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@n9tools/client-runtime/state/connections";
+import { presentThreadShell } from "@n9tools/client-runtime/state/models";
+import { resolveThreadListStatus } from "@n9tools/client-runtime/state/thread-status";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
-} from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/client-runtime/state/threads";
 import {
   EnvironmentId,
   MessageId,
@@ -23,7 +23,7 @@ import {
   ThreadId,
   type OrchestrationV2PendingRuntimeRequestSummary,
   type OrchestrationV2ThreadShell,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";

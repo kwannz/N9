@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import {
   RelayDeliveryKind as RelayDeliveryKindSchema,
   type RelayDeliveryResult,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 
 import {
   sanitizeAgentActivityAggregateState,

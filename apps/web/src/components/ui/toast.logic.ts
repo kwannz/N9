@@ -1,4 +1,4 @@
-import type { ScopedThreadRef, ThreadId } from "@t4tools/contracts";
+import type { ScopedThreadRef, ThreadId } from "@n9tools/contracts";
 
 /** Base UI updates omit undefined; clear actions with defined actionProps and empty children, treated as
  * invisible. */

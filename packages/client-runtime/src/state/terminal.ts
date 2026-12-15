@@ -12,7 +12,7 @@ import {
   terminalWritePhase,
   type ThreadId,
   WS_METHODS,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";

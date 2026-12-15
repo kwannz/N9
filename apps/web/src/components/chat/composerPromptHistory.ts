@@ -1,16 +1,16 @@
-import { resolveUserMessagePresentation } from "@t4tools/client-runtime/user-message";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
   type OrchestrationMessageContext,
   ThreadContextRecord,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   replaceComposerContextReferences,
-} from "@t4tools/shared/composerContextReferences";
-import { restoreTrailingTokenSpace } from "@t4tools/shared/composerInlineTokens";
-import { trimMessageText } from "@t4tools/shared/model";
+} from "@n9tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@n9tools/shared/composerInlineTokens";
+import { trimMessageText } from "@n9tools/shared/model";
 import { Schema } from "effect";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";

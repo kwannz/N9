@@ -3,9 +3,9 @@ import {
   ConnectionTransientError,
   Connectivity,
   Wakeups,
-} from "@t4tools/client-runtime/connection";
-import { ClientCapabilities, PlatformConnectionSource } from "@t4tools/client-runtime/platform";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t4tools/client-runtime/relay";
+} from "@n9tools/client-runtime/connection";
+import { ClientCapabilities, PlatformConnectionSource } from "@n9tools/client-runtime/platform";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@n9tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

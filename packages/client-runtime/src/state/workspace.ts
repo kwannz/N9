@@ -1,4 +1,4 @@
-import type { EnvironmentId, ServerConfig } from "@t4tools/contracts";
+import type { EnvironmentId, ServerConfig } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { mFallback, msg, part, plural, type M } from "gt-i18n";
 

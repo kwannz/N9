@@ -1,5 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
-import { writeFakeCli } from "@t4tools/provider-testing/fakeCli";
+import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
+import { writeFakeCli } from "@n9tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

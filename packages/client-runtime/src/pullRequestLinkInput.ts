@@ -1,5 +1,5 @@
-import type { RepositoryIdentity } from "@t4tools/contracts";
-import { canonicalizeGitCafePullRequestUrl } from "@t4tools/source-control-definitions/registry";
+import type { RepositoryIdentity } from "@n9tools/contracts";
+import { canonicalizeGitCafePullRequestUrl } from "@n9tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 import { mFallback, msg } from "gt-i18n";

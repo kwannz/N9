@@ -10,13 +10,13 @@ import {
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
   type ThreadId,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type { McpToolExposureMode } from "@t4tools/provider-core/server/mcpSession";
-import { formatThreadLink, hostedThreadLink } from "@t4tools/shared/threadLinks";
+import type { McpToolExposureMode } from "@n9tools/provider-core/server/mcpSession";
+import { formatThreadLink, hostedThreadLink } from "@n9tools/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
@@ -42,7 +42,7 @@ export interface McpClientCaller {
   readonly label: string;
   readonly access: AuthMcpClientAccess;
   /**
-   * Another T4 environment's peer link. What it starts here carries its
+   * Another N9 environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
    */
   readonly linked?: boolean | undefined;
@@ -170,8 +170,8 @@ export interface McpInvocationScope {
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
   /**
-   * True when this thread may use T4's dynamic workflow tool: Labs → Workflows is on, the driver is
-   * known, and a T4 Harness model passed probe C11. Every driver follows the same rule, Claude
+   * True when this thread may use N9's dynamic workflow tool: Labs → Workflows is on, the driver is
+   * known, and an N9 Harness model passed probe C11. Every driver follows the same rule, Claude
    * included (D14 覆写). `/mcp` computes it per request; unset means unavailable.
    */
   readonly dynamicWorkflows?: boolean;
@@ -180,18 +180,18 @@ export interface McpInvocationScope {
   /** True while the calling thread is a member of a room; `/mcp` reads it per request. */
   readonly roomMember?: boolean;
   /**
-   * The origin this `/mcp` request reached, e.g. a T4 Connect tunnel. Hosted clients cannot
+   * The origin this `/mcp` request reached, e.g. an N9 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
-  /** False when the calling thread's project is on no forge T4 reads; `/mcp` reads it per request. */
+  /** False when the calling thread's project is on no forge N9 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-  /** Set from `t4-tool-exposure` when an ACP client defers optional T4 MCP tools. */
+  /** Set from `t4-tool-exposure` when an ACP client defers optional N9 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
 /**
- * T4 renders `t4-thread://` links as thread chips. Other MCP clients cannot open them, so
+ * N9 renders `t4-thread://` links as thread chips. Other MCP clients cannot open them, so
  * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
  * A known `title` labels the chip for clients that cannot load this environment's threads.
  */
@@ -217,7 +217,7 @@ export const pendingUploadOwner = (scope: McpInvocationScope): string =>
 
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
- * EnabledWhen only receives the MCP client profile, so read the T4 caller from the request fiber.
+ * EnabledWhen only receives the MCP client profile, so read the N9 caller from the request fiber.
  */
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -283,7 +283,7 @@ export const hiddenWhileThreadGroupsOff = (): boolean => {
   return scope?.threadGroups === true;
 };
 
-/** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `t4 feedback`. */
+/** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `n9 feedback`. */
 export const hiddenWhileFeedbackOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
@@ -353,7 +353,7 @@ export const requireThreadMcpCapability = <const C extends "preview" | "device">
 const threadCallerRequired = (operation: string) =>
   new OrchestratorMcpFailure({
     code: "thread_credential_required",
-    message: `${operation} acts as the calling T4 thread, so it needs an agent running inside T4. This MCP client signed in from outside a thread.`,
+    message: `${operation} acts as the calling N9 thread, so it needs an agent running inside N9. This MCP client signed in from outside a thread.`,
   });
 
 export type McpThreadInvocationScope = McpInvocationScope & { readonly thread: McpThreadCaller };

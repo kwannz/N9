@@ -1,4 +1,4 @@
-import type { KeybindingCommand } from "@t4tools/contracts";
+import type { KeybindingCommand } from "@n9tools/contracts";
 
 import { isContextMenuOpen } from "../contextMenuFallback";
 

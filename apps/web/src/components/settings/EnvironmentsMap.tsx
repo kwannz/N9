@@ -6,15 +6,15 @@ import {
   connectionRouteLabelText,
   connectionRoutes,
   routeHttpBaseUrl,
-} from "@t4tools/client-runtime/connection";
+} from "@n9tools/client-runtime/connection";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
   offersLinkedEnvironments,
-} from "@t4tools/client-runtime/link-request";
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
-import type { PeerLinkHealth } from "@t4tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/link-request";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import type { PeerLinkHealth } from "@n9tools/client-runtime/state/peerLinks";
+import { AuthAccessWriteScope, type EnvironmentId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
@@ -240,7 +240,7 @@ function routeStateLabel(state: FleetRouteState, gt: GT): string {
   }
 }
 
-/** Asks T4 Connect for the account's machines once, as the list's own rows do on mount. */
+/** Asks N9 Connect for the account's machines once, as the list's own rows do on mount. */
 function useConnectMachines() {
   const gt = useGT();
   const m = useMessages();
@@ -249,7 +249,7 @@ function useConnectMachines() {
   const discoverIfUnasked = useEffectEvent(() => {
     if (hasCloudPublicConfig() && !discovery.listed && !discovery.refreshing) void refresh();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- one T4 Connect listing when the map mounts, the request the list makes on mount
+  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- one N9 Connect listing when the map mounts, the request the list makes on mount
   useEffect(() => {
     discoverIfUnasked();
   }, []);

@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t4tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@n9tools/contracts";
 
 export function remainingComposerAttachmentSlots(
   attachmentCount: number,

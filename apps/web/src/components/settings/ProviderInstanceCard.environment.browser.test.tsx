@@ -188,7 +188,7 @@ describe("ProviderInstanceCard progressive disclosure and local rollback", () =>
     const { ProviderInstanceCard } = await import("./ProviderInstanceCard");
     const { RegistryContext } = await import("@effect/atom-react");
     const { appAtomRegistry } = await import("../../rpc/atomRegistry");
-    const { ProviderDriverKind, ProviderInstanceId } = await import("@t4tools/contracts");
+    const { ProviderDriverKind, ProviderInstanceId } = await import("@n9tools/contracts");
     const { providerClients } = await import("./providerDriverMeta");
     let resolveUpdate!: (value: boolean) => void;
     const pending = new Promise<boolean>((resolve) => {

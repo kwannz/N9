@@ -1,5 +1,5 @@
-import type { ModelSelection, ProjectId, ServerProvider } from "@t4tools/contracts";
-import type { UnifiedSettings } from "@t4tools/contracts/settings";
+import type { ModelSelection, ProjectId, ServerProvider } from "@n9tools/contracts";
+import type { UnifiedSettings } from "@n9tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { resolveEffectiveDefaultModelSelection } from "../../modelSelection";

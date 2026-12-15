@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t4tools/contracts";
-import type { EnvironmentServerConfig } from "@t4tools/client-runtime/connection";
+import { type EnvironmentId, type ScopedProjectRef } from "@n9tools/contracts";
+import type { EnvironmentServerConfig } from "@n9tools/client-runtime/connection";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -32,13 +32,13 @@ import {
   canSnooze,
   effectiveSnoozed,
   threadWokeAt,
-} from "@t4tools/client-runtime/state/thread-settled";
+} from "@n9tools/client-runtime/state/thread-settled";
 import {
   asLaunchingThread,
   createInboxReturnTracker,
   inboxActiveOrder,
   isThreadWorking,
-} from "@t4tools/client-runtime/state/thread-inbox";
+} from "@n9tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
   partitionThreadList,
@@ -47,9 +47,9 @@ import {
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
-} from "@t4tools/client-runtime/state/thread-list";
-import { activeSortKeys, sortSettledThreads } from "@t4tools/client-runtime/state/thread-sort";
-import { threadGroups } from "@t4tools/client-runtime/state/thread-groups";
+} from "@n9tools/client-runtime/state/thread-list";
+import { activeSortKeys, sortSettledThreads } from "@n9tools/client-runtime/state/thread-sort";
+import { threadGroups } from "@n9tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -57,27 +57,27 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ShownOrder,
-} from "@t4tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankMessageMatches } from "@t4tools/shared/paletteSearch";
+} from "@n9tools/client-runtime/state/thread-search";
+import { foldSearchQuery, rankMessageMatches } from "@n9tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/models";
+} from "@n9tools/client-runtime/state/models";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t4tools/client-runtime/environment";
+} from "@n9tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
   type ThreadId,
-} from "@t4tools/contracts";
-import { resolveListedAncestorThreadRef } from "@t4tools/client-runtime/state/threads";
+} from "@n9tools/contracts";
+import { resolveListedAncestorThreadRef } from "@n9tools/client-runtime/state/threads";
 
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
@@ -98,7 +98,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import { isElectron } from "../env";
 import {
   resolveShortcutCommand,
@@ -118,7 +118,7 @@ import {
   memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
-} from "@t4tools/client-runtime/state/project-grouping";
+} from "@n9tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
@@ -177,7 +177,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { threadCanStartHandoff } from "@t4tools/client-runtime/state/peerLinks";
+import { threadCanStartHandoff } from "@n9tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
@@ -253,7 +253,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { threadChipCopyTarget } from "@t4tools/client-runtime/thread-reference";
+import { threadChipCopyTarget } from "@n9tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {

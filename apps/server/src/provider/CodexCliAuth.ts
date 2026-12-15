@@ -2,8 +2,8 @@ import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
-} from "@t4tools/contracts";
-import * as ProviderAuthFlow from "@t4tools/provider-core/server/providerAuthFlow";
+} from "@n9tools/contracts";
+import * as ProviderAuthFlow from "@n9tools/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

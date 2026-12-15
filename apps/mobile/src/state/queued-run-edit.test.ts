@@ -8,7 +8,7 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,

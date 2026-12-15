@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t4tools/shared/keybindings";
-import { DEFAULT_CLIENT_SETTINGS } from "@t4tools/contracts/settings";
-import { EnvironmentId, ProjectId } from "@t4tools/contracts";
-import { scopeProjectRef } from "@t4tools/client-runtime/environment";
-import type { EnvironmentProject } from "@t4tools/client-runtime/state/shell";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@n9tools/shared/keybindings";
+import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@n9tools/contracts";
+import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";

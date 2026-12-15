@@ -1,13 +1,13 @@
 import type { StoredSdkCredentials } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t4tools/contracts";
+import { ProviderInstanceId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import * as ProviderHost from "@t4tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t4tools/provider-testing/TestProviderHost";
+import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
+import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import * as Layer from "effect/Layer";
 import { makeCursorCredentialStore } from "./credentialStore.ts";
 

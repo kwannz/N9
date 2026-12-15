@@ -36,7 +36,7 @@ import {
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
@@ -108,6 +108,10 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetSettings]: AuthOrchestrationReadScope,
+  // Query tags cannot be client-guarded; clients gate this read with the write's permissionAtom.
+  [WS_METHODS.serverGetGlobalInstructions]: AuthProvidersManageScope,
+  // Balance and spend belong to whoever signed in to NOEXP on this host.
+  [WS_METHODS.serverNoexpStatus]: AuthProvidersManageScope,
   [WS_METHODS.toolsList]: AuthOrchestrationReadScope,
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,

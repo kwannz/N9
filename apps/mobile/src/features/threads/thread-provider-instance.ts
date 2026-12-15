@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 
-import type { EnvironmentThreadShell } from "@t4tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
   createThreadRowProviderInstanceResolver,
   type ThreadRowProviderInstance,
-} from "@t4tools/client-runtime/state/thread-provider-instance";
-import type { EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/thread-provider-instance";
+import type { EnvironmentId } from "@n9tools/contracts";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 
@@ -13,7 +13,7 @@ export {
   createThreadRowProviderInstanceResolver,
   resolveThreadProviderInstance,
   type ThreadRowProviderInstance,
-} from "@t4tools/client-runtime/state/thread-provider-instance";
+} from "@n9tools/client-runtime/state/thread-provider-instance";
 
 export function useThreadRowProviderInstanceResolver(
   providersByEnvironmentId: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadListProvider>>,

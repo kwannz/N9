@@ -1,4 +1,4 @@
-import type { EnvironmentId, UnifiedSettings } from "@t4tools/contracts";
+import type { EnvironmentId, UnifiedSettings } from "@n9tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -15,6 +15,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { NoexpBalanceSummary, useNoexpAccount } from "./NoexpAccountCard";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -36,6 +37,7 @@ export function UsageProviderSettings({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
   const entries = Object.entries(sources);
+  const noexp = useNoexpAccount(environmentId).account;
 
   return (
     <>
@@ -56,8 +58,13 @@ export function UsageProviderSettings({
           ) : null
         }
       >
+        {noexp ? (
+          <SettingsRow title="NOEXP" description={<NoexpBalanceSummary account={noexp} />} />
+        ) : null}
         {entries.length === 0 ? (
-          <SettingsRow title={gt`No usage sources configured.`} />
+          noexp ? null : (
+            <SettingsRow title={gt`No usage sources configured.`} />
+          )
         ) : (
           entries.map(([id, source]) => {
             const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;

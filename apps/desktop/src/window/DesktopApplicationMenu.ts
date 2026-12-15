@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { DEFAULT_CLIENT_SETTINGS, type DesktopUpdateChannel } from "@t4tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type DesktopUpdateChannel } from "@n9tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -40,7 +40,7 @@ export class DesktopApplicationMenu extends Context.Service<
   {
     readonly configure: Effect.Effect<void>;
   }
->()("@t4tools/desktop/window/DesktopApplicationMenu") {}
+>()("@n9tools/desktop/window/DesktopApplicationMenu") {}
 
 type DesktopApplicationMenuRuntimeServices =
   | DesktopUpdates.DesktopUpdates

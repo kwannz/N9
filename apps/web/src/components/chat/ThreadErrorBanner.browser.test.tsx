@@ -1,7 +1,7 @@
 // 职责：验证线程错误横幅按 diagnosis code 暴露恢复动作并提供可执行按钮。
 // 边界：只渲染 ThreadErrorBanner，不发起真实 RPC 或剪贴板写入。
 // 不变量：errorCode/errorClass 映射出的 diagnosis code 与 recovery action 必须可从 DOM 读取。
-import type { OrchestrationV2ProviderFailureClass } from "@t4tools/contracts";
+import type { OrchestrationV2ProviderFailureClass } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";

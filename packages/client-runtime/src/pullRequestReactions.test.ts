@@ -1,4 +1,4 @@
-import { type PullRequestReaction, type PullRequestReactionContent } from "@t4tools/contracts";
+import { type PullRequestReaction, type PullRequestReactionContent } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

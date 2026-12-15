@@ -1,7 +1,7 @@
 // 职责：线程级流程模式的纯逻辑，算出生效值与 settings patch。
 // 边界：只依赖 contracts 类型；不读客户端状态，也不发 RPC。
 // 不变量：显式覆盖优先于 processModeDefault；patch 只带当前线程的键，服务端按键合并。
-import type { ServerSettingsPatch, ThreadId } from "@t4tools/contracts";
+import type { ServerSettingsPatch, ThreadId } from "@n9tools/contracts";
 
 export interface ProcessModeSettings {
   readonly processModeDefault: boolean;

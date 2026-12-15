@@ -1,10 +1,10 @@
-import type { ProjectTrackedFolder } from "@t4tools/contracts";
+import type { ProjectTrackedFolder } from "@n9tools/contracts";
 import {
   hasTrailingPathSeparator,
   resolveProjectPathForDispatch,
-} from "@t4tools/client-runtime/state/projects";
-import { splitsSurrogatePair } from "@t4tools/shared/assistantCitations";
-import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t4tools/shared/path";
+} from "@n9tools/client-runtime/state/projects";
+import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
+import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@n9tools/shared/path";
 
 /** Relative to the project folder when inside it, absolute otherwise. */
 export function trackedFolderDisplayPath(path: string, workspaceRoot: string): string {

@@ -3,20 +3,20 @@
  * 边界：只读线程投影；写操作只走 dynamicWorkflow 的 approve/deny/pause/resumePaused/resume 与 orchestration.stopWorkflow。
  * 不变量：列表按启动时间排序；只读连接与 guest 链接下 permissionAtom 为假，控制不出现；停止先暂停，3.5s 后或卸载时提交一次。
  */
-import { createEnvironmentRpcCommand } from "@t4tools/client-runtime/state/runtime";
+import { createEnvironmentRpcCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   workflowRunControls,
   type WorkflowRunControls,
   type WorkflowRunSummary,
-} from "@t4tools/client-runtime/state/subagentRuntime";
+} from "@n9tools/client-runtime/state/subagentRuntime";
 import {
   DYNAMIC_WORKFLOW_WS_METHODS,
   DynamicWorkflowRequestError,
   type DynamicWorkflowSavedScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
-} from "@t4tools/contracts";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/contracts";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";

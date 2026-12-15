@@ -1,6 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t4tools/contracts";
-import { normalizePreviewUrl } from "@t4tools/shared/preview";
+import { EnvironmentId } from "@n9tools/contracts";
+import { normalizePreviewUrl } from "@n9tools/shared/preview";
 import { msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";

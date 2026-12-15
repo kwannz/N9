@@ -14,10 +14,10 @@ import type {
   OrchestrationV2TurnItem,
   RunId,
   ThreadId,
-} from "@t4tools/contracts";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t4tools/contracts";
-import { graphemeCutIndex } from "@t4tools/shared/String";
-import { formatTokens } from "@t4tools/shared/usageFormat";
+} from "@n9tools/contracts";
+import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@n9tools/contracts";
+import { graphemeCutIndex } from "@n9tools/shared/String";
+import { formatTokens } from "@n9tools/shared/usageFormat";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

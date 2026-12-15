@@ -1,7 +1,7 @@
-import type { DiscoveredLocalServer } from "@t4tools/contracts";
-import { isLoopbackHost } from "@t4tools/shared/preview";
+import type { DiscoveredLocalServer } from "@n9tools/contracts";
+import { isLoopbackHost } from "@n9tools/shared/preview";
 
-import type { EnvironmentId } from "@t4tools/contracts";
+import type { EnvironmentId } from "@n9tools/contracts";
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
 import { useDiscoveredPortsState } from "~/portDiscoveryState";
 

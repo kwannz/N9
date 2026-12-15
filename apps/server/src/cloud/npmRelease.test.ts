@@ -3,8 +3,8 @@
 // 不变量：管理员镜像优先于环境变量；404 直接返回 null；受信校验/跨域重定向/非法元数据 fail-closed。
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError, type ManagedPolicyDocument } from "@t4tools/contracts";
-import * as HostProcess from "@t4tools/shared/HostProcess";
+import { ServerNpmReleaseError, type ManagedPolicyDocument } from "@n9tools/contracts";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";

@@ -4,7 +4,7 @@ import {
   type ThreadId,
   hostPressureCulprit,
   hostPressureRanking,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import { useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 

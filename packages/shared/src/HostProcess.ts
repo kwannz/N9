@@ -5,19 +5,19 @@ import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 
-export const Platform = Context.Reference<NodeJS.Platform>("@t4tools/shared/HostProcess/Platform", {
+export const Platform = Context.Reference<NodeJS.Platform>("@n9tools/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
 });
 
 export const Architecture = Context.Reference<NodeJS.Architecture>(
-  "@t4tools/shared/HostProcess/Architecture",
+  "@n9tools/shared/HostProcess/Architecture",
   {
     defaultValue: () => process.arch,
   },
 );
 
 export const KernelRelease = Context.Reference<string>(
-  "@t4tools/shared/HostProcess/KernelRelease",
+  "@n9tools/shared/HostProcess/KernelRelease",
   {
     defaultValue: () => NodeOS.release(),
   },
@@ -40,7 +40,7 @@ function readGlibcVersionRuntime(): string | undefined {
 }
 
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
-  "@t4tools/shared/HostProcess/LinuxLibc",
+  "@n9tools/shared/HostProcess/LinuxLibc",
   {
     defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
   },
@@ -48,17 +48,17 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
 
 /** The running glibc, such as `2.39`; undefined off glibc. */
 export const GlibcVersion = Context.Reference<string | undefined>(
-  "@t4tools/shared/HostProcess/GlibcVersion",
+  "@n9tools/shared/HostProcess/GlibcVersion",
   {
     defaultValue: readGlibcVersionRuntime,
   },
 );
 
-export const Hostname = Context.Reference<string>("@t4tools/shared/HostProcess/Hostname", {
+export const Hostname = Context.Reference<string>("@n9tools/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
 });
 
-export const Username = Context.Reference<string | null>("@t4tools/shared/HostProcess/Username", {
+export const Username = Context.Reference<string | null>("@n9tools/shared/HostProcess/Username", {
   defaultValue: () => {
     try {
       return NodeOS.userInfo().username.trim() || null;
@@ -69,46 +69,46 @@ export const Username = Context.Reference<string | null>("@t4tools/shared/HostPr
 });
 
 export const HomeDirectory = Context.Reference<string>(
-  "@t4tools/shared/HostProcess/HomeDirectory",
+  "@n9tools/shared/HostProcess/HomeDirectory",
   {
     defaultValue: () => NodeOS.homedir(),
   },
 );
 
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
-  "@t4tools/shared/HostProcess/Environment",
+  "@n9tools/shared/HostProcess/Environment",
   {
     defaultValue: () => process.env,
   },
 );
 
 export const WorkingDirectory = Context.Reference<string>(
-  "@t4tools/shared/HostProcess/WorkingDirectory",
+  "@n9tools/shared/HostProcess/WorkingDirectory",
   {
     defaultValue: () => process.cwd(),
   },
 );
 
 export const ExecutablePath = Context.Reference<string>(
-  "@t4tools/shared/HostProcess/ExecutablePath",
+  "@n9tools/shared/HostProcess/ExecutablePath",
   {
     defaultValue: () => process.execPath,
   },
 );
 
 export const Arguments = Context.Reference<ReadonlyArray<string>>(
-  "@t4tools/shared/HostProcess/Arguments",
+  "@n9tools/shared/HostProcess/Arguments",
   {
     defaultValue: () => process.argv,
   },
 );
 
 /** Original shell command spelling; argv[0] and execPath instead identify the resolved binary. */
-export const InvokedAs = Context.Reference<string>("@t4tools/shared/HostProcess/InvokedAs", {
+export const InvokedAs = Context.Reference<string>("@n9tools/shared/HostProcess/InvokedAs", {
   defaultValue: () => process.argv0,
 });
 
-export const IsExecutable = Context.Reference<boolean>("@t4tools/shared/HostProcess/IsExecutable", {
+export const IsExecutable = Context.Reference<boolean>("@n9tools/shared/HostProcess/IsExecutable", {
   defaultValue: () => NodeSea.isSea(),
 });
 
@@ -123,7 +123,7 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
 
 /** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
 export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
-  "@t4tools/shared/HostProcess/Addresses",
+  "@n9tools/shared/HostProcess/Addresses",
   {
     // The enclosing operation owns the span for this inline handler.
     defaultValue: Effect.fnUntraced(function* () {
@@ -143,7 +143,7 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   },
 );
 
-export const UserId = Context.Reference<number | undefined>("@t4tools/shared/HostProcess/UserId", {
+export const UserId = Context.Reference<number | undefined>("@n9tools/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });
 

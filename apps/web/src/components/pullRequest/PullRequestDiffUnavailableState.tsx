@@ -1,4 +1,4 @@
-import type { ScopedThreadRef, SourceControlProviderKind } from "@t4tools/contracts";
+import type { ScopedThreadRef, SourceControlProviderKind } from "@n9tools/contracts";
 import { T, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 

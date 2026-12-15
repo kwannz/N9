@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import type { ProviderInstanceEnvironment } from "@t4tools/contracts";
+import type { ProviderInstanceEnvironment } from "@n9tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

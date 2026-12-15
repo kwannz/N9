@@ -1,7 +1,7 @@
 // 职责：渲染线程终端抽屉/面板，并把用户请求的关闭进入 4s coyote 窗口后再提交。
 // 边界：终端 PTY 读写/关闭都由上层回调与命令发生；这里只管理展示、输入与关闭宽限期。
 // 不变量：宽限期内撤回零关闭回调；定时器挂在 ownerWindow 上并在卸载/换线程/隐藏抽屉时按单源状态机收口。
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -11,14 +11,14 @@ import {
   isAtomCommandInterrupted,
   executeAtomQuery,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
+} from "@n9tools/client-runtime/state/runtime";
 import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalOutputCursor,
   type TerminalOutputUpdate,
   type TerminalSessionState,
-} from "@t4tools/client-runtime/state/terminal";
+} from "@n9tools/client-runtime/state/terminal";
 import {
   Plus,
   Square,
@@ -39,8 +39,8 @@ import {
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t4tools/contracts";
-import { getTerminalLabel } from "@t4tools/shared/terminalLabelsCopy";
+} from "@n9tools/contracts";
+import { getTerminalLabel } from "@n9tools/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import {

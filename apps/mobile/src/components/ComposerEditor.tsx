@@ -1,19 +1,19 @@
-import { errorDisplayMessage } from "@t4tools/client-runtime/errors";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import * as Dialog from "./ui/Dialog";
-import { ComposerContextId } from "@t4tools/contracts";
+import { ComposerContextId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
-import type { EnvironmentId } from "@t4tools/contracts";
-import { encodeComposerContextFragment } from "@t4tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t4tools/shared/composerContextReferences";
+import type { EnvironmentId } from "@n9tools/contracts";
+import { encodeComposerContextFragment } from "@n9tools/shared/composerContextClipboard";
+import { collectComposerContextReferences } from "@n9tools/shared/composerContextReferences";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t4tools/shared/assistantCitations";
+} from "@n9tools/shared/assistantCitations";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T4ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T4ComposerEditor";

@@ -402,7 +402,7 @@ export function formatWireBenchmarkMarkdown(report: WireTransferBenchmarkReport)
   const violations = wireTransferBenchmarkViolations(report);
 
   const lines = [
-    "# T4 Wire Transfer Benchmark (RX + TX)",
+    "# N9 Wire Transfer Benchmark (RX + TX)",
     "",
     violations.length === 0
       ? "All weighted session totals and per-scenario RX+TX wire and decoded budgets passed."

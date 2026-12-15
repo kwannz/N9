@@ -1,15 +1,15 @@
-import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t4tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type EnvironmentId } from "@n9tools/contracts";
 import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
-} from "@t4tools/client-runtime/connect-device-notices";
+} from "@n9tools/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
@@ -40,7 +40,7 @@ interface ManagedHost {
 }
 
 /**
- * Asks whoever can approve to look at T4 Connect devices waiting on an environment, and tells
+ * Asks whoever can approve to look at N9 Connect devices waiting on an environment, and tells
  * them about devices that got in without approval.
  */
 export function ConnectDeviceApprovalCoordinator() {

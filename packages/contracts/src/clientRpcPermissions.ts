@@ -27,6 +27,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  // Signing in to NOEXP writes provider instances holding the account's gateway keys.
+  [WS_METHODS.serverNoexpLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverNoexpLogout]: AuthProvidersManageScope,
+  // Global AGENTS.md and CLAUDE.md steer every agent session on this machine.
+  [WS_METHODS.serverWriteGlobalInstructions]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,

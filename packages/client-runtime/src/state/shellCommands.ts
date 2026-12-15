@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t4tools/contracts";
+import { WS_METHODS } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { createEnvironmentRpcCommand } from "./runtime.ts";

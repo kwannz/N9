@@ -1,8 +1,8 @@
-import type { ModelSelection } from "@t4tools/contracts";
+import type { ModelSelection } from "@n9tools/contracts";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
-} from "@t4tools/shared/model";
+} from "@n9tools/shared/model";
 
 export function getCodexServiceTierOptionValue(
   modelSelection: ModelSelection | null | undefined,

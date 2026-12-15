@@ -1,12 +1,12 @@
-import type { ReadAloudHighlight } from "@t4tools/client-runtime/read-aloud";
-import { fileLinkLabelParts } from "@t4tools/shared/fileLinks";
+import type { ReadAloudHighlight } from "@n9tools/client-runtime/read-aloud";
+import { fileLinkLabelParts } from "@n9tools/shared/fileLinks";
 import {
   readAloudFileParts,
   readAloudShownText,
   readAloudSourceAtShown,
   spokenWordAt,
   type ReadAloudCue,
-} from "@t4tools/shared/read-aloud";
+} from "@n9tools/shared/read-aloud";
 import { readAloudController } from "./readAloud";
 
 const BLOCK_HIGHLIGHT = "t4-read-aloud-block";

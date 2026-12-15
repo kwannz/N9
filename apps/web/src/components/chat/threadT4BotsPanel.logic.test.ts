@@ -1,4 +1,4 @@
-// 职责：守护 T4 Bots 侧聊天框纯逻辑（模型优选、宿主房间匹配、房间活动汇总与默认勾选）的属性规约。
+// 职责：守护 N9 Bots 侧聊天框纯逻辑（模型优选、宿主房间匹配、房间活动汇总与默认勾选）的属性规约。
 // 边界：测试数据严格符合 contracts 的 RoomSummary 契约；不发 RPC、不读时钟、不依赖 React。
 // 不变量：优选结果属于启用且可用的模型集合；宿主房间匹配绝不回退无关房间；活动计数非负且可加和。
 import {
@@ -16,7 +16,7 @@ import {
   type RoomMember,
   type RoomPendingDelivery,
   type RoomSummary,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 

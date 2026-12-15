@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection, TurnItemId } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadProjection, TurnItemId } from "@n9tools/contracts";
 
 type Projection = OrchestrationV2ThreadProjection;
 

@@ -1,9 +1,9 @@
 import { assert, describe, expect, it } from "vite-plus/test";
-import { type ResolvedKeybindingsConfig } from "@t4tools/contracts";
+import { type ResolvedKeybindingsConfig } from "@n9tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
-} from "@t4tools/shared/keybindings";
+} from "@n9tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
 import { type MessageResolver } from "../../i18n/messages";
 

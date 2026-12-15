@@ -1,5 +1,5 @@
-import type { ProviderDriverKind } from "@t4tools/contracts";
-import { resolveModelShortName } from "@t4tools/client-runtime/provider-clients";
+import type { ProviderDriverKind } from "@n9tools/contracts";
+import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients";
 
 export type ModelEsque = {
   slug: string;

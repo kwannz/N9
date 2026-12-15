@@ -1,4 +1,4 @@
-import type { EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

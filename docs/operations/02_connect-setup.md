@@ -1,14 +1,14 @@
-# T4 Connect setup
+# N9 Connect setup
 
-This personal build cannot connect to T4 Connect: `hasCloudPublicConfig` is false and the
+This personal build cannot connect to N9 Connect: `hasCloudPublicConfig` is false and the
 clients embed no relay URL or identity. The instructions below apply only after re-enabling
 hosted services.
 
-Deployment and client configuration for T4 Connect. See [T4 Connect](../internals/06_t4-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+Deployment and client configuration for N9 Connect. See [N9 Connect](../internals/06_t4-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
 
 ## Public application configuration
 
-T4 Connect is disabled in a fresh clone. Copy `.env.example` to `.env` for production, or set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
+N9 Connect is disabled in a fresh clone. Copy `.env.example` to `.env` for production, or set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
 
 ```dotenv
 T4CODE_CLERK_PUBLISHABLE_KEY=<publishable key>

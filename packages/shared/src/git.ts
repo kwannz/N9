@@ -6,7 +6,7 @@ import {
   type VcsStatusRemoteResult,
   type VcsStatusResult,
   type VcsStatusStreamEvent,
-} from "@t4tools/contracts";
+} from "@n9tools/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 

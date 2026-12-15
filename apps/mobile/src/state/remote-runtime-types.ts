@@ -1,6 +1,6 @@
-import { type EnvironmentConnectionPhase } from "@t4tools/client-runtime/connection";
-import type { MarkedText } from "@t4tools/client-runtime/errors";
-import { EnvironmentId, ThreadId, type ServerConfig } from "@t4tools/contracts";
+import { type EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
+import type { MarkedText } from "@n9tools/client-runtime/errors";
+import { EnvironmentId, ThreadId, type ServerConfig } from "@n9tools/contracts";
 
 export interface EnvironmentRuntimeState {
   readonly connectionState: EnvironmentConnectionPhase;

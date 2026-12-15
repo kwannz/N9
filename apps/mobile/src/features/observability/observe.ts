@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { T4_HOSTED_SERVICES_ENABLED } from "@t4tools/shared/personalBuild";
+import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { Observe } from "expo-observe";
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.

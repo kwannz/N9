@@ -1,5 +1,5 @@
-import type { PullRequestContextMetadata } from "@t4tools/contracts";
-import { sourceControlClients } from "@t4tools/client-runtime/source-control-clients";
+import type { PullRequestContextMetadata } from "@n9tools/contracts";
+import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { useGT, useMessages, select } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 

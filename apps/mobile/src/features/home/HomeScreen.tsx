@@ -12,11 +12,11 @@ import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t4tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t4tools/client-runtime/state/project-grouping";
-import { threadSearchMatchKey } from "@t4tools/client-runtime/state/thread-search";
-import type { ThreadSelectionState } from "@t4tools/client-runtime/state/thread-selection";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t4tools/contracts";
+} from "@n9tools/client-runtime/state/shell";
+import { pickableProjectGroups } from "@n9tools/client-runtime/state/project-grouping";
+import { threadSearchMatchKey } from "@n9tools/client-runtime/state/thread-search";
+import type { ThreadSelectionState } from "@n9tools/client-runtime/state/thread-selection";
+import { type EnvironmentId, type SidebarProjectGroupingMode } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   use,

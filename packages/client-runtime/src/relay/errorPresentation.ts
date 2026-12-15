@@ -1,9 +1,9 @@
-import type { DpopFailureReason } from "@t4tools/contracts";
+import type { DpopFailureReason } from "@n9tools/contracts";
 import {
   T4CHAT_PLAN_TUNNEL_LIMITS,
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
-} from "@t4tools/contracts/relay";
+} from "@n9tools/contracts/relay";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

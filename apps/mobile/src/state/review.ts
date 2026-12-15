@@ -1,5 +1,5 @@
-import { createReviewEnvironmentAtoms } from "@t4tools/client-runtime/state/review";
-import type { EnvironmentId, ReviewDiffPreviewSource } from "@t4tools/contracts";
+import { createReviewEnvironmentAtoms } from "@n9tools/client-runtime/state/review";
+import type { EnvironmentId, ReviewDiffPreviewSource } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 

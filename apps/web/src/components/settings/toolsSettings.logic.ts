@@ -5,8 +5,8 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
   type McpServerTransport,
-} from "@t4tools/contracts";
-import { fileDisplayName } from "@t4tools/shared/path";
+} from "@n9tools/contracts";
+import { fileDisplayName } from "@n9tools/shared/path";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -43,7 +43,7 @@ export function configOf(
 }
 
 /**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T4
+ * The Labs gateway being off is stated once for the section, so rows still group by whether N9
  * holds a sign-in or can sign in once the gateway is on.
  */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
@@ -194,7 +194,7 @@ function sameVariables(found: McpServerTransport, saved: McpServerTransport): bo
 }
 
 /**
- * Added when T4 has the server at the same address and variables under the agent's name, or the
+ * Added when N9 has the server at the same address and variables under the agent's name, or the
  * `-<n>` name an import picks when that one is taken; a different server sharing the name is still
  * offered.
  */
