@@ -555,6 +555,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     "migrate",
     "fix",
     "build",
+    "loop",
   ]);
   let state = initialState(spec.name, activePhases);
   let thread: AgentThread = { threadId: payload.thread.threadId };

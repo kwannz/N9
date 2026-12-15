@@ -34,8 +34,13 @@ import {
   submission,
   verificationLaunch,
 } from "./runner.ts";
+import { bugFix } from "./bugFix.ts";
+import { feature } from "./feature.ts";
 import { figureItOut } from "./figureItOut.ts";
+import { investigation } from "./investigation.ts";
 import { perfIssue } from "./perfIssue.ts";
+import { prototype } from "./prototype.ts";
+import { refactoring } from "./refactoring.ts";
 
 const decodeProcessPayload = Schema.decodeExit(ProcessPayloadSchema);
 
@@ -2088,4 +2093,353 @@ it.effect("process-investigation skips confirm/land even after clarify approval"
     assert.strictEqual(result.outcome, "completed");
     assert.strictEqual(state.gates.length, 0);
   }),
+);
+
+it.effect(
+  "starts builderModel fresh threads on the first implementation phase of all six write playbooks",
+  () =>
+    Effect.gen(function* () {
+      const builderModel = {
+        instanceId: "pi",
+        model: "builder",
+        options: [{ id: "reasoning", value: "high" }],
+      };
+      const implementationCases: ReadonlyArray<{
+        readonly playbook: ProcessPlaybookSpec;
+        readonly implementationPhase: string | undefined;
+        readonly script: FakeScript;
+      }> = [
+        {
+          playbook: feature,
+          implementationPhase: "implement",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: { summary: "Designed." },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Checked throughput." },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Implemented." },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Verified.",
+                  evidence: [{ kind: "line", ref: "src/a.ts:9" }],
+                },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reported.",
+                  report: "The design shipped and was verified on every surface.",
+                },
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [
+              { scripts: [{ scriptId: "test", exitCode: 0 }] },
+              {
+                evidence: [{ ref: "src/a.ts:9", exists: true }],
+                scripts: [{ scriptId: "test", exitCode: 0 }],
+              },
+            ],
+          },
+        },
+        {
+          playbook: refactoring,
+          implementationPhase: "migrate",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: {
+                  summary: "Pinned.",
+                  commands: [{ name: "pin", command: "pnpm test pin", exitCode: 0 }],
+                },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Targeted." },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Migrated.",
+                  commands: [{ name: "pin", command: "pnpm test pin", exitCode: 0 }],
+                },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Valued." },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reported.",
+                  report: "The pin behavior and migration reduce reader load.",
+                },
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [
+              { reruns: [{ command: "pnpm test pin", exitCode: 0 }] },
+              {
+                reruns: [{ command: "pnpm test pin", exitCode: 0 }],
+                scripts: [{ scriptId: "test", exitCode: 0 }],
+              },
+            ],
+          },
+        },
+        {
+          playbook: bugFix,
+          implementationPhase: "fix",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reproduced.",
+                  commands: [{ name: "reproduce", command: "pnpm test repro", exitCode: 1 }],
+                },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Located.",
+                  evidence: [{ kind: "line", ref: "src/a.ts:9" }],
+                },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Fixed.",
+                  commands: [{ name: "fix", command: "pnpm test repro", exitCode: 0 }],
+                },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Attacked." },
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reported.",
+                  report: "The root cause and fix were verified.",
+                },
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [
+              { reruns: [{ command: "pnpm test repro", exitCode: 1 }] },
+              { evidence: [{ ref: "src/a.ts:9", exists: true }] },
+              {
+                reruns: [{ command: "pnpm test repro", exitCode: 0 }],
+                scripts: [{ scriptId: "test", exitCode: 0 }],
+              },
+            ],
+          },
+        },
+        {
+          playbook: perfIssue,
+          implementationPhase: "fix",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: {
+                  summary: "Baselined.",
+                  metric: "latency",
+                  values: [100, 100, 100],
+                  runs: 3,
+                  spread: 0,
+                  noiseFloor: 0,
+                  commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+                } as PhaseSubmission,
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Fixed.", mechanism: "cache" } as PhaseSubmission,
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Remeasured.",
+                  metric: "latency",
+                  values: [50, 50, 50],
+                  runs: 3,
+                  spread: 0,
+                  noiseFloor: 0,
+                  inconclusive: false,
+                  commands: [{ name: "probe", command: "pnpm bench", exitCode: 0 }],
+                } as PhaseSubmission,
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reported.",
+                  report: "The metric baseline, noise floor, and spread all improved.",
+                },
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [
+              { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+              { scripts: [{ scriptId: "test", exitCode: 0 }] },
+              { reruns: [{ command: "pnpm bench", exitCode: 0 }] },
+            ],
+          },
+        },
+        {
+          playbook: prototype,
+          implementationPhase: "build",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: { summary: "Framed.", decision: "Build it." } as PhaseSubmission,
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Built.",
+                  prototypePath: "prototype/demo.html",
+                  variants: ["v1"],
+                  evidence: [{ kind: "artifact", ref: "prototype/demo.html" }],
+                } as PhaseSubmission,
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Suggested.", recommendation: "Ship v1." } as PhaseSubmission,
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [{ evidence: [{ ref: "prototype/demo.html", exists: true }] }],
+          },
+        },
+        {
+          playbook: figureItOut,
+          implementationPhase: "loop",
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: { summary: "Framed." },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: { summary: "Designed phases.", phases: ["a", "b"] } as PhaseSubmission,
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Looped.",
+                  hypothesis: "Cache helps.",
+                  baseline: { values: [100, 100, 100], runs: 3, spread: 0, noiseFloor: 0 },
+                  remeasure: { values: [100, 100, 100], runs: 3, spread: 0, noiseFloor: 0 },
+                  decision: "revert",
+                  commands: [{ name: "measure", command: "pnpm bench loop", exitCode: 0 }],
+                } as PhaseSubmission,
+                thread: { threadId: "builder-thread" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Handed off.",
+                  report: "What was learned, kept, reverted, and next.",
+                },
+                thread: { threadId: "builder-thread" },
+              },
+            ],
+            verifications: [{ reruns: [{ command: "pnpm bench loop", exitCode: 0 }] }],
+          },
+        },
+        {
+          playbook: investigation,
+          implementationPhase: undefined,
+          script: {
+            attempts: [
+              {
+                outcome: "done",
+                value: {
+                  summary: "Investigated.",
+                  evidence: [{ kind: "line", ref: "src/a.ts:9" }],
+                },
+                thread: { threadId: "thread-1" },
+              },
+              {
+                outcome: "done",
+                value: {
+                  summary: "Reported.",
+                  report: "Finding backed by evidence; recommend next step.",
+                },
+                thread: { threadId: "thread-1" },
+              },
+            ],
+            verifications: [{ evidence: [{ ref: "src/a.ts:9", exists: true }] }],
+          },
+        },
+      ];
+      for (const entry of implementationCases) {
+        const { executor, state } = fake(entry.script);
+        const exit = yield* Effect.exit(
+          runProcess(
+            entry.playbook,
+            {
+              ...payload,
+              task: `Run ${entry.playbook.name}.`,
+              project: "project-1",
+              runtimeMode: "approval-required",
+              builderModel,
+            },
+            `run-builder-${entry.playbook.name}`,
+            executor,
+          ),
+        );
+        assert.isTrue(Exit.isSuccess(exit), `${entry.playbook.name}: ${JSON.stringify(state.log)}`);
+        const freshInputs = state.inputs.filter((input) => input.fresh !== undefined);
+        if (entry.implementationPhase === undefined) {
+          assert.strictEqual(freshInputs.length, 0, entry.playbook.name);
+          continue;
+        }
+        assert.strictEqual(freshInputs.length, 1, entry.playbook.name);
+        const freshInput = freshInputs[0]!;
+        assert.include(
+          freshInput.name,
+          `phase/${entry.implementationPhase}/`,
+          `${entry.playbook.name} launched fresh on ${freshInput.name}`,
+        );
+        assert.deepStrictEqual(freshInput.fresh?.model, {
+          instanceId: "pi",
+          model: "builder",
+          options: [{ id: "reasoning", value: "high" }],
+        });
+        assert.strictEqual(freshInput.fresh?.project, "project-1");
+        assert.strictEqual(freshInput.fresh?.runtimeMode, "approval-required");
+      }
+    }),
 );
