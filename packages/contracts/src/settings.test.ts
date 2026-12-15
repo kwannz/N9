@@ -13,6 +13,7 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  isNullableProjectSettingsOverride,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -104,8 +105,25 @@ describe("process mode settings", () => {
   it("defaults routing on and keeps no per-thread overrides", () => {
     const settings = decodeServerSettings({});
     expect(settings.processModeDefault).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.processModeDefault).toBe(true);
     expect(settings.processModeByThread).toEqual({});
     expect(DEFAULT_SERVER_SETTINGS.processModeByThread).toEqual({});
+    expect(settings.roleModels).toBe("");
+    expect(DEFAULT_SERVER_SETTINGS.roleModels).toBe("");
+  });
+
+  it("decodes process mode and role model patches and rejects wrong types", () => {
+    expect(
+      decodeServerSettingsPatch({
+        processModeDefault: false,
+        roleModels: "judgment: judge-a\nbuilder: work-a",
+      }),
+    ).toEqual({
+      processModeDefault: false,
+      roleModels: "judgment: judge-a\nbuilder: work-a",
+    });
+    expect(() => decodeServerSettingsPatch({ processModeDefault: "off" })).toThrow();
+    expect(() => decodeServerSettingsPatch({ roleModels: 42 })).toThrow();
   });
 
   it("decodes per-thread overrides and rejects non-boolean values", () => {
@@ -119,13 +137,17 @@ describe("process mode settings", () => {
 });
 
 describe("process role model selections", () => {
-  const keys = ["requirementsModelSelection", "builderModelSelection"] as const;
+  const keys = [
+    "requirementsModelSelection",
+    "builderModelSelection",
+    "interrogateModelSelection",
+  ] as const;
   const selection = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.6",
   };
 
-  it("defaults both selections to null", () => {
+  it("defaults all three selections to null", () => {
     const settings = decodeServerSettings({});
     for (const key of keys) {
       expect(settings[key]).toBeNull();
@@ -141,6 +163,72 @@ describe("process role model selections", () => {
       expect(decodeServerSettingsPatch({ [key]: null })).toEqual({ [key]: null });
       expect(decodeServerSettings({ [key]: null })[key]).toBeNull();
     }
+  });
+
+  it("marks just the role model selections as nullable project overrides", () => {
+    for (const key of keys) expect(isNullableProjectSettingsOverride(key)).toBe(true);
+    expect(isNullableProjectSettingsOverride("processModeDefault")).toBe(false);
+    expect(isNullableProjectSettingsOverride("roleModels")).toBe(false);
+  });
+
+  it("round-trips process routing and role models through settings, patches and project overrides", () => {
+    const selectionArbitrary = fc.record({
+      instanceId: fc
+        .constantFrom("codex", "claude", "kiro")
+        .map((id) => ProviderInstanceId.make(id)),
+      model: fc.oneof(fc.constantFrom("gpt-5.6", "claude-sonnet-5", "default"), fc.uuid()),
+    });
+    const nullableSelection = fc.option(selectionArbitrary, { nil: null });
+    fc.assert(
+      fc.property(
+        nullableSelection,
+        nullableSelection,
+        nullableSelection,
+        fc.boolean(),
+        fc.string(),
+        (
+          requirementsModelSelection,
+          builderModelSelection,
+          interrogateModelSelection,
+          processModeDefault,
+          roleModelsInput,
+        ) => {
+          const fields = {
+            processModeDefault,
+            roleModels: roleModelsInput.trim(),
+            requirementsModelSelection,
+            builderModelSelection,
+            interrogateModelSelection,
+          };
+          const decoded = decodeServerSettings(fields);
+          expect(decoded).toMatchObject(fields);
+          expect(decodeServerSettings(encodeServerSettings(decoded))).toMatchObject(fields);
+
+          const patch = decodeServerSettingsPatch(fields);
+          expect(patch).toEqual(fields);
+          expect(decodeServerSettingsPatch(encodeServerSettingsPatch(patch))).toEqual(fields);
+
+          const projectId = ProjectId.make("project");
+          const overrides = { [projectId]: fields };
+          const withOverrides = decodeServerSettings({ projectSettingsOverrides: overrides });
+          expect(withOverrides.projectSettingsOverrides[projectId]).toMatchObject(fields);
+          expect(
+            decodeServerSettings(encodeServerSettings(withOverrides)).projectSettingsOverrides[
+              projectId
+            ],
+          ).toMatchObject(fields);
+
+          const patchWithOverrides = decodeServerSettingsPatch({
+            projectSettingsOverrides: overrides,
+          });
+          expect(patchWithOverrides.projectSettingsOverrides?.[projectId]).toMatchObject(fields);
+          expect(
+            decodeServerSettingsPatch(encodeServerSettingsPatch(patchWithOverrides))
+              .projectSettingsOverrides?.[projectId],
+          ).toMatchObject(fields);
+        },
+      ),
+    );
   });
 });
 

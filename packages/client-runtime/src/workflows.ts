@@ -64,6 +64,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   const choices = field(question.request, "choices");
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
+  const data = field(question.request, "data");
   const detailOf = (value: string) =>
     Array.isArray(details) ? details.find((detail) => field(detail, "value") === value) : undefined;
   return {
@@ -80,7 +81,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
             };
           })
       : [],
-    body: text(field(field(question.request, "data"), "body")),
+    body: text(field(data, "body")) ?? text(field(data, "detail")),
     links: Array.isArray(links)
       ? links.flatMap((link) => {
           const label = text(field(link, "label"));
@@ -99,10 +100,9 @@ export interface ThreadWorkflowQuestionItem {
 }
 
 /**
- * The open questions of this thread's live process runs, in the order they were asked. An active
- * `process-*` run for the thread roots the tree; any unfinished run it invoked, however deep,
- * belongs to it too. Runs from `aboutRuns` fill in what the live list has left out, while the
- * live list's copy of a run wins.
+ * The open questions of this thread's live process runs, in the order asked. Active `process-*`
+ * roots walk nested runs; questions carrying the thread or an open run subject keep truncated
+ * chains, and `aboutRuns` fills gaps while live copies win.
  */
 export function selectThreadWorkflowQuestions(input: {
   readonly liveSnapshot: WorkflowRunsSnapshot | null | undefined;
@@ -148,16 +148,33 @@ export function selectThreadWorkflowQuestions(input: {
   return (liveSnapshot?.questions ?? [])
     .flatMap((question): ReadonlyArray<ThreadWorkflowQuestionItem> => {
       const run = active.get(question.runId);
-      return run === undefined
-        ? []
-        : [
+      if (run !== undefined) {
+        return [
+          {
+            runId: question.runId,
+            workflow: run.workflow,
+            question,
+            view: readWorkflowQuestion(question),
+          },
+        ];
+      }
+      const questionRun = runs.get(question.runId);
+      const recallable =
+        (question.thread?.threadId === threadId &&
+          (questionRun === undefined || questionRun.endedAt === null)) ||
+        (questionRun?.endedAt === null &&
+          questionRun.subject?.kind === "thread" &&
+          questionRun.subject.key === threadId);
+      return recallable
+        ? [
             {
               runId: question.runId,
-              workflow: run.workflow,
+              workflow: questionRun?.workflow ?? "workflow",
               question,
               view: readWorkflowQuestion(question),
             },
-          ];
+          ]
+        : [];
     })
     .slice()
     .sort(

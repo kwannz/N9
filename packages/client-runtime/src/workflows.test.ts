@@ -439,16 +439,27 @@ describe("selectThreadWorkflowQuestions", () => {
       workflow: "release",
       subject: threadSubject("t1"),
     });
+    const nonThreadSubject = run("issue-release", {
+      workflow: "release",
+      subject: {
+        kind: "issue",
+        key: "t1",
+        address: { threadId: "t1" },
+        title: "Issue",
+        url: null,
+      },
+    });
     const items = selectThreadWorkflowQuestions({
       liveSnapshot: {
         workflows: [],
-        runs: [liveRoot, grandchild, otherThread, otherWorkflow],
+        runs: [liveRoot, grandchild, otherThread, otherWorkflow, nonThreadSubject],
         questions: [
           asked("grandchild", "review", 3),
           asked("root", "approve", 1),
           asked("about-child", "check", 2),
           asked("other-thread", "approve", 4),
           asked("release", "approve", 5),
+          asked("issue-release", "approve", 6),
         ],
       },
       aboutRuns: [staleRoot, child, aboutOnly],
@@ -458,6 +469,7 @@ describe("selectThreadWorkflowQuestions", () => {
       ["root", "process-greenfield", "root: approve"],
       ["about-child", "check", "about-child: check"],
       ["grandchild", "recursive-dev", "grandchild: review"],
+      ["release", "release", "release: approve"],
     ]);
     expect(items[0]?.question).toEqual(asked("root", "approve", 1));
   });
@@ -567,6 +579,73 @@ describe("selectThreadWorkflowQuestions", () => {
     ]);
   });
 
+  it("recalls deep open questions past a missing ancestor without duplicates", () => {
+    const root = run("root", {
+      workflow: "process-greenfield",
+      subject: threadSubject("t1"),
+    });
+    const byThread = run("by-thread", {
+      workflow: "recursive-dev",
+      parentRunId: "truncated-ancestor",
+    });
+    const bySubject = run("by-subject", {
+      workflow: "release",
+      subject: threadSubject("t1"),
+      parentRunId: "truncated-ancestor",
+    });
+    const endedByThread = run("ended-by-thread", {
+      workflow: "recursive-dev",
+      parentRunId: "truncated-ancestor",
+      status: "completed",
+      endedAt: at(4),
+    });
+    const endedBySubject = run("ended-by-subject", {
+      workflow: "release",
+      subject: threadSubject("t1"),
+      parentRunId: "truncated-ancestor",
+      status: "completed",
+      endedAt: at(4),
+    });
+    const otherThread = run("other-thread", {
+      workflow: "process-bug-fix",
+      subject: threadSubject("t2"),
+    });
+    const threadQuestion = (
+      runId: string,
+      name: string,
+      minute: number,
+      threadId: string,
+    ): WorkflowQuestion => ({
+      ...asked(runId, name, minute),
+      thread: { threadId, environmentId: null },
+    });
+    const items = selectThreadWorkflowQuestions({
+      liveSnapshot: {
+        workflows: [],
+        runs: [root, byThread, bySubject, endedByThread, endedBySubject, otherThread],
+        questions: [
+          { ...asked("root", "approve", 1), thread: { threadId: "t1", environmentId: null } },
+          threadQuestion("by-thread", "approve", 2, "t1"),
+          threadQuestion("ghost", "approve", 3, "t1"),
+          asked("by-subject", "approve", 4),
+          threadQuestion("ended-by-thread", "approve", 5, "t1"),
+          asked("ended-by-subject", "approve", 6),
+          threadQuestion("other-thread", "approve", 7, "t2"),
+        ],
+      },
+      aboutRuns: [],
+      threadId: "t1",
+    });
+    expect(items.map((item) => [item.runId, item.workflow])).toEqual([
+      ["root", "process-greenfield"],
+      ["by-thread", "recursive-dev"],
+      ["ghost", "workflow"],
+      ["by-subject", "release"],
+    ]);
+    expect(items.filter((item) => item.runId === "root")).toHaveLength(1);
+    expect(items.some((item) => item.runId === "other-thread")).toBe(false);
+  });
+
   it("sorts ties by runId and name and stays sorted for arbitrary run graphs", () => {
     const runId = fc.integer({ min: 0, max: 7 }).map((index) => `r${index}`);
     const graph = fc
@@ -653,6 +732,153 @@ describe("selectThreadWorkflowQuestions", () => {
       { numRuns: 100 },
     );
   });
+
+  it("keeps a thread's open questions reachable through missing ancestors by thread or subject", () => {
+    const scenario = fc.record({
+      runState: fc.constantFrom("active", "ended", "missing"),
+      subjectKind: fc.constantFrom("thread", "issue", "none"),
+      subjectKey: fc.constantFrom("t1", "t2"),
+      questionThreadId: fc.constantFrom("t1", "t2", null),
+      workflow: fc.constantFrom("recursive-dev", "release", "process-greenfield"),
+      minute: fc.integer({ min: 0, max: 9 }),
+    });
+    fc.assert(
+      fc.property(scenario, (spec) => {
+        const root = run("root", {
+          workflow: "process-greenfield",
+          subject: threadSubject("t1"),
+        });
+        const target =
+          spec.runState === "missing"
+            ? undefined
+            : run("target", {
+                workflow: spec.workflow,
+                parentRunId: "missing-ancestor",
+                ...(spec.subjectKind === "none"
+                  ? {}
+                  : {
+                      subject: {
+                        kind: spec.subjectKind,
+                        key: spec.subjectKey,
+                        address: { threadId: spec.subjectKey },
+                        title: "Subject",
+                        url: null,
+                      },
+                    }),
+                ...(spec.runState === "ended"
+                  ? { status: "completed" as const, endedAt: at(6) }
+                  : {}),
+              });
+        const question: WorkflowQuestion = {
+          ...asked("target", "approve", spec.minute),
+          thread:
+            spec.questionThreadId === null
+              ? null
+              : { threadId: spec.questionThreadId, environmentId: null },
+        };
+        const items = selectThreadWorkflowQuestions({
+          liveSnapshot: {
+            workflows: [],
+            runs: [...(target === undefined ? [] : [target]), root],
+            questions: [question],
+          },
+          aboutRuns: [],
+          threadId: "t1",
+        });
+        const openRun = target !== undefined && target.endedAt === null;
+        const byQuestion = spec.questionThreadId === "t1" && (target === undefined || openRun);
+        const bySubject = openRun && spec.subjectKind === "thread" && spec.subjectKey === "t1";
+        expect(items.map((item) => [item.runId, item.workflow])).toEqual(
+          byQuestion || bySubject ? [["target", target?.workflow ?? "workflow"]] : [],
+        );
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("adds an active question once even when both thread and subject fallbacks match", () => {
+    const questionSpec = fc.record({
+      runId: fc.constantFrom("root", "child"),
+      name: fc.constantFrom("approve", "revise"),
+      threadId: fc.constantFrom("t1", "t2", null),
+    });
+    fc.assert(
+      fc.property(fc.array(questionSpec, { minLength: 1, maxLength: 6 }), (specs) => {
+        const root = run("root", {
+          workflow: "process-greenfield",
+          subject: threadSubject("t1"),
+        });
+        const child = run("child", {
+          workflow: "recursive-dev",
+          subject: threadSubject("t1"),
+          parentRunId: "root",
+        });
+        const questions = specs.map((spec): WorkflowQuestion => ({
+          ...asked(spec.runId, spec.name, 1),
+          thread: spec.threadId === null ? null : { threadId: spec.threadId, environmentId: null },
+        }));
+        const items = selectThreadWorkflowQuestions({
+          liveSnapshot: { workflows: [], runs: [root, child], questions },
+          aboutRuns: [],
+          threadId: "t1",
+        });
+        expect(items).toHaveLength(questions.length);
+        expect(new Set(items.map((item) => item.question)).size).toBe(questions.length);
+        expect(items.every((item) => item.runId === "root" || item.runId === "child")).toBe(true);
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("never leaks another thread's runs or questions into this thread", () => {
+    const foreign = fc.record({
+      workflow: fc.constantFrom("process-bug-fix", "recursive-dev", "release"),
+      ended: fc.boolean(),
+      subjectKind: fc.constantFrom("thread", "issue"),
+      threadId: fc.constantFrom("t2", null),
+      runPresent: fc.boolean(),
+      minute: fc.integer({ min: 0, max: 9 }),
+    });
+    fc.assert(
+      fc.property(fc.array(foreign, { minLength: 1, maxLength: 8 }), (specs) => {
+        const root = run("root", {
+          workflow: "process-greenfield",
+          subject: threadSubject("t1"),
+        });
+        const runs = specs.flatMap((spec, index) =>
+          spec.runPresent
+            ? [
+                run(`foreign-${index}`, {
+                  workflow: spec.workflow,
+                  subject:
+                    spec.subjectKind === "thread"
+                      ? threadSubject("t2")
+                      : {
+                          kind: "issue",
+                          key: "t2",
+                          address: { threadId: "t2" },
+                          title: "Issue t2",
+                          url: null,
+                        },
+                  ...(spec.ended ? { status: "completed" as const, endedAt: at(9) } : {}),
+                }),
+              ]
+            : [],
+        );
+        const questions = specs.map((spec, index): WorkflowQuestion => ({
+          ...asked(`foreign-${index}`, "approve", spec.minute),
+          thread: spec.threadId === null ? null : { threadId: spec.threadId, environmentId: null },
+        }));
+        const items = selectThreadWorkflowQuestions({
+          liveSnapshot: { workflows: [], runs: [...runs, root], questions },
+          aboutRuns: [],
+          threadId: "t1",
+        });
+        expect(items).toEqual([]);
+      }),
+      { numRuns: 100 },
+    );
+  });
 });
 
 describe("readWorkflowQuestion", () => {
@@ -673,6 +899,35 @@ describe("readWorkflowQuestion", () => {
       body: null,
       links: [],
     });
+  });
+
+  it("prefers data.body and falls back to data.detail", () => {
+    expect(
+      readWorkflowQuestion(question("r", { data: { detail: "Asked by the playbook." } })).body,
+    ).toBe("Asked by the playbook.");
+    expect(
+      readWorkflowQuestion(question("r", { data: { body: "Body", detail: "Detail" } })).body,
+    ).toBe("Body");
+    expect(
+      readWorkflowQuestion(question("r", { data: { body: " ", detail: "Detail" } })).body,
+    ).toBe("Detail");
+  });
+
+  it("∀ data: body wins over detail and detail fills in when body is blank", () => {
+    const maybeText = fc.option(fc.string(), { nil: null });
+    fc.assert(
+      fc.property(maybeText, maybeText, (body, detail) => {
+        const view = readWorkflowQuestion(question("r", { data: { body, detail } }));
+        const expected =
+          body !== null && body.trim() !== ""
+            ? body
+            : detail !== null && detail.trim() !== ""
+              ? detail
+              : null;
+        expect(view.body).toBe(expected);
+      }),
+      { numRuns: 100 },
+    );
   });
 
   it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {

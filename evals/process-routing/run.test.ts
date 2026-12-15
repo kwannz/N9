@@ -8,7 +8,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
-import { PROCESS_ROUTES } from "../../apps/server/src/workflows/process/router.ts";
+import {
+  FORCED_PROCESS_ROUTES,
+  PROCESS_ROUTES,
+  ROUTE_SYSTEM_FORCED,
+} from "../../apps/server/src/workflows/process/router.ts";
 import { gradeRoute } from "./grade.ts";
 import type { RouteCase } from "./types.ts";
 
@@ -37,6 +41,25 @@ describe("route grader", () => {
       '"fix-it" is outside the routing enum.',
     ]);
   });
+
+  it("keeps direct out of the forced process routes", () => {
+    expect(FORCED_PROCESS_ROUTES).toEqual([
+      "investigation",
+      "bug-fix",
+      "feature",
+      "refactoring",
+      "perf-issue",
+      "prototype",
+      "figure-it-out",
+      "greenfield",
+    ]);
+    expect(FORCED_PROCESS_ROUTES).not.toContain("direct");
+    expect(gradeRoute("direct", { accept: ["greenfield"] }, FORCED_PROCESS_ROUTES)).toEqual([
+      '"direct" is outside the routing enum.',
+    ]);
+    expect(ROUTE_SYSTEM_FORCED).toContain(FORCED_PROCESS_ROUTES.join(", "));
+    expect(ROUTE_SYSTEM_FORCED).not.toContain(PROCESS_ROUTES.join(", "));
+  });
 });
 
 describe("case shape", () => {
@@ -54,8 +77,9 @@ describe("case shape", () => {
     }
   });
 
-  it("keeps a direct control for trivial work", async () => {
+  it("keeps a direct control for trivial work and covers greenfield", async () => {
     const cases = await loadCases();
     expect(cases.some((entry) => entry.accept.includes("direct"))).toBe(true);
+    expect(cases.some((entry) => entry.accept.includes("greenfield"))).toBe(true);
   });
 });

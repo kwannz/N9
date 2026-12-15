@@ -1,4 +1,4 @@
-// 职责：P31 process-routing 的首批用例：7 个流程各一条 + 琐碎任务的 direct 对照。
+// 职责：P31 process-routing 的用例：8 个流程各一条 + 琐碎任务的 direct 对照。
 // 边界：文本只描述任务，不包含仓库路径或用户数据。
 // 核心不变量：每个用例都如实对应 plan 3.2 的路由枚举；direct 对照防止「什么都开流程」。
 
@@ -47,6 +47,12 @@ const cases: ReadonlyArray<RouteCase> = [
       "P31: open-ended work with a falsifiable completion predicate belongs in figure-it-out.",
     task: "Figure out why large repos are slow on first open and keep working until startup is under two seconds.",
     accept: ["figure-it-out", "perf-issue"],
+  },
+  {
+    id: "route-greenfield",
+    source: "P31: building a runnable new project from an empty directory belongs in greenfield.",
+    task: "Start from an empty directory and build a runnable full-stack notes app and CLI from scratch.",
+    accept: ["greenfield"],
   },
   {
     id: "route-direct-control",

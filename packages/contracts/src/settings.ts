@@ -1289,6 +1289,11 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "speechProjectCustomWords",
   "mcpServers",
   "disabledSkills",
+  "processModeDefault",
+  "roleModels",
+  "requirementsModelSelection",
+  "builderModelSelection",
+  "interrogateModelSelection",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1333,6 +1338,11 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
+  processModeDefault: Schema.optionalKey(Schema.Boolean),
+  roleModels: Schema.optionalKey(TrimmedString),
+  requirementsModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  builderModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  interrogateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1360,6 +1370,9 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "requirementsModelSelection",
+  "builderModelSelection",
+  "interrogateModelSelection",
 ]);
 
 /** Reclaimable bytes from which the offline `t4 doctor` repair is worth suggesting. */
@@ -1619,6 +1632,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** 0->1 脚手架与代码实现所用的模型选择。 */
   builderModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** 对抗核验与评审（interrogate）所用的模型选择；null 表示未指定。 */
+  interrogateModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2347,6 +2364,8 @@ export const ServerSettingsPatch = Schema.Struct({
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   t4HarnessEnabled: Schema.optionalKey(Schema.Boolean),
+  processModeDefault: Schema.optionalKey(Schema.Boolean),
+  roleModels: Schema.optionalKey(TrimmedString),
   /** 按线程覆盖流程模式；键值合并，未列出的线程跟 processModeDefault。 */
   processModeByThread: Schema.optionalKey(Schema.Record(ThreadId, Schema.Boolean)),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2391,6 +2410,7 @@ export const ServerSettingsPatch = Schema.Struct({
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requirementsModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   builderModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  interrogateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
   observability: Schema.optionalKey(
