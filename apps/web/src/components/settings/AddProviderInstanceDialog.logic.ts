@@ -1,6 +1,6 @@
 // 职责：添加提供方向导的纯逻辑：驱动筛选、单屏第三方预设切换、模型/环境一步组装与导航校验。
 // 边界：只依赖 @t4tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
-// 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设只同步自动压缩窗口；空输入不污染实例结构。
+// 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设不改写 autoCompactWindow；空输入不污染实例结构。
 import {
   isManagedDriverAllowed,
   ProviderDriverKind,
@@ -43,12 +43,6 @@ const PRESET_CLAUDE_BASE_URLS: ReadonlySet<string> = new Set(
     preset.claudeBaseUrl !== null ? [preset.claudeBaseUrl] : [],
   ),
 );
-const PRESET_CLAUDE_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(
-  RELAY_STATION_PRESETS.flatMap((preset) =>
-    preset.claudeAutoCompactWindow !== null ? [preset.claudeAutoCompactWindow] : [],
-  ),
-);
-
 const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
 const IDENTITY_STEP_LABEL = msg({ context: "wizard step" })`Identity`;
 
@@ -232,24 +226,14 @@ export function resetRelaySelectionForPresetSwitch(
   };
 }
 
-/** 把中转站预设写入配置草稿：t4 写协议/端点，claudeAgent 只同步自动压缩窗口并清掉旧预设档位。 */
+/** 把中转站预设写入配置草稿：t4 写协议/端点，claudeAgent 保持现有配置不改写自动压缩窗口。 */
 export function applyRelayStationPreset(
   existingConfig: Readonly<Record<string, unknown>> | undefined,
   preset: RelayStationPreset,
   runtime: ThirdPartyRelayRuntime = "t4",
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...existingConfig };
-  if (runtime === "claudeAgent") {
-    if (preset.claudeAutoCompactWindow !== null) {
-      next.autoCompactWindow = preset.claudeAutoCompactWindow;
-    } else if (
-      typeof next.autoCompactWindow === "string" &&
-      PRESET_CLAUDE_AUTO_COMPACT_WINDOWS.has(next.autoCompactWindow.trim())
-    ) {
-      delete next.autoCompactWindow;
-    }
-    return next;
-  }
+  if (runtime === "claudeAgent") return next;
   next.binaryPath = preset.binaryPath;
   next.protocol = preset.protocol;
   if (preset.defaultBaseUrl !== null) {

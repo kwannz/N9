@@ -117,6 +117,7 @@ const EMPTY_CLI_RELAY_DRAFT: { readonly baseUrl: string; readonly apiKey: string
   baseUrl: "",
   apiKey: "",
 };
+const QUICK_T4_ADVANCED_EXCLUDED_KEYS: ReadonlySet<string> = new Set(["baseUrl", "apiKey"]);
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -568,10 +569,16 @@ export function AddProviderInstanceDialog({
       runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : T4_HARNESS_DRIVER_KIND;
     const targetOption = providerClients.get(targetDriver) ?? DEFAULT_DRIVER_OPTION;
     setQuickRelayPresetId(preset.id);
-    setConfigByDriver((existing) => ({
-      ...existing,
-      [targetDriver]: applyRelayStationPreset(existing[targetDriver], preset, runtime),
-    }));
+    setConfigByDriver((existing) => {
+      const next = { ...existing };
+      const nextConfig = applyRelayStationPreset(existing[targetDriver], preset, runtime);
+      if (Object.keys(nextConfig).length === 0) {
+        delete next[targetDriver];
+      } else {
+        next[targetDriver] = nextConfig;
+      }
+      return next;
+    });
     if (runtime === "claudeAgent") {
       setCliRelayByDriver((existing) => {
         const current = existing[targetDriver] ?? EMPTY_CLI_RELAY_DRAFT;
@@ -1164,6 +1171,9 @@ export function AddProviderInstanceDialog({
                             }
                           }
                           environmentId={environmentId}
+                          excludeKeys={
+                            quickRuntime === "t4" ? QUICK_T4_ADVANCED_EXCLUDED_KEYS : undefined
+                          }
                         />
                       </SettingsGroup>
                     </div>
