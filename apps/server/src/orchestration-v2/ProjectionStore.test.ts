@@ -43,6 +43,7 @@ import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as fc from "fast-check";
 import { projectThreadAwarenessV2 } from "@t4tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t4tools/shared/mcpApp";
 
@@ -3928,6 +3929,81 @@ it.effect("ignores malformed JSON rows in aggregate settlement and task reads", 
     const candidates = yield* store.getSettlementCandidates(threadId);
     assert.lengthOf(candidates, 1);
     assert.deepEqual(yield* store.getOpenRemoteDelegatedTasks, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("restart continuation reads follow multi-hop chains beside corrupt run payloads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const scenarios = fc.sample(
+      fc.record({
+        chainLength: fc.integer({ min: 1, max: 4 }),
+        corruptCount: fc.integer({ min: 1, max: 3 }),
+        corruptPayload: fc.constantFrom("{broken", "not-json", ""),
+      }),
+      { numRuns: 8 },
+    );
+    for (const [index, scenario] of scenarios.entries()) {
+      const threadId = ThreadId.make(`thread:continuation-chain:${index}`);
+      yield* store.apply(recordsThreadCreated(threadId));
+      const runIds = Array.from({ length: scenario.chainLength }, (_, hop) =>
+        RunId.make(`run:continuation-chain:${index}:${hop}`),
+      );
+      for (const [hop, runId] of runIds.entries()) {
+        const at = recordsAt(hop + 1);
+        const nodeId = NodeId.make(`node:continuation-chain:${index}:${hop}`);
+        yield* store.apply({
+          id: EventId.make(`event:continuation-chain:${index}:run:${hop}`),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: at,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: hop + 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:continuation-chain:${index}:${hop}`),
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: at,
+            startedAt: at,
+            completedAt: at,
+            checkpointId: null,
+            contextHandoffId: null,
+            ...(hop === 0 ? {} : { restartContinuationOfRunId: runIds[hop - 1]! }),
+          },
+        });
+      }
+      const nowIso = DateTime.formatIso(recordsAt(1));
+      for (let corrupt = 0; corrupt < scenario.corruptCount; corrupt += 1) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status,
+            requested_at, completed_at, payload_json
+          ) VALUES (
+            ${`run:continuation-chain:${index}:corrupt:${corrupt}`}, ${threadId},
+            ${scenario.chainLength + corrupt + 1}, 'codex', NULL, 'completed',
+            ${nowIso}, ${nowIso}, ${scenario.corruptPayload}
+          )
+        `;
+      }
+      const records = yield* store.getThreadRecords(threadId, ["runs"], {
+        runIds: [runIds[0]!],
+        includeRestartContinuations: true,
+      });
+      assert.deepEqual(
+        records.runs.map((run) => run.id),
+        runIds,
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as fc from "fast-check";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
-import { AuthOrchestrationOperateScope, clientRpcRequiredScopes } from "./index.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import {
+  AuthOrchestrationOperateScope,
+  clientRpcRequiredScopes,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "./index.ts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandResult,
+  type OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadLaunchResult,
+} from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
@@ -98,5 +111,81 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("preserves routed on launch and dispatch results through JSON", () => {
+    const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+    const threadId = ThreadId.make("thread:rpc-routed");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+    const projection: OrchestrationV2ThreadProjection = {
+      thread: {
+        id: threadId,
+        projectId: ProjectId.make("project:rpc-routed"),
+        title: "Routed",
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [],
+      updatedAt: now,
+    };
+    const LaunchCodec = Schema.toCodecJson(OrchestrationV2ThreadLaunchResult);
+    const DispatchCodec = Schema.toCodecJson(OrchestrationV2DispatchCommandResult);
+    const encodeLaunch = Schema.encodeSync(LaunchCodec);
+    const decodeLaunch = Schema.decodeUnknownSync(LaunchCodec);
+    const encodeDispatch = Schema.encodeSync(DispatchCodec);
+    const decodeDispatch = Schema.decodeUnknownSync(DispatchCodec);
+
+    fc.assert(
+      fc.property(
+        fc.option(fc.boolean(), { nil: undefined }),
+        fc.boolean(),
+        fc.nat({ max: 1_000 }),
+        (routed, resumed, sequence) => {
+          const routedFields = routed === undefined ? {} : { routed };
+          const decodedLaunch = decodeLaunch(
+            encodeLaunch({ threadId, projection, resumed, sequence, ...routedFields }),
+          );
+          expect(decodedLaunch.routed).toBe(routed);
+          expect(decodedLaunch.threadId).toBe(threadId);
+          expect(decodedLaunch.resumed).toBe(resumed);
+          expect(decodedLaunch.sequence).toBe(sequence);
+
+          const decodedDispatch = decodeDispatch(encodeDispatch({ sequence, ...routedFields }));
+          expect(decodedDispatch.routed).toBe(routed);
+          expect(decodedDispatch.sequence).toBe(sequence);
+        },
+      ),
+    );
   });
 });

@@ -29,15 +29,21 @@ import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131
 import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
 import * as WorkflowEngine from "../WorkflowEngine.ts";
 import * as Workflows from "../Workflows.ts";
-import { workflow } from "../workflow.ts";
+import { jsonSchemaOf, workflow } from "../workflow.ts";
 import {
+  ClarificationAgentOutputSchema,
+  type ClarificationAgentOutput,
   ClarificationResultSchema,
   clarificationEvaluationBrief,
   makeWorkflowClarifyExecutor,
+  normalizeClarificationAgentOutput,
 } from "./clarifyExecutor.ts";
 
 const decodeClarificationResults = Schema.decodeUnknownExit(
   Schema.Array(ClarificationResultSchema),
+);
+const encodeClarificationAgentOutput = Schema.encodeSync(
+  Schema.toCodecJson(ClarificationAgentOutputSchema),
 );
 
 const ModelSelectionSchema = Schema.Struct({
@@ -516,4 +522,208 @@ it.effect(
         }),
       );
     }),
+);
+
+it("ClarificationAgentOutputSchema is a flat top-level object", () => {
+  const schema = jsonSchemaOf(ClarificationAgentOutputSchema, true);
+  assert.strictEqual(schema.type, "object");
+  assert.isUndefined(schema.anyOf);
+  assert.isUndefined(schema.oneOf);
+});
+
+type RequiredAskField = "question" | "recommendedChoice" | "rationale";
+type RequiredReadyField = "slug" | "title" | "specMarkdown";
+
+const incompleteAskOutput = (
+  field: RequiredAskField,
+  value: string | undefined,
+): ClarificationAgentOutput => {
+  const otherChoices = ["--check"];
+  switch (field) {
+    case "question":
+      return {
+        status: "ask",
+        ...(value === undefined ? {} : { question: value }),
+        recommendedChoice: "--dry-run",
+        otherChoices,
+        rationale: "It changes the interface.",
+      };
+    case "recommendedChoice":
+      return {
+        status: "ask",
+        question: "Which CLI flag should we add?",
+        ...(value === undefined ? {} : { recommendedChoice: value }),
+        otherChoices,
+        rationale: "It changes the interface.",
+      };
+    case "rationale":
+      return {
+        status: "ask",
+        question: "Which CLI flag should we add?",
+        recommendedChoice: "--dry-run",
+        otherChoices,
+        ...(value === undefined ? {} : { rationale: value }),
+      };
+  }
+};
+
+const incompleteReadyOutput = (
+  field: RequiredReadyField,
+  value: string | undefined,
+): ClarificationAgentOutput => {
+  const proposedScripts = [{ id: "test", command: "pnpm test" }];
+  switch (field) {
+    case "slug":
+      return {
+        status: "ready",
+        ...(value === undefined ? {} : { slug: value }),
+        title: "CLI flag",
+        specMarkdown: "# CLI flag",
+        proposedScripts,
+      };
+    case "title":
+      return {
+        status: "ready",
+        slug: "cli-flag",
+        ...(value === undefined ? {} : { title: value }),
+        specMarkdown: "# CLI flag",
+        proposedScripts,
+      };
+    case "specMarkdown":
+      return {
+        status: "ready",
+        slug: "cli-flag",
+        title: "CLI flag",
+        ...(value === undefined ? {} : { specMarkdown: value }),
+        proposedScripts,
+      };
+  }
+};
+
+const incompleteClarificationOutput = fc.oneof(
+  fc
+    .record({
+      field: fc.constantFrom<RequiredAskField>("question", "recommendedChoice", "rationale"),
+      value: fc.constantFrom<string | undefined>(undefined, "", "   ", "\t\n"),
+    })
+    .map(({ field, value }) => ({
+      raw: incompleteAskOutput(field, value),
+      invalidReason: "Clarification evaluation failed: incomplete ask output.",
+    })),
+  fc
+    .record({
+      field: fc.constantFrom<RequiredReadyField>("slug", "title", "specMarkdown"),
+      value: fc.constantFrom<string | undefined>(undefined, "", "   ", "\t\n"),
+    })
+    .map(({ field, value }) => ({
+      raw: incompleteReadyOutput(field, value),
+      invalidReason: "Clarification evaluation failed: incomplete ready output.",
+    })),
+);
+
+it("property: valid clarification outputs normalize idempotently and incomplete outputs are rejected", () => {
+  const nonBlankText = fc.string({ maxLength: 24 }).map((text) => `  ${text} x  `);
+  const otherChoices = fc.option(fc.array(fc.string({ maxLength: 16 }), { maxLength: 3 }), {
+    nil: undefined,
+  });
+  const proposedScripts = fc.option(
+    fc.array(fc.record({ id: nonBlankText, command: nonBlankText }), { maxLength: 3 }),
+    { nil: undefined },
+  );
+  fc.assert(
+    fc.property(
+      fc.oneof(
+        fc.record({
+          status: fc.constant("ask" as const),
+          question: nonBlankText,
+          recommendedChoice: nonBlankText,
+          otherChoices,
+          rationale: nonBlankText,
+        }),
+        fc.record({
+          status: fc.constant("ready" as const),
+          slug: nonBlankText,
+          title: nonBlankText,
+          specMarkdown: nonBlankText,
+          proposedScripts,
+        }),
+      ),
+      (sample) => {
+        if (sample.status === "ask") {
+          const raw: ClarificationAgentOutput = {
+            status: "ask",
+            question: sample.question,
+            recommendedChoice: sample.recommendedChoice,
+            rationale: sample.rationale,
+            ...(sample.otherChoices === undefined ? {} : { otherChoices: sample.otherChoices }),
+          };
+          const normalized = normalizeClarificationAgentOutput(raw);
+          if ("invalidReason" in normalized) {
+            assert.fail(normalized.invalidReason);
+          }
+          if (normalized.status !== "ask") return assert.fail("expected an ask result");
+          assert.strictEqual(normalized.status, "ask");
+          assert.strictEqual(normalized.question, sample.question);
+          assert.strictEqual(normalized.recommendedChoice, sample.recommendedChoice);
+          assert.deepStrictEqual(normalized.otherChoices, sample.otherChoices ?? []);
+          assert.strictEqual(normalized.rationale, sample.rationale);
+          assert.deepStrictEqual(normalizeClarificationAgentOutput(normalized), normalized);
+          return;
+        }
+        const raw: ClarificationAgentOutput = {
+          status: "ready",
+          slug: sample.slug,
+          title: sample.title,
+          specMarkdown: sample.specMarkdown,
+          ...(sample.proposedScripts === undefined
+            ? {}
+            : { proposedScripts: sample.proposedScripts }),
+        };
+        const normalized = normalizeClarificationAgentOutput(raw);
+        if ("invalidReason" in normalized) {
+          assert.fail(normalized.invalidReason);
+        }
+        if (normalized.status !== "ready") return assert.fail("expected a ready result");
+        assert.strictEqual(normalized.status, "ready");
+        assert.strictEqual(normalized.slug, sample.slug);
+        assert.strictEqual(normalized.title, sample.title);
+        assert.strictEqual(normalized.specMarkdown, sample.specMarkdown);
+        assert.deepStrictEqual(normalized.proposedScripts, sample.proposedScripts);
+        assert.deepStrictEqual(normalizeClarificationAgentOutput(normalized), normalized);
+      },
+    ),
+  );
+  fc.assert(
+    fc.property(incompleteClarificationOutput, ({ raw, invalidReason }) => {
+      assert.deepStrictEqual(normalizeClarificationAgentOutput(raw), { invalidReason });
+    }),
+  );
+});
+
+it.effect("property: incomplete clarification outputs stop the workflow with WorkflowStop", () =>
+  Effect.gen(function* () {
+    const agents = scriptedAgents();
+    const samples = fc.sample(incompleteClarificationOutput, { numRuns: 8 });
+    yield* withClarifyEngine(agents.service, (workflows) =>
+      Effect.gen(function* () {
+        for (const [index, sample] of samples.entries()) {
+          agents.setOutputs([encodeClarificationAgentOutput(sample.raw)]);
+          const started = yield* workflows.start(
+            evaluateTwiceWorkflow.name,
+            {
+              threadId: "thread-parent",
+              task: "Build a CLI.",
+              workspaceSummary: "package.json",
+            },
+            { idempotencyKey: `incomplete-${index}` },
+          );
+          const stopped = yield* workflows.waitFor(
+            started.runId,
+            (run) => run.status === "stopped",
+          );
+          assert.strictEqual(stopped.detail, sample.invalidReason);
+        }
+      }),
+    );
+  }),
 );
