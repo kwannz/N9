@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t4tools/provider-core/server/snapshotProbe";
 import {
   type ClaudeSettings,
+  type CustomModelSetting,
   type ModelCapabilities,
   type ServerProvider,
   type ServerProviderModel,
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 import { parseCliArgs } from "@t4tools/shared/cliArgs";
+import { readCustomModelEntries } from "@t4tools/shared/model";
 import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
@@ -73,11 +75,15 @@ import {
   type ClaudeEffortLevel,
   type ClaudeModelCatalog,
   claudeReportedModels,
+  claudeEndpointEnvironmentModels,
+  type ClaudeEnvSource,
+  claudeEnvValue,
   formatClaudeVersionUpgradeMessage,
   prioritizeClaudeCustomModels,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
   withClaudeDefaultEffortCapabilities,
+  withoutUnservedClaudeCatalogModels,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
 
@@ -86,7 +92,7 @@ const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities =
 
 function claudeProviderModels(
   builtInModels: ReadonlyArray<ServerProviderModel>,
-  customModels: ClaudeSettings["customModels"],
+  customModels: ReadonlyArray<CustomModelSetting>,
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
     builtInModels,
@@ -123,52 +129,87 @@ function resolveClaudeEndpointBaseUrl(input: {
   );
 }
 
-function prioritizeClaudeEndpointModels(
-  models: ReadonlyArray<ServerProviderModel>,
+/** On a custom endpoint, the models its env vars name count as custom models after the user's own. */
+function claudeEndpointCustomModels(
   claudeSettings: ClaudeSettings,
   baseUrl: string | undefined,
-  environment: NodeJS.ProcessEnv,
-): ReadonlyArray<ServerProviderModel> {
-  return customClaudeApiEndpointHost(baseUrl) !== undefined &&
-    claudeSettings.customModels.length > 0
-    ? prioritizeClaudeCustomModels(models, claudeSettings.customModels, environment)
-    : models;
+  environments: ReadonlyArray<ClaudeEnvSource>,
+): ReadonlyArray<CustomModelSetting> {
+  if (customClaudeApiEndpointHost(baseUrl) === undefined) return claudeSettings.customModels;
+  const userSlugs = new Set(
+    readCustomModelEntries(claudeSettings.customModels).map((entry) => entry.slug.toLowerCase()),
+  );
+  return [
+    ...claudeSettings.customModels,
+    ...claudeEndpointEnvironmentModels(environments).filter(
+      (model) => !userSlugs.has((typeof model === "string" ? model : model.slug).toLowerCase()),
+    ),
+  ];
 }
 
-const resolvePendingClaudeEndpointBaseUrl = Effect.fn("resolvePendingClaudeEndpointBaseUrl")(
-  function* (claudeSettings: ClaudeSettings, resolvedEnvironment: NodeJS.ProcessEnv) {
-    const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
-    const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
-    if (fileSystem === undefined || path === undefined) {
-      return resolveClaudeEndpointBaseUrl({
+function claudeEndpointModels(
+  modelCatalog: ClaudeModelCatalog,
+  builtInModels: ReadonlyArray<ServerProviderModel>,
+  customModels: ReadonlyArray<CustomModelSetting>,
+  baseUrl: string | undefined,
+  /** Highest precedence first, as Claude Code applies them. */
+  environments: ReadonlyArray<ClaudeEnvSource>,
+): ReadonlyArray<ServerProviderModel> {
+  const models = claudeProviderModels(builtInModels, customModels);
+  const host = customClaudeApiEndpointHost(baseUrl);
+  if (host === undefined) return models;
+  const requestedModel = claudeEnvValue(environments, "ANTHROPIC_MODEL");
+  return withoutUnservedClaudeCatalogModels(
+    prioritizeClaudeCustomModels(
+      models,
+      customModels,
+      requestedModel === undefined ? undefined : { ANTHROPIC_MODEL: requestedModel },
+    ),
+    modelCatalog,
+    host,
+  );
+}
+
+const resolvePendingClaudeEndpoint = Effect.fn("resolvePendingClaudeEndpoint")(function* (
+  claudeSettings: ClaudeSettings,
+  resolvedEnvironment: NodeJS.ProcessEnv,
+) {
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+  if (fileSystem === undefined || path === undefined) {
+    return {
+      baseUrl: resolveClaudeEndpointBaseUrl({
         environmentBaseUrl: resolvedEnvironment.ANTHROPIC_BASE_URL,
-      });
-    }
-    const settingsEnv = yield* readClaudeSettingsEnv(
-      claudeSettings,
-      undefined,
-      resolvedEnvironment,
-    ).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.result,
-    );
-    const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.result,
-    );
-    return resolveClaudeEndpointBaseUrl({
-      settingsBaseUrl: Result.isSuccess(settingsEnv)
-        ? settingsEnv.success.ANTHROPIC_BASE_URL
-        : undefined,
+      }),
+      settingsEnv: undefined,
+    };
+  }
+  const settingsEnv = yield* readClaudeSettingsEnv(
+    claudeSettings,
+    undefined,
+    resolvedEnvironment,
+  ).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.result,
+  );
+  const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.result,
+  );
+  const readSettingsEnv = Result.isSuccess(settingsEnv) ? settingsEnv.success : undefined;
+  return {
+    baseUrl: resolveClaudeEndpointBaseUrl({
+      settingsBaseUrl: readSettingsEnv?.ANTHROPIC_BASE_URL,
       launchArgBaseUrl: Result.isSuccess(launchAuthEnv)
         ? launchAuthEnv.success.ANTHROPIC_BASE_URL
         : undefined,
       environmentBaseUrl: resolvedEnvironment.ANTHROPIC_BASE_URL,
-    });
-  },
-);
+    }),
+    settingsEnv: readSettingsEnv,
+  };
+});
 
 const CLAUDE_PRESENTATION = {
   displayName: "Claude",
@@ -858,14 +899,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       environmentBaseUrl: resolvedEnvironment.ANTHROPIC_BASE_URL,
     });
   const earlyBaseUrl = resolveBaseUrl(undefined);
-  const allModels = prioritizeClaudeEndpointModels(
-    claudeProviderModels(
-      modelCatalog.models.map((entry) => entry.model),
-      claudeSettings.customModels,
-    ),
-    claudeSettings,
+  const endpointEnvironments = [claudeSettingsEnv, resolvedEnvironment];
+  const allModels = claudeEndpointModels(
+    modelCatalog,
+    modelCatalog.models.map((entry) => entry.model),
+    claudeEndpointCustomModels(claudeSettings, earlyBaseUrl, endpointEnvironments),
     earlyBaseUrl,
-    resolvedEnvironment,
+    endpointEnvironments,
   );
 
   if (!claudeSettings.enabled) {
@@ -968,24 +1008,23 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
   const probeFailure =
     probeResult && Result.isFailure(probeResult) ? probeResult.failure : undefined;
-  const { models: reportedModels, hasNonCatalogModels } = claudeReportedModels(
-    modelCatalog,
-    claudeSettings.customModels,
-    capabilities?.models,
-  );
   // First-party account fields cannot verify custom endpoint credentials.
   const baseUrl = resolveBaseUrl(capabilities?.settingsBaseUrl);
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
+  const customModels = claudeEndpointCustomModels(claudeSettings, baseUrl, endpointEnvironments);
+  const { models: reportedModels, hasNonCatalogModels } = claudeReportedModels(
+    modelCatalog,
+    customModels,
+    capabilities?.models,
+  );
   const models = capClaudeCatalogEffort(
     modelCatalog,
-    prioritizeClaudeEndpointModels(
-      claudeProviderModels(
-        [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
-        claudeSettings.customModels,
-      ),
-      claudeSettings,
+    claudeEndpointModels(
+      modelCatalog,
+      [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
+      customModels,
       baseUrl,
-      resolvedEnvironment,
+      endpointEnvironments,
     ),
     capabilities?.effortCapSources ?? [],
   );
@@ -1097,7 +1136,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and
   // then all of them, including those already configured as custom models.
-  return hasNonCatalogModels || (customApiEndpoint && claudeSettings.customModels.length > 0)
+  return hasNonCatalogModels || (customApiEndpoint && customModels.length > 0)
     ? provider
     : { ...provider, modelsIncomplete: true };
 });
@@ -1112,15 +1151,17 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   ): Effect.fn.Return<ServerProviderDraft> {
     const checkedAt = yield* nowIso;
     const resolvedEnvironment = environment ?? process.env;
-    const baseUrl = yield* resolvePendingClaudeEndpointBaseUrl(claudeSettings, resolvedEnvironment);
-    const models = prioritizeClaudeEndpointModels(
-      claudeProviderModels(
-        modelCatalog.models.map((entry) => entry.model),
-        claudeSettings.customModels,
-      ),
+    const { baseUrl, settingsEnv } = yield* resolvePendingClaudeEndpoint(
       claudeSettings,
-      baseUrl,
       resolvedEnvironment,
+    );
+    const endpointEnvironments = [settingsEnv, resolvedEnvironment];
+    const models = claudeEndpointModels(
+      modelCatalog,
+      modelCatalog.models.map((entry) => entry.model),
+      claudeEndpointCustomModels(claudeSettings, baseUrl, endpointEnvironments),
+      baseUrl,
+      endpointEnvironments,
     );
 
     if (!claudeSettings.enabled) {

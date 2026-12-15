@@ -9433,6 +9433,36 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         : [],
     );
 
+  it.effect("sizes a [1m] model named only in Claude settings env at a custom endpoint", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t4-claude-endpoint-env-models-",
+      });
+      yield* fileSystem.writeFileString(
+        path.join(homePath, "settings.json"),
+        JSON.stringify({
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+            ANTHROPIC_MODEL: "deepseek-flash[1m]",
+            ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+          },
+        }),
+      );
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, customModels: [] },
+      });
+      const window = (model: string) =>
+        harness.runtime.getModelContextWindow?.({
+          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          model,
+        });
+      assert.strictEqual(window("deepseek-flash[1m]"), 1_000_000);
+      assert.strictEqual(window("deepseek-flash"), undefined);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([{ model: "gateway-model", reportedAs: "gateway-model" }] as const)(
     "measures $model outside the catalog against the window Claude reports",
     ({ model, reportedAs }) =>
@@ -15153,6 +15183,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ANTHROPIC_API_KEY: "gateway-key",
         CLAUDE_CODE_EFFORT_LEVEL: "high",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400k",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         ANTHROPIC_MODEL: "deepseek-flash",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash",
@@ -15161,6 +15192,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ENABLE_TOOL_SEARCH: "true",
         CUSTOM_FLAG_ENV: "keep-me",
       });
+      assert.strictEqual(opened?.env?.API_TIMEOUT_MS, "600000");
+      assert.strictEqual(opened?.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
       yield* settle;
       yield* harness.runtime.startTurn(turn(2, "deepseek-v4-pro"));
       yield* settle;
@@ -15175,6 +15208,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ANTHROPIC_API_KEY: "gateway-key",
             CLAUDE_CODE_EFFORT_LEVEL: "high",
             CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400k",
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             ANTHROPIC_MODEL: "deepseek-v4-pro",
             ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-pro",
             ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
@@ -19408,6 +19442,7 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash[1m]",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash[1m]",
       CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash[1m]",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
   });
 
@@ -19430,6 +19465,7 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
       CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
   });
 
@@ -19454,6 +19490,7 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
       CLAUDE_CODE_SUBAGENT_MODEL: "qwen3-coder-plus",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
   });
 
@@ -19483,6 +19520,7 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
     assert.strictEqual(defaultModel.model, "default");
     assert.deepStrictEqual(settingsEnv(defaultModel), {
       ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
   });
 
@@ -19518,6 +19556,7 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
       CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-v4-pro",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       ENABLE_TOOL_SEARCH: "true",
     });
   });
@@ -19540,6 +19579,88 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
     assert.strictEqual(env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "400k");
     assert.isFalse("ANTHROPIC_AUTH_TOKEN" in (env ?? {}));
     assert.isFalse("ANTHROPIC_API_KEY" in (env ?? {}));
+  });
+
+  it("gives custom endpoints long-reasoning and traffic fallbacks without replacing set values", () => {
+    const valueArb = fc.option(fc.constantFrom("", "   ", "0", "1", "900000"), { nil: undefined });
+    const fallbackEnvArb = fc.record({
+      API_TIMEOUT_MS: valueArb,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: valueArb,
+    });
+    const baseUrlArb = fc.constantFrom(
+      "https://api.deepseek.com/anthropic",
+      "https://openrouter.ai/api",
+      "http://127.0.0.1:8080/anthropic",
+      "https://api.anthropic.com",
+    );
+    const sdkSettingsKindArb = fc.constantFrom("object", "file", "none");
+    const nonEmpty = (value: string | undefined): string | undefined =>
+      typeof value === "string" && value.trim().length > 0 ? value : undefined;
+    const definedEntries = (
+      values: Readonly<Record<string, string | undefined>>,
+    ): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([name, value]) =>
+          typeof value === "string" ? [[name, value]] : [],
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        baseUrlArb,
+        fallbackEnvArb,
+        fallbackEnvArb,
+        sdkSettingsKindArb,
+        (baseUrl, inputValues, compactValues, sdkSettingsKind) => {
+          const inputEnv = definedEntries({
+            ...inputValues,
+            ANTHROPIC_BASE_URL: baseUrl,
+            PATH: "/usr/bin",
+          });
+          const compactEnv = definedEntries(compactValues);
+          const options = makeOptions({
+            model: "deepseek-flash[1m]",
+            environment: inputEnv,
+            ...(sdkSettingsKind === "object"
+              ? { sdkSettings: { env: compactEnv } }
+              : sdkSettingsKind === "file"
+                ? { sdkSettings: "/tmp/claude-settings.json" }
+                : {}),
+          });
+          const readCompact = sdkSettingsKind === "object" ? compactEnv : {};
+          if (baseUrl === "https://api.anthropic.com") {
+            assert.deepStrictEqual(options.env, inputEnv);
+            return;
+          }
+          for (const [name, fallback] of [
+            ["API_TIMEOUT_MS", "600000"],
+            ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"],
+          ] as const) {
+            assert.strictEqual(
+              options.env?.[name],
+              nonEmpty(inputEnv[name]) ?? nonEmpty(readCompact[name]) ?? fallback,
+              name,
+            );
+          }
+          assert.strictEqual(options.env?.PATH, "/usr/bin");
+          if (sdkSettingsKind === "file") {
+            assert.strictEqual(options.settings, "/tmp/claude-settings.json");
+            return;
+          }
+          assert.strictEqual(
+            settingsEnv(options)?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
+            nonEmpty(readCompact.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC) ??
+              nonEmpty(inputEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC) ??
+              "1",
+          );
+          // Claude Code takes API_TIMEOUT_MS from its process env, not flag settings.
+          if (readCompact.API_TIMEOUT_MS === undefined) {
+            assert.isFalse("API_TIMEOUT_MS" in (settingsEnv(options) ?? {}));
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 
   it("lets a pinned alias override explicit default model mappings at a custom endpoint", () => {

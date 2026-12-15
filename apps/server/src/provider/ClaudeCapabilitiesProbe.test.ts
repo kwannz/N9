@@ -186,7 +186,11 @@ describe("Claude pending custom endpoint models", () => {
 
   it.effect("puts custom models first with the matched primary default before probing", () =>
     Effect.gen(function* () {
+      const homePath = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t4-claude-pending-primary-",
+      });
       const settings = yield* decodeClaudeSettings({
+        homePath,
         customModels: [
           { slug: "deepseek-flash[1m]", name: "DeepSeek Flash 1M" },
           { slug: "deepseek-flash", name: "DeepSeek Flash" },
@@ -212,7 +216,7 @@ describe("Claude pending custom endpoint models", () => {
         type: "select",
         options: expectedEffortOptions,
       });
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reads a custom endpoint from Claude settings before probing", () =>

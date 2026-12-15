@@ -231,6 +231,7 @@ import {
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
+  claudeEndpointEnvironmentModels,
   resolveClaudeCatalogContextWindowTokens,
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
@@ -2854,6 +2855,10 @@ function claudeCustomEndpointEnv(input: {
   set("ANTHROPIC_API_KEY", value("ANTHROPIC_API_KEY"));
   set("CLAUDE_CODE_EFFORT_LEVEL", value("CLAUDE_CODE_EFFORT_LEVEL"));
   set(
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    value("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") ?? "1",
+  );
+  set(
     "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
     input.autoCompactWindow ?? value("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
   );
@@ -3036,11 +3041,12 @@ export function makeClaudeQueryOptions(input: {
     typeof compactQuerySettings === "object" && compactQuerySettings !== null
       ? compactQuerySettings.env
       : undefined;
-  const customEndpointEnv =
-    typeof compactQuerySettings === "string" ||
+  const customEndpoint =
     customClaudeApiEndpointHost(
       compactQueryEnv?.ANTHROPIC_BASE_URL ?? input.environment?.ANTHROPIC_BASE_URL,
-    ) === undefined
+    ) !== undefined;
+  const customEndpointEnv =
+    typeof compactQuerySettings === "string" || !customEndpoint
       ? undefined
       : claudeCustomEndpointEnv({
           compactEnv: compactQueryEnv,
@@ -3048,6 +3054,22 @@ export function makeClaudeQueryOptions(input: {
           apiModelId: compiledSelection.apiModelId,
           autoCompactWindow,
         });
+  // Claude Code reads API_TIMEOUT_MS only from its process env, and a settings file path cannot
+  // carry the traffic flag, so both get process fallbacks that never replace a configured value.
+  const processEnv =
+    input.environment === undefined || !customEndpoint
+      ? input.environment
+      : {
+          ...input.environment,
+          API_TIMEOUT_MS:
+            nonEmptyClaudeEnvValue(input.environment, "API_TIMEOUT_MS") ??
+            nonEmptyClaudeEnvValue(compactQueryEnv, "API_TIMEOUT_MS") ??
+            "600000",
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:
+            nonEmptyClaudeEnvValue(input.environment, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") ??
+            nonEmptyClaudeEnvValue(compactQueryEnv, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") ??
+            "1",
+        };
   const mergedQueryEnv =
     customEndpointEnv === undefined
       ? compactQueryEnv
@@ -3125,7 +3147,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(processEnv === undefined ? {} : { env: processEnv }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     systemPrompt: {
       type: "preset" as const,
@@ -6870,10 +6892,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
-  const loadModelCatalog = (
-    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
-  ).pipe(
-    Effect.map((catalog) => scopeClaudeModelCatalog(catalog, adapterOptions.settings.customModels)),
+  const loadModelCatalog = Effect.all([
+    adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG),
+    readClaudeSettingsEnv(adapterOptions.settings, undefined, adapterOptions.environment).pipe(
+      Effect.provideService(FileSystem.FileSystem, adapterOptions.fileSystem),
+      Effect.provideService(Path.Path, adapterOptions.path),
+    ),
+  ]).pipe(
+    Effect.map(([catalog, settingsEnv]) =>
+      scopeClaudeModelCatalog(catalog, [
+        ...adapterOptions.settings.customModels,
+        // Endpoint models named only in env still need their `[1m]` context window.
+        ...(customClaudeApiEndpointHost(
+          settingsEnv.ANTHROPIC_BASE_URL ?? adapterOptions.environment.ANTHROPIC_BASE_URL,
+        ) === undefined
+          ? []
+          : claudeEndpointEnvironmentModels([settingsEnv, adapterOptions.environment])),
+      ]),
+    ),
   );
   // Reloaded at each turn and steer so downloaded manifest updates apply without a release.
   let modelCatalog = yield* loadModelCatalog;

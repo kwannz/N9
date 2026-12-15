@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { describe, it, assert, expect } from "@effect/vitest";
+import * as fc from "fast-check";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,11 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import {
+  checkClaudeProviderStatus,
+  makePendingClaudeProvider,
+  probeClaudeWorkspaceSnapshot,
+} from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -3239,7 +3244,13 @@ it.layer(
           ],
         );
         assert.strictEqual(status.modelsIncomplete, undefined);
-        assert.deepStrictEqual(added[0]?.capabilities?.optionDescriptors, []);
+        assert.deepStrictEqual(
+          added[0]?.capabilities?.optionDescriptors?.[0]?.id === "effort" &&
+            added[0].capabilities.optionDescriptors[0].type === "select"
+            ? added[0].capabilities.optionDescriptors[0].options.map((option) => option.id)
+            : undefined,
+          ["default", "low", "medium", "high", "xhigh", "max"],
+        );
         assert.deepStrictEqual(added[1]?.capabilities?.optionDescriptors, [
           {
             id: "effort",
@@ -3615,5 +3626,137 @@ it.layer(
         ),
       ),
     );
+
+    const deepSeekSettingsEnv = {
+      ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+      ANTHROPIC_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+    };
+
+    it.effect("lists only the models a DeepSeek endpoint in Claude settings names", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t4-claude-status-deepseek-",
+        });
+        yield* fileSystem.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify({ env: deepSeekSettingsEnv }),
+        );
+        const status = yield* checkClaudeProviderStatus(
+          { ...defaultClaudeSettings, homePath, customModels: [] },
+          claudeCapabilities({
+            tokenSource: "ANTHROPIC_AUTH_TOKEN",
+            apiKeySource: "none",
+            apiProvider: "firstParty",
+            models: [
+              { value: "default", resolvedModel: "deepseek-flash[1m]", displayName: "Default" },
+              { value: "opus", resolvedModel: "deepseek-flash[1m]", displayName: "Opus" },
+              { value: "sonnet", resolvedModel: "deepseek-flash[1m]", displayName: "Sonnet" },
+              { value: "haiku", resolvedModel: "deepseek-flash", displayName: "Haiku" },
+            ].map((model) => ({ ...model, description: "" })),
+          }),
+          {},
+        );
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.modelsIncomplete, undefined);
+        assert.deepStrictEqual(
+          status.models.map((model) => [model.slug, model.isDefault === true]),
+          [
+            ["deepseek-flash[1m]", true],
+            ["deepseek-flash", false],
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it("puts env-named endpoint models first and hides Claude only on endpoints that cannot run it", () => {
+      const catalogSlugs = BUNDLED_CLAUDE_MODEL_CATALOG.models.map((entry) => entry.model.slug);
+      const endpointModelArb = fc.constantFrom(
+        "deepseek-flash[1m]",
+        "deepseek-flash",
+        "DeepSeek-V4-Pro",
+        "qwen3-coder-plus",
+        "opus",
+        "sonnet[1m]",
+        "default",
+        catalogSlugs[0]!,
+      );
+      const hostArb = fc.constantFrom(
+        ["https://api.deepseek.com/anthropic", true],
+        ["https://eu.api.deepseek.com/anthropic", true],
+        ["https://api.siliconflow.cn/anthropic", true],
+        ["https://openrouter.ai/api", false],
+        ["http://127.0.0.1:3000/anthropic", false],
+        ["https://notdeepseek.com/anthropic", false],
+      );
+      const envArb = fc.record(
+        {
+          ANTHROPIC_MODEL: endpointModelArb,
+          ANTHROPIC_DEFAULT_OPUS_MODEL: endpointModelArb,
+          ANTHROPIC_DEFAULT_SONNET_MODEL: endpointModelArb,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: endpointModelArb,
+          CLAUDE_CODE_SUBAGENT_MODEL: endpointModelArb,
+        },
+        { requiredKeys: [] },
+      );
+      const builtIn = (slug: string) =>
+        /^(opus|sonnet|haiku|fable|default)(\[1m\])?$/u.test(slug) || catalogSlugs.includes(slug);
+      fc.assert(
+        fc.property(
+          hostArb,
+          envArb,
+          fc.subarray(["qwen3-coder-plus", "kimi-k3"]),
+          ([baseUrl, pure], env, customModels) => {
+            // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the case loop, and without FileSystem the pending provider reads only this env.
+            const provider = Effect.runSync(
+              makePendingClaudeProvider({ ...defaultClaudeSettings, customModels }, undefined, {
+                ...env,
+                ANTHROPIC_BASE_URL: baseUrl,
+              }),
+            );
+            const slugs = provider.models.map((model) => model.slug);
+            const envSlugs = [
+              env.ANTHROPIC_MODEL,
+              env.ANTHROPIC_DEFAULT_OPUS_MODEL,
+              env.ANTHROPIC_DEFAULT_SONNET_MODEL,
+              env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
+              env.CLAUDE_CODE_SUBAGENT_MODEL,
+            ].filter((slug): slug is string => slug !== undefined && !builtIn(slug));
+            const expectedCustom = [...new Set([...customModels, ...envSlugs])];
+            assert.deepStrictEqual(slugs.slice(0, expectedCustom.length), expectedCustom);
+            const defaults = provider.models.filter((model) => model.isDefault === true);
+            if (expectedCustom.length > 0) {
+              const requested =
+                env.ANTHROPIC_MODEL !== undefined && expectedCustom.includes(env.ANTHROPIC_MODEL)
+                  ? env.ANTHROPIC_MODEL
+                  : expectedCustom[0];
+              assert.deepStrictEqual(
+                defaults.map((model) => model.slug),
+                [requested],
+              );
+            }
+            const catalogShown = slugs.filter((slug) => catalogSlugs.includes(slug));
+            assert.deepStrictEqual(
+              catalogShown,
+              pure && expectedCustom.length > 0 ? [] : catalogSlugs,
+            );
+          },
+        ),
+        { numRuns: 250 },
+      );
+    });
   });
 });
