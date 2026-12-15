@@ -24084,5 +24084,9 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "c3bc8d5317a3c1e0": "Este host no demostró la identidad de su enlace de emparejamiento. Vuelve a emparejar este dispositivo.",
+  "8f00fcf600341b1a": "La clave de cifrado guardada de esta conexión no es válida. Vuelve a emparejar este dispositivo.",
+  "3aaf0f98a133a356": "Esta app no puede abrir conexiones cifradas con este host.",
+  "1d6f9bffcbc4e512": "La clave de cifrado del enlace de emparejamiento no es válida."
 }
