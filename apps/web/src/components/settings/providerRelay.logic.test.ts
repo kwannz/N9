@@ -324,6 +324,7 @@ describe("applyCliRelayEnvironment", () => {
       bedrock,
       { name: "ANTHROPIC_BASE_URL", value: "https://relay.example.com", sensitive: false },
       { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-new", sensitive: true },
+      { name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", value: "1", sensitive: false },
     ]);
   });
 
@@ -386,7 +387,10 @@ describe("applyCliRelayEnvironment invariants", () => {
       fc.assert(
         fc.property(arbitraryVariables, arbitraryDraft, (existing, draft) => {
           const applied = applyCliRelayEnvironment(driver, existing, draft);
-          const reserved = reservedNames(names);
+          const reserved =
+            driver === CLAUDE
+              ? new Set<string>(CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES)
+              : reservedNames(names);
           const expectedOthers = uniqueByName(
             existing.filter((entry) => !reserved.has(entry.name)),
           );
@@ -654,6 +658,8 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
       { name: "CLAUDE_CODE_SUBAGENT_MODEL", value: "deepseek-flash", sensitive: false },
       { name: "CLAUDE_CODE_EFFORT_LEVEL", value: "max", sensitive: false },
       { name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "786432", sensitive: false },
+      { name: "API_TIMEOUT_MS", value: "600000", sensitive: false },
+      { name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", value: "1", sensitive: false },
     ]);
   });
 
@@ -773,11 +779,16 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
     );
   });
 
-  it("strips all managed variables when the Base URL is cleared while preserving non-relay vars", () => {
+  it("strips managed relay variables when the Base URL is cleared, keeping non-relay vars and custom timeout/traffic overrides", () => {
     const proxy = variable("HTTP_PROXY", "http://proxy.local:8080", false);
     const custom = variable("MY_FLAG", "1", false);
     const managed = CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES.map((name, index) =>
       variable(name, `value-${index}`, name.includes("TOKEN") || name.includes("API_KEY")),
+    );
+    const customOverrides = managed.filter(
+      (entry) =>
+        entry.name === "API_TIMEOUT_MS" ||
+        entry.name === "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     );
     const existing = [proxy, ...managed, custom];
 
@@ -787,7 +798,7 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
       keepExistingSecret: false,
       models: deepSeekModels,
     });
-    expect(cleared).toStrictEqual([proxy, custom]);
+    expect(cleared).toStrictEqual([proxy, custom, ...customOverrides]);
 
     const kept = applyCliRelayEnvironment(CLAUDE, existing, {
       baseUrl: "",
@@ -818,7 +829,94 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
       proxy,
       custom,
       { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-only", sensitive: true },
+      ...customOverrides,
     ]);
+  });
+
+  it("emits DeepSeek timeout and relay traffic defaults, keeps custom overrides, and strips defaults when leaving DeepSeek", () => {
+    const relayDraft = (baseUrl: string) => ({ baseUrl, apiKey: "sk", keepExistingSecret: false });
+    const valueOf = (
+      applied: ReadonlyArray<EnvironmentVariable>,
+      name: "API_TIMEOUT_MS" | "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    ) => applied.find((entry) => entry.name === name)?.value;
+
+    const deepSeek = applyCliRelayEnvironment(
+      CLAUDE,
+      [],
+      relayDraft("https://api.deepseek.com/anthropic"),
+    );
+    expect(valueOf(deepSeek, "API_TIMEOUT_MS")).toBe("600000");
+    expect(valueOf(deepSeek, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toBe("1");
+
+    const leftDeepSeek = applyCliRelayEnvironment(
+      CLAUDE,
+      deepSeek,
+      relayDraft("https://relay.example.com"),
+    );
+    expect(valueOf(leftDeepSeek, "API_TIMEOUT_MS")).toBeUndefined();
+    expect(valueOf(leftDeepSeek, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toBe("1");
+
+    const customized = [
+      variable("API_TIMEOUT_MS", "300000", false),
+      variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0", false),
+    ];
+    for (const baseUrl of ["https://api.deepseek.com/anthropic", "https://relay.example.com", ""]) {
+      const applied = applyCliRelayEnvironment(CLAUDE, customized, relayDraft(baseUrl));
+      expect(valueOf(applied, "API_TIMEOUT_MS")).toBe("300000");
+      expect(valueOf(applied, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toBe("0");
+    }
+
+    const cleared = applyCliRelayEnvironment(CLAUDE, deepSeek, relayDraft(""));
+    expect(valueOf(cleared, "API_TIMEOUT_MS")).toBeUndefined();
+    expect(valueOf(cleared, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toBeUndefined();
+  });
+
+  it("∀ base URL switches keep timeout/traffic defaults consistent and idempotent", () => {
+    const baseUrls = [
+      "https://api.deepseek.com/anthropic",
+      "https://relay.example.com",
+      "",
+    ] as const;
+    const optionalVariable = (name: string, values: ReadonlyArray<string>) =>
+      fc.option(
+        fc.constantFrom(...values).map((value) => variable(name, value, false)),
+        { nil: undefined },
+      );
+
+    fc.assert(
+      fc.property(
+        arbitraryVariables,
+        optionalVariable("API_TIMEOUT_MS", ["600000", "300000", "900000"]),
+        optionalVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ["1", "0", "true"]),
+        fc.array(fc.constantFrom(...baseUrls), { minLength: 1, maxLength: 4 }),
+        (others, timeout, traffic, switches) => {
+          let current: ReadonlyArray<EnvironmentVariable> = [
+            ...others.filter((entry) => !entry.name.startsWith("ANTHROPIC_")),
+            ...(timeout === undefined ? [] : [timeout]),
+            ...(traffic === undefined ? [] : [traffic]),
+          ];
+          const customTimeout = timeout?.value === "600000" ? undefined : timeout?.value;
+          for (const baseUrl of switches) {
+            const draft = { baseUrl, apiKey: "", keepExistingSecret: true };
+            current = applyCliRelayEnvironment(CLAUDE, current, draft);
+            const valueOf = (name: string) => current.find((entry) => entry.name === name)?.value;
+
+            const expectedTimeout =
+              customTimeout ?? (isDeepSeekClaudeRelayUrl(baseUrl) ? "600000" : undefined);
+            expect(valueOf("API_TIMEOUT_MS")).toBe(expectedTimeout);
+            const expectedTraffic =
+              baseUrl.length > 0
+                ? (traffic?.value ?? "1")
+                : traffic?.value === "1"
+                  ? undefined
+                  : traffic?.value;
+            expect(valueOf("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toBe(expectedTraffic);
+            expect(applyCliRelayEnvironment(CLAUDE, current, draft)).toStrictEqual(current);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 
   it("handles explicit effort/compact overrides and cleans stale DeepSeek values when leaving DeepSeek", () => {
@@ -947,6 +1045,13 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
       .map((entries) => entries.filter((entry) => entry.name !== "ANTHROPIC_BASE_URL"));
     const managedArbitrary = fc.constantFrom(...CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES);
     const managedSet = new Set<string>(CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES);
+    // 清除中转后仅凭据与用户自定义的超时/流量开关可留存（managed-* 取值都不是默认值）。
+    const keptOnClear = new Set([
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "API_TIMEOUT_MS",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    ]);
 
     fc.assert(
       fc.property(
@@ -971,20 +1076,10 @@ describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
 
           if (draft.baseUrl.trim().length === 0) {
             expect(
-              applied
-                .slice(expectedOthers.length)
-                .every(
-                  (entry) =>
-                    entry.name === "ANTHROPIC_AUTH_TOKEN" || entry.name === "ANTHROPIC_API_KEY",
-                ),
+              applied.slice(expectedOthers.length).every((entry) => keptOnClear.has(entry.name)),
             ).toBe(true);
             expect(
-              applied.some(
-                (entry) =>
-                  managedSet.has(entry.name) &&
-                  entry.name !== "ANTHROPIC_AUTH_TOKEN" &&
-                  entry.name !== "ANTHROPIC_API_KEY",
-              ),
+              applied.some((entry) => managedSet.has(entry.name) && !keptOnClear.has(entry.name)),
             ).toBe(false);
           } else {
             expect(applied.some((entry) => entry.name === "ANTHROPIC_BASE_URL")).toBe(true);

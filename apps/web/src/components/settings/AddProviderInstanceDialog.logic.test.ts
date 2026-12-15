@@ -649,7 +649,7 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
 });
 
 describe("single-step quick relay config and environment", () => {
-  it("builds the DeepSeek Claude Code instance in one step with models metadata and 9 env vars", () => {
+  it("builds the DeepSeek Claude Code instance in one step with models metadata and 11 env vars", () => {
     const selectedModels = [" deepseek-flash[1m] ", "deepseek-flash", "deepseek-v4-pro"];
     const config = buildCreateProviderInstanceConfig(
       claudeAgent,
@@ -687,6 +687,8 @@ describe("single-step quick relay config and environment", () => {
       { name: "CLAUDE_CODE_SUBAGENT_MODEL", value: "deepseek-flash", sensitive: false },
       { name: "CLAUDE_CODE_EFFORT_LEVEL", value: "max", sensitive: false },
       { name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "786432", sensitive: false },
+      { name: "API_TIMEOUT_MS", value: "600000", sensitive: false },
+      { name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", value: "1", sensitive: false },
     ]);
     expect(
       buildCreateProviderInstanceEnvironment(
@@ -904,6 +906,7 @@ describe("buildCreateProviderInstanceEnvironment", () => {
     ).toEqual([
       { name: "ANTHROPIC_BASE_URL", value: "https://relay.example.com", sensitive: false },
       { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-ant", sensitive: true },
+      { name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", value: "1", sensitive: false },
     ]);
     expect(buildCreateProviderInstanceEnvironment(codex, undefined, "", "sk-openai")).toEqual([
       { name: "OPENAI_API_KEY", value: "sk-openai", sensitive: true },

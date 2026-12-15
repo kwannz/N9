@@ -1,18 +1,21 @@
-// 职责：用示例与 fast-check 属性测试固化提供方实例卡片的纯逻辑（环境变量与原子实例补丁）。
+// 职责：用示例与 fast-check 属性测试固化提供方实例卡片的纯逻辑（环境变量、原子实例补丁与模型展示顺序）。
 // 边界：只测 ProviderInstanceCard 导出的纯函数，不挂载 React、不触网、不读写真实实例数据。
-// 不变量：原子更新保留其余顶层字段与 config 兄弟键；环境变量过滤空名且空结果省略 environment 键。
+// 不变量：原子更新保留其余顶层字段与 config 兄弟键；环境变量过滤空名且空结果省略 environment 键；
+// 模型展示保持服务端顺序与 isDefault，本地自定义元数据只合并到服务端自定义模型上。
 import {
   ProviderDriverKind,
   SecretProviderId,
   type ModelCapabilities,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type ServerProviderModel,
 } from "@t4tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderRelaySyncInstanceUpdate,
+  deriveProviderModelsForDisplay,
   nextProviderEnvironmentWithFieldSecret,
   nextProviderEnvironmentWithFieldValue,
 } from "./ProviderInstanceCard";
@@ -404,6 +407,153 @@ describe("buildProviderRelaySyncInstanceUpdate", () => {
           expect(atomic).toEqual(environmentThenModels);
         },
       ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("deriveProviderModelsForDisplay", () => {
+  const liveModel = (
+    slug: string,
+    isCustom: boolean,
+    extra: Partial<ServerProviderModel> = {},
+  ): ServerProviderModel => ({ slug, name: slug, isCustom, capabilities: null, ...extra });
+  const thinking: ModelCapabilities = {
+    optionDescriptors: [{ id: "thinking", label: "Thinking", type: "boolean" }],
+  };
+
+  it("keeps a server-prioritized default custom model first and merges local name and window", () => {
+    const models = deriveProviderModelsForDisplay({
+      liveModels: [
+        liveModel("deepseek-flash[1m]", true, { isDefault: true, capabilities: thinking }),
+        liveModel("claude-opus-4-6", false),
+        liveModel("claude-sonnet-4-5", false),
+      ],
+      customModels: [
+        {
+          slug: "deepseek-flash[1m]",
+          name: "DeepSeek Flash 1M",
+          capabilities: null,
+          contextWindow: 1_000_000,
+        },
+        { slug: "deepseek-v4-pro", name: "deepseek-v4-pro", capabilities: null },
+      ],
+    });
+
+    expect(models).toEqual([
+      {
+        slug: "deepseek-flash[1m]",
+        name: "DeepSeek Flash 1M",
+        isCustom: true,
+        isDefault: true,
+        capabilities: thinking,
+        contextWindow: 1_000_000,
+      },
+      { slug: "deepseek-v4-pro", name: "deepseek-v4-pro", isCustom: true, capabilities: null },
+      liveModel("claude-opus-4-6", false),
+      liveModel("claude-sonnet-4-5", false),
+    ]);
+  });
+
+  it("keeps server-only custom models, leaves built-ins untouched, and appends pending models", () => {
+    const models = deriveProviderModelsForDisplay({
+      liveModels: [liveModel("claude-opus-4-6", false), liveModel("from-settings", true)],
+      customModels: [
+        { slug: "claude-opus-4-6", name: "Renamed", capabilities: thinking },
+        { slug: "pending", name: "Pending", capabilities: null, contextWindow: 32_000 },
+      ],
+    });
+
+    expect(models).toEqual([
+      liveModel("claude-opus-4-6", false),
+      liveModel("from-settings", true),
+      {
+        slug: "pending",
+        name: "Pending",
+        isCustom: true,
+        capabilities: null,
+        contextWindow: 32_000,
+      },
+    ]);
+    expect(
+      deriveProviderModelsForDisplay({ liveModels: undefined, customModels: [] }),
+    ).toStrictEqual([]);
+  });
+
+  const SLUG_POOL = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"] as const;
+  const arbitraryLiveModels: fc.Arbitrary<ReadonlyArray<ServerProviderModel>> = fc
+    .uniqueArray(fc.constantFrom(...SLUG_POOL), { maxLength: SLUG_POOL.length })
+    .chain((slugs) =>
+      fc.tuple(
+        ...slugs.map((slug) =>
+          fc
+            .record({
+              isCustom: fc.boolean(),
+              isDefault: fc.constantFrom<boolean | undefined>(undefined, true, false),
+              capabilities: fc.oneof(
+                fc.constant<ModelCapabilities | null>(null),
+                arbitraryCapabilities,
+              ),
+            })
+            .map(({ isCustom, isDefault, capabilities }) =>
+              liveModel(slug, isCustom, {
+                capabilities,
+                ...(isDefault === undefined ? {} : { isDefault }),
+              }),
+            ),
+        ),
+      ),
+    );
+  const arbitraryLocalModels: fc.Arbitrary<ReadonlyArray<CustomModelWithWindow>> = fc.uniqueArray(
+    arbitraryModel.chain((model) =>
+      fc.constantFrom(...SLUG_POOL).map((slug) => ({ ...model, slug })),
+    ),
+    { maxLength: SLUG_POOL.length, selector: (model) => model.slug },
+  );
+
+  it("∀ server lists keep server order and isDefault, merge local metadata, and place pending models", () => {
+    fc.assert(
+      fc.property(arbitraryLiveModels, arbitraryLocalModels, (liveModels, customModels) => {
+        const models = deriveProviderModelsForDisplay({ liveModels, customModels });
+        const liveSlugs = new Set(liveModels.map((model) => model.slug));
+        const localBySlug = new Map(customModels.map((entry) => [entry.slug, entry] as const));
+        const pending = customModels.filter((entry) => !liveSlugs.has(entry.slug));
+
+        expect(models.length).toBe(liveModels.length + pending.length);
+        expect(
+          models.filter((model) => liveSlugs.has(model.slug)).map((model) => model.slug),
+        ).toEqual(liveModels.map((model) => model.slug));
+        for (const live of liveModels) {
+          const shown = models.find((model) => model.slug === live.slug)!;
+          const local = localBySlug.get(live.slug);
+          expect(shown.isDefault).toBe(live.isDefault);
+          expect(shown.isCustom).toBe(live.isCustom);
+          if (local === undefined || !live.isCustom) {
+            expect(shown).toBe(live);
+          } else {
+            expect(shown.name).toBe(local.name);
+            expect(shown.capabilities).toEqual(local.capabilities ?? live.capabilities);
+            expect(shown.contextWindow).toBe(local.contextWindow);
+          }
+        }
+
+        const pendingSlugs = new Set(pending.map((entry) => entry.slug));
+        const pendingIndexes = models.flatMap((model, index) =>
+          pendingSlugs.has(model.slug) ? [index] : [],
+        );
+        expect(models.filter((model) => pendingSlugs.has(model.slug)).map((m) => m.slug)).toEqual(
+          pending.map((entry) => entry.slug),
+        );
+        expect(
+          models.filter((model) => pendingSlugs.has(model.slug)).every((model) => model.isCustom),
+        ).toBe(true);
+        const firstBuiltIn = models.findIndex((model) => !model.isCustom);
+        if (liveModels[0]?.isCustom === true && firstBuiltIn >= 0) {
+          expect(pendingIndexes.every((index) => index < firstBuiltIn)).toBe(true);
+        } else {
+          expect(pendingIndexes.every((index) => index >= liveModels.length)).toBe(true);
+        }
+      }),
       { numRuns: 250 },
     );
   });

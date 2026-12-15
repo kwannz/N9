@@ -18933,7 +18933,6 @@
   "e7bfb59665bf087a": "Lämna API-nyckeln tom för att behålla den sparade.",
   "32fe8f15072fda2e": "Behåll sparad API-nyckel",
   "ca4fadb0f9c2acc1": "Rensa sparad API-nyckel",
-  "dc3a2eb989107c35": "Spara slutpunkt",
   "63073a9884e1b852": "Ingen slutpunkts-URL är sparad på den här instansen ännu.",
   "f359b98e08101146": "Tillfällig API-nyckel",
   "f60668b2d2684b11": "Används bara för den här hämtningen och sparas inte. Lämna tomt för att använda instansens sparade API-nyckel.",

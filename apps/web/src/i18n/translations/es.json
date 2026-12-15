@@ -19032,7 +19032,6 @@
   "e7bfb59665bf087a": "Deja la clave API vacía para conservar la guardada.",
   "32fe8f15072fda2e": "Conservar la clave API guardada",
   "ca4fadb0f9c2acc1": "Borrar la clave API guardada",
-  "dc3a2eb989107c35": "Guardar endpoint",
   "63073a9884e1b852": "Aún no hay una URL de punto de conexión guardada en esta instancia.",
   "f359b98e08101146": "Clave API temporal",
   "f60668b2d2684b11": "Se usa solo para esta consulta y no se guarda. Déjalo vacío para usar la clave API guardada de la instancia.",
