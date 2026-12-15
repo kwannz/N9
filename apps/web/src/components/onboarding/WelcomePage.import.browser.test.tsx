@@ -51,6 +51,11 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  openCommandPalette: vi.fn(),
+}));
+
+vi.mock(import("../../commandPaletteBus"), () => ({
+  openCommandPalette: state.openCommandPalette,
 }));
 
 vi.mock(import("@t4tools/client-runtime/state/session"), async (original) => {
@@ -360,6 +365,7 @@ function setup() {
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
   state.onDone.mockReset();
+  state.openCommandPalette.mockReset();
   state.scan.mockReset();
   state.refreshScan.mockReset();
   state.waitForProject.mockReset().mockImplementation(waitForRecordedProject);
@@ -422,6 +428,28 @@ it("completes accepted imports when permission is revoked after the final server
   expect(state.importThreads).toHaveBeenCalledOnce();
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
   expect(state.onDone).toHaveBeenCalledOnce();
+});
+
+it("starts a 0→1 project only after finishing onboarding lands", async () => {
+  using _now = setup();
+  const landed = deferred<void>();
+  const order: string[] = [];
+  state.onDone.mockImplementationOnce(async () => {
+    order.push("onDone");
+    await landed.promise;
+  });
+  state.openCommandPalette.mockImplementation(() => order.push("openCommandPalette"));
+  await using _screen = await mountWelcome();
+
+  await click("New 0→1 project");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.openCommandPalette).not.toHaveBeenCalled();
+
+  await act(async () => landed.resolve());
+  await vi.waitFor(() =>
+    expect(state.openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" }),
+  );
+  expect(order).toEqual(["onDone", "openCommandPalette"]);
 });
 
 it("waits for a ready agent to start, and Start without an agent still finishes setup", async () => {

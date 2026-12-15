@@ -27,7 +27,7 @@ import {
 } from "@t4tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t4tools/shared/inlineSkills";
 
-import type { ComposerTrigger } from "../../composer-logic";
+import type { ComposerSlashCommand, ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
@@ -59,11 +59,38 @@ import {
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
 import { useSavedWorkflowCommands } from "./dynamicWorkflowCommands";
+import { PROCESS_COMMAND_ENTRIES } from "./processCommand";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+
+function describeProcessCommand(
+  command: ComposerSlashCommand,
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (command) {
+    case "investigate":
+      return gt`Investigate a problem and report what caused it`;
+    case "bug-fix":
+      return gt`Find the cause and fix a bug`;
+    case "feature":
+      return gt`Plan and build a new feature`;
+    case "refactor":
+      return gt`Restructure code without changing behavior`;
+    case "perf":
+      return gt`Find and fix a performance problem`;
+    case "prototype":
+      return gt`Prototype an idea quickly`;
+    case "figure-it-out":
+      return gt`Work out the right approach for an unclear task`;
+    case "greenfield":
+      return gt`Create a new 0→1 project`;
+    default:
+      return gt`Run process command`;
+  }
+}
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -87,6 +114,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  workflowsEnabled = false,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -111,6 +139,7 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  readonly workflowsEnabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -284,6 +313,18 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(workflowsEnabled
+          ? PROCESS_COMMAND_ENTRIES.map((entry) => {
+              const command = entry.command.slice(1) as ComposerSlashCommand;
+              return {
+                id: `slash:${command}`,
+                type: "slash-command" as const,
+                command,
+                label: entry.command,
+                description: describeProcessCommand(command, gt),
+              };
+            })
+          : []),
         ...(sideChatAvailable
           ? ([
               {

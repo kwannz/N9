@@ -97,6 +97,7 @@ import {
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
+import { openCommandPalette } from "../../commandPaletteBus";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
@@ -291,6 +292,14 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+  const startNewZeroToOneProject = async () => {
+    keepChoicesRef.current =
+      scans.some((scan) => scan.data === null) ||
+      (!projectsOpen && projectImport.selected.length > 0);
+    const finished = await finish();
+    if (!finished) return;
+    openCommandPalette({ open: "add-project" });
+  };
 
   return (
     <SidebarInset
@@ -339,6 +348,11 @@ export function WelcomePage({
                 </span>
               )}
               <div className="flex items-center gap-3">
+                {agentReady && !isImporting ? (
+                  <Button variant="outline" onClick={() => void startNewZeroToOneProject()}>
+                    <T>New 0→1 project</T>
+                  </Button>
+                ) : null}
                 {agentReady ? null : (
                   <InlineButton tone="muted" disabled={isImporting} onClick={start}>
                     <T>Start without an agent</T>

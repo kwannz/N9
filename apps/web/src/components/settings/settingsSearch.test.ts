@@ -1,6 +1,9 @@
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
 
+import { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.logic";
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
@@ -208,5 +211,160 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("finds process mode, model, and role model settings in environment and project scopes", () => {
+    for (const id of [
+      "process-mode-default",
+      "process-requirements-model",
+      "process-builder-model",
+      "process-interrogate-model",
+      "process-role-models",
+    ] as const) {
+      expect(searchSettings(id.replaceAll("-", " ")).some((item) => item.id === id)).toBe(true);
+      const target = getSettingsSearchTargetScope(id);
+      expect(target?.scope).toBe("project-defaults");
+      for (const scope of ["environment", "all", "project", "checkout"] as const) {
+        expect(isSettingsSearchScopeAvailable(target?.scope ?? null, scope)).toBe(true);
+      }
+    }
+  });
+});
+
+function providerWithTextGeneration(input: {
+  readonly instanceId: string;
+  readonly supportsTextGeneration?: boolean;
+  readonly models: ReadonlyArray<{
+    readonly slug: string;
+    readonly supportsTextGeneration?: boolean;
+  }>;
+}): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(input.instanceId),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    ...(input.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: input.supportsTextGeneration }),
+    models: input.models.map((model) => ({
+      slug: model.slug,
+      name: model.slug,
+      isCustom: false,
+      capabilities: {},
+      ...(model.supportsTextGeneration === undefined
+        ? {}
+        : { supportsTextGeneration: model.supportsTextGeneration }),
+    })),
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+describe("getRequirementsRoutingUnsupportedReason", () => {
+  it("reports provider and model flags that disable one-shot text routing", () => {
+    const reason = "unsupported";
+    const instanceId = ProviderInstanceId.make("kiro");
+    const model = "kiro-model";
+    expect(
+      getRequirementsRoutingUnsupportedReason(
+        {
+          providersByEnvironment: [
+            [
+              providerWithTextGeneration({
+                instanceId,
+                supportsTextGeneration: false,
+                models: [{ slug: model }],
+              }),
+            ],
+          ],
+          instanceId,
+          model,
+        },
+        reason,
+      ),
+    ).toBe(reason);
+    expect(
+      getRequirementsRoutingUnsupportedReason(
+        {
+          providersByEnvironment: [
+            [
+              providerWithTextGeneration({
+                instanceId,
+                models: [{ slug: model, supportsTextGeneration: false }],
+              }),
+            ],
+          ],
+          instanceId,
+          model,
+        },
+        reason,
+      ),
+    ).toBe(reason);
+    expect(
+      getRequirementsRoutingUnsupportedReason(
+        {
+          providersByEnvironment: [
+            [
+              providerWithTextGeneration({
+                instanceId,
+                models: [{ slug: model, supportsTextGeneration: true }],
+              }),
+            ],
+          ],
+          instanceId,
+          model,
+        },
+        reason,
+      ),
+    ).toBeNull();
+  });
+
+  it("rejects exactly when any target environment disables the provider or model", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            providerSupported: fc.option(fc.boolean(), { nil: null }),
+            modelSupported: fc.option(fc.boolean(), { nil: null }),
+          }),
+          { maxLength: 4 },
+        ),
+        (environments) => {
+          const instanceId = ProviderInstanceId.make("p");
+          const reason = "unsupported";
+          const providersByEnvironment = environments.map((environment) => [
+            providerWithTextGeneration({
+              instanceId,
+              ...(environment.providerSupported === null
+                ? {}
+                : { supportsTextGeneration: environment.providerSupported }),
+              models: [
+                {
+                  slug: "m",
+                  ...(environment.modelSupported === null
+                    ? {}
+                    : { supportsTextGeneration: environment.modelSupported }),
+                },
+              ],
+            }),
+          ]);
+          const expected = environments.some(
+            (environment) =>
+              environment.providerSupported === false || environment.modelSupported === false,
+          );
+          expect(
+            getRequirementsRoutingUnsupportedReason(
+              { providersByEnvironment, instanceId, model: "m" },
+              reason,
+            ),
+          ).toBe(expected ? reason : null);
+        },
+      ),
+    );
   });
 });

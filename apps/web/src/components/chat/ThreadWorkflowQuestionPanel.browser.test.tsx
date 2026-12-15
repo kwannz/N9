@@ -188,6 +188,28 @@ describe("ThreadWorkflowQuestionPanel", () => {
     );
   });
 
+  it("marks the panel for composer focus handoff and exposes a focusable choice", async () => {
+    setup();
+    state.liveSnapshot = {
+      workflows: [],
+      runs: [run("run-1")],
+      questions: [
+        question("run-1", { title: "Approve?", choices: ["Approve", "Revise"] }, "plan", 1),
+      ],
+    };
+    await using screen = await render(
+      <ThreadWorkflowQuestionPanel environmentId={environmentId} threadId={threadId} />,
+    );
+    const panel = screen.container.querySelector<HTMLElement>(
+      '[data-testid="workflow-question-panel"]',
+    );
+    expect(panel).not.toBeNull();
+    expect(panel?.getAttribute("data-thread-workflow-question")).toBe("true");
+    const approve = screen.getByRole("button", { name: "Approve" }).element() as HTMLButtonElement;
+    approve.focus();
+    expect(document.activeElement).toBe(approve);
+  });
+
   it("requires a non-empty reason for a requireReason choice before submitting", async () => {
     setup();
     state.liveSnapshot = {

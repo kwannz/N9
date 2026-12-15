@@ -18,7 +18,6 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useDynamicWorkflowKeywordEnabled,
   useWorkflowEnvironmentIds,
@@ -70,10 +69,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t4tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t4tools/client-runtime/connection";
-import {
-  composerProcessStartPlan,
-  selectThreadWorkflowQuestions,
-} from "@t4tools/client-runtime/workflows";
+import { selectThreadWorkflowQuestions } from "@t4tools/client-runtime/workflows";
 import { settlePromise, squashAtomCommandFailure } from "@t4tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -151,7 +147,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
-import { readProcessCommandEntry } from "./processCommand";
+import { PROCESS_COMMAND_ENTRIES, readProcessCommandEntry } from "./processCommand";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -638,6 +634,20 @@ export const hasActiveProcessRun = (
 ): boolean =>
   runs?.some((run) => run.workflow.startsWith("process-") && run.endedAt === null) === true;
 
+/** A pending workflow question owns the thread's next answer; foreground sends wait for it. */
+export const isBlockedByPendingWorkflowQuestion = (input: {
+  readonly pendingUserInputCount: number;
+  readonly workflowsEnabled: boolean;
+  readonly activeThreadId: ThreadId | null;
+  readonly workflowQuestionCount: number;
+  readonly submissionIntent: ComposerSubmissionIntent;
+}): boolean =>
+  input.pendingUserInputCount === 0 &&
+  input.workflowsEnabled &&
+  input.activeThreadId !== null &&
+  input.workflowQuestionCount > 0 &&
+  input.submissionIntent !== "background";
+
 // Component-local cursor clamp cache: avoids re-tokenizing unchanged prompts on caret moves
 // and reuses already-bounded selections emitted by the Tiptap editor on edits.
 function createPromptCursorClamper() {
@@ -808,7 +818,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
   const workflowsEnabled = useWorkflowEnvironmentIds().includes(environmentId);
   const ultracodeKeywordEnabled = useDynamicWorkflowKeywordEnabled(environmentId);
   // A thread runs at most one process. The header's indicator reads the same atom, so this adds
@@ -855,6 +864,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? heldRequestIds.has(incomingPendingUserInputs[0].requestId)
     : false;
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
+  const hasBlockingWorkflowQuestion =
+    pendingUserInputs.length === 0 &&
+    workflowsEnabled &&
+    activeThreadId !== null &&
+    threadWorkflowQuestions.length > 0;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
@@ -1505,6 +1519,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    workflowsEnabled,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -1593,6 +1608,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
+    hasBlockingWorkflowQuestion ||
     noProviderAvailable ||
     projectSelectionRequired ||
     environmentUnavailable !== null ||
@@ -2405,8 +2421,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
-    (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (activePendingProgress
+      ? attachmentBlockReason
+      : (sendDisabledReason ??
+        (hasBlockingWorkflowQuestion
+          ? gt`Answer the workflow question above before sending a new message.`
+          : null))) ?? (speechInput.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
@@ -2553,6 +2573,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           trigger.rangeEnd,
           `/${item.command} `,
           { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
+        );
+        if (applied) setComposerHighlightedItemId(null);
+        return;
+      }
+      if (PROCESS_COMMAND_ENTRIES.some((entry) => entry.command === `/${item.command}`)) {
+        if (trigger.kind !== "slash-command") return;
+        const replacement = `/${item.command} `;
+        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          replacementRangeEnd,
+          replacement,
+          {
+            expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+          },
         );
         if (applied) setComposerHighlightedItemId(null);
         return;
@@ -2887,6 +2926,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    if (
+      isBlockedByPendingWorkflowQuestion({
+        pendingUserInputCount: pendingUserInputs.length,
+        workflowsEnabled,
+        activeThreadId,
+        workflowQuestionCount: threadWorkflowQuestions.length,
+        submissionIntent: submissionIntent ?? "foreground",
+      })
+    ) {
+      event?.preventDefault();
+      setComposerSubmissionError(
+        gt`Answer the workflow question above before sending a new message.`,
+      );
+      composerFormRef.current
+        ?.querySelector<HTMLElement>(
+          '[data-testid="workflow-question-panel"] button:not(:disabled), [data-testid="workflow-question-panel"] textarea:not(:disabled), [data-testid="workflow-question-panel"] input:not(:disabled), [data-testid="workflow-question-panel"] a[href]',
+        )
+        ?.focus();
+      return false;
+    }
     // 服务端 process/router.ts 负责路由决策；composer 先挡住没有任务的空命令，
     // 否则 `/bug-fix` 会被当普通消息发出去而看不出缺了什么。
     const processCommand = readProcessCommandEntry(promptRef.current);
@@ -2911,32 +2970,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       return false;
     }
-    // A draft thread has no id until the send creates it, so the process starts only in an
-    // existing thread; the message there keeps today's behavior and names no playbook.
-    const processPlan =
-      processCommand !== undefined &&
-      submissionIntent !== "background" &&
-      activePendingProgress === null
-        ? composerProcessStartPlan({
-            route: processCommand.route,
-            threadId: activeThreadId,
-            isDraftThread: routeKind === "draft",
-            isEditingQueuedMessage,
-            workflowsEnabled,
-            idempotencyKey:
-              activeThreadId === null
-                ? `process:${randomUUID()}`
-                : `${activeThreadId}:${randomUUID()}`,
-          })
-        : undefined;
-    let sent: void | Promise<unknown> = undefined;
     const submission = submitComposerDraft({
       prompt: promptRef.current,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        sent = onSend(
+        onSend(
           sendEvent,
           dispatchMode ??
             resolveComposerDispatchMode({
@@ -2959,26 +2999,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     }
     if (!submission.didDispatch) return false;
-    // The message goes first: the phase's first queue step then waits behind its turn instead of
-    // racing it. The composer's send is async, so wait for the turn to be accepted before starting.
-    if (processPlan !== undefined) {
-      void Promise.resolve(sent)
-        .then(async () => {
-          // A send the provider refused, or one that threw, did not put the task in the
-          // thread; starting a process on top of it would run phases with nothing to do.
-          if (providerInputRejectedRef.current) return;
-          const result = await startWorkflow({ environmentId, input: processPlan });
-          if (result._tag === "Failure") {
-            const error = squashAtomCommandFailure(result);
-            toastManager.add({
-              type: "error",
-              title: gt`Could not start the process`,
-              description: error instanceof Error ? error.message : gt`An error occurred.`,
-            });
-          }
-        })
-        .catch(() => undefined);
-    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
