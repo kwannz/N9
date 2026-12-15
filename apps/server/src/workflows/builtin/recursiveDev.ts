@@ -30,6 +30,14 @@ const ModelRef = Schema.Struct({
   vendor: Schema.NonEmptyString,
   instanceId: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
+  options: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        value: Schema.Union([Schema.String, Schema.Boolean]),
+      }),
+    ),
+  ),
 });
 export type ModelRef = typeof ModelRef.Type;
 
@@ -360,7 +368,11 @@ export const allocateBudget = (budget: number, count: number): ReadonlyArray<num
   return Array.from({ length: accepted }, (_, index) => each + (index < extra ? 1 : 0));
 };
 
-const modelOf = (ref: ModelRef) => ({ instanceId: ref.instanceId, model: ref.model });
+const modelOf = (ref: ModelRef) => ({
+  instanceId: ref.instanceId,
+  model: ref.model,
+  ...(ref.options !== undefined && ref.options.length > 0 ? { options: ref.options } : {}),
+});
 
 /** 多个裁决合成任务裁决：任一 NOT VERIFIED 即失败，全 VERIFIED 才通过，否则是缺口。 */
 export const combineVerdicts = (verdicts: ReadonlyArray<Verdict>): Verdict =>

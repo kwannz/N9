@@ -6,6 +6,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 
 import type { ApprovedSpec } from "../../process/clarifySpec.ts";
@@ -19,11 +20,13 @@ import { WorkflowStop } from "../../workflow.ts";
 import type { UltracodeArenaSummary } from "../../process/ultracode.ts";
 import {
   PROCESS_DELIVERY,
+  ProcessPayloadSchema,
   type ArenaInput,
   type PhaseAttempt,
   type PhaseAttemptInput,
   type ProcessExecutor,
   type ProcessPlaybookSpec,
+  clarifySetup,
   interrogationConclusive,
   pauseArrival,
   phaseReturns,
@@ -33,6 +36,8 @@ import {
 } from "./runner.ts";
 import { figureItOut } from "./figureItOut.ts";
 import { perfIssue } from "./perfIssue.ts";
+
+const decodeProcessPayload = Schema.decodeExit(ProcessPayloadSchema);
 
 const returns = phaseReturns(submission({}));
 
@@ -80,6 +85,7 @@ interface FakeState {
   readonly inputs: Array<PhaseAttemptInput>;
   readonly arenaInputs: Array<ArenaInput>;
   readonly verifyInputs: Array<Parameters<ProcessExecutor["verify"]>[0]>;
+  readonly gates: Array<Parameters<ProcessExecutor["decideGate"]>[0]>;
   readonly clarifyTasks: Array<string>;
   attempt: number;
   verify: number;
@@ -94,6 +100,7 @@ const fake = (script: FakeScript) => {
     inputs: [],
     arenaInputs: [],
     verifyInputs: [],
+    gates: [],
     clarifyTasks: [],
     attempt: 0,
     verify: 0,
@@ -146,6 +153,7 @@ const fake = (script: FakeScript) => {
       return Effect.succeed(result);
     },
     decideGate: (input) => {
+      state.gates.push(input);
       const answer =
         script.gateAnswers?.[Math.min(state.gate, script.gateAnswers.length - 1)] ?? "approve";
       state.gate += 1;
@@ -1485,5 +1493,599 @@ it.effect("blocks a revert whose measurements are invalid (P31-b11)", () =>
     );
     assert.isTrue(Exit.isFailure(exit));
     assert.isTrue(state.log.some((line) => line.startsWith("human:human/loop")));
+  }),
+);
+
+const clarifiedSpec: ApprovedSpec = {
+  slug: "process-spec",
+  title: "Process Spec",
+  specMarkdown: "# Process Spec\nBuild the flow.",
+  specPath: "docs/spec/process-spec.md",
+  proposedScripts: [{ id: "test", command: "pnpm test" }],
+  rounds: 0,
+  qaHistory: [],
+};
+
+it("decodes supportsPlanMode and model options on clarifier, builder, stronger and reviewer models", () => {
+  const decoded = decodeProcessPayload({
+    thread: { threadId: "thread-1" },
+    clarifierModel: {
+      instanceId: "claude",
+      model: "claude-opus",
+      supportsPlanMode: true,
+      options: [{ id: "reasoning", value: "high" }],
+    },
+    builderModel: {
+      instanceId: "pi",
+      model: "builder",
+      supportsPlanMode: false,
+      options: [{ id: "fast", value: true }],
+    },
+    strongerModel: {
+      instanceId: "openai",
+      model: "gpt-5",
+      options: [{ id: "effort", value: "max" }],
+    },
+    reviewers: [
+      {
+        vendor: "deepseek",
+        instanceId: "pi",
+        model: "deepseek",
+        options: [{ id: "mode", value: "strict" }],
+      },
+    ],
+  });
+  assert.isTrue(Exit.isSuccess(decoded), JSON.stringify(decoded));
+  if (!Exit.isSuccess(decoded)) return;
+  assert.strictEqual(decoded.value.clarifierModel?.supportsPlanMode, true);
+  assert.strictEqual(decoded.value.builderModel?.supportsPlanMode, false);
+  assert.deepStrictEqual(decoded.value.clarifierModel?.options, [
+    { id: "reasoning", value: "high" },
+  ]);
+  assert.deepStrictEqual(decoded.value.builderModel?.options, [{ id: "fast", value: true }]);
+  assert.deepStrictEqual(decoded.value.strongerModel?.options, [{ id: "effort", value: "max" }]);
+  assert.deepStrictEqual(decoded.value.reviewers?.[0]?.options, [{ id: "mode", value: "strict" }]);
+});
+
+it("clarifySetup prefers existing worktrees and keeps investigations read-only on disk", () => {
+  const workspace = { type: "existing_worktree" as const, worktreePath: "/work/trees/demo" };
+  assert.deepStrictEqual(
+    clarifySetup(
+      { ...payload, workspaceRoot: "/work/root", workspace },
+      { name: "process-feature", phases: [] },
+    ),
+    { workspaceRoot: "/work/trees/demo", writeToDisk: true, workspace },
+  );
+  assert.deepStrictEqual(
+    clarifySetup(
+      { ...payload, workspaceRoot: "/work/root", workspace },
+      { name: "process-investigation", phases: [] },
+    ),
+    { workspaceRoot: "/work/trees/demo", writeToDisk: false, workspace },
+  );
+  assert.deepStrictEqual(
+    clarifySetup(
+      { ...payload, workspaceRoot: "/work/root" },
+      { name: "process-bug-fix", phases: [] },
+    ),
+    { workspaceRoot: "/work/root", writeToDisk: true },
+  );
+});
+
+it("property: clarification setup prefers worktree paths and preserves workspace for arbitrary playbooks", () => {
+  fc.assert(
+    fc.property(
+      fc.option(fc.string({ minLength: 1, maxLength: 30 }), { nil: undefined }),
+      fc.option(fc.string({ minLength: 1, maxLength: 30 }), { nil: undefined }),
+      fc.constantFrom(
+        "process-investigation",
+        "process-feature",
+        "process-bug-fix",
+        "process-refactoring",
+        "process-figure-it-out",
+      ),
+      fc.boolean(),
+      (workspaceRoot, worktreePath, name, hasWorkspace) => {
+        const workspace =
+          !hasWorkspace || worktreePath === undefined
+            ? undefined
+            : { type: "existing_worktree" as const, worktreePath };
+        const setup = clarifySetup(
+          {
+            ...payload,
+            ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+            ...(workspace === undefined ? {} : { workspace }),
+          },
+          { name, phases: [] },
+        );
+        assert.strictEqual(
+          setup.workspaceRoot,
+          workspace === undefined ? workspaceRoot : worktreePath,
+        );
+        assert.strictEqual(setup.writeToDisk, name !== "process-investigation");
+        assert.deepStrictEqual(setup.workspace, workspace);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+it("verificationLaunch merges reviewer options with Ultracode childOptions", () => {
+  const withReviewerOptions = verificationLaunch({
+    ...payload,
+    project: "project-1",
+    runtimeMode: "approval-required",
+    ultracode: true,
+    reviewers: [
+      { vendor: "anthropic", instanceId: "claude", model: "opus" },
+      {
+        vendor: "deepseek",
+        instanceId: "pi",
+        model: "deepseek",
+        options: [{ id: "reasoning", value: "high" }],
+      },
+    ],
+  });
+  assert.deepStrictEqual(withReviewerOptions?.model?.options, [
+    { id: "reasoning", value: "high" },
+    { id: "ultracode", value: true },
+  ]);
+  const withoutUltracode = verificationLaunch({
+    ...payload,
+    project: "project-1",
+    reviewers: [
+      { vendor: "anthropic", instanceId: "claude", model: "opus" },
+      {
+        vendor: "deepseek",
+        instanceId: "pi",
+        model: "deepseek",
+        options: [{ id: "reasoning", value: "high" }],
+      },
+    ],
+  });
+  assert.deepStrictEqual(withoutUltracode?.model?.options, [{ id: "reasoning", value: "high" }]);
+});
+
+it("property: verificationLaunch never drops reviewer options and overlays Ultracode options", () => {
+  const option = fc.record({
+    id: fc.constantFrom("reasoning", "effort", "ultracode"),
+    value: fc.oneof(fc.constantFrom("high", "low"), fc.boolean()),
+  });
+  const uniqueOptions = fc
+    .array(option, { maxLength: 4 })
+    .map((entries) =>
+      entries.filter((entry, i) => entries.findIndex((e) => e.id === entry.id) === i),
+    );
+  fc.assert(
+    fc.property(uniqueOptions, fc.boolean(), (reviewerOptions, ultracode) => {
+      const launch = verificationLaunch({
+        ...payload,
+        project: "project-1",
+        ...(ultracode ? { ultracode: true } : {}),
+        reviewers: [
+          { vendor: "anthropic", instanceId: "claude", model: "opus" },
+          {
+            vendor: "deepseek",
+            instanceId: "pi",
+            model: "deepseek",
+            ...(reviewerOptions.length === 0 ? {} : { options: reviewerOptions }),
+          },
+        ],
+      });
+      const expected = new Map<string, string | boolean>();
+      for (const entry of reviewerOptions) expected.set(entry.id, entry.value);
+      if (ultracode) expected.set("ultracode", true);
+      const expectedOptions = [...expected].map(([id, value]) => ({ id, value }));
+      assert.deepStrictEqual(
+        launch?.model?.options,
+        expectedOptions.length === 0 ? undefined : expectedOptions,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
+it.effect(
+  "wires payload.builderModel into an implementation fresh thread and reuses it later",
+  () =>
+    Effect.gen(function* () {
+      const workspace = { type: "existing_worktree" as const, worktreePath: "/work/trees/demo" };
+      const implementAttempt: PhaseAttempt = {
+        outcome: "done",
+        value: { summary: "Implemented." },
+        thread: { threadId: "builder-thread" },
+      };
+      const reportAttempt: PhaseAttempt = {
+        outcome: "done",
+        value: { summary: "Reported." },
+        thread: { threadId: "builder-thread" },
+      };
+      const { executor, state } = fake({ attempts: [implementAttempt, reportAttempt] });
+      const exit = yield* Effect.exit(
+        runProcess(
+          spec([phase("implement", [{ kind: "schema" }]), phase("report", [{ kind: "schema" }])]),
+          {
+            ...payload,
+            task: "Build the feature.",
+            project: "project-1",
+            runtimeMode: "approval-required",
+            workspace,
+            ultracode: true,
+            builderModel: {
+              instanceId: "pi",
+              model: "builder",
+              options: [{ id: "reasoning", value: "high" }],
+            },
+          },
+          "run-builder-wire",
+          executor,
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+      assert.strictEqual(state.inputs.length, 2);
+      assert.deepStrictEqual(state.inputs[0]?.fresh, {
+        project: "project-1",
+        model: {
+          instanceId: "pi",
+          model: "builder",
+          options: [
+            { id: "reasoning", value: "high" },
+            { id: "ultracode", value: true },
+          ],
+        },
+        runtimeMode: "approval-required",
+        workspace,
+      });
+      assert.isUndefined(state.inputs[1]?.fresh);
+      assert.strictEqual(state.inputs[1]?.thread.threadId, "builder-thread");
+    }),
+);
+
+it.effect("reuses the builder thread for later implementation phases instead of reopening it", () =>
+  Effect.gen(function* () {
+    const first: PhaseAttempt = {
+      outcome: "done",
+      value: { summary: "First phase." },
+      thread: { threadId: "builder-thread" },
+    };
+    const second: PhaseAttempt = {
+      outcome: "done",
+      value: { summary: "Second phase." },
+      thread: { threadId: "builder-thread" },
+    };
+    const { executor, state } = fake({ attempts: [first, second] });
+    const result = yield* runProcess(
+      spec([phase("implement", [{ kind: "schema" }]), phase("fix", [{ kind: "schema" }])]),
+      {
+        ...payload,
+        project: "project-1",
+        runtimeMode: "approval-required",
+        builderModel: { instanceId: "pi", model: "builder" },
+      },
+      "run-builder-reuse",
+      executor,
+    );
+    assert.strictEqual(result.outcome, "completed");
+    assert.strictEqual(state.inputs.length, 2);
+    assert.isDefined(state.inputs[0]?.fresh);
+    assert.isUndefined(state.inputs[1]?.fresh);
+    assert.strictEqual(state.inputs[1]?.thread.threadId, "builder-thread");
+  }),
+);
+
+it.effect("does not wire builderModel for process-investigation", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [
+        { outcome: "done", value: { summary: "Investigated." }, thread: { threadId: "thread-1" } },
+      ],
+    });
+    const result = yield* runProcess(
+      { name: "process-investigation", phases: [phase("implement", [{ kind: "schema" }])] },
+      {
+        ...payload,
+        project: "project-1",
+        runtimeMode: "approval-required",
+        builderModel: { instanceId: "pi", model: "builder" },
+      },
+      "run-builder-investigation",
+      executor,
+    );
+    assert.strictEqual(result.outcome, "completed");
+    assert.isUndefined(state.inputs[0]?.fresh);
+  }),
+);
+
+it.effect(
+  "property: builderModel wiring carries options, runtimeMode and workspace for each mode",
+  () =>
+    Effect.gen(function* () {
+      const samples = fc.sample(
+        fc.record({
+          runtimeMode: fc.constantFrom(
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access",
+          ),
+          worktree: fc.boolean(),
+          ultracode: fc.boolean(),
+          optionValue: fc.oneof(fc.constantFrom("high", "low"), fc.boolean()),
+        }),
+        { numRuns: 10 },
+      );
+      for (const [index, sample] of samples.entries()) {
+        const workspace = sample.worktree
+          ? { type: "existing_worktree" as const, worktreePath: `/work/trees/${index}` }
+          : undefined;
+        const { executor, state } = fake({
+          attempts: [
+            {
+              outcome: "done",
+              value: { summary: "Implemented." },
+              thread: { threadId: `builder-${index}` },
+            },
+          ],
+        });
+        const result = yield* runProcess(
+          spec([phase("implement", [{ kind: "schema" }])]),
+          {
+            ...payload,
+            project: "project-1",
+            runtimeMode: sample.runtimeMode,
+            ultracode: sample.ultracode,
+            ...(workspace === undefined ? {} : { workspace }),
+            builderModel: {
+              instanceId: "pi",
+              model: "builder",
+              options: [{ id: "reasoning", value: sample.optionValue }],
+            },
+          },
+          `run-builder-property-${index}`,
+          executor,
+        );
+        assert.strictEqual(result.outcome, "completed");
+        const expectedOptions = [
+          { id: "reasoning", value: sample.optionValue },
+          ...(sample.ultracode ? [{ id: "ultracode", value: true }] : []),
+        ];
+        assert.deepStrictEqual(state.inputs[0]?.fresh, {
+          project: "project-1",
+          model: { instanceId: "pi", model: "builder", options: expectedOptions },
+          runtimeMode: sample.runtimeMode,
+          ...(workspace === undefined ? {} : { workspace }),
+        });
+      }
+    }),
+);
+
+it.effect("keeps arena reviewers' own options while overlaying Ultracode childOptions", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [verifiedAttempt()],
+      arena: {
+        verdict: "VERIFIED",
+        winner: { index: 0, vendor: "deepseek", commit: "abc1234" },
+        candidates: [{ index: 0, vendor: "deepseek", outcome: "completed", score: 1 }],
+      },
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          ultracode: true,
+          project: "project-1",
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            {
+              vendor: "anthropic",
+              instanceId: "claude",
+              model: "opus",
+              options: [{ id: "reasoning", value: "high" }],
+            },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-arena-options",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit), JSON.stringify(state.log));
+    assert.deepStrictEqual(
+      state.arenaInputs[0]?.reviewers.map((reviewer) => reviewer.options),
+      [
+        [
+          { id: "reasoning", value: "high" },
+          { id: "ultracode", value: true },
+        ],
+        [{ id: "ultracode", value: true }],
+      ],
+    );
+  }),
+);
+
+it.effect("switches to a stronger model with its own options plus Ultracode childOptions", () =>
+  Effect.gen(function* () {
+    const failing: PhaseAttempt = {
+      outcome: "done",
+      value: { summary: "Still failing." },
+      thread: { threadId: "thread-1" },
+    };
+    const { executor, state } = fake({
+      attempts: [failing, failing, failing, verifiedAttempt()],
+      verifications: [
+        {
+          evidence: [{ ref: "src/a.ts:9", exists: true }],
+          reruns: [{ command: "pnpm test", exitCode: 1 }],
+        },
+      ],
+    });
+    const exit = yield* Effect.exit(
+      runProcess(
+        spec([phase("reproduce", [{ kind: "rerun", field: "reproduce", expect: "fails" }])]),
+        {
+          ...payload,
+          project: "project-1",
+          strongerModel: {
+            instanceId: "pi",
+            model: "stronger",
+            options: [{ id: "effort", value: "max" }],
+          },
+          task: "Fix rate limiting.",
+          ultracode: true,
+          workspace: { type: "existing_worktree", worktreePath: "/work/trees/rate-limit" },
+        },
+        "run-escalate-options",
+        executor,
+      ),
+    );
+    assert.isTrue(Exit.isSuccess(exit));
+    const fresh = state.inputs.filter((input) => input.fresh !== undefined);
+    assert.strictEqual(fresh.length, 1);
+    assert.deepStrictEqual(fresh[0]?.fresh?.model.options, [
+      { id: "effort", value: "max" },
+      { id: "ultracode", value: true },
+    ]);
+  }),
+);
+
+it.effect(
+  "after spec approval, human gates auto-approve and confirm/land runs once at the end",
+  () =>
+    Effect.gen(function* () {
+      const { executor, state } = fake({
+        clarify: () => Effect.succeed(clarifiedSpec),
+        attempts: [verifiedAttempt()],
+      });
+      const result = yield* runProcess(
+        spec([phase("approve", [{ kind: "human", ask: { title: "Approve?", kind: "process" } }])]),
+        { ...payload, task: "Build the flow.", runtimeMode: "approval-required" },
+        "run-spec-human",
+        executor,
+      );
+      assert.strictEqual(result.outcome, "completed");
+      assert.isFalse(state.log.some((line) => line.startsWith("gate:gate/")));
+      assert.deepStrictEqual(
+        state.gates.map((gate) => gate.name),
+        ["confirm/land"],
+      );
+      assert.strictEqual(
+        state.gates[0]?.title,
+        "All phases verified. Keep and land these changes?",
+      );
+      assert.deepStrictEqual(state.gates[0]?.choices, ["approve", "reject"]);
+    }),
+);
+
+it.effect(
+  "after spec approval, an inconclusive interrogation gap still falls back to a person",
+  () =>
+    Effect.gen(function* () {
+      const { executor, state } = fake({
+        clarify: () => Effect.succeed(clarifiedSpec),
+        attempts: [verifiedAttempt()],
+        interrogation: {
+          reviewers: 2,
+          vendors: ["anthropic", "deepseek"],
+          findings: 0,
+          verdict: "INCONCLUSIVE",
+          note: "The verifier did not report.",
+        },
+        gateAnswers: ["approve", "approve"],
+      });
+      const result = yield* runProcess(
+        spec([
+          phase("adversarial", [
+            { kind: "human", ask: { title: "Approve?", kind: "process" } },
+            { kind: "interrogate", reviewers: 2 },
+          ]),
+        ]),
+        {
+          ...payload,
+          task: "Build the flow.",
+          runtimeMode: "approval-required",
+          baseRef: "feature/rate-limit",
+          reviewers: [
+            { vendor: "anthropic", instanceId: "claude", model: "opus" },
+            { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          ],
+        },
+        "run-spec-interrogate-gap",
+        executor,
+      );
+      assert.strictEqual(result.outcome, "completed");
+      assert.include(state.log, "gate:gate/adversarial/0/interrogate:approve");
+      assert.isFalse(state.log.some((line) => line.startsWith("gate:gate/adversarial/0/human")));
+      assert.deepStrictEqual(
+        state.gates.map((gate) => gate.name),
+        ["gate/adversarial/0/interrogate", "confirm/land"],
+      );
+    }),
+);
+
+it.effect("rejecting confirm/land stops the process with WorkflowStop", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      clarify: () => Effect.succeed(clarifiedSpec),
+      attempts: [verifiedAttempt()],
+      gateAnswers: ["reject"],
+    });
+    const failure = yield* Effect.flip(
+      runProcess(
+        spec([phase("work", [{ kind: "schema" }])]),
+        { ...payload, task: "Build the flow.", runtimeMode: "approval-required" },
+        "run-confirm-land-reject",
+        executor,
+      ),
+    );
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.include(failure.reason, "The person rejected landing at confirm/land.");
+    assert.deepStrictEqual(
+      state.gates.map((gate) => gate.name),
+      ["confirm/land"],
+    );
+  }),
+);
+
+it.effect("full-access skips confirm/land and auto-approves human gates after clarify", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      clarify: () => Effect.succeed(clarifiedSpec),
+      attempts: [verifiedAttempt()],
+      gateAnswers: ["reject"],
+    });
+    const result = yield* runProcess(
+      spec([phase("approve", [{ kind: "human", ask: { title: "Approve?", kind: "process" } }])]),
+      { ...payload, task: "Build the flow.", runtimeMode: "full-access" },
+      "run-full-access-clear",
+      executor,
+    );
+    assert.strictEqual(result.outcome, "completed");
+    assert.strictEqual(state.gates.length, 0);
+    assert.isFalse(state.log.some((line) => line.startsWith("gate:")));
+  }),
+);
+
+it.effect("process-investigation skips confirm/land even after clarify approval", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      clarify: () => Effect.succeed(clarifiedSpec),
+      attempts: [verifiedAttempt()],
+      gateAnswers: ["reject"],
+    });
+    const result = yield* runProcess(
+      {
+        name: "process-investigation",
+        phases: [
+          phase("approve", [{ kind: "human", ask: { title: "Approve?", kind: "process" } }]),
+        ],
+      },
+      { ...payload, task: "Investigate the flow.", runtimeMode: "approval-required" },
+      "run-investigation-clear",
+      executor,
+    );
+    assert.strictEqual(result.outcome, "completed");
+    assert.strictEqual(state.gates.length, 0);
   }),
 );

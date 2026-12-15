@@ -801,6 +801,66 @@ it.effect("a run waiting on you is listed however many runs started after it", (
   ),
 );
 
+it.effect("keeps every ancestor run listed when a deep child waits past the 500-run limit", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const start = (runId: string, workflow: string, parent?: WorkflowStore.RunParent) =>
+        store.runStarted({
+          runId,
+          workflow,
+          version: 1,
+          engineTag: `${workflow}@1`,
+          idempotencyKey: runId,
+          input: {},
+          ...(parent === undefined ? {} : { parent }),
+        });
+      yield* start("process-root", "process-feature");
+      yield* start("child-run", "recursive-dev", {
+        runId: "process-root",
+        wait: "invoke",
+      });
+      yield* start("grandchild-run", "recursive-dev", {
+        runId: "child-run",
+        wait: "invoke",
+      });
+      yield* store.waitOpened({
+        runId: "grandchild-run",
+        name: "confirm/land",
+        workflow: "recursive-dev",
+        key: undefined,
+        token: "t-grandchild",
+        schemaJson: "{}",
+        requestJson: '{"title":"Ship it?"}',
+        watchJson: null,
+        deadline: null,
+      });
+      for (let index = 0; index < 520; index++) {
+        yield* TestClock.adjust("1 second");
+        yield* start(`new-${index}`, "intake");
+        yield* store.runEnded(`new-${index}`, "completed", null, null);
+      }
+      const rows = yield* store.runs(undefined);
+      const ids = rows.map((run) => run.run_id);
+      assert.strictEqual(new Set(ids).size, ids.length);
+      assert.include(ids, "process-root");
+      assert.include(ids, "child-run");
+      assert.include(ids, "grandchild-run");
+      assert.isFalse(ids.includes("new-0"));
+      const root = rows.find((run) => run.run_id === "process-root");
+      assert.strictEqual(root?.workflow, "process-feature");
+      assert.strictEqual(
+        rows.find((run) => run.run_id === "child-run")?.parent_run_id,
+        "process-root",
+      );
+      assert.strictEqual(
+        rows.find((run) => run.run_id === "grandchild-run")?.parent_run_id,
+        "child-run",
+      );
+    }),
+  ),
+);
+
 /** Runs in one pool `p` unless a place names another, and what the store did to their places. */
 const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
   const store = yield* WorkflowStore.WorkflowStore;

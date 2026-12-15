@@ -2,7 +2,7 @@
 // 边界：只经 workflow/agent/ask/step 与 Effect 平台服务；不直接启动引擎，也不写流程状态机逻辑。
 // 核心不变量：提示词不含时间戳或机器路径；写规格目标必须位于 workspaceRoot 之下；journal 键由状态机保证唯一。
 
-import type { RuntimeMode } from "@t4tools/contracts";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy, RuntimeMode } from "@t4tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -114,6 +114,8 @@ export const clarificationEvaluationBrief = (input: {
     "",
     "Rules:",
     "- If the workspace summary is non-empty, do not ask any question that the codebase summary already answers.",
+    "- When a codebase fact is not in the workspace summary, use read-only file and search tools to inspect the relevant workspace source files instead of guessing.",
+    "- Never modify, create, or delete any workspace files during clarification.",
     '- If any requirement, architecture boundary, or acceptance criterion is ambiguous or unstated, return status "ask".',
     "- Ask exactly one question at a time: the single most critical unresolved question.",
     "- An ask result has question, recommendedChoice, otherChoices, and rationale.",
@@ -204,99 +206,119 @@ export const makeWorkflowClarifyExecutor = (input: {
   readonly project?: string;
   readonly runtimeMode?: RuntimeMode;
   readonly clarifierModel?: ProcessStartModelSelection;
-}): ClarifySpecExecutor<InRun> => ({
-  exploreWorkspace: ({ workspaceRoot }) =>
-    step("clarify/explore-fs", { returns: Schema.String }, exploreWorkspaceSummary(workspaceRoot)),
-  evaluateClarification: (evalInput) => {
-    const model = agentModelOf(evalInput.clarifierModel ?? input.clarifierModel);
-    const brief = clarificationEvaluationBrief({
-      task: evalInput.task,
-      workspaceSummary: evalInput.workspaceSummary,
-      qaHistory: evalInput.qaHistory,
-      round: evalInput.round,
-    });
-    const options =
-      input.project !== undefined && model !== undefined
-        ? {
-            project: input.project,
-            model,
-            interactionMode: "plan" as const,
-            ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
-            brief,
-            returns: ClarificationResultSchema,
+  readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+}): ClarifySpecExecutor<InRun> => {
+  let evalThread: AgentThread | undefined;
+  return {
+    exploreWorkspace: ({ workspaceRoot }) =>
+      step(
+        "clarify/explore-fs",
+        { returns: Schema.String },
+        exploreWorkspaceSummary(workspaceRoot),
+      ),
+    evaluateClarification: (evalInput) => {
+      const selection = (evalInput.clarifierModel ?? input.clarifierModel) as
+        | (ProcessStartModelSelection & { readonly supportsPlanMode?: boolean })
+        | undefined;
+      const model = agentModelOf(selection);
+      const brief = clarificationEvaluationBrief({
+        task: evalInput.task,
+        workspaceSummary: evalInput.workspaceSummary,
+        qaHistory: evalInput.qaHistory,
+        round: evalInput.round,
+      });
+      const options =
+        evalThread !== undefined
+          ? {
+              thread: evalThread,
+              brief,
+              returns: ClarificationResultSchema,
+            }
+          : input.project !== undefined && model !== undefined
+            ? {
+                project: input.project,
+                model,
+                runtimeMode: "approval-required" as const,
+                ...(selection?.supportsPlanMode === true
+                  ? { interactionMode: "plan" as const }
+                  : {}),
+                ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+                brief,
+                returns: ClarificationResultSchema,
+              }
+            : {
+                thread: input.thread,
+                brief,
+                returns: ClarificationResultSchema,
+              };
+      return agent.try(`clarify/evaluate/${evalInput.qaHistory.length}`, options).pipe(
+        Effect.flatMap((outcome) => {
+          if (outcome.outcome !== "done") {
+            return stop(`Clarification evaluation failed: ${outcome.reason}`);
           }
-        : {
-            thread: input.thread,
-            brief,
-            returns: ClarificationResultSchema,
-          };
-    return agent
-      .try(`clarify/evaluate/${evalInput.qaHistory.length}`, options)
-      .pipe(
-        Effect.flatMap((outcome) =>
-          outcome.outcome === "done"
-            ? Effect.succeed(outcome.value)
-            : stop(`Clarification evaluation failed: ${outcome.reason}`),
-        ),
+          if (outcome.thread.threadId !== "") evalThread = outcome.thread;
+          return Effect.succeed(outcome.value);
+        }),
       );
-  },
-  askQuestion: (name, question) =>
-    ask(name, {
-      kind: "process",
-      title: question.title,
-      data: { body: question.body },
-      choices: question.choices,
-    }),
-  confirmSpec: (name, confirmation) =>
-    ask(name, {
-      kind: "process",
-      title: `Confirm specification: ${confirmation.title}`,
-      data: { body: confirmation.specMarkdown },
-      choices: confirmation.choices,
-    }),
-  writeSpecToWorkspace: (writeInput) =>
-    step(
-      `clarify/write-spec/${writeInput.slug}`,
-      { returns: Schema.Void },
-      Effect.gen(function* () {
-        if (
-          !writeInput.writeToDisk ||
-          writeInput.workspaceRoot === undefined ||
-          writeInput.workspaceRoot.trim() === ""
-        ) {
-          return;
-        }
-        const fileSystem = yield* fileSystemService;
-        const path = yield* pathService;
-        const root = path.resolve(writeInput.workspaceRoot);
-        const target = path.resolve(root, "docs", "spec", `${writeInput.slug}.md`);
-        const relative = path.relative(root, target);
-        if (
-          relative === "" ||
-          relative === ".." ||
-          relative.startsWith(`..${path.sep}`) ||
-          path.isAbsolute(relative)
-        ) {
-          return yield* Effect.die(
-            new Error(
-              `Refusing to write the specification outside the workspace: ${writeInput.slug}`,
-            ),
-          );
-        }
-        yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
-        yield* fileSystem.writeFileString(target, writeInput.specMarkdown);
+    },
+    askQuestion: (name, question) =>
+      ask(name, {
+        kind: "process",
+        title: question.title,
+        data: { body: question.body },
+        choices: question.choices,
       }),
-    ),
-  saveSpecToStore: (spec) =>
-    step(
-      `clarify/save-spec/${spec.slug}`,
-      { returns: Schema.Void },
-      store.entry(`process/spec/${input.runId}`, ApprovedSpecSchema).set(spec),
-    ),
-  journal: (name, value) =>
-    step(
-      `journal/${name}`,
-      { returns: Schema.Json },
-      Effect.succeed(JSON.parse(JSON.stringify(value ?? null)) as Schema.Json),
-    ),
-});
+    confirmSpec: (name, confirmation) =>
+      ask(name, {
+        kind: "process",
+        title: `Confirm specification: ${confirmation.title}`,
+        data: { body: confirmation.specMarkdown },
+        choices: confirmation.choices,
+      }),
+    writeSpecToWorkspace: (writeInput) =>
+      step(
+        `clarify/write-spec/${writeInput.slug}`,
+        { returns: Schema.Void },
+        Effect.gen(function* () {
+          if (
+            !writeInput.writeToDisk ||
+            writeInput.workspaceRoot === undefined ||
+            writeInput.workspaceRoot.trim() === ""
+          ) {
+            return;
+          }
+          const fileSystem = yield* fileSystemService;
+          const path = yield* pathService;
+          const root = path.resolve(writeInput.workspaceRoot);
+          const target = path.resolve(root, "docs", "spec", `${writeInput.slug}.md`);
+          const relative = path.relative(root, target);
+          if (
+            relative === "" ||
+            relative === ".." ||
+            relative.startsWith(`..${path.sep}`) ||
+            path.isAbsolute(relative)
+          ) {
+            return yield* Effect.die(
+              new Error(
+                `Refusing to write the specification outside the workspace: ${writeInput.slug}`,
+              ),
+            );
+          }
+          yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
+          yield* fileSystem.writeFileString(target, writeInput.specMarkdown);
+        }),
+      ),
+    saveSpecToStore: (spec) =>
+      step(
+        `clarify/save-spec/${spec.slug}`,
+        { returns: Schema.Void },
+        store.entry(`process/spec/${input.runId}`, ApprovedSpecSchema).set(spec),
+      ),
+    journal: (name, value) =>
+      step(
+        `journal/${name}`,
+        { returns: Schema.Json },
+        Effect.succeed(JSON.parse(JSON.stringify(value ?? null)) as Schema.Json),
+      ),
+  };
+};

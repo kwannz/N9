@@ -1,12 +1,20 @@
 // 职责：守住 process-greenfield 的编排顺序、规格/t4.json 内容、recursive-dev 载荷、清理与取消零副作用。
 // 边界：纯/假执行器驱动 runGreenfield，不启动真实引擎、模型或 git；辅助函数验证邻近 worktree 位置与分支。
-// 核心不变量：Spec 取消不触发任何 git 变更；清理总在收尾发生且仅合入成功后删分支；载荷满足 recursive-dev schema。
+// 核心不变量：Spec 取消不触发任何 git 变更；未合入保留 worktree/分支并补写规格；载荷满足 recursive-dev schema。
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { T4_PROJECT_FILE_SCHEMA_URL } from "@t4tools/contracts";
+import * as NodeSqliteClient from "@t4tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 // oxlint-disable effecttsgo/node-builtin-import -- tests inspect real git state and host paths in temp fixtures.
 import * as NodeChildProcess from "node:child_process";
@@ -14,20 +22,41 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import WorkflowsMigration from "../../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../../persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import type { ApprovedSpec } from "../process/clarifySpec.ts";
-import { WorkflowStop } from "../workflow.ts";
+import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
+import * as WorkflowEngine from "../WorkflowEngine.ts";
+import * as Workflows from "../Workflows.ts";
+import { workflow, type WorkflowDefinition, WorkflowStop } from "../workflow.ts";
 import {
   GREENFIELD_WORKFLOW_NAME,
+  WorkflowProjectBridge,
+  bootstrapWorkspace,
+  cleanGreenfieldWorkspaceSpec,
+  cleanupGreenfieldWorkspace,
+  ensureGreenfieldIntegrationSpec,
   greenfield,
   greenfieldBootstrapFiles,
+  greenfieldBootstrapVerificationFailure,
   greenfieldIntegrationLocation,
   greenfieldShortRunId,
   greenfieldT4Json,
-  ensureGreenfieldIntegrationSpec,
+  makeWorkflowGreenfieldExecutor,
+  probeWorkspace,
+  runGreenfield,
+  type GreenfieldBootstrapInput,
+  type GreenfieldCleanupInput,
   type GreenfieldExecutor,
   type GreenfieldInvokeOutcome,
   type GreenfieldProbe,
-  runGreenfield,
 } from "./greenfield.ts";
 import { builtinDefinitions } from "./index.ts";
 import { PROCESS_PLAYBOOKS } from "./playbooks/index.ts";
@@ -79,6 +108,7 @@ interface FakeOptions {
   readonly bootstrap?: { readonly baseRef: string; readonly destinationBranch: string };
   readonly integrationBaseRef?: string;
   readonly invoke?: (payload: RecursivePayload) => GreenfieldInvokeOutcome;
+  readonly cleanDestinationSpec?: boolean;
 }
 
 const fakeExecutor = (options: FakeOptions = {}) => {
@@ -97,6 +127,17 @@ const fakeExecutor = (options: FakeOptions = {}) => {
     integrations: [] as Array<Parameters<GreenfieldExecutor["prepareIntegration"]>[0]>,
     invokes: [] as Array<RecursivePayload>,
     cleanups: [] as Array<Parameters<GreenfieldExecutor["cleanup"]>[0]>,
+    syncScripts: [] as Array<{
+      readonly projectId: string;
+      readonly scripts: ReadonlyArray<{ readonly id: string; readonly command: string }>;
+    }>,
+    notices: [] as Array<{
+      readonly threadId: string;
+      readonly stepKey: string;
+      readonly title: string;
+      readonly text: string;
+    }>,
+    cleanSpecs: [] as Array<{ readonly workspaceRoot: string; readonly spec: ApprovedSpec }>,
   };
   const executor: GreenfieldExecutor = {
     probeWorkspace: (input) => {
@@ -141,9 +182,173 @@ const fakeExecutor = (options: FakeOptions = {}) => {
       calls.cleanups.push(input);
       return Effect.void;
     },
+    syncProjectScripts: (input) => {
+      calls.syncScripts.push(input);
+      return Effect.void;
+    },
+    postNotice: (input) => {
+      calls.notices.push(input);
+      return Effect.void;
+    },
+    ...(options.cleanDestinationSpec === true
+      ? {
+          cleanDestinationSpec: (input: {
+            readonly workspaceRoot: string;
+            readonly spec: ApprovedSpec;
+          }) => {
+            calls.order.push("clean-spec");
+            calls.cleanSpecs.push(input);
+            return Effect.void;
+          },
+        }
+      : {}),
   };
   return { executor, calls };
 };
+
+type AgentStartInput = Parameters<WorkflowAgents["Service"]["start"]>[0];
+
+interface ScriptedTurn {
+  readonly output?: Schema.Json;
+  readonly ending?: "completed" | "failed" | "stopped";
+  readonly detail?: string;
+}
+
+interface RecordedAgentStart {
+  readonly key: string;
+  readonly step: string;
+  readonly prompt: string;
+  readonly model: AgentStartInput["model"];
+  readonly project: string | undefined;
+  readonly thread: string | undefined;
+  readonly launch: AgentStartInput["launch"];
+}
+
+const scriptedAgents = () => {
+  const turns = new Map<
+    string,
+    { readonly threadId: string; readonly turnId: string; readonly script: ScriptedTurn }
+  >();
+  const started = new Map<string, { readonly threadId: string; readonly turnId: string }>();
+  const starts: Array<RecordedAgentStart> = [];
+  let queue: ReadonlyArray<ScriptedTurn> = [];
+  let index = 0;
+  let threads = 0;
+  const service = WorkflowAgents.of({
+    start: (input: AgentStartInput) => {
+      const known = started.get(input.key);
+      if (known !== undefined) return Effect.succeed(known);
+      const script = queue[Math.min(index, queue.length - 1)] ?? {};
+      index += 1;
+      const turn = { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
+      started.set(input.key, { threadId: turn.threadId, turnId: turn.turnId });
+      turns.set(input.key, { ...turn, script });
+      starts.push({
+        key: input.key,
+        step: input.origin.step,
+        prompt: input.prompt,
+        model: input.model,
+        project: input.project,
+        thread: input.thread,
+        launch: input.launch,
+      });
+      return Effect.succeed(turn);
+    },
+    result: (turn): Effect.Effect<AgentResult> => {
+      const script = turns.get(turn.turnId)?.script ?? {};
+      return Effect.succeed({
+        ending: script.ending ?? "completed",
+        detail: script.detail ?? "",
+        reply: "",
+        ...(script.output === undefined ? {} : { output: script.output }),
+      } satisfies AgentResult);
+    },
+    report: () => Effect.succeed({ branch: "branch-test" }),
+    interrupt: () => Effect.succeed("ended" as const),
+  });
+  return {
+    service,
+    starts,
+    setOutputs: (outputs: ReadonlyArray<ScriptedTurn>) => {
+      queue = outputs;
+      index = 0;
+    },
+  };
+};
+
+let engineRunCounter = 0;
+
+const runSingleWorkflow = (
+  definition: WorkflowDefinition,
+  agents: WorkflowAgents["Service"],
+  options: {
+    readonly bridge?: WorkflowProjectBridge["Service"] | undefined;
+    readonly input?: unknown;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t4-greenfield-engine-",
+    });
+    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+    yield* Effect.provide(
+      Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+        Effect.andThen(WorkflowRunTagsMigration),
+        Effect.andThen(WorkflowMailSenderMigration),
+        Effect.andThen(WorkflowPoolsMigration),
+        Effect.andThen(WorkflowRunSubjectMigration),
+        Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+        Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunResultPreviewsMigration),
+      ),
+      database,
+    );
+    const services =
+      options.bridge === undefined
+        ? Layer.succeed(WorkflowAgents, agents)
+        : Layer.merge(
+            Layer.succeed(WorkflowAgents, agents),
+            Layer.succeed(WorkflowProjectBridge, options.bridge),
+          );
+    const engine = WorkflowEngine.layer([definition]).pipe(
+      Layer.provide(services),
+      Layer.provide(database),
+      Layer.provide(NodeCrypto.layer),
+    );
+    const clock = yield* Latch.make(true);
+    const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+      Effect.raceFirst(
+        Effect.scoped(Effect.provide(use, engine)),
+        Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+      );
+    return yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        engineRunCounter += 1;
+        const started = yield* workflows.start(definition.name, options.input ?? {}, {
+          idempotencyKey: `greenfield-test-${engineRunCounter}`,
+        });
+        return yield* workflows.waitFor(
+          started.runId,
+          (run) =>
+            run.status === "completed" || run.status === "stopped" || run.status === "paused",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+const bootstrapDefinition = (input: GreenfieldBootstrapInput) =>
+  workflow(
+    "test-greenfield-bootstrap",
+    {
+      version: 1,
+      payload: Schema.Struct({}),
+      returns: Schema.Struct({ baseRef: Schema.String, destinationBranch: Schema.String }),
+    },
+    () => bootstrapWorkspace(input),
+  );
 
 it.effect(
   "bootstraps an empty repo, validates recursive-dev payload, and cleans up after merge",
@@ -169,7 +374,7 @@ it.effect(
           task: "Build a small CLI.",
           workspaceRoot: "/work/demo",
           workspaceEmpty: true,
-          writeToDisk: false,
+          writeToDisk: true,
         },
       ]);
       assert.strictEqual(calls.bootstraps.length, 1);
@@ -191,7 +396,7 @@ it.effect(
       assert.strictEqual(recursive.project, "project-1");
       assert.strictEqual(recursive.runtimeMode, "auto-accept-edits");
       assert.deepStrictEqual(recursive.builder, {
-        vendor: "pi",
+        vendor: "unknown",
         instanceId: "pi",
         model: "builder-a",
       });
@@ -216,8 +421,15 @@ it.effect(
           worktreePath: location.path,
           branch: location.branch,
           merged: true,
+          spec,
         },
       ]);
+      assert.deepStrictEqual(
+        calls.notices.map((notice) => notice.stepKey),
+        ["spec-approved", "summary"],
+      );
+      assert.include(calls.notices[1]?.title ?? "", "merged");
+      assert.include(calls.notices[1]?.text ?? "", sha("b"));
 
       const files = greenfieldBootstrapFiles(spec, spec.proposedScripts);
       assert.strictEqual(files[spec.specPath], spec.specMarkdown);
@@ -230,7 +442,8 @@ it.effect(
           readonly icon?: string;
         }>;
       };
-      assert.strictEqual(parsed.$schema, "https://t4.codes/schema/t4.json");
+      assert.strictEqual(parsed.$schema, T4_PROJECT_FILE_SCHEMA_URL);
+      assert.strictEqual(parsed.$schema, "t4.schema.json");
       assert.deepStrictEqual(parsed.scripts, [{ name: "test", command: "echo ok", icon: "test" }]);
     }),
 );
@@ -262,7 +475,7 @@ it.effect(
         task: "Build a small CLI.",
         workspaceRoot: "/work/existing",
         workspaceEmpty: false,
-        writeToDisk: false,
+        writeToDisk: true,
       });
       assert.strictEqual(calls.bootstraps.length, 0);
       assert.deepStrictEqual(calls.integrations[0], {
@@ -480,6 +693,647 @@ it.effect("updates a stale spec on the integration branch without touching works
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("probes a T4 template repo needing bootstrap and leaves project repos alone", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-probe-")),
+    );
+    yield* Effect.gen(function* () {
+      const templateRoot = NodePath.join(tempRoot, "template");
+      const projectRoot = NodePath.join(tempRoot, "project");
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+      const commit = (cwd: string) =>
+        git(cwd, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "initial"]);
+      yield* Effect.sync(() => {
+        NodeFS.mkdirSync(NodePath.join(templateRoot, "assets"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(templateRoot, "README.md"), "# Template\n");
+        NodeFS.writeFileSync(NodePath.join(templateRoot, "assets", "icon.svg"), "<svg/>");
+        NodeFS.writeFileSync(NodePath.join(templateRoot, ".gitignore"), "node_modules\n");
+        git(templateRoot, ["init", "-q", "-b", "main"]);
+        git(templateRoot, ["add", "-A"]);
+        commit(templateRoot);
+
+        NodeFS.mkdirSync(projectRoot, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(projectRoot, "README.md"), "# Project\n");
+        NodeFS.writeFileSync(NodePath.join(projectRoot, "package.json"), "{}\n");
+        git(projectRoot, ["init", "-q", "-b", "main"]);
+        git(projectRoot, ["add", "-A"]);
+        commit(projectRoot);
+      });
+
+      const templateProbe = yield* probeWorkspace(templateRoot);
+      assert.strictEqual(templateProbe.hasGitHead, true);
+      assert.strictEqual(templateProbe.needsBootstrap, true);
+      assert.strictEqual(templateProbe.currentBranch, "main");
+
+      const projectProbe = yield* probeWorkspace(projectRoot);
+      assert.strictEqual(projectProbe.hasGitHead, true);
+      assert.isUndefined(projectProbe.needsBootstrap);
+
+      // A template-shaped first commit with a second commit is a real repo.
+      yield* Effect.sync(() => {
+        NodeFS.writeFileSync(NodePath.join(templateRoot, "notes.txt"), "second\n");
+        git(templateRoot, ["add", "-A"]);
+        commit(templateRoot);
+      });
+      const twoCommitProbe = yield* probeWorkspace(templateRoot);
+      assert.isUndefined(twoCommitProbe.needsBootstrap);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "bootstrap on a T4 template repo keeps the existing branch and does not re-init git",
+  () =>
+    Effect.gen(function* () {
+      const tempRoot = yield* Effect.sync(() =>
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-template-bootstrap-")),
+      );
+      yield* Effect.gen(function* () {
+        const workspaceRoot = NodePath.join(tempRoot, "repo");
+        const git = (cwd: string, args: ReadonlyArray<string>) =>
+          NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+        yield* Effect.sync(() => {
+          NodeFS.mkdirSync(NodePath.join(workspaceRoot, "assets"), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(workspaceRoot, "README.md"), "# Template\n");
+          NodeFS.writeFileSync(NodePath.join(workspaceRoot, "assets", "icon.svg"), "<svg/>");
+          NodeFS.writeFileSync(NodePath.join(workspaceRoot, ".gitignore"), "node_modules\n");
+          git(workspaceRoot, ["init", "-q", "-b", "template-branch"]);
+          git(workspaceRoot, ["add", "-A"]);
+          git(workspaceRoot, [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "template",
+          ]);
+        });
+        const agents = scriptedAgents();
+        agents.setOutputs([
+          {
+            output: {
+              passed: true,
+              results: [{ id: "test", command: "echo ok", exitCode: 0, summary: "ok" }],
+            },
+          },
+        ]);
+        const spec = approvedSpec();
+        const run = yield* runSingleWorkflow(
+          bootstrapDefinition({
+            workspaceRoot,
+            task: "Build a small CLI.",
+            spec,
+            approvedScripts: spec.proposedScripts,
+            project: "project-1",
+            runtimeMode: "auto-accept-edits",
+            builderModel: {
+              instanceId: "pi",
+              model: "builder-a",
+              options: [{ id: "reasoning", value: "high" }],
+            },
+          }),
+          agents.service,
+        );
+        assert.strictEqual(run.status, "completed");
+        assert.deepStrictEqual(run.result, {
+          baseRef: git(workspaceRoot, ["rev-parse", "HEAD"]),
+          destinationBranch: "template-branch",
+        });
+        assert.strictEqual(git(workspaceRoot, ["rev-list", "--count", "HEAD"]), "2");
+        assert.strictEqual(
+          git(workspaceRoot, ["log", "-1", "--pretty=%s"]),
+          "Initial greenfield baseline",
+        );
+        assert.isTrue(NodeFS.existsSync(NodePath.join(workspaceRoot, spec.specPath)));
+        assert.isTrue(NodeFS.existsSync(NodePath.join(workspaceRoot, "t4.json")));
+        assert.strictEqual(agents.starts.length, 1);
+        assert.deepStrictEqual(agents.starts[0]?.model?.options, [
+          { id: "reasoning", value: "high" },
+        ]);
+        assert.strictEqual(agents.starts[0]?.launch?.runtimeMode, "auto-accept-edits");
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("Stage-0 bootstrap self-heals a failing script across three builder attempts", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-heal-")),
+    );
+    yield* Effect.gen(function* () {
+      const workspaceRoot = NodePath.join(tempRoot, "repo");
+      const agents = scriptedAgents();
+      const failing = {
+        passed: false,
+        results: [{ id: "test", command: "echo ok", exitCode: 1, summary: "still failing" }],
+      };
+      agents.setOutputs([
+        { output: failing },
+        { output: failing },
+        {
+          output: {
+            passed: true,
+            results: [{ id: "test", command: "echo ok", exitCode: 0, summary: "ok" }],
+          },
+        },
+      ]);
+      const spec = approvedSpec();
+      const run = yield* runSingleWorkflow(
+        bootstrapDefinition({
+          workspaceRoot,
+          task: "Build a small CLI.",
+          spec,
+          approvedScripts: spec.proposedScripts,
+          project: "project-1",
+          runtimeMode: "approval-required",
+          builderModel: { instanceId: "pi", model: "builder-a" },
+        }),
+        agents.service,
+      );
+      assert.strictEqual(run.status, "completed");
+      const git = (args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", workspaceRoot, ...args], {
+          encoding: "utf8",
+        }).trim();
+      assert.strictEqual(git(["rev-list", "--count", "HEAD"]), "1");
+      assert.strictEqual(git(["log", "-1", "--pretty=%s"]), "Initial greenfield baseline");
+      assert.strictEqual(agents.starts.length, 3);
+      assert.strictEqual(agents.starts[0]?.project, "project-1");
+      assert.strictEqual(agents.starts[0]?.launch?.runtimeMode, "approval-required");
+      assert.strictEqual(agents.starts[1]?.thread, "thread-1");
+      assert.isUndefined(agents.starts[1]?.project);
+      assert.isUndefined(agents.starts[1]?.model);
+      assert.include(agents.starts[1]?.prompt ?? "", "exited 1");
+      assert.strictEqual(agents.starts[2]?.thread, "thread-1");
+      assert.include(agents.starts[2]?.prompt ?? "", "still failing");
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("Stage-0 stops cleanly after three failed verification attempts instead of dying", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-fail-")),
+    );
+    yield* Effect.gen(function* () {
+      const workspaceRoot = NodePath.join(tempRoot, "repo");
+      const agents = scriptedAgents();
+      const failing = {
+        passed: true,
+        results: [{ id: "test", command: "echo ok", exitCode: 2, summary: "broken" }],
+      };
+      agents.setOutputs([{ output: failing }, { output: failing }, { output: failing }]);
+      const spec = approvedSpec();
+      const run = yield* runSingleWorkflow(
+        bootstrapDefinition({
+          workspaceRoot,
+          task: "Build a small CLI.",
+          spec,
+          approvedScripts: spec.proposedScripts,
+          project: "project-1",
+        }),
+        agents.service,
+      );
+      assert.strictEqual(run.status, "stopped");
+      assert.include(run.detail ?? "", "Greenfield bootstrap verification failed after 3 attempts");
+      assert.strictEqual(agents.starts.length, 3);
+      const head = NodeChildProcess.spawnSync("git", ["-C", workspaceRoot, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      });
+      assert.notStrictEqual(head.status, 0);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("property: bootstrap verification reports exactly the missing or nonzero scripts", () => {
+  const scripts = [
+    { id: "test", command: "pnpm test" },
+    { id: "lint", command: "pnpm lint" },
+  ];
+  const option = fc.record({
+    passed: fc.boolean(),
+    exitCode: fc.constantFrom(0, 1, 2),
+  });
+  fc.assert(
+    fc.property(option, option, (first, second) => {
+      const results = [
+        { id: "test", command: "pnpm test", exitCode: first.exitCode, summary: "s" },
+        { id: "lint", command: "pnpm lint", exitCode: second.exitCode, summary: "s" },
+      ];
+      const failure = greenfieldBootstrapVerificationFailure(
+        { passed: first.passed && second.passed, results },
+        scripts,
+      );
+      assert.strictEqual(
+        failure === undefined,
+        first.passed && second.passed && first.exitCode === 0 && second.exitCode === 0,
+      );
+      assert.strictEqual(
+        greenfieldBootstrapVerificationFailure(
+          { passed: true, results: [results[0]!] },
+          scripts,
+        )?.includes("missing"),
+        true,
+      );
+      assert.strictEqual(
+        greenfieldBootstrapVerificationFailure({ passed: false, results }, scripts) !== undefined,
+        true,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
+it.effect("cleanup preserves worktree and branch when not merged and rewrites the spec", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-cleanup-")),
+    );
+    yield* Effect.gen(function* () {
+      const workspaceRoot = NodePath.join(tempRoot, "repo");
+      const worktreePath = `${workspaceRoot}.t4-integration-keep`;
+      const branch = "t4/greenfield/keep";
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+      yield* Effect.sync(() => {
+        NodeFS.mkdirSync(workspaceRoot, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(workspaceRoot, "README.md"), "# Repo\n");
+        git(workspaceRoot, ["init", "-q", "-b", "main"]);
+        git(workspaceRoot, ["add", "-A"]);
+        git(workspaceRoot, [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "initial",
+        ]);
+        git(workspaceRoot, ["worktree", "add", "-q", "-b", branch, worktreePath, "HEAD"]);
+      });
+      const spec = approvedSpec({ specMarkdown: "# Approved after unmerged stop\n" });
+      const cleanupInput: GreenfieldCleanupInput = {
+        workspaceRoot,
+        worktreePath,
+        branch,
+        merged: false,
+        spec,
+      };
+      yield* cleanupGreenfieldWorkspace(cleanupInput);
+      assert.isTrue(NodeFS.existsSync(worktreePath));
+      assert.include(git(workspaceRoot, ["branch", "--list", branch]), branch);
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(workspaceRoot, spec.specPath), "utf8"),
+        spec.specMarkdown,
+      );
+      assert.include(git(workspaceRoot, ["worktree", "list"]), worktreePath);
+
+      const mergedWorktree = `${workspaceRoot}.t4-integration-merged`;
+      const mergedBranch = "t4/greenfield/merged";
+      yield* Effect.sync(() => {
+        git(workspaceRoot, ["worktree", "add", "-q", "-b", mergedBranch, mergedWorktree, "HEAD"]);
+      });
+      yield* cleanupGreenfieldWorkspace({
+        workspaceRoot,
+        worktreePath: mergedWorktree,
+        branch: mergedBranch,
+        merged: true,
+      });
+      assert.isFalse(NodeFS.existsSync(mergedWorktree));
+      assert.strictEqual(git(workspaceRoot, ["branch", "--list", mergedBranch]), "");
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cleans an untracked workspace spec before merge and restores a tracked dirty spec", () =>
+  Effect.gen(function* () {
+    const tempRoot = yield* Effect.sync(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-spec-conflict-")),
+    );
+    yield* Effect.gen(function* () {
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+      const spec = approvedSpec();
+      const workspaceRoot = NodePath.join(tempRoot, "repo");
+      const worktreePath = `${workspaceRoot}.t4-integration-spec`;
+      const branch = "t4/greenfield/spec";
+      yield* Effect.sync(() => {
+        NodeFS.mkdirSync(workspaceRoot, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(workspaceRoot, "README.md"), "# Repo\n");
+        git(workspaceRoot, ["init", "-q", "-b", "main"]);
+        git(workspaceRoot, ["add", "-A"]);
+        git(workspaceRoot, [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "initial",
+        ]);
+        git(workspaceRoot, ["worktree", "add", "-q", "-b", branch, worktreePath, "HEAD"]);
+      });
+      yield* ensureGreenfieldIntegrationSpec({
+        worktreePath,
+        spec,
+        baseRef: git(worktreePath, ["rev-parse", "HEAD"]),
+        hasGitHead: true,
+      });
+      yield* Effect.sync(() => {
+        NodeFS.mkdirSync(NodePath.join(workspaceRoot, "docs", "spec"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(workspaceRoot, spec.specPath), spec.specMarkdown);
+      });
+      assert.strictEqual(
+        yield* Effect.sync(
+          () =>
+            NodeChildProcess.spawnSync("git", ["-C", workspaceRoot, "merge", "--no-edit", branch], {
+              encoding: "utf8",
+            }).status,
+        ),
+        1,
+      );
+      yield* cleanGreenfieldWorkspaceSpec(workspaceRoot, spec.specPath);
+      assert.isFalse(NodeFS.existsSync(NodePath.join(workspaceRoot, spec.specPath)));
+      const merged = yield* Effect.sync(() =>
+        NodeChildProcess.spawnSync("git", ["-C", workspaceRoot, "merge", "--no-edit", branch], {
+          encoding: "utf8",
+        }),
+      );
+      assert.strictEqual(merged.status, 0, merged.stderr);
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(workspaceRoot, spec.specPath), "utf8"),
+        spec.specMarkdown,
+      );
+
+      // Tracked spec with uncommitted edits is restored cleanly before a merge.
+      const trackedRoot = NodePath.join(tempRoot, "tracked");
+      yield* Effect.sync(() => {
+        NodeFS.mkdirSync(NodePath.join(trackedRoot, "docs", "spec"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(trackedRoot, spec.specPath), "# Old spec\n");
+        git(trackedRoot, ["init", "-q", "-b", "main"]);
+        git(trackedRoot, ["add", "-A"]);
+        git(trackedRoot, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "initial"]);
+        NodeFS.writeFileSync(NodePath.join(trackedRoot, spec.specPath), "# Dirty spec\n");
+      });
+      yield* cleanGreenfieldWorkspaceSpec(trackedRoot, spec.specPath);
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(trackedRoot, spec.specPath), "utf8"),
+        "# Old spec\n",
+      );
+      assert.strictEqual(git(trackedRoot, ["status", "--porcelain"]), "");
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "runGreenfield syncs approved scripts, cleans the destination spec, and posts notices",
+  () =>
+    Effect.gen(function* () {
+      const spec = approvedSpec();
+      const runId = "run-sync-notice";
+      const { executor, calls } = fakeExecutor({
+        runId,
+        spec,
+        probe: { hasGitHead: true, isEmpty: false, currentBranch: "main" },
+        cleanDestinationSpec: true,
+        invoke: (input) => ({
+          outcome: "completed",
+          value: { ...mergedResult(input.task), landing: { outcome: "rejected" } },
+        }),
+      });
+      yield* runGreenfield(
+        payload({ approvedScripts: [{ id: "lint", command: "pnpm lint" }] }),
+        runId,
+        executor,
+      );
+      assert.deepStrictEqual(calls.order, [
+        "probe",
+        "clarify",
+        "prepare",
+        "clean-spec",
+        "invoke",
+        "cleanup",
+      ]);
+      assert.deepStrictEqual(calls.cleanSpecs, [{ workspaceRoot: "/work/demo", spec }]);
+      assert.deepStrictEqual(calls.syncScripts, [
+        { projectId: "project-1", scripts: [{ id: "lint", command: "pnpm lint" }] },
+      ]);
+      assert.deepStrictEqual(
+        calls.notices.map((notice) => notice.stepKey),
+        ["spec-approved", "summary"],
+      );
+      assert.include(calls.notices[0]?.title ?? "", spec.title);
+      assert.include(calls.notices[0]?.text ?? "", spec.specPath);
+      assert.include(calls.notices[0]?.text ?? "", "pnpm lint");
+      assert.strictEqual(calls.notices[1]?.threadId, "thread-1");
+      assert.include(calls.notices[1]?.text ?? "", "not merged");
+      assert.include(calls.notices[1]?.text ?? "", "Preserved worktree:");
+      assert.include(calls.notices[1]?.text ?? "", "Preserved branch:");
+      assert.strictEqual(calls.cleanups[0]?.merged, false);
+      assert.strictEqual(calls.cleanups[0]?.spec, spec);
+    }),
+);
+
+it.effect("runGreenfield posts a stopped summary notice after spec approval", () =>
+  Effect.gen(function* () {
+    const { executor, calls } = fakeExecutor({
+      invoke: () => ({ outcome: "failed", reason: "merge exploded" }),
+    });
+    const failure = yield* Effect.flip(runGreenfield(payload(), "run-stop-notice", executor));
+    assert.strictEqual(failure._tag, "WorkflowStop");
+    assert.deepStrictEqual(
+      calls.notices.map((notice) => notice.stepKey),
+      ["spec-approved", "summary"],
+    );
+    assert.include(calls.notices[1]?.title ?? "", "stopped");
+    assert.include(calls.notices[1]?.text ?? "", "merge exploded");
+    assert.include(calls.notices[1]?.text ?? "", "Preserved worktree:");
+  }),
+);
+
+it.effect(
+  "WorkflowProjectBridge receives project script syncs and thread notices when provided",
+  () =>
+    Effect.gen(function* () {
+      const syncs: Array<{
+        readonly projectId: string;
+        readonly scripts: ReadonlyArray<{ readonly id: string; readonly command: string }>;
+      }> = [];
+      const notices: Array<{
+        readonly threadId: string;
+        readonly stepKey: string;
+        readonly title: string;
+        readonly text: string;
+      }> = [];
+      const bridge = WorkflowProjectBridge.of({
+        syncProjectScripts: (input) => {
+          syncs.push(input);
+          return Effect.void;
+        },
+        postThreadNotice: (input) => {
+          notices.push(input);
+          return Effect.void;
+        },
+      });
+      const agents = scriptedAgents();
+      const definition = workflow(
+        "test-greenfield-bridge",
+        { version: 1, payload: Schema.Struct({}), returns: Schema.Void },
+        () =>
+          Effect.gen(function* () {
+            const executor = makeWorkflowGreenfieldExecutor(payload(), "run-bridge");
+            if (executor.syncProjectScripts !== undefined) {
+              yield* executor.syncProjectScripts({
+                projectId: "project-1",
+                scripts: [{ id: "test", command: "echo ok" }],
+              });
+            }
+            if (executor.postNotice !== undefined) {
+              yield* executor.postNotice({
+                threadId: "thread-1",
+                stepKey: "spec-approved",
+                title: "Spec approved: Demo",
+                text: "Approved specification: Demo",
+              });
+            }
+          }),
+      );
+      const run = yield* runSingleWorkflow(definition, agents.service, { bridge });
+      assert.strictEqual(run.status, "completed");
+      assert.deepStrictEqual(syncs, [
+        { projectId: "project-1", scripts: [{ id: "test", command: "echo ok" }] },
+      ]);
+      assert.deepStrictEqual(notices, [
+        {
+          threadId: "thread-1",
+          stepKey: "spec-approved",
+          title: "Spec approved: Demo",
+          text: "Approved specification: Demo",
+        },
+      ]);
+      const skipped = yield* runSingleWorkflow(definition, scriptedAgents().service);
+      assert.strictEqual(skipped.status, "completed");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("property: modelRefOf keeps vendor fallback and selection options across payloads", () =>
+  Effect.gen(function* () {
+    const option = fc.record({
+      id: fc.constantFrom("reasoning", "mode", "effort"),
+      value: fc.oneof(fc.string({ minLength: 1, maxLength: 8 }), fc.boolean()),
+    });
+    const cases = fc.sample(
+      fc.record({
+        instanceId: fc.constantFrom("openai", "anthropic", "custom"),
+        model: fc.constantFrom("gpt-5", "claude-opus", "deepseek-chat", "mystery"),
+        options: fc.array(option, { maxLength: 3 }),
+        reviewerOptions: fc.array(option, { maxLength: 3 }),
+      }),
+      { numRuns: 40 },
+    );
+    for (const sample of cases) {
+      const { executor, calls } = fakeExecutor();
+      yield* runGreenfield(
+        payload({
+          project: "project-1",
+          clarifierModel: { instanceId: "claude", model: "clarifier-a" },
+          builderModel: {
+            instanceId: sample.instanceId,
+            model: sample.model,
+            ...(sample.options.length === 0 ? {} : { options: sample.options }),
+          },
+          reviewers: [
+            {
+              vendor: "matched-vendor",
+              instanceId: sample.instanceId,
+              model: sample.model,
+              ...(sample.reviewerOptions.length === 0 ? {} : { options: sample.reviewerOptions }),
+            },
+          ],
+        }),
+        "run-property",
+        executor,
+      );
+      const recursive = calls.invokes[0]!;
+      assert.strictEqual(recursive.builder.vendor, "matched-vendor");
+      const expectedOptions = sample.options.length === 0 ? sample.reviewerOptions : sample.options;
+      assert.deepStrictEqual(
+        recursive.builder.options,
+        expectedOptions.length === 0 ? undefined : expectedOptions,
+      );
+      assert.strictEqual(recursive.reviewers[0]?.vendor, "matched-vendor");
+    }
+  }),
+);
+
+it("property: greenfield t4.json always references the shared local schema", () => {
+  fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          id: fc.constantFrom("test", "lint", "build", "custom"),
+          command: fc
+            .string({ minLength: 1, maxLength: 40 })
+            .filter((value) => value.trim() !== ""),
+        }),
+        { minLength: 1, maxLength: 5 },
+      ),
+      (scripts) => {
+        const parsed = JSON.parse(greenfieldT4Json(scripts)) as {
+          readonly $schema: string;
+          readonly scripts: ReadonlyArray<{ readonly name: string; readonly command: string }>;
+        };
+        assert.strictEqual(parsed.$schema, T4_PROJECT_FILE_SCHEMA_URL);
+        assert.strictEqual(parsed.$schema, "t4.schema.json");
+        assert.deepStrictEqual(
+          parsed.scripts.map((script) => [script.name, script.command]),
+          scripts.map((script) => [script.id, script.command]),
+        );
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
 
 it("registers process-greenfield without changing the seven process playbooks", () => {
   assert.strictEqual(GREENFIELD_WORKFLOW_NAME, "process-greenfield");
