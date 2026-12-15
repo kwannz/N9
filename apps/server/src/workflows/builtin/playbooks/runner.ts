@@ -63,17 +63,16 @@ class ProcessPaused extends Schema.TaggedError<ProcessPaused>()("ProcessPaused",
   }
 }
 
+const ModelOptionSchema = Schema.Struct({
+  id: Schema.String,
+  value: Schema.Union([Schema.String, Schema.Boolean]),
+});
+
 export const ProcessModelSelectionSchema = Schema.Struct({
   instanceId: Schema.String,
   model: Schema.String,
-  options: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        value: Schema.Union([Schema.String, Schema.Boolean]),
-      }),
-    ),
-  ),
+  options: Schema.optionalKey(Schema.Array(ModelOptionSchema)),
+  supportsPlanMode: Schema.optionalKey(Schema.Boolean),
 });
 
 export const ProcessPayloadSchema = Schema.Struct({
@@ -87,7 +86,11 @@ export const ProcessPayloadSchema = Schema.Struct({
   workspaceRoot: Schema.optionalKey(Schema.String),
   /** 角色表解析出的更强模型；没有它就只能问人。 */
   strongerModel: Schema.optional(
-    Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+    Schema.Struct({
+      instanceId: Schema.String,
+      model: Schema.String,
+      options: Schema.optionalKey(Schema.Array(ModelOptionSchema)),
+    }),
   ),
   /** 调用方批准过的项目脚本；脚本门禁只跑这些。 */
   approvedScripts: Schema.optional(
@@ -104,6 +107,7 @@ export const ProcessPayloadSchema = Schema.Struct({
         vendor: Schema.NonEmptyString,
         instanceId: Schema.NonEmptyString,
         model: Schema.NonEmptyString,
+        options: Schema.optionalKey(Schema.Array(ModelOptionSchema)),
       }),
     ),
   ),
@@ -337,6 +341,21 @@ const gateTitle = (gate: Gate): string =>
     ? gate.ask.title
     : "The interrogation did not reach a verdict. Decide this gate yourself.";
 
+const mergeModelOptions = (
+  base: ChildModelOptions | undefined,
+  extra: ChildModelOptions | undefined,
+): ChildModelOptions | undefined => {
+  if ((base === undefined || base.length === 0) && (extra === undefined || extra.length === 0)) {
+    return undefined;
+  }
+  if (base === undefined || base.length === 0) return extra;
+  if (extra === undefined || extra.length === 0) return base;
+  const merged = new Map<string, string | boolean>();
+  for (const option of base) merged.set(option.id, option.value);
+  for (const option of extra) merged.set(option.id, option.value);
+  return [...merged].map(([id, value]) => ({ id, value }));
+};
+
 /**
  * 真实核查线程的启动参数。有项目就新起一条非作者线程（优先第二评审席的模型），
  * 不再续接刚写下阶段产物的那条线程；没有项目时调用方只能续接原线程。
@@ -354,6 +373,8 @@ export const verificationLaunch = (
   if (payload.project === undefined) return undefined;
   const verifier = payload.reviewers?.[1] ?? payload.reviewers?.[0];
   const childOptions = activeUltracodeProfile(payload)?.childOptions;
+  const options =
+    verifier === undefined ? undefined : mergeModelOptions(verifier.options, childOptions);
   return {
     project: payload.project,
     ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
@@ -364,9 +385,29 @@ export const verificationLaunch = (
           model: {
             instanceId: verifier.instanceId,
             model: verifier.model,
-            ...(childOptions === undefined ? {} : { options: childOptions }),
+            ...(options === undefined ? {} : { options }),
           },
         }),
+  };
+};
+
+/** The clarify launch derived from a playbook run: worktree roots win and investigations stay read-only. */
+export const clarifySetup = (
+  payload: ProcessPayload,
+  spec: ProcessPlaybookSpec,
+): {
+  readonly workspaceRoot?: string;
+  readonly writeToDisk: boolean;
+  readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
+} => {
+  const workspaceRoot =
+    payload.workspace?.type === "existing_worktree"
+      ? payload.workspace.worktreePath
+      : payload.workspaceRoot;
+  return {
+    ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+    writeToDisk: spec.name !== "process-investigation",
+    ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
   };
 };
 
@@ -501,11 +542,21 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   const reviewersWithOptions = (
     reviewers: ReadonlyArray<ReviewModelRef>,
   ): ReadonlyArray<ReviewModelRef> =>
-    childOptions === undefined
-      ? reviewers
-      : reviewers.map((reviewer) => ({ ...reviewer, options: childOptions }));
-  const modelWithOptions = (model: AgentModel): AgentModel =>
-    childOptions === undefined ? model : { ...model, options: childOptions };
+    reviewers.map((reviewer) => {
+      const options = mergeModelOptions(reviewer.options, childOptions);
+      return options === undefined ? reviewer : { ...reviewer, options };
+    });
+  const modelWithOptions = (model: AgentModel): AgentModel => {
+    const options = mergeModelOptions(model.options, childOptions);
+    return options === undefined ? model : { ...model, options };
+  };
+  const implementationPhaseIds: ReadonlySet<string> = new Set([
+    "implement",
+    "migrate",
+    "fix",
+    "build",
+    "loop",
+  ]);
   let state = initialState(spec.name, activePhases);
   let thread: AgentThread = { threadId: payload.thread.threadId };
   // 人工重试回到原线程与主模型；升级线程只在本轮阶梯内使用。
@@ -518,6 +569,8 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
       }
     | undefined;
+  // Only the first implementation phase opens the configured builder thread; later phases reuse it.
+  let builderModelApplied = false;
   // 每个循环都递增：给核查、门禁与 journal 命名。
   let attemptNo = 0;
   // 只有真正重新投递阶段消息才递增：用户 Stop 后重跑核查不重复派发阶段。
@@ -531,8 +584,10 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
 
   let taskContext: string | undefined;
   let approvedScripts = payload.approvedScripts;
+  let specApproved = false;
   if (executor.clarify !== undefined && payload.task !== undefined && payload.task.trim() !== "") {
     const approved = yield* executor.clarify(payload.task);
+    specApproved = true;
     taskContext = [`Approved specification: ${approved.specPath}`, approved.specMarkdown.trim()]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -600,6 +655,26 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const taskSection = [postedTaskSection, taskContext]
       .filter((part): part is string => part !== undefined && part.trim() !== "")
       .join("\n\n");
+    const isImplementationPhase =
+      implementationPhaseIds.has(phase.id) ||
+      (ultracode !== undefined && phase.id === ultracode.implementation);
+    if (
+      lastSubmission === undefined &&
+      fresh === undefined &&
+      !builderModelApplied &&
+      isImplementationPhase &&
+      spec.name !== "process-investigation" &&
+      payload.project !== undefined &&
+      payload.builderModel !== undefined
+    ) {
+      builderModelApplied = true;
+      fresh = {
+        project: payload.project,
+        model: modelWithOptions(payload.builderModel),
+        ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+        ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
+      };
+    }
     const instructionBrief =
       fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
     const baseBrief =
@@ -746,8 +821,10 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       ...(interrogationForGate === undefined ? {} : { interrogation: interrogationForGate }),
       ...(Object.keys(sameCommands).length === 0 ? {} : { sameCommands }),
     };
+    const autoApproveHuman = specApproved || payload.runtimeMode === "full-access";
     if (submitted !== undefined) {
       for (const gate of human) {
+        if (gate.kind === "human" && autoApproveHuman) continue;
         const answer = yield* executor.decideGate({
           name: `gate/${phase.id}/${attemptNo}/${gate.kind}`,
           title: gateTitle(gate),
@@ -848,21 +925,40 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     }
     attemptNo += 1;
   }
+  if (
+    specApproved &&
+    spec.name !== "process-investigation" &&
+    payload.runtimeMode !== "full-access"
+  ) {
+    const answer = yield* executor.decideGate({
+      name: "confirm/land",
+      title: "All phases verified. Keep and land these changes?",
+      choices: ["approve", "reject"],
+      detail: `Phases verified: ${state.phaseIds.join(", ")}.`,
+    });
+    if (answer !== "approve") {
+      return yield* stop("The person rejected landing at confirm/land.");
+    }
+  }
   return reportOf(state, "completed");
 });
 
 /** 真实执行者：阶段与核查都走线程的随附 outputSchema 回合，暂停走一次性失败步。 */
-const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecutor<InRun> => ({
+const workflowExecutor = (
+  payload: ProcessPayload,
+  runId: string,
+  spec: ProcessPlaybookSpec,
+): ProcessExecutor<InRun> => ({
   ...(payload.task === undefined
     ? {}
     : {
-        clarify: (task: string) =>
-          runClarifySpec(
+        clarify: (task: string) => {
+          const setup = clarifySetup(payload, spec);
+          return runClarifySpec(
             {
               task,
-              ...(payload.workspaceRoot === undefined
-                ? {}
-                : { workspaceRoot: payload.workspaceRoot }),
+              ...(setup.workspaceRoot === undefined ? {} : { workspaceRoot: setup.workspaceRoot }),
+              writeToDisk: setup.writeToDisk,
               ...(payload.clarifierModel === undefined
                 ? {}
                 : { clarifierModel: payload.clarifierModel }),
@@ -871,12 +967,13 @@ const workflowExecutor = (payload: ProcessPayload, runId: string): ProcessExecut
               runId,
               thread: { threadId: payload.thread.threadId },
               ...(payload.project === undefined ? {} : { project: payload.project }),
-              ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+              ...(setup.workspace === undefined ? {} : { workspace: setup.workspace }),
               ...(payload.clarifierModel === undefined
                 ? {}
                 : { clarifierModel: payload.clarifierModel }),
             }),
-          ),
+          );
+        },
       }),
   attempt: (input) =>
     agent
@@ -1054,6 +1151,6 @@ export const defineProcessPlaybook = (spec: ProcessPlaybookSpec) =>
       Effect.gen(function* () {
         // 运行以线程为主题，线程头部据此显示当前流程（见 ProcessIndicator）。
         yield* subject({ threadId: payload.thread.threadId });
-        return yield* runProcess(spec, payload, run.id, workflowExecutor(payload, run.id));
+        return yield* runProcess(spec, payload, run.id, workflowExecutor(payload, run.id, spec));
       }),
   );

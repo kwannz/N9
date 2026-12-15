@@ -26,7 +26,7 @@ import WorkflowOpenedRunReceiptsMigration from "../../persistence/Migrations/122
 import WorkflowRunTagIndexMigration from "../../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import { GitVcsDriver, type GitMergeInput, type GitMergeResult } from "../../vcs/GitVcsDriver.ts";
-import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
+import { type AgentModel, type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
 import * as WorkflowEngine from "../WorkflowEngine.ts";
 import { unavailable, WorkflowForge, WorkflowForgeError } from "../WorkflowForge.ts";
 import * as Workflows from "../Workflows.ts";
@@ -65,7 +65,7 @@ import {
 
 const sha = (character: string) => character.repeat(40);
 
-const decodeRecursivePayload = Schema.decodeExit(recursiveDev.payload);
+const decodeRecursivePayload = Schema.decodeUnknownExit(recursiveDev.payload);
 
 const ALL_RUNTIME_MODES = [
   "approval-required",
@@ -249,6 +249,65 @@ it("rejects maxDepth 4/5 at the schema instead of starting an unverifiable run",
     assert.isTrue(Exit.isFailure(decodeRecursivePayload(payload({ maxDepth }))));
   }
   assert.isTrue(Exit.isSuccess(decodeRecursivePayload(payload())));
+});
+
+it("property: ModelRef options survive schema decoding for builder, evaluator, reviewers and resolver", () => {
+  const option = fc.record({
+    id: fc
+      .string({ minLength: 1, maxLength: 12 })
+      .filter((value) => value.trim() !== "" && value.trim() === value),
+    value: fc.oneof(
+      fc.string({ minLength: 1, maxLength: 12 }).filter((value) => value.trim() !== ""),
+      fc.boolean(),
+    ),
+  });
+  fc.assert(
+    fc.property(
+      fc.array(option, { minLength: 1, maxLength: 4 }),
+      fc.array(option, { minLength: 1, maxLength: 4 }),
+      fc.array(option, { minLength: 1, maxLength: 2 }),
+      fc.array(option, { minLength: 1, maxLength: 2 }),
+      (builderOptions, evaluatorOptions, reviewerOptions, resolverOptions) => {
+        const reviewer = {
+          vendor: "anthropic",
+          instanceId: "claude",
+          model: "opus",
+          options: reviewerOptions,
+        };
+        const decoded = decodeRecursivePayload(
+          payload({
+            builder: {
+              vendor: "anthropic",
+              instanceId: "claude",
+              model: "opus",
+              options: builderOptions,
+            },
+            evaluator: {
+              vendor: "anthropic",
+              instanceId: "claude",
+              model: "opus",
+              options: evaluatorOptions,
+            },
+            reviewers: [reviewer],
+            resolver: {
+              vendor: "anthropic",
+              instanceId: "claude",
+              model: "opus",
+              options: resolverOptions,
+            },
+          }),
+        );
+        assert.isTrue(Exit.isSuccess(decoded), JSON.stringify(decoded));
+        if (!Exit.isSuccess(decoded)) return;
+        const value = decoded.value as RecursivePayload;
+        assert.deepStrictEqual(value.builder.options, builderOptions);
+        assert.deepStrictEqual(value.evaluator.options, evaluatorOptions);
+        assert.deepStrictEqual(value.reviewers[0]?.options, reviewerOptions);
+        assert.deepStrictEqual(value.resolver?.options, resolverOptions);
+      },
+    ),
+    { numRuns: 100 },
+  );
 });
 
 it("derives a marker for every task id that is unique and never a prefix of a sibling's", () => {
@@ -924,6 +983,10 @@ interface TurnInfo {
   readonly prompt: string;
   readonly runtimeMode: string | undefined;
   readonly runId?: string;
+  readonly model: AgentModel | undefined;
+  readonly project: string | undefined;
+  readonly thread: string | undefined;
+  readonly launch: Parameters<WorkflowAgents["Service"]["start"]>[0]["launch"];
 }
 
 const fakeAgents = () => {
@@ -944,8 +1007,11 @@ const fakeAgents = () => {
           }
         : { decision: "leaf" };
     }
-    if (info.step.startsWith("implement/") || info.step.startsWith("resolve/")) {
+    if (info.step.startsWith("implement/")) {
       return { commit: sha("a"), summary: "done" };
+    }
+    if (info.step.startsWith("resolve/")) {
+      return { commit: sha("c"), parents: [sha("a")], summary: "resolved" };
     }
     if (info.step.startsWith("verify/")) return { scripts: [{ id: "test", exitCode: 0 }] };
     if (info.step === "intent") return { intent: "add a rate-limit filter" };
@@ -963,6 +1029,10 @@ const fakeAgents = () => {
           prompt: input.prompt,
           runtimeMode: input.launch?.runtimeMode,
           runId: input.origin.runId,
+          model: input.model,
+          project: input.project,
+          thread: input.thread,
+          launch: input.launch,
         };
         const turn = { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
         turns.set(input.key, info);
@@ -1064,6 +1134,7 @@ const fakeGit = () => {
   const merges: Array<GitMergeInput> = [];
   let heads = 0;
   let crashes = 0;
+  let conflicts = 0;
   return {
     service: {
       merge: (input: GitMergeInput): Effect.Effect<GitMergeResult> => {
@@ -1072,6 +1143,14 @@ const fakeGit = () => {
           crashes -= 1;
           return Effect.die(new Error("injected crash at the merge step"));
         }
+        if (conflicts > 0) {
+          conflicts -= 1;
+          return Effect.succeed({
+            status: "conflict" as const,
+            files: ["src/conflict.ts"],
+            head: "head-conflict",
+          });
+        }
         heads += 1;
         return Effect.succeed({ status: "merged" as const, commit: `head-${heads}` });
       },
@@ -1079,6 +1158,9 @@ const fakeGit = () => {
     merges,
     crashOnce: () => {
       crashes += 1;
+    },
+    conflictOnce: () => {
+      conflicts += 1;
     },
   };
 };
@@ -1122,6 +1204,82 @@ const engineHarness = Effect.fn("engineHarness")(function* () {
 
 const atQuestion = (name: string) => (run: WorkflowRun) =>
   run.status === "waiting" && run.detail === name;
+
+it.effect(
+  "passes ModelRef options through evaluator, builder, verifier, reviewers and resolver threads",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents, git } = yield* engineHarness();
+      git.conflictOnce();
+      const builderOptions = [
+        { id: "reasoning", value: "high" },
+        { id: "turbo", value: true },
+      ] as const;
+      const evaluatorOptions = [{ id: "reasoning", value: "low" }] as const;
+      const reviewerOneOptions = [{ id: "review", value: "strict" }] as const;
+      const reviewerTwoOptions = [{ id: "review", value: "fast" }] as const;
+      const resolverOptions = [{ id: "resolve", value: true }] as const;
+      const input = payload({
+        runtimeMode: "full-access",
+        confirmDecomposition: false,
+        builder: {
+          vendor: "anthropic",
+          instanceId: "claude",
+          model: "builder-model",
+          options: builderOptions,
+        },
+        evaluator: {
+          vendor: "openai",
+          instanceId: "codex",
+          model: "evaluator-model",
+          options: evaluatorOptions,
+        },
+        reviewers: [
+          {
+            vendor: "deepseek",
+            instanceId: "pi",
+            model: "reviewer-one",
+            options: reviewerOneOptions,
+          },
+          {
+            vendor: "anthropic",
+            instanceId: "claude",
+            model: "reviewer-two",
+            options: reviewerTwoOptions,
+          },
+        ],
+        resolver: {
+          vendor: "google",
+          instanceId: "gemini",
+          model: "resolver-model",
+          options: resolverOptions,
+        },
+      });
+      const run = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("recursive-dev", input, {
+            idempotencyKey: "model-options-passthrough",
+          });
+          return yield* workflows.waitFor(runId, (candidate) => candidate.status === "completed");
+        }),
+      );
+      assert.strictEqual(
+        typeof run.result === "object" && run.result !== null && !Array.isArray(run.result)
+          ? (run.result as { readonly verdict?: string }).verdict
+          : undefined,
+        "VERIFIED",
+      );
+      const startWith = (prefix: string) =>
+        agents.starts.find((start) => start.step.startsWith(prefix));
+      assert.deepStrictEqual(startWith("evaluate")?.model?.options, evaluatorOptions);
+      assert.deepStrictEqual(startWith("implement/")?.model?.options, builderOptions);
+      assert.deepStrictEqual(startWith("verify/")?.model?.options, reviewerOneOptions);
+      assert.deepStrictEqual(startWith("review/0")?.model?.options, reviewerOneOptions);
+      assert.deepStrictEqual(startWith("review/1")?.model?.options, reviewerTwoOptions);
+      assert.deepStrictEqual(startWith("resolve/")?.model?.options, resolverOptions);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("replays after a crash at a merge step without repeating issues or dispatches", () =>
   Effect.gen(function* () {

@@ -1837,6 +1837,21 @@ export const make = Effect.gen(function* () {
             // listed however old, up to their own limit, since a busy server has thousands.
             // rowid breaks ties: of a burst of runs sharing one started_at, the newest are kept.
             sql<RunSummaryRow>`
+              WITH RECURSIVE waiting_runs(run_id) AS (
+                SELECT run_id FROM (
+                  SELECT run_id FROM workflow_runs
+                  WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
+                  ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
+                )
+              ),
+              ancestors(run_id) AS (
+                SELECT run_id FROM waiting_runs
+                UNION
+                SELECT r.parent_run_id
+                FROM workflow_runs r
+                JOIN ancestors a ON a.run_id = r.run_id
+                WHERE r.parent_run_id IS NOT NULL
+              )
               SELECT ${summaryColumns} FROM (
                 SELECT ${columns} FROM workflow_runs
                 WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
@@ -1853,6 +1868,11 @@ export const make = Effect.gen(function* () {
                 SELECT ${columns} FROM workflow_runs
                 WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
                 ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
+              )
+              UNION
+              SELECT ${summaryColumns} FROM (
+                SELECT ${columns} FROM workflow_runs
+                WHERE run_id IN (SELECT run_id FROM ancestors)
               )
               ORDER BY started_at DESC
             `

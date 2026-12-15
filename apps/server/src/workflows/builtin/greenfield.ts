@@ -1,8 +1,10 @@
 // 职责：process-greenfield 的 0->1 编排：澄清规格、无头仓 Bootstrap、邻近集成 worktree、recursive-dev 与收尾清理。
 // 边界：模型/文件/入队/子工作流都走可注入执行器或 workflow 原语；集成 worktree 仅创建在工作区父目录。
-// 核心不变量：Spec 取消时零 git 副作用；无论子工作流成功/失败/拒绝都清理邻近 worktree；仅合入成功后安全删分支。
+// 核心不变量：Spec 取消时零 git 副作用；未合入时保留已验证的 worktree 与分支；仅合入成功后安全删分支。
 
-import type { RuntimeMode } from "@t4tools/contracts";
+import { type RuntimeMode, T4_PROJECT_FILE_SCHEMA_URL } from "@t4tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -14,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { type ApprovedSpec, runClarifySpec, type ProposedScript } from "../process/clarifySpec.ts";
 import type { ProcessStartModelSelection } from "../process/startContext.ts";
+import { reviewerVendor } from "../process/startGuards.ts";
 import {
   type InRun,
   invoke,
@@ -23,7 +26,7 @@ import {
   workflow,
   type WorkflowStop,
 } from "../workflow.ts";
-import { agent } from "../workflowAgent.ts";
+import { type AgentThread, agent } from "../workflowAgent.ts";
 import { makeWorkflowClarifyExecutor } from "./clarifyExecutor.ts";
 import { type ProcessPayload, ProcessPayloadSchema } from "./playbooks/runner.ts";
 import {
@@ -36,10 +39,28 @@ import {
 
 export const GREENFIELD_WORKFLOW_NAME = "process-greenfield" as const;
 
+/** Optional host bridge: sync approved scripts and post notices to the main thread. */
+export class WorkflowProjectBridge extends Context.Service<
+  WorkflowProjectBridge,
+  {
+    readonly syncProjectScripts: (input: {
+      readonly projectId: string;
+      readonly scripts: ReadonlyArray<ProposedScript>;
+    }) => Effect.Effect<void>;
+    readonly postThreadNotice: (input: {
+      readonly threadId: string;
+      readonly stepKey: string;
+      readonly title: string;
+      readonly text: string;
+    }) => Effect.Effect<void>;
+  }
+>()("t4/workflows/builtin/greenfield/WorkflowProjectBridge") {}
+
 export interface GreenfieldProbe {
   readonly hasGitHead: boolean;
   readonly isEmpty: boolean;
   readonly currentBranch?: string;
+  readonly needsBootstrap?: boolean;
 }
 
 export interface GreenfieldBootstrapInput {
@@ -75,6 +96,7 @@ export interface GreenfieldCleanupInput {
   readonly worktreePath: string;
   readonly branch: string;
   readonly merged: boolean;
+  readonly spec?: ApprovedSpec;
 }
 
 export type GreenfieldInvokeOutcome =
@@ -96,7 +118,7 @@ export interface GreenfieldExecutor<R = never> {
   }) => Effect.Effect<ApprovedSpec, WorkflowStop, R>;
   readonly bootstrap: (
     input: GreenfieldBootstrapInput,
-  ) => Effect.Effect<GreenfieldBootstrapResult, never, R>;
+  ) => Effect.Effect<GreenfieldBootstrapResult, WorkflowStop, R>;
   readonly prepareIntegration: (
     input: GreenfieldIntegrationInput,
   ) => Effect.Effect<GreenfieldIntegration, never, R>;
@@ -104,13 +126,41 @@ export interface GreenfieldExecutor<R = never> {
     payload: RecursivePayload,
   ) => Effect.Effect<GreenfieldInvokeOutcome, never, R>;
   readonly cleanup: (input: GreenfieldCleanupInput) => Effect.Effect<void, never, R>;
+  readonly cleanDestinationSpec?: (input: {
+    readonly workspaceRoot: string;
+    readonly spec: ApprovedSpec;
+  }) => Effect.Effect<void, never, R>;
+  readonly syncProjectScripts?: (input: {
+    readonly projectId: string;
+    readonly scripts: ReadonlyArray<ProposedScript>;
+  }) => Effect.Effect<void, never, R>;
+  readonly postNotice?: (input: {
+    readonly threadId: string;
+    readonly stepKey: string;
+    readonly title: string;
+    readonly text: string;
+  }) => Effect.Effect<void, never, R>;
 }
 
 const ProbeSchema = Schema.Struct({
   hasGitHead: Schema.Boolean,
   isEmpty: Schema.Boolean,
   currentBranch: Schema.optionalKey(Schema.String),
+  needsBootstrap: Schema.optionalKey(Schema.Boolean),
 });
+
+const BootstrapScriptResultSchema = Schema.Struct({
+  id: Schema.String,
+  command: Schema.String,
+  exitCode: Schema.Number,
+  summary: Schema.String,
+});
+
+const BootstrapVerificationSchema = Schema.Struct({
+  passed: Schema.Boolean,
+  results: Schema.Array(BootstrapScriptResultSchema),
+});
+type BootstrapVerification = typeof BootstrapVerificationSchema.Type;
 
 const IntegrationSchema = Schema.Struct({
   worktreePath: Schema.String,
@@ -156,7 +206,7 @@ const scriptIconOf = (id: string): string | undefined => {
 export const greenfieldT4Json = (scripts: ReadonlyArray<ProposedScript>): string =>
   `${JSON.stringify(
     {
-      $schema: "https://t4.codes/schema/t4.json",
+      $schema: T4_PROJECT_FILE_SCHEMA_URL,
       scripts: scripts.map((script) => {
         const icon = scriptIconOf(script.id);
         return {
@@ -184,6 +234,8 @@ export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): strin
     "Create a minimal compilable and testable project skeleton in the workspace root.",
     "The specification and t4.json are already written in the workspace root; keep them intact.",
     "Do not commit or change git history; T4 commits the baseline after verifying the approved scripts.",
+    "Run every approved script in the workspace root and return structured results with passed and each script's id, command, exitCode, and summary.",
+    "passed must be true only when every approved script exited 0.",
     "",
     `Task: ${input.task.trim()}`,
     `Specification: ${specPathOf(input.spec)}`,
@@ -193,6 +245,39 @@ export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): strin
     "Approved scripts that must pass in the workspace root:",
     ...input.approvedScripts.map((script) => `- ${script.id}: ${script.command}`),
   ].join("\n");
+
+const greenfieldBootstrapRetryBrief = (input: GreenfieldBootstrapInput, failure: string): string =>
+  [
+    greenfieldBootstrapBrief(input),
+    "",
+    "The previous bootstrap verification did not pass:",
+    failure.trim(),
+    "",
+    "Fix the workspace so every approved script passes, then re-run them and return the structured verification result.",
+  ].join("\n");
+
+export const greenfieldBootstrapVerificationFailure = (
+  verification: BootstrapVerification | undefined,
+  scripts: ReadonlyArray<ProposedScript>,
+): string | undefined => {
+  if (verification === undefined) return "The builder returned no verification result.";
+  const failures: Array<string> = [];
+  if (!verification.passed) failures.push("The builder reported passed=false.");
+  for (const script of scripts) {
+    const result = verification.results.find((entry) => entry.id === script.id);
+    if (result === undefined) {
+      failures.push(`Approved script "${script.id}" is missing from the verification results.`);
+      continue;
+    }
+    if (result.exitCode !== 0) {
+      const summary = result.summary.trim().slice(0, 500);
+      failures.push(
+        `Approved script "${script.id}" (${script.command}) exited ${result.exitCode}${summary === "" ? "" : `: ${summary}`}`,
+      );
+    }
+  }
+  return failures.length === 0 ? undefined : failures.join("\n");
+};
 
 const modelSelectionToAgentModel = (selection: ProcessStartModelSelection | undefined) => {
   if (selection === undefined) return undefined;
@@ -217,10 +302,20 @@ const modelRefOf = (
     (reviewer) =>
       reviewer.instanceId === selection.instanceId && reviewer.model === selection.model,
   );
+  const selectedOptions = selection.options?.flatMap((option) =>
+    typeof option.value === "string" || typeof option.value === "boolean"
+      ? [{ id: option.id, value: option.value }]
+      : [],
+  );
+  const options =
+    selectedOptions !== undefined && selectedOptions.length > 0
+      ? selectedOptions
+      : matching?.options;
   return {
-    vendor: matching?.vendor ?? selection.instanceId,
+    vendor: matching?.vendor ?? reviewerVendor(undefined, selection.model),
     instanceId: selection.instanceId,
     model: selection.model,
+    ...(options === undefined || options.length === 0 ? {} : { options }),
   };
 };
 
@@ -236,9 +331,23 @@ const uniqueModelRefs = (refs: ReadonlyArray<ModelRef>): ReadonlyArray<ModelRef>
   return unique;
 };
 
+const failureReasonOf = (cause: Cause.Cause<unknown>): string => {
+  const failure = Cause.squash(cause);
+  if (
+    typeof failure === "object" &&
+    failure !== null &&
+    "reason" in failure &&
+    typeof (failure as { readonly reason?: unknown }).reason === "string"
+  ) {
+    return (failure as { readonly reason: string }).reason;
+  }
+  if (failure instanceof Error) return failure.message;
+  return String(failure);
+};
+
 /**
- * 跑完一条 greenfield 流程：探查并澄清规格，空仓先 bootstrap，再建邻近集成 worktree，
- * 交给 recursive-dev 实施与合入，最后无论结局都清理 worktree（合入成功才安全删临时分支）。
+ * 跑完一条 greenfield 流程：探查并澄清规格，空仓/模板仓先 bootstrap，再建邻近集成 worktree，
+ * 交给 recursive-dev 实施与合入；合入成功才移除 worktree 与分支，未合入时保留并补写规格。
  */
 export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
   payload: ProcessPayload,
@@ -259,55 +368,76 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
     task,
     workspaceRoot,
     workspaceEmpty: probe.isEmpty,
-    writeToDisk: false,
+    writeToDisk: true,
   });
-
-  const approvedScripts =
-    payload.approvedScripts !== undefined && payload.approvedScripts.length > 0
-      ? payload.approvedScripts
-      : spec.proposedScripts;
-  if (approvedScripts.length === 0) {
-    return yield* stop(
-      "process-greenfield needs at least one approved script to verify the baseline.",
-    );
-  }
-
-  const project = payload.project ?? workspaceRoot;
-  const runtimeMode = payload.runtimeMode ?? "approval-required";
-  const reviewers = uniqueModelRefs(payload.reviewers ?? []);
-  const builderRef =
-    modelRefOf(payload.builderModel, reviewers) ??
-    modelRefOf(payload.clarifierModel, reviewers) ??
-    reviewers[0];
-  const evaluatorRef =
-    modelRefOf(payload.clarifierModel, reviewers) ??
-    modelRefOf(payload.builderModel, reviewers) ??
-    reviewers[0];
-  if (builderRef === undefined || evaluatorRef === undefined) {
-    return yield* stop(
-      "process-greenfield needs a builder or clarifier model, or at least one reviewer, to run recursive-dev.",
-    );
-  }
-  const recursiveReviewers =
-    reviewers.length > 0 ? reviewers : uniqueModelRefs([builderRef, evaluatorRef]);
-  const recursiveTask = [
-    task.trim(),
-    `Approved specification: ${specPathOf(spec)}`,
-    spec.specMarkdown.trim(),
-  ]
-    .filter((part) => part !== "")
-    .join("\n\n");
 
   let integration: GreenfieldIntegration | undefined;
   let merged = false;
-  const initialDestinationBranch =
-    probe.currentBranch ??
-    (payload.baseRef !== undefined && payload.baseRef !== "HEAD" ? payload.baseRef : "main");
+  let completedResult: RecursiveResultType | undefined;
+  let stoppedReason: string | undefined;
 
   const body = Effect.gen(function* () {
+    const approvedScripts =
+      payload.approvedScripts !== undefined && payload.approvedScripts.length > 0
+        ? payload.approvedScripts
+        : spec.proposedScripts;
+    if (approvedScripts.length === 0) {
+      return yield* stop(
+        "process-greenfield needs at least one approved script to verify the baseline.",
+      );
+    }
+    const scriptSummary = approvedScripts
+      .map((script) => `- ${script.id}: ${script.command}`)
+      .join("\n");
+    if (payload.project !== undefined && executor.syncProjectScripts !== undefined) {
+      yield* executor.syncProjectScripts({ projectId: payload.project, scripts: approvedScripts });
+    }
+    if (executor.postNotice !== undefined) {
+      yield* executor.postNotice({
+        threadId: payload.thread.threadId,
+        stepKey: "spec-approved",
+        title: `Spec approved: ${spec.title}`,
+        text: [
+          `Approved specification: ${spec.title}`,
+          `Path: ${specPathOf(spec)}`,
+          "Verification scripts:",
+          scriptSummary,
+        ].join("\n"),
+      });
+    }
+
+    const project = payload.project ?? workspaceRoot;
+    const runtimeMode = payload.runtimeMode ?? "approval-required";
+    const reviewers = uniqueModelRefs(payload.reviewers ?? []);
+    const builderRef =
+      modelRefOf(payload.builderModel, reviewers) ??
+      modelRefOf(payload.clarifierModel, reviewers) ??
+      reviewers[0];
+    const evaluatorRef =
+      modelRefOf(payload.clarifierModel, reviewers) ??
+      modelRefOf(payload.builderModel, reviewers) ??
+      reviewers[0];
+    if (builderRef === undefined || evaluatorRef === undefined) {
+      return yield* stop(
+        "process-greenfield needs a builder or clarifier model, or at least one reviewer, to run recursive-dev.",
+      );
+    }
+    const recursiveReviewers =
+      reviewers.length > 0 ? reviewers : uniqueModelRefs([builderRef, evaluatorRef]);
+    const recursiveTask = [
+      task.trim(),
+      `Approved specification: ${specPathOf(spec)}`,
+      spec.specMarkdown.trim(),
+    ]
+      .filter((part) => part !== "")
+      .join("\n\n");
+    const initialDestinationBranch =
+      probe.currentBranch ??
+      (payload.baseRef !== undefined && payload.baseRef !== "HEAD" ? payload.baseRef : "main");
+
     let baseRef = payload.baseRef ?? "HEAD";
     let destinationBranch = initialDestinationBranch;
-    if (!probe.hasGitHead) {
+    if (!probe.hasGitHead || probe.needsBootstrap === true) {
       const bootstrapped = yield* executor.bootstrap({
         workspaceRoot,
         task,
@@ -328,6 +458,14 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
       baseRef,
     });
     integration = prepared;
+
+    if (
+      probe.hasGitHead &&
+      probe.needsBootstrap !== true &&
+      executor.cleanDestinationSpec !== undefined
+    ) {
+      yield* executor.cleanDestinationSpec({ workspaceRoot, spec });
+    }
 
     const recursivePayload: RecursivePayload = {
       task: recursiveTask,
@@ -351,21 +489,72 @@ export const runGreenfield = Effect.fn("process.greenfield.run")(function* <R>(
       return yield* stop(`recursive-dev ${outcome.outcome}: ${outcome.reason}`);
     }
     merged = outcome.value.landing?.outcome === "merged";
+    completedResult = outcome.value;
     return outcome.value;
   });
 
-  return yield* body.pipe(
+  const bodyWithStopReason = body.pipe(
+    Effect.tapCause((cause) =>
+      Effect.sync(() => {
+        stoppedReason = failureReasonOf(cause);
+      }),
+    ),
+  );
+
+  return yield* bodyWithStopReason.pipe(
     Effect.ensuring(
       Effect.suspend(() => {
         const prepared = integration;
-        return prepared === undefined
-          ? Effect.void
-          : executor.cleanup({
-              workspaceRoot,
-              worktreePath: prepared.worktreePath,
-              branch: prepared.branch,
-              merged,
-            });
+        const cleanup =
+          prepared === undefined
+            ? Effect.void
+            : executor.cleanup({
+                workspaceRoot,
+                worktreePath: prepared.worktreePath,
+                branch: prepared.branch,
+                merged,
+                spec,
+              });
+        const postNotice = executor.postNotice;
+        const notice =
+          postNotice === undefined
+            ? Effect.void
+            : Effect.suspend(() => {
+                const statusTitle =
+                  stoppedReason !== undefined
+                    ? "Greenfield stopped"
+                    : merged
+                      ? "Greenfield merged"
+                      : "Greenfield finished";
+                const lines: Array<string> = [`Specification: ${spec.title} (${specPathOf(spec)})`];
+                if (stoppedReason !== undefined) {
+                  lines.push("Status: stopped", `Reason: ${stoppedReason}`);
+                } else if (merged) {
+                  const commit =
+                    completedResult?.landing?.commit ?? completedResult?.integration?.head;
+                  lines.push(
+                    "Status: merged",
+                    ...(commit === undefined ? [] : [`Commit: ${commit}`]),
+                  );
+                } else {
+                  lines.push(
+                    `Status: not merged (${completedResult?.landing?.outcome ?? "completed without landing"})`,
+                  );
+                }
+                if (!merged && prepared !== undefined) {
+                  lines.push(
+                    `Preserved worktree: ${prepared.worktreePath}`,
+                    `Preserved branch: ${prepared.branch}`,
+                  );
+                }
+                return postNotice({
+                  threadId: payload.thread.threadId,
+                  stepKey: "summary",
+                  title: statusTitle,
+                  text: lines.join("\n"),
+                });
+              });
+        return cleanup.pipe(Effect.andThen(notice));
       }),
     ),
   );
@@ -445,16 +634,21 @@ const runGit = (
     stderr: "pipe",
   });
 
-const runScript = (command: string, cwd: string): Effect.Effect<CommandResult, never, never> =>
-  runCommand(command, [], {
-    cwd,
-    shell: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+const GREENFIELD_TEMPLATE_FILES: ReadonlySet<string> = new Set([
+  "README.md",
+  "assets/icon.svg",
+  ".gitignore",
+]);
+const PROJECT_MANIFEST_FILES = [
+  "package.json",
+  "Cargo.toml",
+  "pyproject.toml",
+  "go.mod",
+  "t4.json",
+] as const;
+const BOOTSTRAP_ATTEMPTS = 3;
 
-const probeWorkspace = Effect.fn("workflow.greenfield.probeWorkspace")(function* (
+export const probeWorkspace = Effect.fn("workflow.greenfield.probeWorkspace")(function* (
   workspaceRoot: string,
 ) {
   const fileSystem = yield* fileSystemService;
@@ -479,35 +673,74 @@ const probeWorkspace = Effect.fn("workflow.greenfield.probeWorkspace")(function*
     branch !== undefined && branch.ok && branch.code === 0 && branch.stdout.trim() !== ""
       ? branch.stdout.trim()
       : undefined;
+  let needsBootstrap = false;
+  if (hasGitHead) {
+    const count = yield* runGit(["rev-list", "--count", "HEAD"], root);
+    if (count.ok && count.code === 0 && Number(count.stdout.trim()) === 1) {
+      const listed = yield* runGit(["ls-files"], root);
+      if (listed.ok && listed.code === 0) {
+        const tracked = listed.stdout
+          .split(/\r?\n/u)
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== "");
+        if (tracked.length > 0 && tracked.every((entry) => GREENFIELD_TEMPLATE_FILES.has(entry))) {
+          let hasProjectManifest = false;
+          for (const manifest of PROJECT_MANIFEST_FILES) {
+            const present = yield* fileSystem
+              .exists(path.join(root, manifest))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (present) {
+              hasProjectManifest = true;
+              break;
+            }
+          }
+          if (!hasProjectManifest) needsBootstrap = true;
+        }
+      }
+    }
+  }
   return {
     hasGitHead,
     isEmpty,
     ...(currentBranch === undefined ? {} : { currentBranch }),
+    ...(needsBootstrap ? { needsBootstrap: true } : {}),
   } satisfies GreenfieldProbe;
 });
 
-const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(function* (
+export const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(function* (
   input: GreenfieldBootstrapInput,
 ) {
-  yield* step(
+  const destinationBranch = yield* step(
     "greenfield/bootstrap/init",
-    { returns: Schema.Void },
+    { returns: Schema.String },
     Effect.gen(function* () {
       const fileSystem = yield* fileSystemService;
       const path = yield* pathService;
       const root = path.resolve(input.workspaceRoot);
       yield* fileSystem.makeDirectory(root, { recursive: true });
-      const initialized = yield* runGit(["init", "-b", "main"], root);
-      if (!initialized.ok || initialized.code !== 0) {
-        const plain = yield* runGit(["init"], root);
-        if (!plain.ok || plain.code !== 0) {
-          return yield* Effect.die(new Error(`git init failed: ${plain.stderr || plain.stdout}`));
+      const existingHead = yield* runGit(
+        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        root,
+      );
+      let branch = "main";
+      if (existingHead.ok && existingHead.code === 0 && existingHead.stdout.trim() !== "") {
+        const current = yield* runGit(["symbolic-ref", "--short", "--quiet", "HEAD"], root);
+        if (current.ok && current.code === 0 && current.stdout.trim() !== "") {
+          branch = current.stdout.trim();
         }
-        const symbolic = yield* runGit(["symbolic-ref", "HEAD", "refs/heads/main"], root);
-        if (!symbolic.ok || symbolic.code !== 0) {
-          return yield* Effect.die(
-            new Error(`git symbolic-ref failed: ${symbolic.stderr || symbolic.stdout}`),
-          );
+      } else {
+        const initialized = yield* runGit(["init", "-b", "main"], root);
+        if (!initialized.ok || initialized.code !== 0) {
+          const plain = yield* runGit(["init"], root);
+          if (!plain.ok || plain.code !== 0) {
+            return yield* Effect.die(new Error(`git init failed: ${plain.stderr || plain.stdout}`));
+          }
+          const symbolic = yield* runGit(["symbolic-ref", "HEAD", "refs/heads/main"], root);
+          if (!symbolic.ok || symbolic.code !== 0) {
+            return yield* Effect.die(
+              new Error(`git symbolic-ref failed: ${symbolic.stderr || symbolic.stdout}`),
+            );
+          }
         }
       }
       const files = greenfieldBootstrapFiles(input.spec, input.approvedScripts);
@@ -516,35 +749,51 @@ const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(function* 
         yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
         yield* fileSystem.writeFileString(target, contents);
       }
+      return branch;
     }),
   );
 
   const model = modelSelectionToAgentModel(input.builderModel);
-  yield* agent("greenfield/bootstrap/build", {
-    project: input.project,
-    workspace: { type: "root" },
-    ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
-    ...(model === undefined ? {} : { model }),
-    brief: greenfieldBootstrapBrief(input),
-  });
-
-  yield* step(
-    "greenfield/bootstrap/verify",
-    { returns: Schema.Void },
-    Effect.gen(function* () {
-      for (const script of input.approvedScripts) {
-        const result = yield* runScript(script.command, input.workspaceRoot);
-        if (!result.ok || result.code !== 0) {
-          const detail = (result.stderr.trim() || result.stdout.trim()).slice(-2000);
-          return yield* Effect.die(
-            new Error(
-              `Approved script "${script.id}" failed (exit ${result.code})${detail === "" ? "" : `: ${detail}`}`,
-            ),
+  let thread: AgentThread | undefined;
+  let failure: string | undefined;
+  for (let attempt = 0; attempt < BOOTSTRAP_ATTEMPTS; attempt++) {
+    const brief =
+      attempt === 0
+        ? greenfieldBootstrapBrief(input)
+        : greenfieldBootstrapRetryBrief(
+            input,
+            failure ?? "The previous bootstrap verification did not pass.",
           );
-        }
-      }
-    }),
-  );
+    const name =
+      attempt === 0 ? "greenfield/bootstrap/build" : `greenfield/bootstrap/build/${attempt}`;
+    const options =
+      thread === undefined
+        ? {
+            project: input.project,
+            workspace: { type: "root" as const },
+            ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+            ...(model === undefined ? {} : { model }),
+            brief,
+            returns: BootstrapVerificationSchema,
+          }
+        : { thread, brief, returns: BootstrapVerificationSchema };
+    const outcome = yield* agent.try(name, options);
+    if (outcome.outcome !== "done") {
+      return yield* stop(`Greenfield bootstrap builder failed: ${outcome.reason}`);
+    }
+    if (outcome.thread.threadId !== "") thread = outcome.thread;
+    const gap = greenfieldBootstrapVerificationFailure(outcome.value, input.approvedScripts);
+    if (gap === undefined) {
+      failure = undefined;
+      break;
+    }
+    failure = gap;
+    if (attempt === BOOTSTRAP_ATTEMPTS - 1) {
+      return yield* stop(
+        `Greenfield bootstrap verification failed after ${BOOTSTRAP_ATTEMPTS} attempts: ${gap}`,
+      );
+    }
+  }
 
   const baseRef = yield* step(
     "greenfield/bootstrap/commit",
@@ -595,8 +844,37 @@ const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(function* 
       return head.stdout.trim();
     }),
   );
-  return { baseRef, destinationBranch: "main" };
+  return { baseRef, destinationBranch };
 });
+
+export const cleanGreenfieldWorkspaceSpec = Effect.fn("workflow.greenfield.cleanWorkspaceSpec")(
+  function* (workspaceRoot: string, specPath: string) {
+    const fileSystem = yield* fileSystemService;
+    const path = yield* pathService;
+    const root = path.resolve(workspaceRoot);
+    const target = path.resolve(root, specPath);
+    const relative = path.relative(root, target);
+    if (
+      relative === "" ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      return;
+    }
+    const gitPath = relative.split(path.sep).join("/");
+    const tracked = yield* runGit(["ls-files", "--error-unmatch", "--", gitPath], root);
+    if (tracked.ok && tracked.code === 0) {
+      const status = yield* runGit(["status", "--porcelain", "--", gitPath], root);
+      if (status.ok && status.code === 0 && status.stdout.trim() !== "") {
+        yield* runGit(["checkout", "--", gitPath], root);
+      }
+      return;
+    }
+    const exists = yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+    if (exists) yield* fileSystem.remove(target, { force: true });
+  },
+);
 
 export const ensureGreenfieldIntegrationSpec = Effect.fn(
   "workflow.greenfield.ensureIntegrationSpec",
@@ -648,7 +926,34 @@ export const ensureGreenfieldIntegrationSpec = Effect.fn(
   return head.stdout.trim();
 });
 
-const makeWorkflowGreenfieldExecutor = (
+export const cleanupGreenfieldWorkspace = Effect.fn("workflow.greenfield.cleanup")(function* (
+  input: GreenfieldCleanupInput,
+) {
+  const fileSystem = yield* fileSystemService;
+  const path = yield* pathService;
+  const root = path.resolve(input.workspaceRoot);
+  if (input.merged) {
+    yield* runGit(["worktree", "remove", "--force", input.worktreePath], root);
+    yield* runGit(["worktree", "prune"], root);
+    yield* runGit(["branch", "-d", input.branch], root);
+    return;
+  }
+  if (input.spec === undefined) return;
+  const target = path.resolve(root, specPathOf(input.spec));
+  const relative = path.relative(root, target);
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return;
+  }
+  yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
+  yield* fileSystem.writeFileString(target, input.spec.specMarkdown);
+});
+
+export const makeWorkflowGreenfieldExecutor = (
   payload: ProcessPayload,
   runId: string,
 ): GreenfieldExecutor<InRun> => ({
@@ -667,7 +972,7 @@ const makeWorkflowGreenfieldExecutor = (
         runId,
         thread: { threadId: payload.thread.threadId },
         ...(payload.project === undefined ? {} : { project: payload.project }),
-        ...(payload.runtimeMode === undefined ? {} : { runtimeMode: payload.runtimeMode }),
+        ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
         ...(payload.clarifierModel === undefined ? {} : { clarifierModel: payload.clarifierModel }),
       }),
     ),
@@ -720,20 +1025,32 @@ const makeWorkflowGreenfieldExecutor = (
           : { outcome: outcome.outcome, reason: outcome.reason },
       ),
     ),
-  cleanup: (input) =>
+  cleanDestinationSpec: (input) =>
     step(
-      "greenfield/cleanup",
+      "greenfield/integration/clean-destination-spec",
+      { returns: Schema.Void },
+      cleanGreenfieldWorkspaceSpec(input.workspaceRoot, specPathOf(input.spec)),
+    ),
+  syncProjectScripts: (input) =>
+    step(
+      "greenfield/sync-scripts",
       { returns: Schema.Void },
       Effect.gen(function* () {
-        const path = yield* pathService;
-        const root = path.resolve(input.workspaceRoot);
-        yield* runGit(["worktree", "remove", "--force", input.worktreePath], root);
-        yield* runGit(["worktree", "prune"], root);
-        if (input.merged) {
-          yield* runGit(["branch", "-d", input.branch], root);
-        }
+        const bridge = yield* Effect.serviceOption(WorkflowProjectBridge);
+        if (Option.isSome(bridge)) yield* bridge.value.syncProjectScripts(input);
       }),
     ),
+  postNotice: (input) =>
+    step(
+      `greenfield/notice/${input.stepKey}`,
+      { returns: Schema.Void },
+      Effect.gen(function* () {
+        const bridge = yield* Effect.serviceOption(WorkflowProjectBridge);
+        if (Option.isSome(bridge)) yield* bridge.value.postThreadNotice(input);
+      }),
+    ),
+  cleanup: (input) =>
+    step("greenfield/cleanup", { returns: Schema.Void }, cleanupGreenfieldWorkspace(input)),
 });
 
 const makeGreenfield = (
