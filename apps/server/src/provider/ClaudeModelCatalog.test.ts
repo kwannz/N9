@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import {
+  type CustomModelSetting,
+  type ModelCapabilities,
+  type ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t4tools/contracts";
 import * as fc from "fast-check";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
@@ -328,7 +334,7 @@ describe("Claude model catalog", () => {
     );
     assert.deepStrictEqual(
       resolveClaudeModelsForVersion(catalog, "3.2.0").map((model) => model.slug),
-      ["claude-synthetic-next", "claude-custom-tuned"],
+      ["claude-synthetic-next", "synthetic", "claude-custom-tuned"],
     );
   });
 
@@ -478,6 +484,167 @@ describe("Claude custom model effort capabilities", () => {
           assert.deepStrictEqual(toggled?.optionDescriptors, capabilities.optionDescriptors);
         },
       ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("Claude custom model context windows", () => {
+  const customSelection = (model: string): ModelSelection => ({
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model,
+  });
+  const contextWindow = (catalog: ClaudeModelCatalog, model: string) =>
+    resolveClaudeCatalogContextWindowTokens(catalog, customSelection(model));
+
+  it("reads explicit context windows, derives [1m], and keeps ordinary custom models unknown", () => {
+    const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), [
+      { slug: "deepseek-flash[1m]", contextWindow: 1_000_000 },
+      "deepseek-v4-pro[1M]",
+      { slug: "custom-explicit", contextWindow: 200_000 },
+      { slug: "custom-override[1m]", contextWindow: 512_000 },
+      { slug: "custom-invalid-window", contextWindow: 0 },
+      { slug: "custom-plain" },
+      { slug: "dup-model[1m]" },
+      { slug: " dup-model[1m] ", contextWindow: 64_000 },
+    ]);
+
+    assert.strictEqual(contextWindow(catalog, "deepseek-flash[1m]"), 1_000_000);
+    assert.strictEqual(contextWindow(catalog, "deepseek-v4-pro[1M]"), 1_000_000);
+    assert.strictEqual(contextWindow(catalog, "custom-explicit"), 200_000);
+    assert.strictEqual(contextWindow(catalog, "custom-override[1m]"), 512_000);
+    assert.isUndefined(contextWindow(catalog, "custom-invalid-window"));
+    assert.isUndefined(contextWindow(catalog, "custom-plain"));
+    assert.strictEqual(contextWindow(catalog, "dup-model[1m]"), 1_000_000);
+  });
+
+  it("injects default effort capabilities into custom models without capabilities", () => {
+    const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), [
+      "bare-custom",
+      { slug: "named-bare-custom", name: "Named Bare Custom" },
+    ]);
+    for (const slug of ["bare-custom", "named-bare-custom"]) {
+      const capabilities = getClaudeCatalogModelCapabilities(catalog, slug);
+      assert.strictEqual(capabilities.optionDescriptors?.[0]?.id, "effort", slug);
+      assert.strictEqual(resolveClaudeCatalogEffort(catalog, slug, "max"), "max", slug);
+      assert.isUndefined(resolveClaudeCatalogEffort(catalog, slug, "default"), slug);
+    }
+  });
+
+  it("keeps context windows, capabilities, and deduplication invariants for arbitrary custom models", () => {
+    const expectedEffortDescriptor = {
+      id: "effort",
+      label: "Reasoning",
+      type: "select" as const,
+      options: [
+        { id: "default", label: "Default", isDefault: true },
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+        { id: "xhigh", label: "Extra High" },
+        { id: "max", label: "Max" },
+      ],
+    };
+    const slugArb = fc
+      .tuple(
+        fc.constantFrom("", " ", "  "),
+        fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/u),
+        fc.constantFrom("", "[1m]", "[1M]", "[2m]", "[1m] "),
+      )
+      .map(([lead, core, suffix]) => `${lead}m-${core}${suffix}`);
+    const explicitWindowArb = fc.oneof(
+      fc.integer({ min: 1, max: 2_000_000 }),
+      fc.integer({ min: -10, max: 0 }),
+      fc.constant(1.5),
+      fc.constant(Number.NaN),
+    );
+    const capabilitiesArb = fc.constantFrom<ModelCapabilities | null | undefined>(
+      undefined,
+      null,
+      { optionDescriptors: [] },
+      {
+        optionDescriptors: [{ id: "thinking", label: "Thinking", type: "boolean" }],
+      },
+      {
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Reasoning",
+            type: "select",
+            options: [{ id: "low", label: "Low" }],
+          },
+        ],
+      },
+    );
+    const entryArb: fc.Arbitrary<CustomModelSetting> = fc.oneof(
+      slugArb,
+      fc
+        .record({
+          slug: slugArb,
+          name: fc.option(fc.stringMatching(/^[A-Za-z][A-Za-z0-9 -]{0,10}$/u), {
+            nil: undefined,
+          }),
+          contextWindow: fc.option(explicitWindowArb, { nil: undefined }),
+          capabilities: capabilitiesArb,
+        })
+        .map(({ slug, name, contextWindow, capabilities }) => ({
+          slug,
+          ...(name === undefined ? {} : { name }),
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+          ...(capabilities === undefined || capabilities === null ? {} : { capabilities }),
+        })),
+    );
+
+    fc.assert(
+      fc.property(fc.array(entryArb, { maxLength: 8 }), (rawCustomModels) => {
+        const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), rawCustomModels);
+        const expected = new Map<
+          string,
+          { readonly contextWindow: number | undefined; readonly customEffort: boolean }
+        >();
+        const seen = new Set<string>();
+        for (const raw of rawCustomModels) {
+          const slug = (typeof raw === "string" ? raw : raw.slug).trim();
+          if (slug.length === 0 || seen.has(slug)) continue;
+          seen.add(slug);
+          const explicit = typeof raw === "string" ? undefined : raw.contextWindow;
+          const contextWindow =
+            typeof explicit === "number" && Number.isSafeInteger(explicit) && explicit > 0
+              ? explicit
+              : explicit === undefined && slug.toLowerCase().endsWith("[1m]")
+                ? 1_000_000
+                : undefined;
+          const customEffort =
+            typeof raw !== "string" &&
+            raw.capabilities?.optionDescriptors?.some(
+              (descriptor) => descriptor.id === "effort",
+            ) === true;
+          expected.set(slug, { contextWindow, customEffort });
+        }
+
+        assert.strictEqual(
+          catalog.models.filter(({ model }) => model.isCustom === true).length,
+          expected.size,
+        );
+        for (const [slug, expectation] of expected) {
+          const entry = catalog.models.find(({ model }) => model.slug === slug);
+          assert.isDefined(entry, slug);
+          assert.isTrue(entry?.model.isCustom === true, slug);
+          assert.strictEqual(
+            entry?.runtime.fixedContextWindowTokens,
+            expectation.contextWindow,
+            slug,
+          );
+          assert.strictEqual(contextWindow(catalog, slug), expectation.contextWindow, slug);
+          const effort = getClaudeCatalogModelCapabilities(catalog, slug).optionDescriptors?.find(
+            (descriptor) => descriptor.id === "effort",
+          );
+          assert.isDefined(effort, slug);
+          if (!expectation.customEffort) {
+            assert.deepStrictEqual(effort, expectedEffortDescriptor, slug);
+          }
+        }
+      }),
       { numRuns: 250 },
     );
   });

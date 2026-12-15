@@ -2122,6 +2122,24 @@ describe("DeepSeek Anthropic model discovery enrichment", () => {
     ]);
   });
 
+  it("enriches DeepSeek subdomains under anthropic after normalizing case and trailing dots", () => {
+    const models = [{ id: "deepseek-chat" }];
+    for (const hostname of [
+      "api.deepseek.com",
+      "API.DEEPSEEK.COM.",
+      "eu.api.deepseek.com",
+      "EU.API.DEEPSEEK.COM..",
+      "relay.deepseek.com",
+    ]) {
+      const enriched = enrichDiscoveredRelayModels(models, { hostname, protocol: "anthropic" });
+      assert.deepStrictEqual(
+        enriched.map((model) => model.id),
+        ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro", "deepseek-chat"],
+        hostname,
+      );
+    }
+  });
+
   it("leaves non-DeepSeek or non-Anthropic endpoints untouched", () => {
     const models = [{ id: "model-a" }];
     assert.strictEqual(
@@ -2132,17 +2150,46 @@ describe("DeepSeek Anthropic model discovery enrichment", () => {
       models,
     );
     assert.strictEqual(
-      enrichDiscoveredRelayModels(models, { hostname: "api.anthropic.com", protocol: "anthropic" }),
-      models,
-    );
-    assert.strictEqual(
       enrichDiscoveredRelayModels(models, {
-        hostname: "gateway.example.test",
-        protocol: "anthropic",
+        hostname: "eu.api.deepseek.com",
+        protocol: "openai-responses",
       }),
       models,
     );
+    for (const hostname of [
+      "api.anthropic.com",
+      "gateway.example.test",
+      "fake-deepseek.com",
+      "notdeepseek.com",
+      "deepseek.com",
+    ]) {
+      assert.strictEqual(
+        enrichDiscoveredRelayModels(models, { hostname, protocol: "anthropic" }),
+        models,
+        hostname,
+      );
+    }
   });
+
+  it.effect("enriches discoverProviderModels results for a DeepSeek subdomain", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        {
+          protocol: "anthropic",
+          baseUrl: "https://EU.API.DEEPSEEK.COM/anthropic",
+          apiKey: "test-token",
+        },
+        {
+          fetch: makeFetch(() => jsonResponse(modelsBody(["deepseek-chat"]))),
+        },
+      );
+      assert.strictEqual(result.endpointUrl, "https://eu.api.deepseek.com/anthropic/v1/models");
+      assert.deepStrictEqual(
+        result.models.map((model) => model.id),
+        ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro", "deepseek-chat"],
+      );
+    }),
+  );
 
   it.effect("enriches discoverProviderModels results for https://api.deepseek.com/anthropic", () =>
     Effect.gen(function* () {
@@ -2190,6 +2237,13 @@ describe("DeepSeek Anthropic model discovery enrichment", () => {
       "api.deepseek.com",
       "API.DEEPSEEK.COM",
       "api.deepseek.com.",
+      "eu.api.deepseek.com",
+      "EU.API.DEEPSEEK.COM..",
+      "relay.deepseek.com",
+      "fake-deepseek.com",
+      "notdeepseek.com",
+      "deepseek.com",
+      "api.anthropic.com",
       "gateway.example.test",
       undefined,
     );
@@ -2207,7 +2261,14 @@ describe("DeepSeek Anthropic model discovery enrichment", () => {
         }));
         const enriched = enrichDiscoveredRelayModels(models, { hostname, protocol });
         const normalizedHostname = hostname?.trim().toLowerCase().replace(/\.+$/u, "");
-        if (protocol !== "anthropic" || normalizedHostname !== "api.deepseek.com") {
+        if (
+          protocol !== "anthropic" ||
+          normalizedHostname === undefined ||
+          !(
+            normalizedHostname === "api.deepseek.com" ||
+            normalizedHostname.endsWith(".deepseek.com")
+          )
+        ) {
           assert.strictEqual(enriched, models);
           return;
         }

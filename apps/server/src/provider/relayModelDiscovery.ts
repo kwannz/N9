@@ -618,7 +618,12 @@ export function enrichDiscoveredRelayModels(
   },
 ): ReadonlyArray<DiscoveredRelayModel> {
   const hostname = context.hostname?.trim().toLowerCase().replace(/\.+$/u, "");
-  if (context.protocol !== "anthropic" || hostname !== "api.deepseek.com") return models;
+  if (
+    context.protocol !== "anthropic" ||
+    !(hostname === "api.deepseek.com" || hostname?.endsWith(".deepseek.com"))
+  ) {
+    return models;
+  }
   const discoveredById = new Map<string, DiscoveredRelayModel>();
   for (const model of models) {
     const key = model.id.toLowerCase();

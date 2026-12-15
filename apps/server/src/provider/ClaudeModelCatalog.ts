@@ -12,6 +12,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
+  normalizeCustomModelSlug,
   readCustomModelEntries,
 } from "@t4tools/shared/model";
 import { compareSemverVersions } from "@t4tools/shared/semver";
@@ -190,6 +191,35 @@ export function resolveClaudeModelCatalog(
 
 export const BUNDLED_CLAUDE_MODEL_CATALOG = resolveClaudeModelCatalog(undefined);
 
+function claudeCustomModelContextWindows(
+  customModels: ReadonlyArray<CustomModelSetting>,
+): ReadonlyMap<string, number> {
+  if (!Array.isArray(customModels)) return new Map();
+  const contextWindows = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const raw of customModels) {
+    const record =
+      typeof raw === "string"
+        ? { slug: raw }
+        : raw !== null && typeof raw === "object"
+          ? (raw as { readonly slug?: unknown; readonly contextWindow?: unknown })
+          : null;
+    if (!record) continue;
+    const slug = normalizeCustomModelSlug(typeof record.slug === "string" ? record.slug : null);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const explicit = typeof raw === "object" && raw !== null ? record.contextWindow : undefined;
+    const contextWindow =
+      typeof explicit === "number" && Number.isSafeInteger(explicit) && explicit > 0
+        ? explicit
+        : explicit === undefined && slug.toLowerCase().endsWith("[1m]")
+          ? 1_000_000
+          : undefined;
+    if (contextWindow !== undefined) contextWindows.set(slug, contextWindow);
+  }
+  return contextWindows;
+}
+
 export function scopeClaudeModelCatalog(
   catalog: ClaudeModelCatalog,
   customModels: ReadonlyArray<CustomModelSetting>,
@@ -211,9 +241,11 @@ export function scopeClaudeModelCatalog(
     };
   });
   const builtInSlugs = new Set(builtInModels.map((entry) => entry.model.slug));
+  const contextWindows = claudeCustomModelContextWindows(customModels);
   const customCatalogModels: Array<ClaudeCatalogModel> = [];
   for (const entry of customEntries) {
-    if (!entry.capabilities || builtInSlugs.has(entry.slug)) continue;
+    if (builtInSlugs.has(entry.slug)) continue;
+    const contextWindow = contextWindows.get(entry.slug);
     customCatalogModels.push({
       model: {
         slug: entry.slug,
@@ -221,7 +253,7 @@ export function scopeClaudeModelCatalog(
         isCustom: true,
         capabilities: withUltracodeToggle(withClaudeDefaultEffortCapabilities(entry.capabilities)),
       },
-      runtime: {},
+      runtime: contextWindow === undefined ? {} : { fixedContextWindowTokens: contextWindow },
       compatibility: {},
     });
   }
