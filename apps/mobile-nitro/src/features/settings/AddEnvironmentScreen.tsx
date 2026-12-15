@@ -24,7 +24,13 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing.ts";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  pairingOrigin,
+  parsePairingUrl,
+  type PairingFields,
+} from "./pairing.ts";
 import { openAccount } from "./T4ConnectProfilePage.tsx";
 
 const SCAN_CARD_HEIGHT = 250;
@@ -54,6 +60,12 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  // The scanned or linked host key stays pinned through typo fixes; a wrong host then fails closed.
+  const [e2ee, setE2ee] = useState(() => parsePairingUrl(linkedPairingUrl).e2ee);
+  const [keyOrigin, setKeyOrigin] = useState(() =>
+    pairingOrigin(parsePairingUrl(linkedPairingUrl).host),
+  );
+  const keyMismatch = e2ee !== "" && pairingOrigin(host) !== keyOrigin;
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -67,9 +79,11 @@ export function AddEnvironmentScreen() {
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const connectDisabled = connecting || host.trim() === "";
 
-  const fill = (next: { readonly host: string; readonly code: string }) => {
+  const fill = (next: PairingFields) => {
     setHost(next.host);
     setCode(next.code);
+    setE2ee(next.e2ee);
+    setKeyOrigin(pairingOrigin(next.host));
     setFieldsKey((key) => key + 1);
   };
   // A second link over the open form replaces its params; refill from it.
@@ -86,7 +100,11 @@ export function AddEnvironmentScreen() {
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
     if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    else {
+      setHost(value);
+      // Emptying the field, or pasting another host's address, drops the key from the last link.
+      if (value.trim() === "" || (pasted && pairingOrigin(pairing.host) !== keyOrigin)) setE2ee("");
+    }
     setError(null);
   };
 
@@ -127,7 +145,7 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
+    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code, e2ee)).then(
       (result) => {
         if (!mountedRef.current) return;
         setConnecting(false);
@@ -290,6 +308,40 @@ export function AddEnvironmentScreen() {
               }}
             />
           </View>
+          {e2ee === "" ? null : (
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingLeft: 16,
+                paddingRight: 8,
+              }}
+            >
+              <Icon
+                name="lock.fill"
+                size={14}
+                color={keyMismatch ? theme.danger : theme.secondary}
+              />
+              <Text
+                fontSize={14}
+                lineHeight={20}
+                color={keyMismatch ? theme.danger : theme.secondary}
+                numberOfLines={0}
+                layout={{ flex: 1 }}
+              >
+                {keyMismatch
+                  ? m(msg`Encrypted with the key from ${{ origin: keyOrigin }}, not this address.`)
+                  : m(msg("End-to-end encrypted with the scanned host key."))}
+              </Text>
+              <Button
+                label={m(msg("Remove key"))}
+                tone="text"
+                compact
+                onPress={() => setE2ee("")}
+              />
+            </View>
+          )}
           <Text
             fontSize={14}
             lineHeight={20}

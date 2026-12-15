@@ -18,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as E2eeIdentity from "./e2ee/E2eeIdentity.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -182,6 +183,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            E2eeIdentity.layerTest(),
             Layer.mock(DirectEndpoints.DirectEndpoints)({}),
             ServerConfig.layerTest(process.cwd(), { prefix: "t4code-startup-access-test-" }).pipe(
               Layer.provide(NodeServices.layer),
@@ -197,7 +199,7 @@ describe("headlessServeOutput", () => {
       const { text, issued } = yield* output(false);
       expect(issued).toBe(1);
       expect(text).toContain("Token: FIXTURECODE1");
-      expect(text).toContain("#token=FIXTURECODE1");
+      expect(text).toContain("#token=FIXTURECODE1&e2ee=");
     }),
   );
 
@@ -218,6 +220,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            E2eeIdentity.layerTest(),
             Layer.mock(DirectEndpoints.DirectEndpoints)({
               resolve: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
               resolveAvailable: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
@@ -263,6 +266,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            E2eeIdentity.layerTest(),
             Layer.mock(DirectEndpoints.DirectEndpoints)({
               resolve: () =>
                 Effect.sync(() => {

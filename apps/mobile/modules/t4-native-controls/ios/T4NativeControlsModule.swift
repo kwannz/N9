@@ -69,6 +69,15 @@ public final class T4NativeControlsModule: Module {
       try T4DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    // Synchronous: the E2EE tunnel seals every frame inline, and JSI calls cost microseconds.
+    Function("aesGcmSeal") { (key: Data, iv: Data, aad: Data, plaintext: Data) throws -> Data in
+      try T4AesGcm.seal(key: key, iv: iv, aad: aad, plaintext: plaintext)
+    }
+
+    Function("aesGcmOpen") { (key: Data, iv: Data, aad: Data, sealed: Data) -> Data? in
+      T4AesGcm.open(key: key, iv: iv, aad: aad, sealed: sealed)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,

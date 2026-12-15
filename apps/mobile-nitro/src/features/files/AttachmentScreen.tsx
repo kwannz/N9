@@ -35,6 +35,7 @@ import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
+import { environmentFetch } from "../../platform/e2ee.ts";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
@@ -42,7 +43,7 @@ class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("Att
 }) {}
 
 async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
-  const response = await fetch(url, {
+  const response = await environmentFetch(url, {
     signal,
     ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
   });

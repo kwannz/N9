@@ -13,6 +13,7 @@ import { executeAtomQuery, squashAtomCommandFailure } from "@n9tools/client-runt
 import { msg, useMessages } from "gt-react-native";
 import { m } from "../i18n/messages";
 import type { AssetResource, EnvironmentId } from "@n9tools/contracts";
+import { MCP_APP_MAX_HTML_BYTES } from "@n9tools/shared/mcpApp";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,6 +21,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { tunnelFiles } from "../lib/e2eeTunnelFiles";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -33,7 +35,7 @@ export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
 
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
 
-export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
+const sharedProjectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   imageCache: projectFaviconDatabaseCache,
   createUrl: assetEnvironment.createUrl,
   preparedConnection: environmentSession.preparedConnectionValueAtom,
@@ -42,11 +44,112 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
 
+class AssetTunnelReadError extends Schema.TaggedError<AssetTunnelReadError>()(
+  "AssetTunnelReadError",
+  { cause: Schema.Defect() },
+) {}
+
+// Native loaders would fetch an E2EE route's URL in the clear, so they get a tunneled copy.
+const tunnelFileAtom = Atom.family((url: string) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: (signal) => tunnelFiles.localUri(url, signal),
+      catch: (cause) => new AssetTunnelReadError({ cause }),
+    }),
+  ).pipe(Atom.withLabel("asset-url:e2ee-tunnel-file")),
+);
+
+// The shared cache falls back to the signed URL when it cannot inline the icon.
+const tunneledProjectFaviconUrl = Atom.family((source: Atom.Atom<string | null>) =>
+  Atom.make((get): string | null => {
+    const url = get(source);
+    if (url === null || !tunnelFiles.isTunneled(url)) return url;
+    return AsyncResult.getOrElse(get(tunnelFileAtom(url)), () => null);
+  }).pipe(Atom.withLabel("project-favicon-url:e2ee-tunnel-file")),
+);
+
+export const projectFaviconUrlAtom = (
+  target: Parameters<typeof sharedProjectFaviconUrlAtom>[0],
+): Atom.Atom<string | null> => tunneledProjectFaviconUrl(sharedProjectFaviconUrlAtom(target));
+
+const tunneledHtmlAtom = Atom.family((uri: string) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: async () => {
+        const { File } = await import("expo-file-system");
+        return new File(uri.split("#", 1)[0]!).text();
+      },
+      catch: (cause) => new AssetTunnelReadError({ cause }),
+    }),
+  ).pipe(Atom.withLabel("asset-url:e2ee-tunnel-html")),
+);
+
+const noTunneledHtml = Atom.make(AsyncResult.initial<string, AssetTunnelReadError>()).pipe(
+  Atom.withLabel("asset-url:e2ee-tunnel-html:none"),
+);
+
+/**
+ * The text of a tunneled HTML copy, which must render inside a sandbox; null for any other URI,
+ * which a WebView may load directly.
+ */
+export function useTunneledHtml(
+  uri: string | null,
+): AsyncResult.AsyncResult<string, AssetTunnelReadError> | null {
+  const html = uri !== null && tunnelFiles.isHtmlDocument(uri);
+  const result = useAtomValue(html ? tunneledHtmlAtom(uri) : noTunneledHtml);
+  return html ? result : null;
+}
+
+const noTunnelFile = Atom.make(AsyncResult.initial<string, AssetTunnelReadError>()).pipe(
+  Atom.withLabel("asset-url:e2ee-tunnel-file:none"),
+);
+
+function useTunneledAssetUrlState(state: AssetUrlState): AssetUrlState {
+  const tunneled = state._tag === "Success" && tunnelFiles.isTunneled(state.url);
+  const file = useAtomValue(tunneled ? tunnelFileAtom(state.url) : noTunnelFile);
+  if (!tunneled || state._tag !== "Success") return state;
+  if (AsyncResult.isSuccess(file)) return { ...state, url: file.value };
+  return AsyncResult.isFailure(file) ? { _tag: "Failure", reason: "failed" } : { _tag: "Loading" };
+}
+
+const tunneledDocumentAtom = Atom.family((url: string) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: async (signal) =>
+        new TextDecoder().decode(
+          await tunnelFiles.readBytes(url, { signal, maxBytes: MCP_APP_MAX_HTML_BYTES })!,
+        ),
+      catch: (cause) => new AssetTunnelReadError({ cause }),
+    }),
+  ).pipe(Atom.withLabel("asset-url:e2ee-tunnel-document")),
+);
+
+/**
+ * An MCP app document read through an E2EE route's tunnel, for a frame's `srcdoc`; null when
+ * the URL is not tunneled and a frame may load it directly.
+ */
+export function useTunneledMcpAppDocument(
+  url: string | null,
+): AsyncResult.AsyncResult<string, AssetTunnelReadError> | null {
+  const tunneled = url !== null && tunnelFiles.isTunneled(url);
+  const result = useAtomValue(tunneled ? tunneledDocumentAtom(url) : noTunneledHtml);
+  return tunneled ? result : null;
+}
+
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
- * revision re-mints the URL so the image reloads.
+ * revision re-mints the URL so the image reloads. On an E2EE route the URL is a local copy.
  */
 export function useAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision?: string | null,
+): AssetUrlState {
+  return useTunneledAssetUrlState(useHostAssetUrlState(environmentId, resource, revision));
+}
+
+/** {@link useAssetUrlState} with the host's URL, for callers that read it through the tunnel. */
+export function useHostAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision?: string | null,
@@ -99,9 +202,9 @@ export function useAssetUrl(
 export function useRefreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
-): () => Promise<string | null> {
+): (signal?: AbortSignal) => Promise<string | null> {
   const refresh = useRefreshAssetUrlSuccess(environmentId, resource);
-  return async () => (await refresh())?.url ?? null;
+  return async (signal) => (await refresh(signal))?.url ?? null;
 }
 
 /** {@link useRefreshAssetUrl} that also returns the server's file revision. */
@@ -115,13 +218,15 @@ export function useRefreshAssetUrlSuccess(
     refresh: true,
     reportFailure: false,
   });
-  return async () => {
+  return async (signal?: AbortSignal) => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
     const state = assetUrlStateFromResult(
       await createUrl({ environmentId, input: { resource } }),
       httpBaseUrl,
     );
-    return state._tag === "Success" ? state : null;
+    return state._tag === "Success"
+      ? { ...state, url: await tunnelFiles.localUri(state.url, signal) }
+      : null;
   };
 }
 
@@ -148,7 +253,7 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? tunnelFiles.localUri(state.url, signal) : null;
 }
 
 export interface AuthorizedAssetUrl {

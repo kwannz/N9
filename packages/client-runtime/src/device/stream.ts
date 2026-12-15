@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-date -- This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- This browser and WebView transport runs without an Effect runtime.
 
 import {
   createDuoControl,
@@ -8,6 +8,8 @@ import {
 } from "./duoControl.ts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import type * as Socket from "effect/socket/Socket";
+import { openRoutedWebSocket, routedFetch } from "../e2ee/router.ts";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@n9tools/contracts";
@@ -432,7 +434,7 @@ export function createDeviceStreamClient(
 
   let stopped = true;
   let lastHomePress = -Infinity;
-  let socket: WebSocket | null = null;
+  let socket: Socket.WebSocketLike | null = null;
   let controller: AbortController | null = null;
   const retryTimers = new Map<"video" | "input", ReturnType<typeof setTimeout>>();
   let primeController: AbortController | null = null;
@@ -740,7 +742,7 @@ export function createDeviceStreamClient(
     let retryDetail: string | undefined;
     let leaseEnd: string | undefined;
     try {
-      const response = await fetch(httpUrl(videoPath), {
+      const response = await routedFetch(httpUrl(videoPath), {
         signal: videoController.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -879,7 +881,7 @@ export function createDeviceStreamClient(
     primeController = controller;
     const timeout = setTimeout(() => controller.abort(), 2_000);
     try {
-      const response = await fetch(httpUrl(`/helper/${device}/stream.mjpeg`), {
+      const response = await routedFetch(httpUrl(`/helper/${device}/stream.mjpeg`), {
         signal: controller.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -898,7 +900,7 @@ export function createDeviceStreamClient(
     const probe = new AbortController();
     const timeout = setTimeout(() => probe.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
     try {
-      const response = await fetch(httpUrl(`/api?device=${device}`), {
+      const response = await routedFetch(httpUrl(`/api?device=${device}`), {
         signal: probe.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -935,7 +937,7 @@ export function createDeviceStreamClient(
     current.video.srcObject = null;
     current.video.remove();
     // Releases the capture session; best effort because the page may be unloading.
-    void fetch(webRtcUrl("close"), {
+    void routedFetch(webRtcUrl("close"), {
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
@@ -1057,7 +1059,7 @@ export function createDeviceStreamClient(
         iceGatheringDeadlineMs = Math.min(iceGatheringDeadlineMs * 2, ICE_GATHERING_MAX_TIMEOUT_MS);
         return retry(resolve(msg("Device stream found no network candidates yet. Retrying…")));
       }
-      const response = await fetch(webRtcUrl("offer"), {
+      const response = await routedFetch(webRtcUrl("offer"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -1190,16 +1192,15 @@ export function createDeviceStreamClient(
     const session = generation;
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
-    const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
+    const ws = openRoutedWebSocket(wsUrl(`/helper/ws?device=${device}`));
     let opened = false;
-    ws.binaryType = "arraybuffer";
     socket = ws;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
-    ws.onopen = () => {
+    ws.addEventListener("open", () => {
       opened = true;
-    };
-    ws.onmessage = (event) => {
+    });
+    ws.addEventListener("message", (event) => {
       if (stopped || socket !== ws) return;
       if (!(event.data instanceof ArrayBuffer)) return;
       const bytes = new Uint8Array(event.data);
@@ -1251,8 +1252,8 @@ export function createDeviceStreamClient(
           }
         }
       } catch {}
-    };
-    ws.onclose = (event) => {
+    });
+    ws.addEventListener("close", (event) => {
       if (socket !== ws) return;
       socket = null;
       iosInputAdmitted = false;
@@ -1278,26 +1279,25 @@ export function createDeviceStreamClient(
       )
         return handleUnauthorized();
       scheduleRetry("input", () => void connectIosInput());
-    };
-    ws.onerror = () => ws.close();
+    });
+    ws.addEventListener("error", () => ws.close());
   };
 
   /** `inputOnly` keeps a socket for input beside a WebRTC feed, so its reconnects leave video alone. */
   const connectAndroid = (inputOnly = false) => {
     if (stopped) return;
-    const ws = new WebSocket(
+    const ws = openRoutedWebSocket(
       wsUrl(`/ws?device=${device}&${inputOnly ? "video=0" : "frame-meta=1"}`),
     );
     let opened = false;
-    ws.binaryType = "arraybuffer";
     socket = ws;
-    ws.onopen = () => {
+    ws.addEventListener("open", () => {
       if (stopped || socket !== ws) return;
       opened = true;
       if (!inputOnly) connecting();
       events.onInputConnected(true);
-    };
-    ws.onmessage = (event) => {
+    });
+    ws.addEventListener("message", (event) => {
       if (stopped || socket !== ws || inputOnly) return;
       if (typeof event.data === "string") {
         // The encoder restarts at a new size when the device rotates; the
@@ -1337,8 +1337,8 @@ export function createDeviceStreamClient(
         return;
       }
       decode(isKey, packet.data, packet.timestamp);
-    };
-    ws.onclose = (event) => {
+    });
+    ws.addEventListener("close", (event) => {
       if (socket !== ws) return;
       socket = null;
       closeDecoder();
@@ -1356,8 +1356,8 @@ export function createDeviceStreamClient(
       }
       // A full socket re-probes, so one failed /api read does not pin SEMU on a WebRTC host.
       scheduleRetry("input", () => (inputOnly ? connectAndroid(true) : void startAndroid()));
-    };
-    ws.onerror = () => ws.close();
+    });
+    ws.addEventListener("error", () => ws.close());
   };
 
   const startAndroid = async () => {

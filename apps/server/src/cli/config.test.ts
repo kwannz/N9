@@ -251,6 +251,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
+        requireE2ee: Option.none<boolean>(),
       };
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromEnv({ env: { T4CODE_DEV_AUTH_TOKEN: secret } }),
@@ -311,6 +312,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          requireE2ee: Option.none(),
         },
         Option.some("Debug"),
       ).pipe(
@@ -376,6 +378,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          requireE2ee: Option.none(),
         },
         Option.none(),
         {
@@ -433,6 +436,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServeEnabled: Option.none<boolean>(),
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
+    requireE2ee: Option.none<boolean>(),
   });
 
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>

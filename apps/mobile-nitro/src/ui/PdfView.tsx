@@ -1,6 +1,10 @@
+import { msg } from "gt-i18n";
 import { PdfView as NativePdfView } from "app-t4uikit";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
+
+import { m } from "../i18n/messages.ts";
+import { isPinnedUrl } from "../platform/nativeUrls.ts";
 
 interface NativePdfProps extends SharedViewProps {
   url?: string;
@@ -55,11 +59,15 @@ export function PdfView(props: PdfViewProps) {
       view.setOnLinkPress(undefined);
     };
   });
+  const pinned = isPinnedUrl(props.url);
+  useEffect(() => {
+    if (pinned) handlers.current.onError?.(m(msg("Not available over an encrypted connection.")));
+  }, [pinned]);
   return (
     <NativePdfViewHost
       layout={props.layout}
       style={props.style}
-      url={props.url}
+      url={pinned ? "" : props.url}
       password={props.password ?? ""}
       initialPage={props.initialPage ?? 1}
       ref={attach}

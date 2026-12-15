@@ -1,3 +1,4 @@
+import { defaultE2eeRouter } from "@n9tools/client-runtime/e2ee";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -34,6 +35,8 @@ import { PdfPreview } from "../../components/PdfPreview";
 import { m } from "../../i18n/messages";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
+import { multipartBody } from "../../lib/multipartBody";
+import { uuidv4 } from "../../lib/uuid";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
@@ -73,8 +76,7 @@ type NativeStreamBridge = {
 };
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
-  const body = new FormData();
-  const stagedUris: string[] = [];
+  const picked: Array<{ readonly uri: string; readonly name: string; readonly type: string }> = [];
   if (pick) {
     const { getDocumentAsync } = await import("expo-document-picker");
     const endHandoff = beginForegroundHandoff();
@@ -85,24 +87,53 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
       endHandoff();
     }
     for (const asset of result.canceled ? [] : result.assets) {
-      stagedUris.push(asset.uri);
-      body.append("file", {
+      picked.push({
         uri: asset.uri,
         name: asset.name,
         type: asset.mimeType ?? "application/octet-stream",
-      } as unknown as Blob);
+      });
     }
   }
   try {
-    const response = await fetch(chooser.uploadUrl, {
-      method: "POST",
-      body,
-      credentials: chooser.credentials ? "include" : "omit",
-    });
+    const response = defaultE2eeRouter.isPinned(chooser.uploadUrl)
+      ? await uploadThroughTunnel(chooser.uploadUrl, picked)
+      : await fetch(chooser.uploadUrl, {
+          method: "POST",
+          body: nativeFormData(picked),
+          credentials: chooser.credentials ? "include" : "omit",
+        });
     if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
   } finally {
-    await removeDocumentPickerCacheFiles(stagedUris);
+    await removeDocumentPickerCacheFiles(picked.map((file) => file.uri));
   }
+}
+
+function nativeFormData(files: ReadonlyArray<{ uri: string; name: string; type: string }>) {
+  const body = new FormData();
+  for (const file of files) body.append("file", file as unknown as Blob);
+  return body;
+}
+
+// The native FormData upload would leave the E2EE tunnel, so the body is read and sent as bytes.
+async function uploadThroughTunnel(
+  url: string,
+  files: ReadonlyArray<{ uri: string; name: string; type: string }>,
+) {
+  const { File } = await import("expo-file-system");
+  const parts = await Promise.all(
+    files.map(async (file) => ({
+      field: "file",
+      fileName: file.name,
+      type: file.type,
+      bytes: new Uint8Array(await new File(file.uri).arrayBuffer()),
+    })),
+  );
+  const { body, contentType } = multipartBody(parts, `t4-${uuidv4()}`);
+  return defaultE2eeRouter.tunnelFetch(url, {
+    method: "POST",
+    headers: { "Content-Type": contentType },
+    body,
+  });
 }
 
 function offerDownload(download: PreviewStreamDownload) {

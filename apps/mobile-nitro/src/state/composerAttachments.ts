@@ -36,6 +36,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
+import { environmentFetch, isPinned } from "../platform/e2ee.ts";
 import { randomUUID, t4Platform } from "../platform/native.ts";
 import { showAlert } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
@@ -138,6 +139,45 @@ function attachmentReference(
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
 
+const TUNNEL_UPLOAD_SLICE_BYTES = 256 * 1024;
+
+// Native uploads cannot reach an E2EE-pinned host, so its uploads read the file and go through the tunnel.
+async function tunnelUpload(
+  url: string,
+  path: string,
+  contentType: string,
+  signal: AbortSignal,
+  onProgress: (progress: number) => void,
+) {
+  const bytes = new Uint8Array(await t4Platform().readCacheFileBytes(path));
+  let sent = 0;
+  // Pulled one slice at a time as the tunnel drains, so progress follows what has left.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (sent > 0) onProgress(sent / bytes.byteLength);
+        if (sent >= bytes.byteLength) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(sent + TUNNEL_UPLOAD_SLICE_BYTES, bytes.byteLength);
+        controller.enqueue(bytes.subarray(sent, end));
+        sent = end;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const response = await environmentFetch(url, {
+    method: "POST",
+    headers: { "content-type": contentType },
+    body,
+    signal,
+  });
+  await response.arrayBuffer();
+  onProgress(1);
+  return response.status;
+}
+
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
   url: string,
@@ -158,19 +198,19 @@ async function transfer(
       armStallCheck();
     }, UPLOAD_STALL_CHECK_MS);
   };
-  armStallCheck();
+  // A tunneled upload fails through its encrypted link and the signal, so it needs no stall check.
+  const pinned = isPinned(url);
+  if (!pinned) armStallCheck();
   let status: number;
   try {
-    status = await t4Platform().uploadCacheFile(
-      id,
-      url,
-      attachment.path,
-      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
-      (progress) => {
-        armStallCheck();
-        onProgress(progress);
-      },
-    );
+    const contentType =
+      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType;
+    status = pinned
+      ? await tunnelUpload(url, attachment.path, contentType, signal, onProgress)
+      : await t4Platform().uploadCacheFile(id, url, attachment.path, contentType, (progress) => {
+          armStallCheck();
+          onProgress(progress);
+        });
   } catch (cause) {
     if (signal.aborted) throw cause;
     onTransportFailure();

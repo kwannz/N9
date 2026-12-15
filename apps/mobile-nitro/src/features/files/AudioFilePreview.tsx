@@ -4,6 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground } from "../../lib/screenState.ts";
+import { isPinnedUrl } from "../../platform/nativeUrls.ts";
 import { createAudioPlayer, type AudioPlayerStatus } from "../../ui/AudioPlayer.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -48,10 +49,13 @@ function AudioFilePreviewSession(props: {
   const m = useMessages();
   const foreground = useAppForeground();
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
-  const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
+  const [playerStatus, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
+  // The native player would stream it in the clear; only the E2EE tunnel may reach it.
+  const pinned = props.url !== null && isPinnedUrl(props.url);
+  const status = pinned ? { ...INITIAL_STATUS, error: "pinned" } : playerStatus;
 
   useEffect(() => {
-    if (!props.url) return;
+    if (!props.url || pinned) return;
     const player = createAudioPlayer();
     playerRef.current = player;
     player.setOnStatus((next) => setStatus(next));
@@ -62,7 +66,7 @@ function AudioFilePreviewSession(props: {
       player.release();
       if (playerRef.current === player) playerRef.current = null;
     };
-  }, [props.url]);
+  }, [props.url, pinned]);
 
   useEffect(() => {
     if (!foreground) {
@@ -140,7 +144,9 @@ function AudioFilePreviewSession(props: {
       {status.error ? (
         <View layout={{ alignItems: "center", gap: 12 }}>
           <Text fontSize={14} color={theme.foreground} textAlign="center" numberOfLines={0}>
-            {m(msg("Open it in Safari or share it to another app."))}
+            {pinned
+              ? m(msg("Share it to another app to play it."))
+              : m(msg("Open it in Safari or share it to another app."))}
           </Text>
           <Button label={m(msg("Try again"))} tone="secondary" onPress={props.onRetry} />
         </View>

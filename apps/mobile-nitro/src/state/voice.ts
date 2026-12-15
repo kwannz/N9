@@ -41,7 +41,7 @@ import {
 } from "../features/voice/voiceGrantStorage.ts";
 import { m } from "../i18n/messages.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
-import { platformFetch } from "../platform/globals.ts";
+import { environmentFetch } from "../platform/e2ee.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
 import { preferencesAtom } from "./preferences.ts";
@@ -194,7 +194,7 @@ export function runSpeech<A, E>(
                 message: m(msg("Your transcription choice changed.")),
               });
             }
-            return platformFetch(url, { ...options, redirect: "error" });
+            return environmentFetch(url, { ...options, redirect: "error" });
           }),
           Effect.provide(context),
         ),

@@ -42,6 +42,7 @@ import { ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@n9tools/shared/remote";
+import { decodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -293,9 +294,12 @@ describe("t4 pair", () => {
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
         assert.include(output, "only reachable from this machine");
 
-        const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
-        assert.isString(token);
-        assert.include(output, `App link: ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
+        const pairingUrl = /Pairing URL: (\S+)/.exec(output)?.[1] ?? "";
+        const fragment = new URLSearchParams(new URL(pairingUrl).hash.slice(1));
+        assert.match(fragment.get("token") ?? "", /^[A-Z2-9]+$/);
+        const hostKey = fragment.get("e2ee");
+        assert.isNotNull(decodeHostKeyParam(hostKey ?? ""));
+        assert.include(output, `App link: ${buildPairingAppLink(pairingUrl)}`);
 
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
@@ -307,6 +311,10 @@ describe("t4 pair", () => {
         assert.equal(credentials.length, 1);
         assert.equal(credentials[0]?.label, "t4 pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
+
+        // Phones pin this key, so it must survive across runs.
+        const again = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+        assert.include(again, `&e2ee=${hostKey}`);
       }),
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -373,7 +381,7 @@ describe("t4 pair", () => {
   it.effect("ignores runtime state whose recorded pid is no longer alive", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9 pair pid test-"));
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4 pair pid test-"));
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
         const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
@@ -722,24 +730,31 @@ describe("auth pairing create --base-url", () => {
   it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-cli-base-url-test-"));
-      const output = yield* captureStdout(
-        runCli([
-          "auth",
-          "pairing",
-          "create",
-          "--base-dir",
-          baseDir,
-          "--base-url",
-          baseUrl,
-          "--json",
-        ]),
+      const create = Effect.map(
+        captureStdout(
+          runCli([
+            "auth",
+            "pairing",
+            "create",
+            "--base-dir",
+            baseDir,
+            "--base-url",
+            baseUrl,
+            "--json",
+          ]),
+        ),
+        (output) => JSON.parse(output) as { readonly credential: string; readonly pairUrl: string },
       );
-      const issued = JSON.parse(output) as {
-        readonly credential: string;
-        readonly pairUrl: string;
-      };
+      const issued = yield* create;
+      const pairUrl = new URL(issued.pairUrl);
+      const fragment = new URLSearchParams(pairUrl.hash.slice(1));
 
-      assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
+      assert.equal(`${pairUrl.origin}${pairUrl.pathname}`, `${new URL(baseUrl).origin}/pair`);
+      assert.equal(fragment.get("token"), issued.credential);
+      const hostKey = fragment.get("e2ee") ?? "";
+      assert.isNotNull(decodeHostKeyParam(hostKey));
+      // The same pinned key `t4 pair` and the server use.
+      assert.include((yield* create).pairUrl, `&e2ee=${hostKey}`);
     }),
   );
 });

@@ -740,13 +740,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
-    it.effect("issues startup pairing URLs that bootstrap administrative sessions", () =>
+    it.effect("issues startup pairing credentials that bootstrap administrative sessions", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
 
-        const pairingUrl = yield* serverAuth.issueStartupPairingUrl("http://127.0.0.1:3773");
-        const token = new URLSearchParams(new URL(pairingUrl).hash.slice(1)).get("token");
+        const token = (yield* serverAuth.issueStartupPairingCredential()).credential;
         const listedPairingLinks = yield* serverAuth.listPairingLinks();
         expect(token).toBeTruthy();
         expect(

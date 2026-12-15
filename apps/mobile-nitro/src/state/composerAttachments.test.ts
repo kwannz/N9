@@ -19,6 +19,7 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t4Platform: () => ({ writeCacheFile: async () => {} }),
 }));
+vi.mock("../platform/e2ee.ts", () => ({ environmentFetch: vi.fn(), isPinned: () => false }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));

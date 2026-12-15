@@ -38,26 +38,56 @@ export function credentialMissingError(connectionId: string): ConnectionBlockedE
   });
 }
 
-/** The host itself answered and refused this device's credential, which pairing again fixes. */
+const E2EE_FAILURE_PRIORITY = ["refused", "invalid-key", "unconfigured"] as const;
+
 /**
- * A pinned route whose host could not prove the key from its pairing link. Retrying cannot fix
- * that, so it blocks like a refused credential until the device pairs again.
+ * A pinned route that cannot be used encrypted. Retrying cannot fix a host that failed to prove
+ * the key from its pairing link, an invalid saved key, or a platform without the encrypted
+ * transport, so these block rather than retry, and the route never falls back to plaintext.
  */
 export function e2eeRefusalError(
   router: E2eeRouter,
-  pin: { readonly httpBaseUrl: string } | null,
+  pin: { readonly httpBaseUrl: string; readonly wsBaseUrl?: string } | null,
 ): ConnectionBlockedError | null {
-  if (pin === null || !router.handshakeRefused(pin.httpBaseUrl)) return null;
-  return new ConnectionBlockedError({
-    reason: "authentication",
-    ...translatableDetail(
-      msg("This host did not prove the identity in its pairing link. Pair this device again."),
-    ),
-    hop: "server",
-    via: "direct",
-  });
+  // A route's socket origin may be pinned apart from its HTTP origin, with its own handshake.
+  const failures =
+    pin === null
+      ? []
+      : [pin.httpBaseUrl, pin.wsBaseUrl].flatMap((url) => {
+          const failure = url === undefined ? null : router.pinFailure(url);
+          return failure === null ? [] : [failure];
+        });
+  const failure = E2EE_FAILURE_PRIORITY.find((candidate) => failures.includes(candidate)) ?? null;
+  switch (failure) {
+    case null:
+      return null;
+    case "refused":
+      return new ConnectionBlockedError({
+        reason: "authentication",
+        ...translatableDetail(
+          msg("This host did not prove the identity in its pairing link. Pair this device again."),
+        ),
+        hop: "server",
+        via: "direct",
+      });
+    case "invalid-key":
+      return new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("This connection's saved encryption key is invalid. Pair this device again."),
+        ),
+        hop: "device",
+      });
+    case "unconfigured":
+      return new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("This app cannot open encrypted connections to this host.")),
+        hop: "device",
+      });
+  }
 }
 
+/** The host itself answered and refused this device's credential, which pairing again fixes. */
 export function isHostCredentialRefusal(error: ConnectionAttemptError): boolean {
   return (
     error._tag === "ConnectionBlockedError" &&

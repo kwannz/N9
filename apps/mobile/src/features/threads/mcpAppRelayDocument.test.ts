@@ -1,7 +1,7 @@
 import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/shared/mcpApp";
 import { expect, it, vi } from "vite-plus/test";
 
-import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
+import { type McpAppDocumentSource, mcpAppRelayDocument } from "./mcpAppRelayDocument";
 
 const SECRET = "secret";
 const PROOF = "document-proof";
@@ -10,8 +10,8 @@ const REQUEST = { jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri
 type Listener = (event: unknown) => void;
 
 // Runs the relay page's script against stand-ins for the page, its app frame and React Native.
-function runRelay() {
-  const html = mcpAppRelayDocument("https://environment.test/app", "", SECRET, PROOF);
+function runRelay(document: McpAppDocumentSource = { src: "https://environment.test/app" }) {
+  const html = mcpAppRelayDocument(document, "", SECRET, PROOF);
   const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]!;
   const relayed: Array<unknown> = [];
   const toFrameWindow: Array<unknown> = [];
@@ -24,7 +24,11 @@ function runRelay() {
   const frame = {
     contentWindow: frameWindow,
     src: "",
-    setAttribute: () => {},
+    srcdoc: "",
+    attributes: new Map<string, string>(),
+    setAttribute(name: string, value: string) {
+      this.attributes.set(name, value);
+    },
     addEventListener: (type: string, listener: Listener) => {
       listeners.set(`frame:${type}`, listener);
     },
@@ -49,6 +53,7 @@ function runRelay() {
     { origin: "null" },
   );
   return {
+    frame,
     relayed,
     toFrameWindow,
     fromFrame: (data: unknown, ports: ReadonlyArray<unknown> = []) =>
@@ -127,4 +132,17 @@ it("relays confirmed messages only while the document is live", () => {
   expect(relay.relayed).toEqual([REQUEST, { t4: "navigated" }]);
   expect(toPort).toHaveLength(3);
   expect(relay.toFrameWindow).toEqual([]);
+});
+
+it("runs an E2EE route's document from srcdoc in the same sandbox and handshake", () => {
+  const srcdoc = '<script>"</script></head><body>a\u2028b</body>';
+  const relay = runRelay({ srcdoc });
+  expect(relay.frame.src).toBe("");
+  expect(relay.frame.srcdoc).toBe(srcdoc);
+  expect(relay.frame.attributes.get("sandbox")).toBe("allow-scripts allow-forms");
+  const port = makePort();
+  relay.fromFrame({ t4: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [port]);
+  relay.fromFrame(REQUEST);
+  port.onmessage!({ data: { alive: 0 } });
+  expect(relay.relayed).toEqual([REQUEST]);
 });

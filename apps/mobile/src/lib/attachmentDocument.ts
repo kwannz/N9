@@ -37,10 +37,11 @@ interface AttachmentTextKey {
   readonly revision: number;
 }
 
+const readLocalText = (uri: string, signal: AbortSignal) =>
+  readFilePreviewResponse({ ok: true, body: new File(uri).readableStream() }, signal);
+
 async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
-  if (isLocalUri(key.uri)) {
-    return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
-  }
+  if (isLocalUri(key.uri)) return readLocalText(key.uri, signal);
   // Reauthorize before source reads; the opening URL may have expired.
   let target = key.uri;
   if (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS) {
@@ -51,6 +52,8 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
     if (!refreshed) throw new Error(m(msg("Reconnect to this environment and try again.")));
     target = refreshed;
   }
+  // E2EE routes resolve to a copy already read through the tunnel.
+  if (isLocalUri(target)) return readLocalText(target, signal);
   const response = await fetch(target, {
     signal,
     headers: {

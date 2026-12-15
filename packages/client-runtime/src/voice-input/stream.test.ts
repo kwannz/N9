@@ -2,6 +2,27 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@n9tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { type SpeechStreamEvent } from "@n9tools/contracts";
 import { openSpeechStream } from "./stream.ts";
+import { E2EE_SOCKET_PATH, encodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
+import { defaultE2eeRouter, makeE2eeTransport } from "../e2ee/router.ts";
+
+/** Pins `origin` on the runtime's router behind a tunnel that records its dials and never answers. */
+function pinSilentTunnel(origin: string) {
+  const dials: Array<string> = [];
+  defaultE2eeRouter.configure(
+    makeE2eeTransport((url) => {
+      dials.push(url);
+      return {
+        readyState: 0,
+        addEventListener() {},
+        removeEventListener() {},
+        close() {},
+        send() {},
+      };
+    }, {}),
+  );
+  const release = defaultE2eeRouter.lease(origin, encodeHostKeyParam(new Uint8Array(32).fill(1)));
+  return { dials, release };
+}
 
 class TestSocket extends EventTarget {
   sent: (string | Uint8Array)[] = [];
@@ -144,4 +165,27 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   socket.receive({ type: "finished", text: "hello" });
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("opens a pinned environment's speech socket through the tunnel, never the global WebSocket", () => {
+  const plain = vi.fn();
+  vi.stubGlobal("WebSocket", plain);
+  const { dials, release } = pinSilentTunnel("https://environment.test");
+  const abort = new AbortController();
+  try {
+    openSpeechStream({
+      url: "wss://environment.test/ws/voice",
+      options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      signal: abort.signal,
+      canSend: () => true,
+      onText: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(dials).toEqual([`wss://environment.test${E2EE_SOCKET_PATH}`]);
+    expect(plain).not.toHaveBeenCalled();
+  } finally {
+    abort.abort();
+    release();
+    vi.unstubAllGlobals();
+  }
 });

@@ -12,6 +12,7 @@ import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
+import * as E2ee from "../platform/e2ee.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { t4Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
@@ -171,6 +172,7 @@ const layerConnection = Layer.mergeAll(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
+      e2ee: E2ee.hooks,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),

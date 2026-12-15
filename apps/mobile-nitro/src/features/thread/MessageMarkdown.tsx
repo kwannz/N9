@@ -83,6 +83,7 @@ import {
 } from "./threadInspectorContext.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
+import { environmentFetch } from "../../platform/e2ee.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -487,7 +488,7 @@ function runLinkMenuAction(
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
           const download = new AbortController();
-          const response = await fetch(url, { signal: download.signal });
+          const response = await environmentFetch(url, { signal: download.signal });
           if (!response.ok) {
             download.abort();
             return;

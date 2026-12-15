@@ -381,7 +381,9 @@ public final class T4StartupPrefetch: @unchecked Sendable {
     for profile in profiles {
       guard profile["_tag"] as? String == "BearerConnectionProfile",
         let connectionId = profile["connectionId"] as? String,
-        let httpBaseUrl = profile["httpBaseUrl"] as? String
+        let httpBaseUrl = profile["httpBaseUrl"] as? String,
+        // A pinned host only speaks through the JS E2EE tunnel; a plaintext prefetch would leak.
+        ((profile["hostE2eeKey"] as? String) ?? "").isEmpty
       else { continue }
       profileById[connectionId] = (httpBaseUrl, profile["wsBaseUrl"] as? String)
     }

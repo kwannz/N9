@@ -663,9 +663,6 @@ export class EnvironmentAuth extends Context.Service<
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
       input?: { readonly use?: AuthWebSocketTicketUse },
     ) => Effect.Effect<AuthWebSocketTicketResult, ServerAuthInternalError>;
-    readonly issueStartupPairingUrl: (
-      baseUrl: string,
-    ) => Effect.Effect<string, ServerAuthInternalError>;
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
@@ -1735,18 +1732,6 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const issueStartupPairingUrl: EnvironmentAuth["Service"]["issueStartupPairingUrl"] = (baseUrl) =>
-    issueStartupPairingCredential().pipe(
-      Effect.map((issued) => {
-        const url = new URL(baseUrl);
-        url.pathname = "/pair";
-        url.searchParams.delete("token");
-        url.hash = new URLSearchParams([["token", issued.credential]]).toString();
-        return url.toString();
-      }),
-      Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
-    );
-
   // Only the RPC socket's ticket is bound to the client's proof key. The media
   // routes reuse one ticket across <img>, EventSource and several sockets, and
   // each of those would need its own single-use proof.
@@ -1990,7 +1975,6 @@ export const make = Effect.gen(function* () {
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,
-    issueStartupPairingUrl,
     authenticateMcpClient,
     revokeMcpClientToken,
     otherSessionRevocationCount: Ref.get(otherSessionRevocations),

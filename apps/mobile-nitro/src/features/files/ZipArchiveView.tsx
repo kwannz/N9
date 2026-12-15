@@ -40,6 +40,7 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "./zipTree.ts";
+import { environmentFetch } from "../../platform/e2ee.ts";
 
 export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
@@ -197,7 +198,7 @@ function ZipArchiveSession(props: {
         sizeBytes,
       });
       if (sizeBytes > props.limit) return tooLarge(sizeBytes);
-      const response = await fetch(url, { signal: abort.signal });
+      const response = await environmentFetch(url, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       const knownSize = headerSize ?? (sizeBytes > 0 ? sizeBytes : undefined);
       if (response.status === 413 || (headerSize ?? 0) > props.limit) {

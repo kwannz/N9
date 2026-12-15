@@ -19,7 +19,12 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { CurrentE2eeRouter, E2eePlatform, makeE2eeTransport } from "../e2ee/router.ts";
+import {
+  CurrentE2eeRouter,
+  E2eePlatform,
+  type E2eePlatformHooks,
+  makeE2eeTransport,
+} from "../e2ee/router.ts";
 
 export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
@@ -214,6 +219,8 @@ const syncE2eePins = Effect.fn("connection.syncE2eePins")(function* (
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /** Platform crypto for E2EE routes, e.g. a hardware-backed AES-GCM; see `E2eePlatformHooks`. */
+    readonly e2ee?: E2eePlatformHooks;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -238,7 +245,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
-      yield* syncE2eePins(registry);
+      const syncPins = syncE2eePins(registry);
+      yield* options.e2ee === undefined
+        ? syncPins
+        : syncPins.pipe(Effect.provideService(E2eePlatform, options.e2ee));
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);

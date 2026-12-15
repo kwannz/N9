@@ -742,6 +742,8 @@ private object AndroidStartupPrefetch {
       for (i in 0 until arr.length()) {
         val p = arr.optJSONObject(i) ?: continue
         if (p.optString("_tag") != "BearerConnectionProfile") continue
+        // A pinned host only speaks through the JS E2EE tunnel; a plaintext prefetch would leak.
+        if (p.optString("hostE2eeKey").isNotEmpty()) continue
         val connId = p.optString("connectionId")
         val httpBase = p.optString("httpBaseUrl")
         if (connId.isNotEmpty() && httpBase.isNotEmpty()) profileById[connId] = httpBase

@@ -5,7 +5,7 @@
 import { concatBytes, decodeCanonicalBase64, uint32BE, utf8 } from "./bytes.ts";
 
 export const E2EE_V2_PROTOCOL = "orca-mobile-e2ee";
-export const E2EE_V2_TRANSCRIPT_DOMAIN = "orca-mobile-e2ee/v2/transcript";
+const E2EE_V2_TRANSCRIPT_DOMAIN = "orca-mobile-e2ee/v2/transcript";
 
 export type E2eeCipher = "xsalsa20-poly1305" | "aes-256-gcm";
 export type E2eePayloadKind = "text" | "binary";
@@ -68,7 +68,7 @@ function isExactRecord(value: unknown, keys: ReadonlyArray<string>): value is Un
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
-export const isE2eeCipher = (value: unknown): value is E2eeCipher =>
+const isE2eeCipher = (value: unknown): value is E2eeCipher =>
   value === "xsalsa20-poly1305" || value === "aes-256-gcm";
 
 const hasValidCiphers = (value: unknown): value is ReadonlyArray<E2eeCipher> =>

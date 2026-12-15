@@ -1,3 +1,4 @@
+import { defaultE2eeRouter } from "@n9tools/client-runtime/e2ee";
 import { resolveAssetUrl } from "@n9tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -208,6 +209,11 @@ async function composerImageAttachmentDataUrl(
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
 
+const uploadStatusError = (attachment: DraftComposerAttachment, status: number) =>
+  new Error(
+    m(msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`),
+  );
+
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
@@ -236,6 +242,19 @@ async function uploadFileBytes(
       await file.write(inlineDataUrl.slice(inlineDataUrl.indexOf(",") + 1), {
         encoding: "base64",
       });
+    }
+    if (defaultE2eeRouter.isPinned(url)) {
+      // Native uploads would leave the E2EE tunnel; the tunnel splits large bodies into frames.
+      const response = await defaultE2eeRouter.tunnelFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        body: new Uint8Array(await file.arrayBuffer()),
+        signal,
+      });
+      void response.body?.cancel().catch(() => undefined);
+      onProgress?.(1);
+      if (!response.ok) throw uploadStatusError(attachment, response.status);
+      return;
     }
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -270,11 +289,7 @@ async function uploadFileBytes(
       clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
-      throw new Error(
-        m(
-          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
-        ),
-      );
+      throw uploadStatusError(attachment, result.status);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();

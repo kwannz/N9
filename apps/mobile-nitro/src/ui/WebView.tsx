@@ -1,6 +1,10 @@
+import { msg } from "gt-i18n";
 import { WebView as NativeWebView, type WebViewSource } from "app-t4uikit";
-import { useLayoutEffect, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
+
+import { m } from "../i18n/messages.ts";
+import { isPinnedWebViewSource, nativeUrls } from "../platform/nativeUrls.ts";
 
 interface NativeProps extends SharedViewProps {
   source?: WebViewSource;
@@ -110,7 +114,13 @@ export function WebView(props: WebViewProps) {
       view.setOnTerminate(undefined);
     };
   });
-  const allowed = [...(props.allowedURLs ?? [])];
+  const pinned = isPinnedWebViewSource(props.source);
+  useEffect(() => {
+    if (pinned)
+      handlers.current.onLoadError?.(0, m(msg("Not available over an encrypted connection.")));
+  }, [pinned]);
+  if (pinned) return <View layout={props.layout} style={props.style} />;
+  const allowed = nativeUrls(props.allowedURLs ?? []);
   if (props.source.url !== undefined) allowed.push(props.source.url);
   return (
     <NativeWebViewHost

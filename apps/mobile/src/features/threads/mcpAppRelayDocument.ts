@@ -1,7 +1,15 @@
 import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/shared/mcpApp";
 
+/** The app's URL, or on an E2EE route its HTML, already read through the tunnel. */
+export type McpAppDocumentSource = { readonly src: string } | { readonly srcdoc: string };
+
 // Android exposes ReactNativeWebView to every frame. Only the relay knows the secret and can attest activation.
-export function mcpAppRelayDocument(src: string, allow: string, secret: string, proof: string) {
+export function mcpAppRelayDocument(
+  document: McpAppDocumentSource,
+  allow: string,
+  secret: string,
+  proof: string,
+) {
   const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
   // oxlint-disable-next-line t4code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -53,7 +61,7 @@ window.__t4McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,o
 frame.setAttribute("sandbox","allow-scripts allow-forms");
 frame.setAttribute("allow",${scriptValue(allow)});
 frame.setAttribute("referrerpolicy","no-referrer");
-frame.src=${scriptValue(src)};
+${"src" in document ? `frame.src=${scriptValue(document.src)};` : `frame.srcdoc=${scriptValue(document.srcdoc)};`}
 document.body.append(frame);
 })();</script></body></html>`;
 }

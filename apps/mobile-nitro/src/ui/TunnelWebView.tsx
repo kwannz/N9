@@ -7,6 +7,7 @@ import type { EnvironmentId } from "@n9tools/contracts";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { isPinnedUrl } from "../platform/nativeUrls.ts";
 import { readPreviewTunnelUrl } from "../state/preview.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -97,7 +98,9 @@ export function TunnelWebView(
     native.current = view;
     let scrollY = 0;
     view.setOnAccessRequest((requestId) => {
-      void readPreviewTunnelUrl(handlers.current.environmentId).then((tunnelUrl) => {
+      void readPreviewTunnelUrl(handlers.current.environmentId).then((url) => {
+        // The native view would reach a pinned host's tunnel in the clear.
+        const tunnelUrl = url === null || isPinnedUrl(url) ? null : url;
         handlers.current.onAccess?.(tunnelUrl !== null);
         view.resolveAccess(requestId, tunnelUrl ?? undefined);
       });

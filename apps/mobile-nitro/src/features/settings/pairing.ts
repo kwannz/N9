@@ -21,38 +21,57 @@ function isIpLiteral(host: string): boolean {
   }
 }
 
-export function buildPairingUrl(host: string, code: string): string {
+export interface PairingFields {
+  readonly host: string;
+  readonly code: string;
+  /** The host's pinned E2EE key (`e2ee=` in the link's fragment); empty when the link has none. */
+  readonly e2ee: string;
+}
+
+export function buildPairingUrl(host: string, code: string, e2ee = ""): string {
   const h = host.trim();
   const c = code.trim();
+  const k = e2ee.trim();
   if (!h) return "";
   if (!c) return h;
+  const fragment = new URLSearchParams([["token", c], ...(k ? [["e2ee", k]] : [])]).toString();
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
-    url.hash = new URLSearchParams([["token", c]]).toString();
+    url.hash = fragment;
     return url.toString();
   } catch {
-    return `${h}#token=${c}`;
+    return `${h}#${fragment}`;
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+/** The origin a typed or pasted address pairs with, or "" when it names none. */
+export function pairingOrigin(host: string): string {
+  const url = buildPairingUrl(host, "-");
+  try {
+    return url ? new URL(url).origin : "";
+  } catch {
+    return "";
+  }
+}
+
+export function parsePairingUrl(url: string): PairingFields {
   const trimmed = url.trim();
-  if (!trimmed) return { host: "", code: "" };
+  if (!trimmed) return { host: "", code: "", e2ee: "" };
   try {
     const parsed = new URL(trimmed);
+    const hashParams = new URLSearchParams(parsed.hash.slice(1));
+    const e2ee = hashParams.get("e2ee")?.trim() ?? "";
     const hosted = readHostedPairingRequest(parsed);
-    if (hosted) return { host: hosted.host.replace(/\/$/, ""), code: hosted.token };
-    const hashToken = new URLSearchParams(parsed.hash.slice(1)).get("token");
-    const queryToken = parsed.searchParams.get("token");
-    const code = hashToken || queryToken || "";
+    if (hosted) return { host: hosted.host.replace(/\/$/, ""), code: hosted.token, e2ee };
+    const code = hashParams.get("token") || parsed.searchParams.get("token") || "";
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    return { host: parsed.toString().replace(/\/$/, ""), code, e2ee };
   } catch {
-    return { host: trimmed, code: "" };
+    return { host: trimmed, code: "", e2ee: "" };
   }
 }
 
