@@ -1246,7 +1246,7 @@ it.effect(
       assert.deepStrictEqual(notices, [
         {
           threadId: "thread-1",
-          stepKey: "spec-approved",
+          stepKey: "run-bridge:spec-approved",
           title: "Spec approved: Demo",
           text: "Approved specification: Demo",
         },
