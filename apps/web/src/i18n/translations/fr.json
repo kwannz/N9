@@ -1,4 +1,5 @@
 {
+  "3e1c44a7f23b43bb": "Trouvé sur cette machine",
   "58340a699c9ec941": "Discussion annexe",
   "ee478f4526b4ca8f": "Fil",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
@@ -2914,7 +2915,6 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "c3bc8d5317a3c1e0": "Cet hôte n'a pas prouvé l'identité indiquée dans son lien d'appairage. Appairez à nouveau cet appareil.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2953,7 +2953,6 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
-  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d'appairage n'est pas valide.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11368,8 +11367,6 @@
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
   "a0aa9e78b9ca9e08": "No agents match this filter",
-  "acb2dde56f6e0bf1": "Masquer",
-  "74f2a3cac928b01b": "Tout afficher",
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
@@ -13510,6 +13507,7 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "N’importe qui",
+  "74f2a3cac928b01b": "Tout afficher",
   "012b7628608bc604": "Aucun projet correspondant.",
   "af7eb4f9c7f0f575": "Filtres",
   "08247dd39b0c85ff": "Assigné",
@@ -13901,6 +13899,7 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importer les projets et leurs fils",
+  "acb2dde56f6e0bf1": "Masquer",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -19333,7 +19332,6 @@
   "8c1ea46356f640a8": "Diminuer l’intervalle de vérification de l’état des fournisseurs",
   "a36126c542953a4f": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "0992fd545f355637": "Augmenter l’intervalle de vérification de l’état des fournisseurs",
-  "3e1c44a7f23b43bb": "Trouvé sur cette machine",
   "dafdcff7a36c60ef": "Compte Grok Build",
   "5c1087e4c251fd0e": "Utilise CURSOR_API_KEY. Retirez-la de l’environnement de ce fournisseur pour vous connecter via le navigateur.",
   "8692642720160391": [
@@ -24185,5 +24183,9 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "c3bc8d5317a3c1e0": "Cet hôte n’a pas prouvé l’identité indiquée dans son lien d’appairage. Appairez à nouveau cet appareil.",
+  "8f00fcf600341b1a": "La clé de chiffrement enregistrée pour cette connexion n’est pas valide. Appairez à nouveau cet appareil.",
+  "3aaf0f98a133a356": "Cette app ne peut pas ouvrir de connexions chiffrées vers cet hôte.",
+  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide."
 }

@@ -1,4 +1,5 @@
 {
+  "3e1c44a7f23b43bb": "Auf diesem Gerät gefunden",
   "58340a699c9ec941": "Nebenchat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
@@ -2916,7 +2917,6 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "c3bc8d5317a3c1e0": "Dieser Host hat die Identität aus seinem Kopplungslink nicht nachgewiesen. Koppele dieses Gerät erneut.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2955,7 +2955,6 @@
     ["host"],
     ", einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu."
   ],
-  "1d6f9bffcbc4e512": "Der Verschlüsselungsschlüssel des Kopplungslinks ist ungültig.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Verbinde dich mit dieser Umgebung, bevor du direkt koppelst.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11410,8 +11409,6 @@
   "14172f88d51d8511": "Fehlgeschlagen",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "a0aa9e78b9ca9e08": "No agents match this filter",
-  "acb2dde56f6e0bf1": "Ausblenden",
-  "74f2a3cac928b01b": "Alle anzeigen",
   "46a1f59b084a6fbe": "Startet",
   "9d5919ee08628e3e": "Läuft",
   "e5a415ec6e6134ad": "Eingereiht",
@@ -13549,6 +13546,7 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Beliebig",
+  "74f2a3cac928b01b": "Alle anzeigen",
   "012b7628608bc604": "Keine passenden Projekte.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Zugewiesene Person",
@@ -13948,6 +13946,7 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Projekte mit ihren Threads importieren",
+  "acb2dde56f6e0bf1": "Ausblenden",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -19305,7 +19304,6 @@
   "8c1ea46356f640a8": "Intervall der Anbieter-Zustandsprüfung verringern",
   "a36126c542953a4f": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "0992fd545f355637": "Intervall der Anbieter-Zustandsprüfung erhöhen",
-  "3e1c44a7f23b43bb": "Auf diesem Gerät gefunden",
   "dafdcff7a36c60ef": "Grok Build-Konto",
   "5c1087e4c251fd0e": "CURSOR_API_KEY wird verwendet. Entferne ihn aus der Umgebung dieses Anbieters, um die Browser-Anmeldung zu nutzen.",
   "8692642720160391": ["Anbietereinstellungen für ", ["provider"], " auf Standard zurücksetzen"],
@@ -24131,5 +24129,9 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "c3bc8d5317a3c1e0": "Dieser Host hat die Identität aus seinem Kopplungslink nicht nachgewiesen. Kopple dieses Gerät erneut.",
+  "8f00fcf600341b1a": "Der gespeicherte Verschlüsselungsschlüssel dieser Verbindung ist ungültig. Kopple dieses Gerät erneut.",
+  "3aaf0f98a133a356": "Diese App kann keine verschlüsselten Verbindungen zu diesem Host öffnen.",
+  "1d6f9bffcbc4e512": "Der Verschlüsselungsschlüssel des Kopplungslinks ist ungültig."
 }

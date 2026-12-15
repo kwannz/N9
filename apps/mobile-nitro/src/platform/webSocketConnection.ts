@@ -27,6 +27,9 @@ const CLOSING = 2;
 const CLOSED = 3;
 const DEFAULT_SEND_TIMEOUT_MS = 15_000;
 
+const byteSize = (payload: string | ArrayBuffer): number =>
+  typeof payload === "string" ? payload.length : payload.byteLength;
+
 export interface ConnectionOptions {
   /** Max time a single native `send()` may stay pending before the socket is treated as dead. */
   readonly sendTimeoutMs?: number;
@@ -35,6 +38,8 @@ export interface ConnectionOptions {
 /** WHATWG-shaped socket over Nitro's listener-based WebSocket, for Effect's `Socket`. */
 export class Connection implements Socket.WebSocketLike {
   readyState: number = CONNECTING;
+  /** Queued or in-flight size, so the E2EE tunnel can hold large bodies back; text counts UTF-16 units. */
+  bufferedAmount = 0;
 
   readonly #native: NativeSocket;
   readonly #sendTimeoutMs: number;
@@ -87,11 +92,12 @@ export class Connection implements Socket.WebSocketLike {
     }
     // Browsers drop writes after close instead of throwing.
     if (this.readyState !== OPEN) return;
-    this.#outbox.push(
+    const payload =
       typeof data === "string"
         ? data
-        : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
-    );
+        : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    this.bufferedAmount += byteSize(payload);
+    this.#outbox.push(payload);
     if (!this.#draining) void this.#drain();
   }
 
@@ -100,6 +106,7 @@ export class Connection implements Socket.WebSocketLike {
     this.readyState = CLOSING;
     this.#localCloseCode = code;
     this.#outbox.length = 0;
+    this.bufferedAmount = 0;
     this.#pendingMessages.length = 0;
     try {
       this.#native.close();
@@ -143,6 +150,7 @@ export class Connection implements Socket.WebSocketLike {
         const next = this.#outbox.shift()!;
         try {
           await this.#sendWithTimeout(next);
+          this.bufferedAmount = Math.max(0, this.bufferedAmount - byteSize(next));
         } catch (cause) {
           if (this.readyState >= CLOSING) return;
           const error = cause instanceof Error ? cause : new Error(String(cause));

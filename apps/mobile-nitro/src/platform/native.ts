@@ -1,5 +1,7 @@
 import { T4Platform } from "app-t4platform";
 
+import { isPinnedUrl } from "./nativeUrls.ts";
+
 let instance: T4Platform | undefined;
 
 /** The app's native platform module, created on first use. */
@@ -47,7 +49,8 @@ export function copyText(text: string): void {
   t4Platform().copyText(text);
 }
 
-/** Opens a web link in Safari (or the app that claims it). */
+/** Opens a web link in Safari (or the app that claims it); never a pinned one, which it would fetch in the clear. */
 export function openUrl(url: string): void {
+  if (isPinnedUrl(url)) return;
   void t4Platform().openURL(url);
 }

@@ -22,6 +22,7 @@ import {
   formatSessionList,
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
+import * as E2eeIdentity from "../e2ee/E2eeIdentity.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import {
   authLocationFlags,
@@ -120,10 +121,15 @@ const pairingCreateCommand = Command.make("create", {
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });
-          const output = formatIssuedPairingCredential(issued, {
-            json: flags.json,
-            ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
-          });
+          const pairing = Option.isSome(flags.baseUrl)
+            ? {
+                baseUrl: flags.baseUrl.value.href,
+                e2eeHostKey: (yield* E2eeIdentity.E2eeIdentity.pipe(
+                  Effect.provide(E2eeIdentity.layer),
+                )).hostKeyParam,
+              }
+            : {};
+          const output = formatIssuedPairingCredential(issued, { json: flags.json, ...pairing });
           yield* Console.log(output);
         }),
       {

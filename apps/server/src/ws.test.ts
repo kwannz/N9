@@ -101,12 +101,40 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Headers, HttpRouter, HttpServer } from "effect/http";
+import {
+  Headers,
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import * as Context from "effect/Context";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
+import * as E2eeIdentity from "./e2ee/E2eeIdentity.ts";
+import * as E2eeTunnel from "./e2ee/E2eeTunnel.ts";
+import { requestUrl as tunneledRequestUrl } from "./requestUrl.ts";
+import {
+  BinaryChannelOpcode,
+  decodeBinaryChannelFrame,
+  encodeBinaryChannelFrame,
+} from "@t4tools/shared/remoteE2ee/binaryChannel";
+import {
+  type E2eeSession,
+  createClientHandshake,
+  keyPairFromSecretKey,
+} from "@t4tools/shared/remoteE2ee/session";
+import {
+  E2EE_SOCKET_PATH,
+  type TunnelMessage,
+  decodeTunnelMessage,
+  encodeTunnelMessage,
+} from "@t4tools/shared/remoteE2ee/tunnel";
 import { type Rpc, RpcClient, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import { Socket } from "effect/socket";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -1858,47 +1886,50 @@ it.live.each([
     }).pipe(Effect.scoped),
 );
 
+const layerRealAuthWsServices = (prefix: string) => {
+  const realAuth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerConfigModule.layerTest(process.cwd(), { prefix })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ServerBrowser.ServerBrowser)({
+      profileReporter: Effect.succeed(() => Effect.void),
+    }),
+    realAuth,
+    Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: process.cwd() }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(VcsProcess.VcsProcess)({
+      run: (input) =>
+        Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: "No VCS commands in the real-auth socket fixture",
+          }),
+        ),
+    }),
+    ProviderInstallationGate.layer,
+    FetchHttpClient.layer,
+  );
+  return services;
+};
+
 it.live("keeps a credential-free open-access socket connected past invalidation", () =>
   Effect.gen(function* () {
-    const realAuth = EnvironmentAuth.layer.pipe(
-      Layer.provide(ManagedPolicy.layerTest()),
-      Layer.provide(SqlitePersistence.layerMemory),
-      Layer.provide(ServerSecretStore.layer),
-      Layer.provide(ServerEnvironment.layerIdentity),
-      Layer.provide(
-        ServerConfigModule.layerTest(process.cwd(), { prefix: "t4-open-access-ws-test-" }),
-      ),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const services = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(ServerBrowser.ServerBrowser)({
-        profileReporter: Effect.succeed(() => Effect.void),
-      }),
-      realAuth,
-      Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: process.cwd() }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(VcsProcess.VcsProcess)({
-        run: (input) =>
-          Effect.fail(
-            new VcsProcessSpawnError({
-              operation: input.operation,
-              command: input.command,
-              cwd: input.cwd,
-              cause: "No VCS commands in the open-access fixture",
-            }),
-          ),
-      }),
-      ProviderInstallationGate.layer,
-      FetchHttpClient.layer,
-    );
+    const services = layerRealAuthWsServices("t4-open-access-ws-test-");
     const context = yield* Layer.build(
       HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1928,6 +1959,330 @@ it.live("keeps a credential-free open-access socket connected past invalidation"
     }).pipe(Effect.provide(protocol), Effect.scoped);
     assert.isDefined(probe);
     assert.isString(probe.serverTime);
+  }).pipe(Effect.scoped),
+);
+
+const e2eeHostSecretKey = new Uint8Array(32).fill(9);
+
+const layerE2eeUrlEchoRoute = HttpRouter.add(
+  "GET",
+  "/e2ee-test/url",
+  Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
+    HttpServerResponse.text(Option.getOrThrow(tunneledRequestUrl(request)).href),
+  ),
+);
+
+/** A client end of /ws/e2ee built only from the shared wire code, as a phone would. */
+const connectE2eeTunnel = Effect.fn("test.connectE2eeTunnel")(function* (
+  origin: string,
+  headers: Record<string, string> = {},
+) {
+  const outer = yield* Effect.acquireRelease(
+    Effect.sync(() => new WebSocket(`${origin}${E2EE_SOCKET_PATH}`, { headers })),
+    (socket) => Effect.sync(() => socket.terminate()),
+  );
+  const handshakeReplies = yield* Queue.unbounded<string>();
+  const closeCode = yield* Deferred.make<number>();
+  const channels = new Map(
+    yield* Effect.forEach([1, 3, 5, 7, 9], (channel) =>
+      Effect.map(Queue.unbounded<TunnelMessage | "closed">(), (queue) => [channel, queue] as const),
+    ),
+  );
+  let session: E2eeSession | null = null;
+  const inbox = (channel: number) => {
+    const queue = channels.get(channel);
+    if (queue === undefined) throw new Error(`Host answered on unexpected channel ${channel}`);
+    return queue;
+  };
+  outer.on("close", (code) => Deferred.doneUnsafe(closeCode, Exit.succeed(code)));
+  outer.on("message", (data, isBinary) => {
+    if (!isBinary || session === null) {
+      Queue.offerUnsafe(handshakeReplies, String(data));
+      return;
+    }
+    const frame = decodeBinaryChannelFrame(session.open("binary", new Uint8Array(data as Buffer)));
+    if (frame === null) throw new Error("Host sent a malformed channel frame");
+    const message =
+      frame.opcode === BinaryChannelOpcode.Close ? "closed" : decodeTunnelMessage(frame.payload);
+    if (message === null) throw new Error("Host sent a malformed tunnel message");
+    Queue.offerUnsafe(inbox(frame.channel), message);
+  });
+  yield* Effect.callback<void>((resume) => {
+    outer.once("open", () => resume(Effect.void));
+    outer.once("error", (error) => resume(Effect.die(error)));
+  });
+  const handshake = createClientHandshake({
+    pinnedHostPublicKey: keyPairFromSecretKey(e2eeHostSecretKey).publicKey,
+    randomBytes: (length) => crypto.getRandomValues(new Uint8Array(length)),
+    ciphers: ["aes-256-gcm"],
+  });
+  outer.send(JSON.stringify(handshake.hello));
+  session = handshake.acceptReady(JSON.parse(yield* Queue.take(handshakeReplies)));
+  if (session === null) return yield* Effect.die(new Error("Host ready did not match the pin"));
+  const sealed = session;
+  const sealFrame = (channel: number, message: TunnelMessage) =>
+    sealed.seal(
+      "binary",
+      encodeBinaryChannelFrame({
+        opcode: BinaryChannelOpcode.Data,
+        channel,
+        payload: encodeTunnelMessage(message),
+      }),
+    );
+  const sendRaw = (bytes: Uint8Array) => Effect.sync(() => outer.send(bytes));
+  const send = (channel: number, message: TunnelMessage) => sendRaw(sealFrame(channel, message));
+  const receive = (channel: number) => Queue.take(inbox(channel));
+  // The channel as a client WebSocket: text frames in and out, as RpcClient's socket protocol uses.
+  const socketOn = (channel: number) =>
+    Socket.make({
+      reader: Effect.succeed({
+        pull: Effect.flatMap(receive(channel), (message) =>
+          message !== "closed" && message.kind === "ws-text"
+            ? Effect.succeed([message.text] as const)
+            : Effect.fail(
+                new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+              ),
+        ),
+        upgrade: Socket.SocketUpgradeError.unsupported,
+      }),
+      writer: Effect.succeed({
+        write: (chunk) =>
+          typeof chunk === "string" ? send(channel, { kind: "ws-text", text: chunk }) : Effect.void,
+        writeAll: (chunks) =>
+          Effect.forEach(
+            chunks,
+            (chunk) =>
+              typeof chunk === "string"
+                ? send(channel, { kind: "ws-text", text: chunk })
+                : Effect.void,
+            { discard: true },
+          ),
+      }),
+    });
+  return { send, sendRaw, sealFrame, receive, socketOn, closeCode: Deferred.await(closeCode) };
+});
+
+it.live("tunnels HTTP and /ws RPC through /ws/e2ee and drops the connection on a bad frame", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      HttpRouter.serve(Layer.mergeAll(Ws.layer, E2eeTunnel.layer, layerE2eeUrlEchoRoute), {
+        disableListenLog: true,
+      }).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+        ),
+        Layer.provide(E2eeIdentity.layerTest(e2eeHostSecretKey)),
+        Layer.provide(layerRealAuthWsServices("t4-e2ee-ws-test-")),
+        Layer.provide(layerConfigSources),
+      ),
+    );
+    const address = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+    const origin = address.replace(/^http/, "ws");
+    const loopbackHost = new URL(address).host;
+    const tunnel = yield* connectE2eeTunnel(origin);
+
+    // DPoP binds proofs to the client's URL, so the router must see the tunneled Host.
+    yield* tunnel.send(1, {
+      kind: "open",
+      open: {
+        t: "http",
+        method: "GET",
+        path: "/e2ee-test/url?x=1",
+        headers: [["Host", "phone-sees.example:8443"]],
+      },
+    });
+    const head = yield* tunnel.receive(1);
+    assert(head !== "closed" && head.kind === "response-head");
+    assert.equal(head.head.status, 200);
+    const body = yield* tunnel.receive(1);
+    assert(body !== "closed" && body.kind === "body");
+    assert.equal(
+      new TextDecoder().decode(body.chunk),
+      "http://phone-sees.example:8443/e2ee-test/url?x=1",
+    );
+    assert.deepEqual(yield* tunnel.receive(1), { kind: "end" });
+    assert.equal(yield* tunnel.receive(1), "closed");
+
+    yield* tunnel.send(3, {
+      kind: "open",
+      open: {
+        t: "ws",
+        path: `/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+        headers: [["host", loopbackHost]],
+      },
+    });
+    const probe = yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      return yield* client[WS_METHODS.serverProbe]({});
+    }).pipe(
+      Effect.provide(
+        RpcClient.layerProtocolSocket().pipe(
+          Layer.provide(Layer.succeed(Socket.Socket, tunnel.socketOn(3))),
+          Layer.provide(RpcSerialization.layerJson),
+        ),
+      ),
+      Effect.scoped,
+    );
+    assert.isString(probe.serverTime);
+
+    const frame = tunnel.sealFrame(5, { kind: "end" });
+    yield* tunnel.sendRaw(frame);
+    yield* tunnel.sendRaw(frame);
+    assert.equal(yield* tunnel.closeCode, 1008);
+
+    // Any flipped byte, header or ciphertext, must close the connection.
+    yield* Effect.forEach(
+      fc.sample(fc.tuple(fc.nat(), fc.integer({ min: 1, max: 255 })), 8),
+      ([position, flip]) =>
+        Effect.gen(function* () {
+          const tampered = yield* connectE2eeTunnel(origin);
+          const sealed = tampered.sealFrame(1, { kind: "end" });
+          const index = position % sealed.length;
+          sealed[index] = sealed[index]! ^ flip;
+          yield* tampered.sendRaw(sealed);
+          assert.equal(yield* tampered.closeCode, 1008);
+        }).pipe(Effect.scoped),
+      { discard: true },
+    );
+  }).pipe(Effect.scoped),
+);
+
+const layerE2eeBodyRoutes = Layer.mergeAll(
+  HttpRouter.add(
+    "POST",
+    "/api/e2ee-test/echo",
+    Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => request.arrayBuffer).pipe(
+      Effect.map((body) => HttpServerResponse.uint8Array(new Uint8Array(body))),
+    ),
+  ),
+  HttpRouter.add("POST", "/e2ee-test/unread", Effect.never),
+);
+
+const readTunneledResponse = Effect.fn("test.readTunneledResponse")(function* (
+  receive: (channel: number) => Effect.Effect<TunnelMessage | "closed">,
+  channel: number,
+) {
+  const head = yield* receive(channel);
+  assert(head !== "closed" && head.kind === "response-head");
+  const chunks: Array<Uint8Array> = [];
+  for (;;) {
+    const message = yield* receive(channel);
+    assert(message !== "closed");
+    if (message.kind === "end") break;
+    assert(message.kind === "body");
+    chunks.push(message.chunk);
+  }
+  assert.equal(yield* receive(channel), "closed");
+  return { status: head.head.status, body: Buffer.concat(chunks) };
+});
+
+const serveE2eeTunnel = (requireE2ee: boolean) =>
+  Effect.gen(function* () {
+    const requireE2eeConfig = Layer.effect(
+      ServerConfigModule.ServerConfig,
+      Effect.map(Effect.service(ServerConfigModule.ServerConfig), (config) => ({
+        ...config,
+        requireE2ee,
+      })),
+    );
+    const context = yield* Layer.build(
+      HttpRouter.serve(
+        Layer.mergeAll(
+          E2eeTunnel.layer.pipe(Layer.provide(requireE2eeConfig)),
+          layerE2eeBodyRoutes,
+        ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+        ),
+        Layer.provide(E2eeIdentity.layerTest(e2eeHostSecretKey)),
+        Layer.provide(
+          ServerConfigModule.layerTest(process.cwd(), { prefix: "t4-e2ee-body-test-" }),
+        ),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    return HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+  });
+
+it.live("requireE2ee refuses remote plaintext and serves tunneled request bodies", () =>
+  Effect.gen(function* () {
+    const address = yield* serveE2eeTunnel(true);
+    // A loopback peer naming a remote client, as a local reverse proxy does.
+    const remote = { "x-forwarded-for": "203.0.113.7" };
+    const client = yield* HttpClient.HttpClient;
+    const post = (headers: Record<string, string>) =>
+      client.execute(
+        HttpClientRequest.post(`${address}/api/e2ee-test/echo`, {
+          headers,
+          body: HttpBody.text("plain"),
+        }),
+      );
+
+    const refused = yield* post(remote);
+    assert.equal(refused.status, 426);
+    assert.equal(refused.headers.upgrade, "orca-mobile-e2ee");
+    const local = yield* post({});
+    assert.equal(local.status, 200);
+    assert.equal(yield* local.text, "plain");
+
+    const tunnel = yield* connectE2eeTunnel(address.replace(/^http/, "ws"), remote);
+    const encoder = new TextEncoder();
+    yield* tunnel.send(1, {
+      kind: "open",
+      open: { t: "http", method: "POST", path: "/api/e2ee-test/echo", headers: [] },
+    });
+    yield* tunnel.send(1, { kind: "body", chunk: encoder.encode("sealed ") });
+    yield* tunnel.send(1, { kind: "body", chunk: encoder.encode("body") });
+    yield* tunnel.send(1, { kind: "end" });
+    const echoed = yield* readTunneledResponse(tunnel.receive, 1);
+    assert.equal(echoed.status, 200);
+    assert.equal(echoed.body.toString(), "sealed body");
+
+    // A Host that is not a bare authority could rewrite the routed path.
+    yield* tunnel.send(3, {
+      kind: "open",
+      open: {
+        t: "http",
+        method: "POST",
+        path: "/api/e2ee-test/echo",
+        headers: [["host", "x/e2ee-test/unread?"]],
+      },
+    });
+    assert.equal((yield* readTunneledResponse(tunnel.receive, 3)).status, 400);
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.scoped),
+);
+
+it.live("aborts a channel whose route leaves its body unread without stalling the others", () =>
+  Effect.gen(function* () {
+    const address = yield* serveE2eeTunnel(false);
+    const tunnel = yield* connectE2eeTunnel(address.replace(/^http/, "ws"));
+    yield* tunnel.send(7, {
+      kind: "open",
+      open: { t: "http", method: "POST", path: "/e2ee-test/unread", headers: [] },
+    });
+    const chunk = new Uint8Array(900 * 1024);
+    yield* Effect.forEach(
+      Array.from({ length: 20 }),
+      () => tunnel.send(7, { kind: "body", chunk }),
+      { discard: true },
+    );
+    // The interrupted route answers 503 at most; either way the channel closes.
+    let aborted = yield* tunnel.receive(7);
+    if (aborted !== "closed" && aborted.kind === "response-head") {
+      assert.equal(aborted.head.status, 503);
+      while (aborted !== "closed") aborted = yield* tunnel.receive(7);
+    }
+    assert.equal(aborted, "closed");
+
+    yield* tunnel.send(1, {
+      kind: "open",
+      open: { t: "http", method: "POST", path: "/api/e2ee-test/echo", headers: [] },
+    });
+    yield* tunnel.send(1, { kind: "body", chunk: new TextEncoder().encode("still flowing") });
+    yield* tunnel.send(1, { kind: "end" });
+    assert.equal((yield* readTunneledResponse(tunnel.receive, 1)).body.toString(), "still flowing");
   }).pipe(Effect.scoped),
 );
 

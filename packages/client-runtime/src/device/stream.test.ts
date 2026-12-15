@@ -7,6 +7,8 @@ import {
   parseSemuPacket,
   scanAccessUnit,
 } from "./stream.ts";
+import { E2EE_SOCKET_PATH, encodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+import { defaultE2eeRouter, makeE2eeTransport } from "../e2ee/router.ts";
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
@@ -19,6 +21,11 @@ const envelope = (tag: number, payload: number[]) => {
     ...payload,
   ];
 };
+
+/** The client listens with `addEventListener`; the cases drive the `on*` handlers it maps to. */
+function drivesHandlers(this: object, type: string, listener: unknown) {
+  Object.assign(this, { [`on${type}`]: listener });
+}
 
 describe("AvccDemuxer", () => {
   it("reassembles envelopes split across reads", () => {
@@ -58,6 +65,7 @@ describe("native device stream transport", () => {
       static OPEN = 1;
       readyState = 1;
       binaryType = "";
+      addEventListener = drivesHandlers;
       onopen: (() => void) | null = null;
       onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
       onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -160,6 +168,7 @@ describe("iOS keypad protocol", () => {
       static OPEN = 1;
       readyState = 1;
       binaryType = "";
+      addEventListener = drivesHandlers;
       onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
       constructor() {
         opened(this);
@@ -285,6 +294,7 @@ function recoveryFixture(
     static OPEN = 1;
     readyState = 1;
     binaryType = "";
+    addEventListener = drivesHandlers;
     onopen: (() => void) | null = null;
     onmessage: ((event: { data: ArrayBuffer | string }) => void) | null = null;
     onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -475,6 +485,7 @@ describe("WebRTC device streams", () => {
       static OPEN = 1;
       readyState = 1;
       binaryType = "";
+      addEventListener = drivesHandlers;
       onopen: (() => void) | null = null;
       onmessage: ((event: { data: string }) => void) | null = null;
       onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -681,4 +692,75 @@ describe("WebRTC device streams", () => {
     expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
     client.stop();
   });
+});
+
+describe("pinned device hubs", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Pins `origin` behind a tunnel that records its dials and never answers. */
+  function pinSilentTunnel(origin: string) {
+    const dials: Array<string> = [];
+    defaultE2eeRouter.configure(
+      makeE2eeTransport((url) => {
+        dials.push(url);
+        return {
+          readyState: 0,
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send() {},
+        };
+      }, {}),
+    );
+    const release = defaultE2eeRouter.lease(origin, encodeHostKeyParam(new Uint8Array(32).fill(1)));
+    return { dials, release };
+  }
+
+  it.each(["https://environment.test", "wss://sockets.environment.test"])(
+    "sends nothing to %s outside the tunnel",
+    async (pinned) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("VideoDecoder", vi.fn());
+      vi.stubGlobal("EncodedVideoChunk", vi.fn());
+      const plainSocket = vi.fn();
+      vi.stubGlobal("WebSocket", plainSocket);
+      const plainFetch = vi.fn((input: string) => Promise.resolve(Response.json({ input })));
+      vi.stubGlobal("fetch", plainFetch);
+      const { dials, release } = pinSilentTunnel(pinned);
+      const client = createDeviceStreamClient(
+        {
+          platform: "android",
+          deviceId: "pinned-device",
+          access: {
+            httpBase: "https://environment.test/api/device-hub",
+            wsBase: "wss://sockets.environment.test/api/device-hub",
+            credentials: false,
+            query: {},
+          },
+        },
+        { getContext: () => null } as unknown as HTMLCanvasElement,
+        {
+          onStatus() {},
+          onScreen() {},
+          onUnauthorized() {},
+          onMjpegFallback() {},
+          onInputConnected() {},
+        },
+      );
+      try {
+        client.start();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(dials).toEqual([`wss://${new URL(pinned).host}${E2EE_SOCKET_PATH}`]);
+        expect(plainSocket).not.toHaveBeenCalled();
+        // With only the socket origin pinned, the plain probe answers and the socket opens next.
+        expect(plainFetch).toHaveBeenCalledTimes(pinned.startsWith("https:") ? 0 : 1);
+      } finally {
+        client.stop();
+        release();
+      }
+    },
+  );
 });

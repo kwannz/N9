@@ -27,6 +27,8 @@ import {
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
 import { previewPromptText } from "./previewPromptText.ts";
+import { environmentFetch } from "../../platform/e2ee.ts";
+import { isPinnedAccess } from "../../platform/nativeUrls.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
 // preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
@@ -74,9 +76,11 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  // An empty multipart body, spelled out: the E2EE tunnel cannot serialize FormData.
+  const response = await environmentFetch(chooser.uploadUrl, {
     method: "POST",
-    body: new FormData(),
+    headers: { "content-type": "multipart/form-data; boundary=n9" },
+    body: "--n9--\r\n",
     credentials: chooser.credentials ? "include" : "omit",
   }).catch(() => null);
   if (response !== null && !response.ok) {
@@ -96,7 +100,9 @@ export function PreviewStream(props: StreamProps) {
   const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
   const theme = useTheme();
   const m = useMessages();
-  if (access && !props.paused) {
+  // The stream page would reach the host from its own fetch and WebSocket, in the clear.
+  const pinned = access !== null && access !== undefined && isPinnedAccess(access);
+  if (access && !props.paused && !pinned) {
     return (
       <AuthorizedPreviewStream
         {...props}
@@ -118,13 +124,15 @@ export function PreviewStream(props: StreamProps) {
       }}
       style={{ background: props.background }}
     >
-      {props.compact || !error ? <ActivityIndicator /> : null}
+      {!pinned && (props.compact || !error) ? <ActivityIndicator /> : null}
       {props.compact ? null : (
         <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
-          {error || m(msg("Connecting to browser..."))}
+          {pinned
+            ? m(msg("The browser viewer is not available over an encrypted connection yet."))
+            : error || m(msg("Connecting to browser..."))}
         </Text>
       )}
-      {!props.compact && error ? (
+      {!props.compact && error && !pinned ? (
         <Button label={m(msg("Retry"))} tone="secondary" onPress={refresh} />
       ) : null}
     </View>

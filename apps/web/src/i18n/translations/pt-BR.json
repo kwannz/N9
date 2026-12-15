@@ -1,4 +1,5 @@
 {
+  "3e1c44a7f23b43bb": "Encontrado nesta máquina",
   "58340a699c9ec941": "Chat paralelo",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
@@ -2895,7 +2896,6 @@
   "1a0b465bc6ae14a6": [["host"], " não respondeu em nenhuma rota salva."],
   "f5ab5f07f6647836": ["O perfil de conexão ", ["connectionId"], " não está disponível."],
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
-  "c3bc8d5317a3c1e0": "Este host não comprovou a identidade do link de pareamento. Pareie este dispositivo novamente.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2934,7 +2934,6 @@
     ["host"],
     ", outra máquina. Adicione-a como um ambiente próprio."
   ],
-  "1d6f9bffcbc4e512": "A chave de criptografia do link de pareamento é inválida.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11331,8 +11330,6 @@
   "14172f88d51d8511": "Com falha",
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "a0aa9e78b9ca9e08": "No agents match this filter",
-  "acb2dde56f6e0bf1": "Ocultar",
-  "74f2a3cac928b01b": "Mostrar tudo",
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "Executando",
   "e5a415ec6e6134ad": "Na fila",
@@ -13468,6 +13465,7 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Qualquer pessoa",
+  "74f2a3cac928b01b": "Mostrar tudo",
   "012b7628608bc604": "Nenhum projeto correspondente.",
   "af7eb4f9c7f0f575": "Filtros",
   "08247dd39b0c85ff": "Responsável",
@@ -13859,6 +13857,7 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importar projetos e suas threads",
+  "acb2dde56f6e0bf1": "Ocultar",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -19265,7 +19264,6 @@
   "8c1ea46356f640a8": "Diminuir o intervalo de verificação dos provedores",
   "a36126c542953a4f": "Intervalo de verificação dos provedores em segundos",
   "0992fd545f355637": "Aumentar o intervalo de verificação dos provedores",
-  "3e1c44a7f23b43bb": "Encontrado nesta máquina",
   "dafdcff7a36c60ef": "Conta do Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Remova-a do ambiente deste provedor para entrar pelo navegador.",
   "8692642720160391": ["Redefinir as configurações do provedor ", ["provider"], " para o padrão"],
@@ -24085,5 +24083,9 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "c3bc8d5317a3c1e0": "Este host não comprovou a identidade do link de pareamento. Pareie este dispositivo novamente.",
+  "8f00fcf600341b1a": "A chave de criptografia salva desta conexão é inválida. Pareie este dispositivo novamente.",
+  "3aaf0f98a133a356": "Este app não consegue abrir conexões criptografadas com este host.",
+  "1d6f9bffcbc4e512": "A chave de criptografia do link de pareamento é inválida."
 }

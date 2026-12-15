@@ -110,6 +110,8 @@ class ZipFailureError extends Schema.TaggedError<ZipFailureError>()("ZipFailureE
 
 const isZipFailureError = Schema.is(ZipFailureError);
 
+const isLocalUri = (uri: string) => uri.startsWith("file:");
+
 function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
 }
@@ -199,7 +201,7 @@ function useZipArchive(input: {
   readonly uri: string | null;
   readonly isLocal: boolean;
   readonly sizeBytes: number;
-  readonly refresh: () => Promise<string | null>;
+  readonly refresh: (signal: AbortSignal) => Promise<string | null>;
 }) {
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
@@ -228,7 +230,17 @@ function useZipArchive(input: {
         const file = new File(uri);
         return openArchive(await file.arrayBuffer(), abort.signal);
       }
-      downloadUrl = (await refresh()) ?? uri;
+      downloadUrl = (await refresh(abort.signal)) ?? uri;
+      // An E2EE route streams the archive into a local copy; check its size before reading it.
+      if (isLocalUri(downloadUrl)) {
+        const file = new File(downloadUrl);
+        if (file.size > limit) {
+          throw new ZipFailureError({
+            failure: { ...TOO_LARGE, canLoadAnyway: limit !== Infinity, sizeBytes: file.size },
+          });
+        }
+        return openArchive(await file.arrayBuffer(), abort.signal);
+      }
       const response = await fetch(downloadUrl, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       if (response.status === 413 || (headerSize ?? 0) > limit) {
@@ -263,7 +275,7 @@ function useZipArchive(input: {
         if (abort.signal.aborted) return;
         const failure = isZipFailureError(cause) ? cause.failure : NETWORK;
         setState({ status: "failed", failure });
-        if (failure.canLoadAnyway && failure.sizeBytes === undefined) {
+        if (failure.canLoadAnyway && failure.sizeBytes === undefined && !isLocalUri(downloadUrl)) {
           void readFilePreviewSize(downloadUrl, abort.signal, fetch).then((size) => {
             if (!abort.signal.aborted && size !== undefined)
               setState({ status: "failed", failure: { ...failure, sizeBytes: size } });
@@ -581,7 +593,7 @@ export function ZipArchiveView(props: {
   readonly sizeBytes: number;
   readonly uri: string | null;
   readonly isLocal: boolean;
-  readonly refresh: () => Promise<string | null>;
+  readonly refresh: (signal: AbortSignal) => Promise<string | null>;
   readonly environmentId: EnvironmentId | null;
   readonly draftKey: string | null;
   readonly maxAttachmentBytes: number | undefined;

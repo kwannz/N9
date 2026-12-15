@@ -1,4 +1,5 @@
 {
+  "3e1c44a7f23b43bb": "Znaleziono na tym komputerze",
   "58340a699c9ec941": "Czat boczny",
   "ee478f4526b4ca8f": "Wątek",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
@@ -3549,7 +3550,6 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "c3bc8d5317a3c1e0": "Ten host nie potwierdził tożsamości z linku parowania. Sparuj to urządzenie ponownie.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -3590,7 +3590,6 @@
     ["host"],
     ", innej maszyny. Dodaj go zamiast tego jako osobne środowisko."
   ],
-  "1d6f9bffcbc4e512": "Klucz szyfrowania linku parowania jest nieprawidłowy.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -12293,8 +12292,6 @@
   "14172f88d51d8511": "Niepowodzenie",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
   "a0aa9e78b9ca9e08": "No agents match this filter",
-  "acb2dde56f6e0bf1": "Ukryj",
-  "74f2a3cac928b01b": "Pokaż wszystkie",
   "46a1f59b084a6fbe": "Rozpoczynanie",
   "9d5919ee08628e3e": "W toku",
   "e5a415ec6e6134ad": "W kolejce",
@@ -14517,6 +14514,7 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Każdy",
+  "74f2a3cac928b01b": "Pokaż wszystkie",
   "012b7628608bc604": "Brak pasujących projektów.",
   "af7eb4f9c7f0f575": "Filtry",
   "08247dd39b0c85ff": "Przypisany",
@@ -14916,6 +14914,7 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Zaimportuj projekty i ich wątki",
+  "acb2dde56f6e0bf1": "Ukryj",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -20663,7 +20662,6 @@
   "8c1ea46356f640a8": "Zmniejsz interwał sprawdzania kondycji dostawcy",
   "a36126c542953a4f": "Interwał sprawdzania kondycji dostawcy w sekundach",
   "0992fd545f355637": "Zwiększ interwał sprawdzania kondycji dostawcy",
-  "3e1c44a7f23b43bb": "Znaleziono na tym komputerze",
   "dafdcff7a36c60ef": "Konto Grok Build",
   "5c1087e4c251fd0e": "Używa CURSOR_API_KEY. Usuń go ze środowiska tego dostawcy, aby użyć logowania przez przeglądarkę.",
   "8692642720160391": ["Przywróć domyślne ustawienia dostawcy ", ["provider"]],
@@ -25719,5 +25717,9 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "c3bc8d5317a3c1e0": "Ten host nie potwierdził tożsamości z linku parowania. Sparuj to urządzenie ponownie.",
+  "8f00fcf600341b1a": "Zapisany klucz szyfrowania tego połączenia jest nieprawidłowy. Sparuj to urządzenie ponownie.",
+  "3aaf0f98a133a356": "Ta aplikacja nie może otwierać szyfrowanych połączeń z tym hostem.",
+  "1d6f9bffcbc4e512": "Klucz szyfrowania w linku parowania jest nieprawidłowy."
 }

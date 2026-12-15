@@ -1,5 +1,7 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- This browser and WebView transport runs without an Effect runtime.
+import type * as Socket from "effect/socket/Socket";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
+import { openRoutedWebSocket, routedFetch } from "../e2ee/router.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
@@ -145,7 +147,7 @@ export async function uploadPreviewStreamFiles(
 ): Promise<void> {
   const body = new FormData();
   for (const file of files) body.append("file", file, file.name ?? "file");
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await routedFetch(chooser.uploadUrl, {
     method: "POST",
     body,
     credentials: chooser.credentials ? "include" : "omit",
@@ -279,7 +281,7 @@ export function createPreviewStreamClient(
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
   let stopped = false;
-  let socket: WebSocket | null = null;
+  let socket: Socket.WebSocketLike | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
@@ -305,8 +307,7 @@ export function createPreviewStreamClient(
     if (stopped) return;
     const connectedPaused = paused;
     frameCapSupported = false;
-    const ws = new WebSocket(streamUrl());
-    ws.binaryType = "arraybuffer";
+    const ws = openRoutedWebSocket(streamUrl());
     socket = ws;
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
@@ -466,12 +467,12 @@ export function createPreviewStreamClient(
       }
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
-        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason ?? ""));
         return;
       }
       if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
         stopped = true;
-        events.onUnavailable?.(unavailable ?? event.reason);
+        events.onUnavailable?.(unavailable ?? event.reason ?? "");
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.

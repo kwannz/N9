@@ -6,6 +6,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { isPinnedAccess } from "../../platform/nativeUrls.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -73,6 +74,19 @@ export function DeviceStreamWebView({
     },
   } satisfies DeviceStreamConfiguration);
 
+  // The stream page reaches the host from its own fetch and WebSocket, in the clear.
+  if (isPinnedAccess(access)) {
+    return (
+      <View
+        layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}
+        style={{ background: colors.background }}
+      >
+        <Text fontSize={14} color={colors.muted} textAlign="center" numberOfLines={0}>
+          {resolve(msg("The device stream is not available over an encrypted connection yet."))}
+        </Text>
+      </View>
+    );
+  }
   return (
     <DeviceStreamDocumentView
       key={`${attempt}:${configuration}`}

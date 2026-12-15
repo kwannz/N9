@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { tunnelFiles } from "./e2eeTunnelFiles";
 
 const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
@@ -36,7 +37,9 @@ export async function downscaleProjectFavicon(
   ]);
   for (const size of [PROJECT_FAVICON_THUMBNAIL_SIZE, PROJECT_FAVICON_THUMBNAIL_SIZE / 2]) {
     signal.throwIfAborted();
-    const decoded = await Image.loadAsync(image.url, { maxWidth: size, maxHeight: size });
+    // Image.loadAsync fetches natively, outside an E2EE route's tunnel.
+    const source = await tunnelFiles.localUri(image.url, signal);
+    const decoded = await Image.loadAsync(source, { maxWidth: size, maxHeight: size });
     const cacheKey = `t4-favicon-thumbnail:${size}:${image.url}`;
     try {
       signal.throwIfAborted();

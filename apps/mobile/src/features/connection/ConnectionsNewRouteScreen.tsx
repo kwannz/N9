@@ -100,6 +100,8 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  // Kept across host edits: dropping it would quietly pair without encryption.
+  const [hostE2eeKey, setHostE2eeKey] = useState(initialPairing.hostE2eeKey);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -142,8 +144,10 @@ function PairingForm({
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
+      setHostE2eeKey(pairing.hostE2eeKey);
     } else {
       setHostInput(value);
+      if (!value.trim()) setHostE2eeKey(undefined);
     }
     clearError();
   };
@@ -179,9 +183,10 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
+      const pairing = parsePairingUrl(pairingUrl);
+      setHostInput(pairing.host);
+      setCodeInput(pairing.code);
+      setHostE2eeKey(pairing.hostE2eeKey);
       onChangeConnectionPairingUrl(pairingUrl);
       setScannerPaused(true);
       setScannerLocked(false);
@@ -200,7 +205,7 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    const pairingUrl = buildPairingUrl(hostInput, codeInput, hostE2eeKey);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);

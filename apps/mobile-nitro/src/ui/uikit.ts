@@ -5,8 +5,12 @@ import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText } from "../platform/native.ts";
+import { isPinnedUrl } from "../platform/nativeUrls.ts";
 
 let native: T4UIKit | undefined;
+
+const pinnedLinkMessage = () =>
+  m(msg("This file is on an encrypted connection, so its link cannot leave the app."));
 
 export function dismissKeyboard(): void {
   native ??= new T4UIKit();
@@ -90,6 +94,7 @@ export function updateImageViewer(index: number, url: string): void {
 
 /** A video's first frame as JPEG bytes, for an inline player's poster. */
 export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  if (isPinnedUrl(url)) return Promise.reject(new Error(pinnedLinkMessage()));
   native ??= new T4UIKit();
   return native.videoPoster(url, maxEdge);
 }
@@ -314,8 +319,12 @@ export function copyText(text: string): void {
   copyPlatformText(text);
 }
 
-/** The system share sheet for a link. */
+/** The system share sheet for a link; a pinned one would be fetched in the clear, so it is refused. */
 export function shareUrl(url: string): void {
+  if (isPinnedUrl(url)) {
+    void showAlert(m(msg("Could not share link")), pinnedLinkMessage());
+    return;
+  }
   native ??= new T4UIKit();
   native.shareURL(url);
 }
@@ -352,6 +361,7 @@ export function saveToMediaLibrary(
   name: string,
   toastMessage = "",
 ): Promise<void> {
+  if (isPinnedUrl(url)) return Promise.reject(new Error(pinnedLinkMessage()));
   native ??= new T4UIKit();
   return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
 }
