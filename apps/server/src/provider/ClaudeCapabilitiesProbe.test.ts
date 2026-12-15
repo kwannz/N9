@@ -5,14 +5,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ClaudeSettings, type ServerProvider } from "@t4tools/contracts";
 import { vi } from "vite-plus/test";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
@@ -171,3 +173,95 @@ it.effect("keeps the launch --settings endpoint when Claude Code cannot report i
     assert.equal(rejected.settingsBaseUrl, "http://127.0.0.1:1");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+describe("Claude pending custom endpoint models", () => {
+  const expectedEffortOptions = [
+    { id: "default", label: "Default", isDefault: true },
+    { id: "low", label: "Low" },
+    { id: "medium", label: "Medium" },
+    { id: "high", label: "High" },
+    { id: "xhigh", label: "Extra High" },
+    { id: "max", label: "Max" },
+  ];
+
+  it.effect("puts custom models first with the matched primary default before probing", () =>
+    Effect.gen(function* () {
+      const settings = yield* decodeClaudeSettings({
+        customModels: [
+          { slug: "deepseek-flash[1m]", name: "DeepSeek Flash 1M" },
+          { slug: "deepseek-flash", name: "DeepSeek Flash" },
+          { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+        ],
+      });
+      const provider = yield* makePendingClaudeProvider(settings, undefined, {
+        ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+        ANTHROPIC_MODEL: "  DeepSeek-V4-Pro ",
+      });
+      assert.deepStrictEqual(
+        provider.models.slice(0, 3).map((model) => model.slug),
+        ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
+      );
+      assert.deepStrictEqual(
+        provider.models.filter((model) => model.isDefault === true).map((model) => model.slug),
+        ["deepseek-v4-pro"],
+      );
+      assert.isTrue(provider.models.slice(3).every((model) => !("isDefault" in model)));
+      assert.deepStrictEqual(provider.models[0]?.capabilities?.optionDescriptors?.[0], {
+        id: "effort",
+        label: "Reasoning",
+        type: "select",
+        options: expectedEffortOptions,
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads a custom endpoint from Claude settings before probing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t4-claude-pending-endpoint-",
+      });
+      yield* fileSystem.writeFileString(
+        path.join(homePath, "settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.test/anthropic" } }),
+      );
+      const settings = yield* decodeClaudeSettings({
+        homePath,
+        customModels: ["deepseek-flash[1m]", "deepseek-flash"],
+      });
+      const provider = yield* makePendingClaudeProvider(settings, undefined, {});
+      assert.deepStrictEqual(
+        provider.models.slice(0, 2).map((model) => model.slug),
+        ["deepseek-flash[1m]", "deepseek-flash"],
+      );
+      assert.deepStrictEqual(
+        provider.models.filter((model) => model.isDefault === true).map((model) => model.slug),
+        ["deepseek-flash[1m]"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps first-party ordering and default behavior unchanged", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t4-claude-pending-first-party-",
+      });
+      const settings = yield* decodeClaudeSettings({
+        homePath,
+        customModels: ["deepseek-flash[1m]", "deepseek-flash"],
+      });
+      const provider = yield* makePendingClaudeProvider(settings, undefined, {
+        ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+        ANTHROPIC_MODEL: "deepseek-flash[1m]",
+      });
+      assert.isFalse(provider.models[0]?.isCustom === true);
+      assert.strictEqual(provider.models.at(-1)?.slug, "deepseek-flash");
+      assert.strictEqual(
+        provider.models.find((model) => model.isDefault === true)?.slug,
+        "claude-opus-5-5",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

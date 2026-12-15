@@ -604,6 +604,41 @@ export function parseDiscoveredRelayModels(
   return models;
 }
 
+const DEEPSEEK_ANTHROPIC_MODELS: ReadonlyArray<DiscoveredRelayModel> = [
+  { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
+  { id: "deepseek-flash" },
+  { id: "deepseek-v4-pro" },
+];
+
+export function enrichDiscoveredRelayModels(
+  models: ReadonlyArray<DiscoveredRelayModel>,
+  context: {
+    readonly hostname?: string | undefined;
+    readonly protocol: ProviderRelayDiscoveryProtocol;
+  },
+): ReadonlyArray<DiscoveredRelayModel> {
+  const hostname = context.hostname?.trim().toLowerCase().replace(/\.+$/u, "");
+  if (context.protocol !== "anthropic" || hostname !== "api.deepseek.com") return models;
+  const discoveredById = new Map<string, DiscoveredRelayModel>();
+  for (const model of models) {
+    const key = model.id.toLowerCase();
+    if (!discoveredById.has(key)) discoveredById.set(key, model);
+  }
+  const official = DEEPSEEK_ANTHROPIC_MODELS.map((model) => {
+    const discovered = discoveredById.get(model.id.toLowerCase());
+    return discovered === undefined ? model : { ...discovered, ...model };
+  });
+  const seen = new Set(DEEPSEEK_ANTHROPIC_MODELS.map((model) => model.id.toLowerCase()));
+  const extras: Array<DiscoveredRelayModel> = [];
+  for (const model of models) {
+    const key = model.id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    extras.push(model);
+  }
+  return [...official, ...extras].slice(0, MAX_DISCOVERED_RELAY_MODELS);
+}
+
 const statusFailureReason = (status: number): DiscoverProviderModelsError["reason"] =>
   status === 401
     ? "unauthorized"
@@ -897,14 +932,18 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
       );
     }
     const body = decodedBody.value;
-    const models = parseDiscoveredRelayModels(body);
-    if (models === undefined) {
+    const parsedModels = parseDiscoveredRelayModels(body);
+    if (parsedModels === undefined) {
       return yield* failure(
         "invalid_response",
         "The endpoint answered without a model list: expected `data` or `models`.",
         { secret: apiKey },
       );
     }
+    const models = enrichDiscoveredRelayModels(parsedModels, {
+      hostname: endpointHostname,
+      protocol: input.protocol,
+    });
     const result: DiscoverProviderModelsResult = {
       models: [...models],
       normalizedBaseUrl: endpoint.normalizedBaseUrl,

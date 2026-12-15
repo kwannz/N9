@@ -108,6 +108,72 @@ export function withUltracodeToggle(
   };
 }
 
+export function withClaudeDefaultEffortCapabilities(
+  capabilities: ModelCapabilities | null,
+): ModelCapabilities {
+  const descriptors = capabilities?.optionDescriptors ?? [];
+  if (descriptors.some((descriptor) => descriptor.id === "effort")) {
+    return capabilities ?? { optionDescriptors: [] };
+  }
+  return {
+    ...capabilities,
+    optionDescriptors: [
+      {
+        id: "effort",
+        label: "Reasoning",
+        type: "select",
+        options: [
+          { id: "default", label: "Default", isDefault: true },
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "Extra High" },
+          { id: "max", label: "Max" },
+        ],
+      },
+      ...descriptors,
+    ],
+  };
+}
+
+export function prioritizeClaudeCustomModels(
+  models: ReadonlyArray<ServerProviderModel>,
+  customModels: ReadonlyArray<CustomModelSetting>,
+  environment?: NodeJS.ProcessEnv,
+): ReadonlyArray<ServerProviderModel> {
+  const entries = readCustomModelEntries(customModels);
+  if (entries.length === 0) return models;
+  const requested = environment?.ANTHROPIC_MODEL?.trim().toLowerCase();
+  const primarySlug =
+    (requested === undefined
+      ? undefined
+      : entries.find((entry) => entry.slug.toLowerCase() === requested)?.slug) ?? entries[0]!.slug;
+  const modelsBySlug = new Map<string, ServerProviderModel>();
+  for (const model of models) {
+    const key = model.slug.toLowerCase();
+    if (!modelsBySlug.has(key)) modelsBySlug.set(key, model);
+  }
+  const orderedCustomModels: Array<ServerProviderModel> = [];
+  const used = new Set<string>();
+  for (const entry of entries) {
+    const key = entry.slug.toLowerCase();
+    const model = modelsBySlug.get(key);
+    if (model === undefined || used.has(key)) continue;
+    used.add(key);
+    orderedCustomModels.push(model);
+  }
+  const primaryKey = primarySlug.toLowerCase();
+  const remaining = models.filter((model) => !used.has(model.slug.toLowerCase()));
+  return [...orderedCustomModels, ...remaining].map((model) => {
+    if (model.slug.toLowerCase() === primaryKey) {
+      return model.isDefault === true ? model : { ...model, isDefault: true };
+    }
+    if (!("isDefault" in model)) return model;
+    const { isDefault: _isDefault, ...rest } = model;
+    return rest;
+  });
+}
+
 /** Resolve the fallback on each read so its new-model badges can expire. */
 export function resolveClaudeModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
@@ -153,7 +219,7 @@ export function scopeClaudeModelCatalog(
         slug: entry.slug,
         name: entry.name,
         isCustom: true,
-        capabilities: withUltracodeToggle(entry.capabilities),
+        capabilities: withUltracodeToggle(withClaudeDefaultEffortCapabilities(entry.capabilities)),
       },
       runtime: {},
       compatibility: {},
@@ -576,7 +642,7 @@ export function resolveClaudeCatalogEffort(
   });
   const descriptor = descriptors.find((candidate) => candidate.id === "effort");
   const value = getProviderOptionCurrentValue(descriptor);
-  return typeof value === "string" ? value : undefined;
+  return typeof value === "string" && value !== "default" ? value : undefined;
 }
 
 export function normalizeClaudeCatalogEffort(

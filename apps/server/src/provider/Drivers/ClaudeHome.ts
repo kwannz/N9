@@ -1,4 +1,6 @@
 import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t4tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- cache keys hash endpoint credentials without exposing them.
+import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -12,7 +14,7 @@ import { expandHomePath } from "@t4tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t4tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import { customClaudeApiEndpointHost, readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
@@ -151,6 +153,30 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
   }
 });
 
+function customClaudeEndpointOrigin(environment?: NodeJS.ProcessEnv): string | undefined {
+  const baseUrl = environment?.ANTHROPIC_BASE_URL;
+  if (customClaudeApiEndpointHost(baseUrl) === undefined) return undefined;
+  return URL.parse(baseUrl!.trim())?.origin.toLowerCase();
+}
+
+export function claudeCustomEndpointKeySuffixes(environment?: NodeJS.ProcessEnv): {
+  readonly continuation: string;
+  readonly capabilities: string;
+} {
+  const endpointOrigin = customClaudeEndpointOrigin(environment);
+  if (endpointOrigin === undefined) return { continuation: "", capabilities: "" };
+  const model = environment?.ANTHROPIC_MODEL?.trim() ?? "";
+  const token = environment?.ANTHROPIC_AUTH_TOKEN?.trim() ?? "";
+  const authHash =
+    token.length === 0
+      ? "none"
+      : NodeCrypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+  return {
+    continuation: `:endpoint:${endpointOrigin}`,
+    capabilities: `:endpoint:${endpointOrigin}:model:${model}:auth:${authHash}`,
+  };
+}
+
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
@@ -163,7 +189,7 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     const canonicalHomePath = yield* fileSystem
       .realPath(resolvedHomePath)
       .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    return `claude:home:${canonicalHomePath}${claudeCustomEndpointKeySuffixes(environment).continuation}`;
   },
 );
 
@@ -174,7 +200,8 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path> {
     const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    return `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
+    const baseKey = `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
+    return `${baseKey}${claudeCustomEndpointKeySuffixes(environment).capabilities}`;
   },
 );
 
