@@ -246,7 +246,10 @@ export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): strin
     ...input.approvedScripts.map((script) => `- ${script.id}: ${script.command}`),
   ].join("\n");
 
-const greenfieldBootstrapRetryBrief = (input: GreenfieldBootstrapInput, failure: string): string =>
+export const greenfieldBootstrapRetryBrief = (
+  input: GreenfieldBootstrapInput,
+  failure: string,
+): string =>
   [
     greenfieldBootstrapBrief(input),
     "",

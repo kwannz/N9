@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ManagedProviderLimits,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -118,11 +119,42 @@ describe("allowedDrivers", () => {
         }),
         requirementsModelSelection: selection,
         builderModelSelection: selection,
+        interrogateModelSelection: selection,
       };
       const providers = providersFrom({ allowedDrivers: [CODEX] });
       const effective = providers.applyLimits(settings);
       assert.isNull(effective.requirementsModelSelection);
       assert.isNull(effective.builderModelSelection);
+      assert.isNull(effective.interrogateModelSelection);
+    }),
+  );
+
+  it.effect("clears disallowed project-level role selections and keeps allowed ones", () =>
+    Effect.sync(() => {
+      const projectId = ProjectId.make("project:selection");
+      const excluded = { instanceId: T4_INSTANCE, model: "deepseek-flash" };
+      const allowed = { instanceId: CODEX_INSTANCE, model: "gpt-5" };
+      const settings: ServerSettings = {
+        ...settingsWith({
+          [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+          [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
+        }),
+        projectSettingsOverrides: {
+          [projectId]: {
+            processModeDefault: false,
+            requirementsModelSelection: excluded,
+            builderModelSelection: allowed,
+            interrogateModelSelection: excluded,
+          },
+        },
+      };
+      const providers = providersFrom({ allowedDrivers: [CODEX] });
+      const effective = providers.applyLimits(settings);
+      const overrides = effective.projectSettingsOverrides[projectId];
+      assert.isFalse(overrides?.processModeDefault);
+      assert.isNull(overrides?.requirementsModelSelection);
+      assert.deepEqual(overrides?.builderModelSelection, allowed);
+      assert.isNull(overrides?.interrogateModelSelection);
     }),
   );
 });

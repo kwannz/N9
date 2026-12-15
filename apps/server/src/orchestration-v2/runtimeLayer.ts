@@ -63,6 +63,7 @@ import * as RoomService from "../rooms/RoomService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ProcessStartGuards from "../workflows/process/startGuards.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowService.ts";
@@ -467,6 +468,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
+  ProcessStartGuards.admissionLayer,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

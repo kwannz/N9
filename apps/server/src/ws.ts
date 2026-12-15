@@ -151,6 +151,7 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
+  ProjectId,
   RoomId,
   ThreadId,
   type TerminalMetadataStreamEvent,
@@ -166,6 +167,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import type { ProviderInstance } from "@t4tools/provider-core/server/driver";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -183,6 +185,8 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import { isSlashCommand } from "@t4tools/shared/composerTrigger";
+import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as DynamicWorkflowService from "./dynamicWorkflows/DynamicWorkflowService.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -190,6 +194,7 @@ import {
   autoRouteMessage,
   type AutoRouteDeps,
   type AutoRouteSettings,
+  makeInitialLaunchDispatchCommand,
   type PostNoticeInput,
   type StartProcessInput,
 } from "./workflows/process/autoRoute.ts";
@@ -199,11 +204,8 @@ import {
   ProcessClassifierError,
   resolveProcessClassifierTarget,
 } from "./workflows/process/classifier.ts";
-import {
-  lookupFromServices,
-  makeProcessStartGuards,
-  ultracodeActive,
-} from "./workflows/process/startGuards.ts";
+import * as ProcessStartGuardsModule from "./workflows/process/startGuards.ts";
+import { parseProcessCommand } from "./workflows/process/router.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -1501,6 +1503,47 @@ const processStartThreadId = (workflow: string, payload: unknown): ThreadId | un
   return typeof thread?.threadId === "string" ? ThreadId.make(thread.threadId) : undefined;
 };
 
+const WORKSPACE_TEMPLATE_TOP_LEVEL = new Set(["README.md", "assets", ".gitignore"]);
+const WORKSPACE_PROJECT_MANIFESTS: ReadonlyArray<string> = [
+  "package.json",
+  "Cargo.toml",
+  "pyproject.toml",
+  "go.mod",
+  "t4.json",
+];
+
+const modelSupportsTextGeneration = (
+  model:
+    | {
+        readonly supportsTextGeneration?: boolean | undefined;
+        readonly capabilities?: unknown;
+      }
+    | undefined,
+): boolean => {
+  if (model === undefined) return false;
+  if (model.supportsTextGeneration === false) return false;
+  const capabilities = model.capabilities as
+    | { readonly supportsTextGeneration?: unknown }
+    | null
+    | undefined;
+  return capabilities?.supportsTextGeneration !== false;
+};
+
+const snapshotSupportsTextGeneration = (snapshot: ServerProvider, model: string): boolean => {
+  if (
+    !snapshot.enabled ||
+    !snapshot.installed ||
+    snapshot.auth.status === "unauthenticated" ||
+    snapshot.status === "error" ||
+    snapshot.status === "disabled" ||
+    snapshot.availability === "unavailable" ||
+    !isProviderTextGenerationCapable(snapshot)
+  ) {
+    return false;
+  }
+  return modelSupportsTextGeneration(snapshot.models.find((candidate) => candidate.slug === model));
+};
+
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (input: {
     readonly threadId: ThreadId;
@@ -2274,45 +2317,129 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       // 流程启动的富化与准入只有这一条服务端管线；MCP 与 CLI 也走同一个服务。
-      const processStartLookup = yield* lookupFromServices();
-      const processStartGuards = makeProcessStartGuards(processStartLookup);
-      // 两个入口（直接 workflows.start 与自动路由）共用同一把同线程锁，否则各守一半就互相绕过。
-      const processStarts = yield* makeProcessStartAdmission((threadId) =>
+      const processStartLookup = yield* ProcessStartGuardsModule.lookupFromServices();
+      const processStartGuards =
+        ProcessStartGuardsModule.makeProcessStartGuards(processStartLookup);
+      const activeProcessRun = (threadId: ThreadId) =>
         workflows.about({ subject: threadId }).pipe(
           Effect.map(({ runs }) =>
             runs.some((run) => run.workflow.startsWith("process-") && run.endedAt === null),
           ),
           Effect.orElseSucceed(() => false),
-        ),
+        );
+      // 两个入口（直接 workflows.start 与自动路由）共用同一把同线程锁，否则各守一半就互相绕过。
+      const localProcessStarts = yield* makeProcessStartAdmission(activeProcessRun);
+      const sharedAdmission = yield* Effect.serviceOption(
+        ProcessStartGuardsModule.ProcessStartAdmission,
       );
-      const autoRouteSettings = serverSettings.getSettings.pipe(
-        Effect.map((settings): AutoRouteSettings => ({
-          processModeDefault: settings.processModeDefault,
-          processModeByThread: settings.processModeByThread,
-          workflowsEnabled: settings.workflowsEnabled,
-        })),
-        Effect.orElseSucceed((): AutoRouteSettings | null => null),
-      );
+      const processStarts: ProcessStartAdmissionShape = Option.isSome(sharedAdmission)
+        ? (() => {
+            const shared = sharedAdmission.value;
+            return {
+              run: <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+                shared.withThreadLock(threadId, localProcessStarts.run(threadId, effect)),
+              isHeld: localProcessStarts.isHeld,
+            };
+          })()
+        : localProcessStarts;
       const textGenerators = yield* TextGenerators.TextGenerators;
-      // 自动路由的分类器与 Ultracode 判定读同一份设置、线程壳与实例快照。
-      const autoRouteDeps: AutoRouteDeps<
+      const detectWorkspaceState = Effect.fn("ws.detectWorkspaceState")(function* (
+        projectId: ProjectId,
+      ) {
+        const isNonGit = yield* Effect.suspend(() => threadLaunch.isNonGitProject(projectId)).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.catchDefect(() => Effect.succeed(false)),
+        );
+        if (isNonGit) return "empty" as const;
+        const project = yield* Effect.suspend(() => projectService.getById(projectId)).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+          Effect.catchDefect(() => Effect.succeedNone),
+        );
+        if (Option.isNone(project)) return "established" as const;
+        const fileSystemOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+        const pathOption = yield* Effect.serviceOption(Path.Path);
+        if (Option.isNone(fileSystemOption) || Option.isNone(pathOption)) {
+          return "established" as const;
+        }
+        const fs = fileSystemOption.value;
+        const path = pathOption.value;
+        const root = path.resolve(project.value.workspaceRoot);
+        const exists = yield* fs.exists(root).pipe(Effect.orElseSucceed(() => false));
+        if (!exists) return "empty" as const;
+        const stat = yield* fs.stat(root).pipe(Effect.option);
+        if (Option.isNone(stat) || stat.value.type !== "Directory") return "empty" as const;
+        const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
+        const visible = entries.filter((name) => name !== ".git");
+        if (visible.length === 0) return "empty" as const;
+        if (visible.some((name) => WORKSPACE_PROJECT_MANIFESTS.includes(name))) {
+          return "established" as const;
+        }
+        if (!visible.every((name) => WORKSPACE_TEMPLATE_TOP_LEVEL.has(name))) {
+          return "established" as const;
+        }
+        if (visible.includes("assets")) {
+          const assets = yield* fs
+            .readDirectory(path.join(root, "assets"))
+            .pipe(Effect.orElseSucceed(() => []));
+          if (assets.some((name) => name !== "icon.svg")) return "established" as const;
+        }
+        const hasHead = yield* Effect.suspend(() =>
+          gitWorkflow.hasCommit({ cwd: root, refName: "HEAD" }),
+        ).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.catchDefect(() => Effect.succeed(false)),
+        );
+        if (!hasHead) return "established" as const;
+        const hasParent = yield* Effect.suspend(() =>
+          gitWorkflow.hasCommit({ cwd: root, refName: "HEAD^" }),
+        ).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.catchDefect(() => Effect.succeed(false)),
+        );
+        return hasParent ? ("established" as const) : ("template" as const);
+      });
+      const safeAwaitWorkspaceRelease = (threadId: ThreadId) =>
+        Effect.suspend(() => worktreeSetupTracker.awaitWorkspaceRelease(threadId)).pipe(
+          Effect.ignore,
+          Effect.catchDefect(() => Effect.void),
+        );
+      const makeAutoRouteDeps = (
+        projectIdHint?: ProjectId,
+      ): AutoRouteDeps<
         | Workflows.WorkflowError
         | Orchestrator.OrchestratorV2Error
         | ThreadManagementService.ThreadManagementProviderInstanceDisabledError
-      > = {
+      > => ({
         hasReceipt: threadManagement.hasReceipt,
         workflowStarted: workflows.started,
-        settings: autoRouteSettings,
+        settings: serverSettings.getSettings.pipe(
+          Effect.map((raw): AutoRouteSettings => {
+            const settings = resolveProjectSettings(raw, projectIdHint ?? null).settings;
+            return {
+              processModeDefault: settings.processModeDefault,
+              processModeByThread: settings.processModeByThread,
+              workflowsEnabled: settings.workflowsEnabled,
+            };
+          }),
+          Effect.orElseSucceed((): AutoRouteSettings | null => null),
+        ),
         classifier: Effect.fn("ws.autoRoute.classifier")(function* (threadId) {
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-          if (settings === null) return null;
-          const shell = yield* processStartLookup.threadShell(threadId);
+          const rawSettings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.catchDefect(() => Effect.succeed(null)),
+          );
+          if (rawSettings === null) return null;
+          const shell = yield* processStartLookup.threadShell(threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.catchDefect(() => Effect.succeed(null)),
+          );
+          const projectId =
+            projectIdHint ?? (shell === null ? undefined : ProjectId.make(shell.projectId));
+          const settings = resolveProjectSettings(rawSettings, projectId ?? null).settings;
           const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
           const target = resolveProcessClassifierTarget(settings, shell?.modelSelection);
           const t4Classifier = makeProcessClassifier(settings, preferred, true);
           if (target?.source !== "requirements" && t4Classifier !== undefined) return t4Classifier;
-          if (target === undefined) return t4Classifier ?? null;
-          const targetInstanceId = ProviderInstanceId.make(target.instanceId);
           const classifyText = <A, E>(
             effect: Effect.Effect<A, E>,
             extract: (value: A) => string,
@@ -2330,6 +2457,133 @@ export const layerWsRpc = (
                   ),
               }),
             );
+          const projectWorkspaceRoot = Effect.fnUntraced(function* () {
+            if (shell === null) return undefined;
+            const projectShell = yield* Effect.suspend(() =>
+              processStartLookup.projectShell(shell.projectId),
+            ).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.catchDefect(() => Effect.succeed(null)),
+            );
+            return projectShell?.workspaceRoot;
+          });
+          const runnerOf = (instanceId: ProviderInstanceId) =>
+            Effect.suspend(() => textGenerators.runner(instanceId)).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.catchDefect(() => Effect.undefined),
+            );
+          const instanceOf = (instanceId: ProviderInstanceId) =>
+            Effect.suspend(() => providerInstances.getInstance(instanceId)).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.catchDefect(() => Effect.undefined),
+            );
+          const snapshotOf = (instance: ProviderInstance | undefined) =>
+            instance === undefined
+              ? Effect.succeed(null)
+              : Effect.suspend(() => instance.snapshot.getSnapshot).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.catchDefect(() => Effect.succeed(null)),
+                );
+          const runnerClassifier = (
+            instanceId: ProviderInstanceId,
+            model: string,
+            runner: TextGenerationOperations.Runner,
+            cwd: string,
+          ) =>
+            makeFallbackProcessClassifier({
+              model,
+              disallowDirect: true,
+              invokeText: (args) =>
+                classifyText(
+                  Effect.suspend(() =>
+                    runner({
+                      operation: "generateTranscriptionPostProcessing",
+                      outputSchema: TextGenerationOperations.TranscriptionPostProcessingOutput,
+                      cwd,
+                      modelSelection: { instanceId, model },
+                      prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
+                    }),
+                  ),
+                  (result) => result.transcription,
+                ),
+            });
+          const instanceClassifier = (
+            instanceId: ProviderInstanceId,
+            model: string,
+            instance: ProviderInstance,
+            cwd: string,
+          ) =>
+            makeFallbackProcessClassifier({
+              model,
+              disallowDirect: true,
+              invokeText: (args) =>
+                classifyText(
+                  Effect.suspend(() =>
+                    instance.textGeneration.generateTranscriptionPostProcessing({
+                      cwd,
+                      prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
+                      modelSelection: { instanceId, model },
+                    }),
+                  ),
+                  (result) => result.transcription,
+                ),
+            });
+          const classifierForInstance = Effect.fnUntraced(function* (
+            instanceId: ProviderInstanceId,
+            model: string,
+            knownSnapshot?: ServerProvider,
+          ) {
+            const instance = yield* instanceOf(instanceId);
+            const snapshot = knownSnapshot ?? (yield* snapshotOf(instance));
+            if (snapshot !== null && !snapshotSupportsTextGeneration(snapshot, model)) return null;
+            const cwd = shell?.worktreePath ?? (yield* projectWorkspaceRoot()) ?? process.cwd();
+            const runner = yield* runnerOf(instanceId);
+            if (runner !== undefined) return runnerClassifier(instanceId, model, runner, cwd);
+            if (instance === undefined || snapshot === null) return null;
+            return instanceClassifier(instanceId, model, instance, cwd);
+          });
+          const fallbackClassifier = Effect.fnUntraced(function* (
+            excludeInstanceId?: ProviderInstanceId,
+          ) {
+            const providers = yield* Effect.suspend(() => providerRegistry.getProviders).pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
+              Effect.catchDefect(() => Effect.succeed([] as ReadonlyArray<ServerProvider>)),
+            );
+            for (const provider of providers) {
+              if (excludeInstanceId !== undefined && provider.instanceId === excludeInstanceId) {
+                continue;
+              }
+              if (
+                !provider.enabled ||
+                !provider.installed ||
+                provider.auth.status !== "authenticated" ||
+                provider.status === "error" ||
+                provider.status === "disabled" ||
+                provider.availability === "unavailable" ||
+                !isProviderTextGenerationCapable(provider)
+              ) {
+                continue;
+              }
+              const model = provider.models.find((candidate) =>
+                modelSupportsTextGeneration(candidate),
+              );
+              if (model === undefined) continue;
+              const classifier = yield* classifierForInstance(
+                provider.instanceId,
+                model.slug,
+                provider,
+              );
+              if (classifier !== null) return classifier;
+            }
+            return null;
+          });
+          if (target === undefined) {
+            const fallbackHarness = makeProcessClassifier(settings, undefined, true);
+            if (fallbackHarness !== undefined) return fallbackHarness;
+            const other = yield* fallbackClassifier();
+            return other ?? t4Classifier ?? null;
+          }
+          const targetInstanceId = ProviderInstanceId.make(target.instanceId);
           const resolvedHarness = resolveT4HarnessProbeTarget({
             settings,
             instanceId: targetInstanceId,
@@ -2353,104 +2607,61 @@ export const layerWsRpc = (
                 ),
             });
           }
-          const runner = yield* Effect.suspend(() => textGenerators.runner(targetInstanceId)).pipe(
-            Effect.orElseSucceed(() => undefined),
-            Effect.catchDefect(() => Effect.undefined),
-          );
-          if (runner !== undefined) {
-            return makeFallbackProcessClassifier({
-              model: target.model,
-              disallowDirect: true,
-              invokeText: (args) =>
-                classifyText(
-                  Effect.suspend(() =>
-                    runner({
-                      operation: "generateTranscriptionPostProcessing",
-                      outputSchema: TextGenerationOperations.TranscriptionPostProcessingOutput,
-                      cwd: shell?.worktreePath ?? process.cwd(),
-                      modelSelection: { instanceId: targetInstanceId, model: target.model },
-                      prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
-                    }),
-                  ),
-                  (result) => result.transcription,
-                ),
-            });
-          }
-          const instance = yield* Effect.suspend(() =>
-            providerInstances.getInstance(targetInstanceId),
-          ).pipe(
-            Effect.orElseSucceed(() => undefined),
-            Effect.catchDefect(() => Effect.undefined),
-          );
-          if (instance === undefined) return t4Classifier ?? null;
-          const snapshot = yield* Effect.suspend(() => instance.snapshot.getSnapshot).pipe(
+          const main = yield* classifierForInstance(targetInstanceId, target.model);
+          if (main !== null) return main;
+          const fallbackHarness = makeProcessClassifier(settings, undefined, true);
+          if (fallbackHarness !== undefined) return fallbackHarness;
+          const other = yield* fallbackClassifier(targetInstanceId);
+          if (other !== null) return other;
+          return t4Classifier ?? null;
+        }),
+        thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
+          const shell = yield* processStartLookup.threadShell(threadId).pipe(
             Effect.orElseSucceed(() => null),
             Effect.catchDefect(() => Effect.succeed(null)),
           );
-          if (
-            snapshot === null ||
-            !snapshot.enabled ||
-            !snapshot.installed ||
-            snapshot.auth.status === "unauthenticated" ||
-            snapshot.status === "error" ||
-            !isProviderTextGenerationCapable(snapshot)
-          ) {
-            return t4Classifier ?? null;
-          }
-          const projectShell =
-            shell === null
-              ? null
-              : yield* Effect.suspend(() => processStartLookup.projectShell(shell.projectId)).pipe(
-                  Effect.orElseSucceed(() => null),
-                  Effect.catchDefect(() => Effect.succeed(null)),
-                );
-          return makeFallbackProcessClassifier({
-            model: target.model,
-            disallowDirect: true,
-            invokeText: (args) =>
-              classifyText(
-                Effect.suspend(() =>
-                  instance.textGeneration.generateTranscriptionPostProcessing({
-                    cwd: shell?.worktreePath ?? projectShell?.workspaceRoot ?? process.cwd(),
-                    prompt: `${args.system}\n\n${args.prompt}\n\nPut only the chosen process word in the "transcription" field.`,
-                    modelSelection: { instanceId: targetInstanceId, model: target.model },
-                  }),
-                ),
-                (result) => result.transcription,
-              ),
-          });
-        }),
-        thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
-          const shell = yield* processStartLookup.threadShell(threadId);
           if (shell === null) return null;
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          const rawSettings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.catchDefect(() => Effect.succeed(null)),
+          );
+          const shellProjectId = ProjectId.make(shell.projectId);
+          const settings =
+            rawSettings === null
+              ? null
+              : resolveProjectSettings(rawSettings, shellProjectId).settings;
           const selection = shell.modelSelection;
           const snapshot =
             selection === undefined
               ? null
-              : yield* processStartLookup.providerSnapshot(selection.instanceId);
+              : yield* processStartLookup.providerSnapshot(selection.instanceId).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.catchDefect(() => Effect.succeed(null)),
+                );
           const capabilities = snapshot?.models.find(
             (model) => model.slug === selection?.model,
           )?.capabilities;
           return {
-            avoidDirect: ultracodeActive({
+            avoidDirect: ProcessStartGuardsModule.ultracodeActive({
               capabilities,
               options: selection?.options,
               workflowsEnabled: settings?.workflowsEnabled ?? false,
             }),
+            isScratchProject: yield* Effect.suspend(() =>
+              managedFolders.isScratchProject(shellProjectId),
+            ).pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.catchDefect(() => Effect.succeed(false)),
+            ),
+            workspaceState: yield* detectWorkspaceState(shellProjectId),
           };
         }),
-        activeProcessRun: (threadId) =>
-          workflows.about({ subject: threadId }).pipe(
-            Effect.map(({ runs }) =>
-              runs.some((run) => run.workflow.startsWith("process-") && run.endedAt === null),
-            ),
-            Effect.orElseSucceed(() => false),
-          ),
+        activeProcessRun,
         latestSequence: applicationEvents.latestApplicationSequence.pipe(
           Effect.orElseSucceed(() => 0),
         ),
         startProcess: Effect.fn("ws.autoRoute.startProcess")(function* (input: StartProcessInput) {
+          yield* safeAwaitWorkspaceRelease(input.threadId);
           const enriched = yield* processStartGuards
             .enrich(
               {
@@ -2477,7 +2688,13 @@ export const layerWsRpc = (
           );
           return admitted.kind === "started"
             ? ({ kind: "started", runId: admitted.value.runId } as const)
-            : ({ kind: "refused", reason: PROCESS_START_BUSY_MESSAGE } as const);
+            : ({
+                kind: "refused",
+                reason:
+                  admitted.kind === "active"
+                    ? PROCESS_RUN_ACTIVE_MESSAGE
+                    : PROCESS_START_BUSY_MESSAGE,
+              } as const);
         }),
         postNotice: (input: PostNoticeInput) =>
           threadManagement
@@ -2489,7 +2706,7 @@ export const layerWsRpc = (
               text: input.text,
             })
             .pipe(Effect.map((result) => ({ sequence: result.sequence }))),
-      };
+      });
       const admissionRevision = yield* Effect.serviceOption(
         DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
       );
@@ -3103,7 +3320,20 @@ export const layerWsRpc = (
                 .enqueueCommand(
                   Effect.gen(function* () {
                     // 普通人类消息先做一次自动路由；被接管的命令不再落成普通回合。
-                    const routed = yield* autoRouteMessage(command, autoRouteDeps);
+                    const routeProjectId =
+                      command.type === "message.dispatch"
+                        ? yield* processStartLookup.threadShell(command.threadId).pipe(
+                            Effect.map((shell) =>
+                              shell === null ? undefined : ProjectId.make(shell.projectId),
+                            ),
+                            Effect.orElseSucceed(() => undefined),
+                            Effect.catchDefect(() => Effect.undefined),
+                          )
+                        : undefined;
+                    const routed = yield* autoRouteMessage(
+                      command,
+                      makeAutoRouteDeps(routeProjectId),
+                    );
                     if (routed.kind !== "dispatch") {
                       return { sequence: routed.sequence, routed: true as const };
                     }
@@ -3439,51 +3669,210 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
-                    Effect.tap((workspaceStrategy) =>
-                      threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      }),
-                    ),
-                    Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
+                  Effect.gen(function* () {
+                    const creationSource = input.creationSource ?? "web";
+                    const initialMessage = input.initialMessage;
+                    const replayReceipt = yield* Effect.suspend(() =>
+                      threadManagement.hasReceipt(input.commandId),
+                    ).pipe(
+                      Effect.orElseSucceed(() => false),
+                      Effect.catchDefect(() => Effect.succeed(false)),
+                    );
+                    const launchInput = (
+                      workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy,
+                      message: ThreadLaunchService.ThreadLaunchInitialMessage | undefined,
+                    ) => ({
+                      commandId: input.commandId,
+                      ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                      ...(input.reuseExistingThread === undefined
+                        ? {}
+                        : { reuseExistingThread: input.reuseExistingThread }),
+                      projectId: input.projectId,
+                      title: input.title,
+                      ...(input.generateTitle === undefined
+                        ? {}
+                        : { generateTitle: input.generateTitle }),
+                      modelSelection: input.modelSelection,
+                      runtimeMode: input.runtimeMode,
+                      interactionMode: input.interactionMode,
+                      workspaceStrategy,
+                      ...(input.group === undefined ? {} : { group: input.group }),
+                      ...(message === undefined ? {} : { initialMessage: message }),
+                      createdBy: "user" as const,
+                      creationSource,
+                    });
+                    if (
+                      initialMessage !== undefined &&
+                      !replayReceipt &&
+                      (creationSource === "web" || creationSource === "mobile")
+                    ) {
+                      const rawSettings = yield* serverSettings.getSettings.pipe(
+                        Effect.orElseSucceed(() => null),
+                        Effect.catchDefect(() => Effect.succeed(null)),
+                      );
+                      if (rawSettings !== null) {
+                        const resolved = resolveProjectSettings(
+                          rawSettings,
+                          input.projectId,
+                        ).settings;
+                        const isScratch = yield* Effect.suspend(() =>
+                          managedFolders.isScratchProject(input.projectId),
+                        ).pipe(
+                          Effect.orElseSucceed(() => false),
+                          Effect.catchDefect(() => Effect.succeed(false)),
+                        );
+                        const explicit = parseProcessCommand(initialMessage.text);
+                        const shouldRoute =
+                          resolved.workflowsEnabled === true &&
+                          (explicit !== undefined ||
+                            (!isSlashCommand(initialMessage) &&
+                              resolved.processModeDefault === true &&
+                              !isScratch &&
+                              (initialMessage.attachments.length > 0 ||
+                                initialMessage.text.trim() !== "")));
+                        if (shouldRoute) {
+                          const isNonGit = yield* Effect.suspend(() =>
+                            threadLaunch.isNonGitProject(input.projectId),
+                          ).pipe(
+                            Effect.orElseSucceed(() => false),
+                            Effect.catchDefect(() => Effect.succeed(false)),
+                          );
+                          const workspaceState = yield* detectWorkspaceState(input.projectId);
+                          const effectiveStrategy =
+                            isNonGit ||
+                            workspaceState === "empty" ||
+                            workspaceState === "template" ||
+                            explicit?.route === "greenfield"
+                              ? ({ type: "root" } as const)
+                              : yield* threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
+                                  Effect.tap((workspaceStrategy) =>
+                                    threadLaunch.checkWorktreeBase({
+                                      commandId: input.commandId,
+                                      projectId: input.projectId,
+                                      workspaceStrategy,
+                                    }),
+                                  ),
+                                );
+                          const launched = yield* ThreadMessageIntake.launchThread(
+                            launchInput(effectiveStrategy, undefined),
+                          ).pipe(Effect.provide(intakeContext));
+                          if (effectiveStrategy.type === "worktree") {
+                            yield* safeAwaitWorkspaceRelease(launched.projection.thread.id);
+                          }
+                          const routeCommandId = CommandId.make(`${input.commandId}:route`);
+                          const routed = yield* autoRouteMessage(
+                            makeInitialLaunchDispatchCommand({
+                              commandId: routeCommandId,
+                              threadId: launched.threadId,
+                              text: initialMessage.text,
+                              ...(initialMessage.messageId === undefined
+                                ? {}
+                                : { messageId: initialMessage.messageId }),
+                              attachments: initialMessage.attachments,
+                              ...(initialMessage.context === undefined
+                                ? {}
+                                : { context: initialMessage.context }),
+                              modelSelection: input.modelSelection,
+                              createdBy: "user",
+                              creationSource,
                             }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      }),
-                    ),
-                    Effect.provide(intakeContext),
-                  ),
+                            makeAutoRouteDeps(input.projectId),
+                          ).pipe(
+                            Effect.mapError(
+                              (cause) =>
+                                new ThreadLaunchService.ThreadLaunchError({
+                                  operation: "dispatch-message",
+                                  commandId: input.commandId,
+                                  projectId: input.projectId,
+                                  threadId: launched.threadId,
+                                  cause,
+                                }),
+                            ),
+                          );
+                          if (routed.kind === "dispatch") {
+                            const dispatched = yield* ThreadMessageIntake.dispatchCommand(
+                              makeInitialLaunchDispatchCommand({
+                                commandId: CommandId.make(`${input.commandId}:initial-message`),
+                                threadId: launched.threadId,
+                                text: initialMessage.text,
+                                ...(initialMessage.messageId === undefined
+                                  ? {}
+                                  : { messageId: initialMessage.messageId }),
+                                attachments: initialMessage.attachments,
+                                ...(initialMessage.context === undefined
+                                  ? {}
+                                  : { context: initialMessage.context }),
+                                modelSelection: input.modelSelection,
+                                createdBy: "user",
+                                creationSource,
+                              }),
+                              {
+                                managesProviders:
+                                  currentSession.scopes.includes(AuthProvidersManageScope),
+                              },
+                            ).pipe(
+                              Effect.provide(intakeContext),
+                              Effect.mapError(
+                                (cause) =>
+                                  new ThreadLaunchService.ThreadLaunchError({
+                                    operation: "dispatch-message",
+                                    commandId: input.commandId,
+                                    projectId: input.projectId,
+                                    threadId: launched.threadId,
+                                    cause,
+                                  }),
+                              ),
+                            );
+                            return { ...launched, sequence: dispatched.sequence };
+                          }
+                          const snapshot = yield* threadManagement
+                            .getThreadSnapshotWindow(launched.threadId, {
+                              rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+                            })
+                            .pipe(
+                              Effect.mapError(
+                                (cause) =>
+                                  new ThreadLaunchService.ThreadLaunchError({
+                                    operation: "create-thread",
+                                    commandId: input.commandId,
+                                    projectId: input.projectId,
+                                    threadId: launched.threadId,
+                                    cause,
+                                  }),
+                              ),
+                            );
+                          return {
+                            ...launched,
+                            projection: projectThreadProjectionForWire(snapshot.projection),
+                          };
+                        }
+                      }
+                    }
+                    const workspaceStrategy =
+                      yield* threadLaunch.resolveClientWorkspaceStrategy(input);
+                    yield* threadLaunch.checkWorktreeBase({
+                      commandId: input.commandId,
+                      projectId: input.projectId,
+                      workspaceStrategy,
+                    });
+                    return yield* ThreadMessageIntake.launchThread(
+                      launchInput(
+                        workspaceStrategy,
+                        initialMessage === undefined
+                          ? undefined
+                          : {
+                              ...(initialMessage.messageId === undefined
+                                ? {}
+                                : { messageId: initialMessage.messageId }),
+                              text: initialMessage.text,
+                              attachments: initialMessage.attachments,
+                              ...(initialMessage.context === undefined
+                                ? {}
+                                : { context: initialMessage.context }),
+                            },
+                      ),
+                    ).pipe(Effect.provide(intakeContext));
+                  }),
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.

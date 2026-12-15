@@ -442,6 +442,25 @@ export function makeManagedProviders(
       builderModelSelection: allowedSelection(settings, settings.builderModelSelection)
         ? settings.builderModelSelection
         : null,
+      interrogateModelSelection: allowedSelection(settings, settings.interrogateModelSelection)
+        ? settings.interrogateModelSelection
+        : null,
+      projectSettingsOverrides: Object.fromEntries(
+        Object.entries(settings.projectSettingsOverrides).map(([projectId, overrides]) => {
+          const filtered = { ...overrides };
+          for (const key of [
+            "requirementsModelSelection",
+            "builderModelSelection",
+            "interrogateModelSelection",
+          ] as const) {
+            const selection = overrides[key];
+            if (selection !== undefined && !allowedSelection(settings, selection)) {
+              filtered[key] = null;
+            }
+          }
+          return [projectId, filtered];
+        }),
+      ) as ServerSettings["projectSettingsOverrides"],
     };
     cache.set(settings, result);
     return result;

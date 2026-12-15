@@ -624,6 +624,7 @@ const PROCESS_PLAYBOOK_WORKFLOWS: ReadonlySet<string> = new Set([
   "process-perf-issue",
   "process-prototype",
   "process-figure-it-out",
+  "process-greenfield",
 ]);
 
 /**

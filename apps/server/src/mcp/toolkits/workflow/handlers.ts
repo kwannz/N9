@@ -1,8 +1,12 @@
-import { OrchestratorMcpFailure } from "@t4tools/contracts";
+import { OrchestratorMcpFailure, ThreadId } from "@t4tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
-import { ProcessStartGuards } from "../../../workflows/process/startGuards.ts";
+import {
+  ProcessStartAdmission,
+  ProcessStartGuards,
+} from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -17,6 +21,13 @@ const required = <A>(value: A | undefined, name: string) =>
 const refused = (error: Workflows.WorkflowError) => invalid(error.message);
 const isRead = (action: string): action is (typeof WORKFLOW_READ_ACTIONS)[number] =>
   (WORKFLOW_READ_ACTIONS as ReadonlyArray<string>).includes(action);
+const PROCESS_RUN_ACTIVE_MESSAGE =
+  "This thread already has an active process run. Finish or stop it before starting another one.";
+const processThreadId = (workflow: string, payload: unknown): ThreadId | undefined => {
+  if (!workflow.startsWith("process-")) return undefined;
+  const thread = (payload as { readonly thread?: { readonly threadId?: unknown } } | null)?.thread;
+  return typeof thread?.threadId === "string" ? ThreadId.make(thread.threadId) : undefined;
+};
 
 export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
   t4_workflow: McpToolAccess.either(
@@ -76,11 +87,37 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
               idempotencyKey,
             })
             .pipe(Effect.mapError((error) => invalid(error.message)));
-          const { runId } = yield* workflows
-            .start(enriched.workflow, enriched.payload, {
-              idempotencyKey: enriched.idempotencyKey,
-            })
-            .pipe(Effect.mapError(refused));
+          const start = () =>
+            workflows
+              .start(enriched.workflow, enriched.payload, {
+                idempotencyKey: enriched.idempotencyKey,
+              })
+              .pipe(Effect.mapError(refused));
+          const threadId = processThreadId(enriched.workflow, enriched.payload);
+          const alreadyStarted =
+            threadId === undefined
+              ? true
+              : yield* workflows
+                  .started([enriched.workflow], enriched.idempotencyKey)
+                  .pipe(Effect.mapError(refused));
+          if (threadId !== undefined && !alreadyStarted) {
+            const admission = yield* Effect.serviceOption(ProcessStartAdmission);
+            const locked = Effect.gen(function* () {
+              const active = yield* workflows.about({ subject: threadId }).pipe(
+                Effect.map(({ runs }) =>
+                  runs.some((run) => run.workflow.startsWith("process-") && run.endedAt === null),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              if (active) return yield* invalid(PROCESS_RUN_ACTIVE_MESSAGE);
+              return yield* start();
+            });
+            const { runId } = Option.isSome(admission)
+              ? yield* admission.value.withThreadLock(threadId, locked)
+              : yield* locked;
+            return yield* workflows.get(runId).pipe(Effect.mapError(refused));
+          }
+          const { runId } = yield* start();
           return yield* workflows.get(runId).pipe(Effect.mapError(refused));
         }
         if (input.action === "signal") {

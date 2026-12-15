@@ -4297,6 +4297,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       readonly processMode: boolean;
       /** The thread is the subject of an open process run, without a stamped `workflowRun`. */
       readonly activeProcessRun?: boolean | undefined;
+      /** Which built-in process workflow the open run belongs to. */
+      readonly activeProcessWorkflow?: string | undefined;
       /** The stamped step thread's run has ended, as it does once a playbook finishes. */
       readonly stampedRunEnded?: boolean | undefined;
       readonly role?: DelegateRole | undefined;
@@ -4404,7 +4406,12 @@ describe("OrchestratorMcpService provider resolution", () => {
                     Effect.succeed({
                       runs:
                         options.activeProcessRun === true
-                          ? [{ workflow: "process-bug-fix", endedAt: null }]
+                          ? [
+                              {
+                                workflow: options.activeProcessWorkflow ?? "process-bug-fix",
+                                endedAt: null,
+                              },
+                            ]
                           : [],
                       questions: [],
                     } as never),
@@ -4462,6 +4469,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.isTrue(request.task.startsWith(WORKER_CONTRACT.text));
         assert.equal(request.modelSelection.model, "gpt-5.5");
         assert.equal(result?.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+      }),
+    );
+
+    it.effect("treats a running process-greenfield run as process mode", () =>
+      Effect.gen(function* () {
+        const { request } = yield* runDelegation({
+          processMode: false,
+          activeProcessRun: true,
+          activeProcessWorkflow: "process-greenfield",
+          providers: [providerWithModels(codexInstanceId, ["gpt-5.4"])],
+        });
+        assert.isTrue(request.task.startsWith(WORKER_CONTRACT.text));
       }),
     );
 

@@ -8,10 +8,14 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 
-import type {
-  WorkflowDefinitionChangeResult,
-  WorkflowDefinitionFiles,
-  WorkflowDefinitionProblem,
+import {
+  CommandId,
+  ProjectId,
+  type ProjectScript,
+  ThreadId,
+  type WorkflowDefinitionChangeResult,
+  type WorkflowDefinitionFiles,
+  type WorkflowDefinitionProblem,
 } from "@t4tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
@@ -32,6 +36,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
@@ -1117,6 +1123,79 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   };
 });
 
+const projectScriptIcon = (id: string): ProjectScript["icon"] => {
+  const lower = id.trim().toLowerCase();
+  return lower === "test" ||
+    lower === "lint" ||
+    lower === "build" ||
+    lower === "debug" ||
+    lower === "configure" ||
+    lower === "play"
+    ? lower
+    : "play";
+};
+
+const makeWorkflowProjectBridgeLayer = (
+  WorkflowProjectBridge: typeof import("./builtin/greenfield.ts").WorkflowProjectBridge,
+) =>
+  Layer.effect(
+    WorkflowProjectBridge,
+    Effect.gen(function* () {
+      const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const threadManagement = yield* Effect.serviceOption(
+        ThreadManagementService.ThreadManagementService,
+      );
+      return WorkflowProjectBridge.of({
+        syncProjectScripts: Effect.fn("WorkflowProjectBridge.syncProjectScripts")(
+          function* (input) {
+            if (Option.isNone(projectService)) return;
+            yield* projectService.value.getById(ProjectId.make(input.projectId)).pipe(
+              Effect.flatMap((project) => {
+                if (Option.isNone(project)) return Effect.void;
+                const scripts = new Map(
+                  project.value.scripts.map((script) => [script.id, script] as const),
+                );
+                for (const script of input.scripts) {
+                  scripts.set(script.id, {
+                    id: script.id,
+                    name: script.id,
+                    command: script.command,
+                    icon: projectScriptIcon(script.id),
+                    runOnWorktreeCreate: false,
+                  });
+                }
+                return projectService.value
+                  .update({
+                    commandId: CommandId.make(
+                      `greenfield-sync-scripts:${input.projectId}:${input.scripts
+                        .map((script) => `${script.id}=${encodeURIComponent(script.command)}`)
+                        .join("&")}`,
+                    ),
+                    projectId: ProjectId.make(input.projectId),
+                    scripts: [...scripts.values()],
+                  })
+                  .pipe(Effect.asVoid);
+              }),
+              Effect.ignore,
+            );
+          },
+        ),
+        postThreadNotice: Effect.fn("WorkflowProjectBridge.postThreadNotice")(function* (input) {
+          if (Option.isNone(threadManagement)) return;
+          yield* threadManagement.value
+            .dispatch({
+              type: "thread.notice",
+              commandId: CommandId.make(`greenfield-notice:${input.threadId}:${input.stepKey}`),
+              threadId: ThreadId.make(input.threadId),
+              title: input.title,
+              text: input.text,
+            })
+            .pipe(Effect.asVoid, Effect.ignore);
+        }),
+      });
+    }),
+  );
+
 /**
  * The workflow service for this server, and its definition files: those in the `workflows`
  * folder of the T4 home, or wherever `T4CODE_WORKFLOWS` points instead. A file that does not
@@ -1138,13 +1217,22 @@ export const layer = Layer.effectContext(
         const { builtinDefinitions } = yield* Effect.promise(
           (): Promise<typeof import("./builtin/index.ts")> => import("./builtin/index.ts"),
         );
+        const { WorkflowProjectBridge } = yield* Effect.promise(
+          (): Promise<typeof import("./builtin/greenfield.ts")> =>
+            import("./builtin/greenfield.ts"),
+        );
+        const workflowProjectBridgeLayer = makeWorkflowProjectBridgeLayer(WorkflowProjectBridge);
         return yield* make(
           Effect.map(
             Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
             (engine) => (definitions) =>
               engine
                 .layer(definitions)
-                .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+                .pipe(
+                  Layer.provide(WorkflowAgentThreads.layer),
+                  Layer.provide(forge),
+                  Layer.provide(workflowProjectBridgeLayer),
+                ),
           ),
           where,
           sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

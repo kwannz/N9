@@ -127,7 +127,10 @@ import { VERIFICATION_BRIEF_PREFIX } from "../workflows/builtin/playbooks/runner
 import { candidateBrief, judgeBrief } from "../workflows/builtin/arena.ts";
 import { CONTINUE_THREAD_BRIEF } from "../workflows/builtin/briefs.ts";
 import { clarificationEvaluationBrief } from "../workflows/builtin/clarifyExecutor.ts";
-import { greenfieldBootstrapBrief } from "../workflows/builtin/greenfield.ts";
+import {
+  greenfieldBootstrapBrief,
+  greenfieldBootstrapRetryBrief,
+} from "../workflows/builtin/greenfield.ts";
 import { intentBrief, reviewerBrief, verifierBrief } from "../workflows/builtin/interrogate.ts";
 import { PROCESS_MODEL_VISIBLE_TEXT } from "../workflows/builtin/playbooks/briefs.ts";
 import {
@@ -1053,6 +1056,24 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
         approvedScripts: [{ id: "test", command: "pnpm test" }],
         project: "project-1",
       }),
+      greenfieldBootstrapRetryBrief(
+        {
+          workspaceRoot: "/workspace/demo",
+          task: "Build a CLI task runner.",
+          spec: {
+            slug: "cli-task-runner",
+            title: "CLI Task Runner",
+            specMarkdown: "# CLI Task Runner",
+            specPath: "docs/spec/cli-task-runner.md",
+            proposedScripts: [{ id: "test", command: "pnpm test" }],
+            rounds: 0,
+            qaHistory: [],
+          },
+          approvedScripts: [{ id: "test", command: "pnpm test" }],
+          project: "project-1",
+        },
+        "Approved script test (pnpm test) exited 1.",
+      ),
     ].join("\n---\n"),
     "turn-end-gate-continuation": [
       gateContinuationMessage(GATE_TEXT_SNAPSHOT_SAMPLE),

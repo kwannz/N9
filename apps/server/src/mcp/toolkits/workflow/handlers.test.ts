@@ -6,7 +6,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { ProcessStartGuards, ProcessStartRefused } from "../../../workflows/process/startGuards.ts";
+import {
+  admissionLayer,
+  ProcessStartGuards,
+  ProcessStartRefused,
+} from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -42,6 +46,7 @@ const handlersWith = (
           ...scope,
         }),
         Layer.succeed(ProcessStartGuards, guards),
+        admissionLayer,
         Layer.mock(Workflows.Workflows)(workflows),
       ),
     ),
@@ -148,6 +153,8 @@ it.effect("an MCP start of a process workflow uses the server's enrichment", () 
     const workflows = {
       start: (workflow: string, payload: unknown) =>
         Effect.sync(() => (starts.push({ workflow, payload }), { runId: "run-1" })),
+      started: () => Effect.succeed(false),
+      about: () => Effect.succeed({ runs: [], questions: [] }),
       get: () => Effect.succeed(emptyRun),
     };
     const enriched: Array<string> = [];
@@ -207,6 +214,78 @@ it.effect("an MCP start refuses a process workflow the guard rejects", () =>
     expect(result).toMatchObject({ code: "invalid_request" });
     expect(JSON.stringify(result)).toContain("thread-1");
     expect(starts).toEqual([]);
+  }),
+);
+
+it.effect("an MCP process start is refused while the thread already runs a process", () =>
+  Effect.gen(function* () {
+    const starts: Array<string> = [];
+    const workflows = {
+      start: (workflow: string) => Effect.sync(() => (starts.push(workflow), { runId: "run-1" })),
+      started: () => Effect.succeed(false),
+      about: () =>
+        Effect.succeed({
+          runs: [{ workflow: "process-greenfield", endedAt: null }],
+          questions: [],
+        } as never),
+      get: () => Effect.succeed(emptyRun),
+    };
+    const result = yield* call({
+      action: "start",
+      workflow: "process-greenfield",
+      input: { thread: { threadId: "thread-1" } },
+      idempotencyKey: "key",
+    }).pipe(Effect.provide(handlersWith(workflows)));
+    expect(result).toMatchObject({ code: "invalid_request" });
+    expect(JSON.stringify(result)).toContain("active process run");
+    expect(starts).toEqual([]);
+  }),
+);
+
+it.effect("concurrent MCP process starts for one thread let only one through", () =>
+  Effect.gen(function* () {
+    const starts: Array<string> = [];
+    let activeRun = false;
+    const workflows = {
+      start: (workflow: string) =>
+        Effect.gen(function* () {
+          yield* Effect.yieldNow;
+          starts.push(workflow);
+          activeRun = true;
+          return { runId: "run-1" };
+        }),
+      started: () => Effect.succeed(false),
+      about: () =>
+        Effect.succeed({
+          runs: activeRun ? [{ workflow: "process-greenfield", endedAt: null }] : [],
+          questions: [],
+        } as never),
+      get: () => Effect.succeed(emptyRun),
+    };
+    const results = yield* Effect.all(
+      [
+        call({
+          action: "start",
+          workflow: "process-greenfield",
+          input: { thread: { threadId: "thread-1" } },
+          idempotencyKey: "key-1",
+        }),
+        call({
+          action: "start",
+          workflow: "process-greenfield",
+          input: { thread: { threadId: "thread-1" } },
+          idempotencyKey: "key-2",
+        }),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.provide(handlersWith(workflows)));
+    expect(starts).toEqual(["process-greenfield"]);
+    const errored = results.filter(
+      (result) =>
+        result !== undefined && result !== null && typeof result === "object" && "code" in result,
+    );
+    expect(errored).toHaveLength(1);
+    expect(results).toHaveLength(2);
   }),
 );
 

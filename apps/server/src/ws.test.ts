@@ -5398,6 +5398,7 @@ it.effect(
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
+          dispatch: () => Effect.succeed({ sequence: 7 } as never),
           getThreadShell: (id) =>
             Effect.succeed({
               id,
@@ -5636,6 +5637,7 @@ it.effect(
             }),
             Layer.mock(ThreadManagement.ThreadManagementService)({
               hasReceipt: () => Effect.succeed(false),
+              dispatch: () => Effect.succeed({ sequence: 7 } as never),
               getThreadShell: (id) =>
                 Effect.succeed({
                   id,
@@ -5799,6 +5801,610 @@ it.effect(
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
+const launchThreadRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof ORCHESTRATION_V2_WS_METHODS.launchThread
+    > => tag !== ORCHESTRATION_V2_WS_METHODS.launchThread,
+  ),
+);
+
+const launchThreadProjection = (input: {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly modelSelection: OrchestrationV2ThreadProjection["thread"]["modelSelection"];
+}): OrchestrationV2ThreadProjection => {
+  const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+  return {
+    thread: {
+      id: input.threadId,
+      projectId: input.projectId,
+      title: input.title,
+      providerInstanceId: input.modelSelection.instanceId,
+      modelSelection: input.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId },
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+    },
+    runs: [],
+    attempts: [],
+    nodes: [],
+    subagents: [],
+    providerSessions: [],
+    providerThreads: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    plans: [],
+    turnItems: [],
+    checkpointScopes: [],
+    checkpoints: [],
+    contextHandoffs: [],
+    contextTransfers: [],
+    visibleTurnItems: [],
+    updatedAt: now,
+  };
+};
+
+const makeLaunchThreadRouteFixture = (options: {
+  readonly projectId: ProjectId;
+  readonly workspaceRoot: string;
+  readonly isNonGit: boolean;
+  readonly isScratch?: boolean;
+  readonly workflowsEnabled?: boolean;
+  readonly processModeDefault?: boolean;
+}) => {
+  const modelSelection = { instanceId: ProviderInstanceId.make("pi"), model: "deepseek" };
+  const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+  const strategyCalls: Array<unknown> = [];
+  const checkCalls: Array<unknown> = [];
+  const starts: Array<{
+    readonly workflow: string;
+    readonly payload: unknown;
+    readonly idempotencyKey: string;
+  }> = [];
+  const notices: Array<{
+    readonly type?: string;
+    readonly title?: string;
+    readonly text?: string;
+  }> = [];
+  const snapshotCalls: Array<{ readonly threadId: ThreadId; readonly options: unknown }> = [];
+  const workspaceReleases: Array<ThreadId> = [];
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(options.isScratch ?? false),
+    }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+      latestApplicationSequence: Effect.succeed(7),
+    }),
+    Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+      enqueueCommand: (effect) => effect,
+    }),
+    Layer.mock(Workflows.Workflows)({
+      start: (workflow, payload, startOptions) =>
+        Effect.sync(() => {
+          starts.push({
+            workflow,
+            payload,
+            idempotencyKey: startOptions.idempotencyKey,
+          });
+          return { runId: "run-routed" };
+        }),
+      started: () => Effect.succeed(false),
+      about: () => Effect.succeed({ runs: [], questions: [] } as never),
+    }),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      hasReceipt: () => Effect.succeed(false),
+      dispatch: (command) =>
+        Effect.sync(() => {
+          notices.push(
+            command as { readonly type?: string; readonly title?: string; readonly text?: string },
+          );
+          return { sequence: 7 } as never;
+        }),
+      getThreadShell: (threadId) =>
+        Effect.succeed({
+          id: threadId,
+          projectId: options.projectId,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          modelSelection,
+        } as never),
+      getProjectThreadRecords: () => Effect.succeed({ messages: [] } as never),
+      getThreadSnapshotWindow: (threadId, snapshotOptions) =>
+        Effect.sync(() => {
+          snapshotCalls.push({ threadId, options: snapshotOptions });
+          return {
+            schemaVersion: 1,
+            snapshotSequence: 2,
+            projection: launchThreadProjection({
+              threadId,
+              projectId: options.projectId,
+              title: "Routed",
+              modelSelection,
+            }),
+            historyCursor: null,
+            hasMoreHistory: false,
+            latestLocalTurnOrdinal: null,
+          };
+        }),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getShell: () => Effect.succeedNone,
+      getById: (projectId) =>
+        Effect.succeedSome({
+          id: projectId,
+          title: "Launch",
+          workspaceRoot: options.workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          updatedAt: "2026-11-01T00:00:00.000Z",
+          deletedAt: null,
+        } as never),
+    }),
+    ServerSettings.layerTest({
+      workflowsEnabled: options.workflowsEnabled ?? true,
+      processModeDefault: options.processModeDefault ?? true,
+      roleModels: "",
+      providerInstances: {
+        [modelSelection.instanceId]: {
+          driver: ProviderDriverKind.make("pi"),
+          enabled: true,
+          config: {},
+        },
+      },
+      projectSettingsOverrides: {},
+    }),
+    Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+    Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      getInstance: () => Effect.undefined,
+    }),
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      isNonGitProject: () => Effect.succeed(options.isNonGit),
+      resolveClientWorkspaceStrategy: (input) =>
+        Effect.sync(() => {
+          strategyCalls.push(input);
+          return input.workspaceStrategy;
+        }),
+      checkWorktreeBase: (input) =>
+        Effect.sync(() => {
+          checkCalls.push(input);
+        }),
+      launch: (input) =>
+        Effect.sync(() => {
+          launches.push(input);
+          const threadId = input.threadId ?? ThreadId.make("thread-launch-route");
+          return {
+            threadId,
+            projection: launchThreadProjection({
+              threadId,
+              projectId: options.projectId,
+              title: input.title,
+              modelSelection: input.modelSelection,
+            }),
+            resumed: false,
+          };
+        }),
+    }),
+    Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({
+      awaitWorkspaceRelease: (threadId) =>
+        Effect.sync(() => {
+          workspaceReleases.push(threadId);
+        }),
+    }),
+  );
+  return {
+    modelSelection,
+    services,
+    launches,
+    strategyCalls,
+    checkCalls,
+    starts,
+    notices,
+    snapshotCalls,
+    workspaceReleases,
+  };
+};
+
+const makeLaunchRouteRpcClient = (
+  services: ReturnType<typeof makeLaunchThreadRouteFixture>["services"],
+) =>
+  Effect.gen(function* () {
+    return yield* RpcTest.makeClient(launchThreadRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("launch-route-test"),
+            subject: "launch-route-test",
+            method: "browser-session-cookie",
+            scopes: [AuthOrchestrationOperateScope],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(
+          Layer.provide(services),
+          Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+        ),
+      ),
+    );
+  });
+
+it.effect(
+  "launchThread routes a non-git empty workspace message to process-greenfield without a normal run",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:greenfield-empty");
+      const fixture = makeLaunchThreadRouteFixture({
+        projectId,
+        workspaceRoot: "/workspace/empty",
+        isNonGit: true,
+      });
+      const client = yield* makeLaunchRouteRpcClient(fixture.services);
+      const result = yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+        commandId: CommandId.make("launch:greenfield-empty"),
+        projectId,
+        title: "Build a CLI",
+        modelSelection: fixture.modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+        initialMessage: { text: "Build a CLI from scratch", attachments: [] },
+      });
+      assert.lengthOf(fixture.launches, 1);
+      const launch = fixture.launches[0]!;
+      assert.isUndefined(launch.initialMessage);
+      assert.deepEqual(launch.workspaceStrategy, { type: "root" });
+      assert.lengthOf(fixture.checkCalls, 0);
+      assert.lengthOf(fixture.strategyCalls, 0);
+      assert.deepEqual(
+        fixture.starts.map((entry) => entry.workflow),
+        ["process-greenfield"],
+      );
+      const firstStart = fixture.starts[0];
+      assert.isDefined(firstStart);
+      assert.equal(
+        (firstStart.payload as { readonly task?: string }).task,
+        "Build a CLI from scratch",
+      );
+      assert.lengthOf(fixture.snapshotCalls, 1);
+      assert.equal(fixture.snapshotCalls[0]?.threadId, result.threadId);
+      assert.deepEqual(
+        fixture.notices.map((notice) => notice.type),
+        ["thread.notice"],
+      );
+      assert.equal(fixture.notices[0]?.title, "Started process-greenfield");
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("launchThread strips an explicit /greenfield prefix and starts the process once", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t4-launch-greenfield-",
+    });
+    yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
+    const projectId = ProjectId.make("project:greenfield-explicit");
+    const fixture = makeLaunchThreadRouteFixture({
+      projectId,
+      workspaceRoot,
+      isNonGit: false,
+    });
+    const client = yield* makeLaunchRouteRpcClient(fixture.services);
+    yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+      commandId: CommandId.make("launch:greenfield-explicit"),
+      projectId,
+      title: "Build X",
+      modelSelection: fixture.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      workspaceStrategy: { type: "worktree", baseRef: "main" },
+      initialMessage: { text: "/greenfield Build X", attachments: [] },
+    });
+    assert.lengthOf(fixture.launches, 1);
+    assert.isUndefined(fixture.launches[0]?.initialMessage);
+    assert.deepEqual(fixture.launches[0]?.workspaceStrategy, { type: "root" });
+    assert.lengthOf(fixture.checkCalls, 0);
+    assert.lengthOf(fixture.strategyCalls, 0);
+    assert.deepEqual(
+      fixture.starts.map((entry) => entry.workflow),
+      ["process-greenfield"],
+    );
+    const firstStart = fixture.starts[0];
+    assert.isDefined(firstStart);
+    const task = (firstStart.payload as { readonly task?: string }).task;
+    assert.equal(task, "Build X");
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("launchThread in a Scratch project keeps the ordinary conversation path", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:scratch");
+    const fixture = makeLaunchThreadRouteFixture({
+      projectId,
+      workspaceRoot: "/workspace/scratch",
+      isNonGit: false,
+      isScratch: true,
+    });
+    const client = yield* makeLaunchRouteRpcClient(fixture.services);
+    yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+      commandId: CommandId.make("launch:scratch"),
+      projectId,
+      title: "Fix the bug",
+      modelSelection: fixture.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: { text: "Fix the bug", attachments: [] },
+    });
+    assert.lengthOf(fixture.launches, 1);
+    assert.equal(fixture.launches[0]?.initialMessage?.text, "Fix the bug");
+    assert.lengthOf(fixture.strategyCalls, 1);
+    assert.lengthOf(fixture.checkCalls, 1);
+    assert.lengthOf(fixture.starts, 0);
+    assert.lengthOf(fixture.notices, 0);
+    assert.lengthOf(fixture.snapshotCalls, 0);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "auto-route classifier falls back from a pi thread without text generation to another ready instance",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t4-auto-route-fallback-",
+      });
+      yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
+      const projectId = ProjectId.make("project:auto-route-fallback");
+      const threadId = ThreadId.make("thread-auto-route-fallback");
+      const piId = ProviderInstanceId.make("pi-main");
+      const codexId = ProviderInstanceId.make("codex-ready");
+      const piSnapshot: ServerProvider = {
+        instanceId: piId,
+        driver: ProviderDriverKind.make("pi"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "pi-model",
+            name: "Pi Model",
+            isCustom: false,
+            supportsTextGeneration: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        supportsTextGeneration: false,
+      };
+      const codexSnapshot: ServerProvider = {
+        instanceId: codexId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "embed",
+            name: "Embed",
+            isCustom: true,
+            supportsTextGeneration: false,
+            capabilities: null,
+          },
+          {
+            slug: "gpt-mini",
+            name: "GPT Mini",
+            isCustom: true,
+            supportsTextGeneration: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        supportsTextGeneration: true,
+      };
+      const modelSelection = { instanceId: piId, model: "pi-model" };
+      const starts: Array<string> = [];
+      const piTextCalls: Array<unknown> = [];
+      const codexTextCalls: Array<{
+        readonly prompt: string;
+        readonly modelSelection: {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+        };
+      }> = [];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([piSnapshot, codexSnapshot]),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          latestApplicationSequence: Effect.succeed(7),
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(Workflows.Workflows)({
+          start: (workflow) => Effect.sync(() => (starts.push(workflow), { runId: "run-routed" })),
+          started: () => Effect.succeed(false),
+          about: () => Effect.succeed({ runs: [], questions: [] } as never),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          dispatch: () => Effect.succeed({ sequence: 7 } as never),
+          getThreadShell: () =>
+            Effect.succeed({
+              id: threadId,
+              projectId,
+              runtimeMode: "approval-required",
+              branch: null,
+              worktreePath: workspaceRoot,
+              modelSelection,
+            } as never),
+          getProjectThreadRecords: () => Effect.succeed({ messages: [] } as never),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              title: "Auto route",
+              workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-11-01T00:00:00.000Z",
+              updatedAt: "2026-11-01T00:00:00.000Z",
+              deletedAt: null,
+            } as never),
+        }),
+        ServerSettings.layerTest({
+          workflowsEnabled: true,
+          processModeDefault: true,
+          roleModels: "",
+          providerInstances: {
+            [piId]: { driver: ProviderDriverKind.make("pi"), enabled: true, config: {} },
+            [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+          },
+        }),
+        Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: (instanceId) =>
+            Effect.succeed(
+              instanceId === piId
+                ? ({
+                    instanceId: piId,
+                    driverKind: ProviderDriverKind.make("pi"),
+                    snapshot: { getSnapshot: Effect.succeed(piSnapshot) },
+                    textGeneration: {
+                      generateTranscriptionPostProcessing: (input: unknown) => {
+                        piTextCalls.push(input);
+                        return Effect.succeed({ transcription: "bug-fix" });
+                      },
+                    },
+                  } as unknown as ProviderInstance)
+                : instanceId === codexId
+                  ? ({
+                      instanceId: codexId,
+                      driverKind: ProviderDriverKind.make("codex"),
+                      snapshot: { getSnapshot: Effect.succeed(codexSnapshot) },
+                      textGeneration: {
+                        generateTranscriptionPostProcessing: (input: {
+                          readonly prompt: string;
+                          readonly modelSelection: {
+                            readonly instanceId: ProviderInstanceId;
+                            readonly model: string;
+                          };
+                        }) => {
+                          codexTextCalls.push({
+                            prompt: input.prompt,
+                            modelSelection: input.modelSelection,
+                          });
+                          return Effect.succeed({ transcription: "bug-fix" });
+                        },
+                      },
+                    } as unknown as ProviderInstance)
+                  : undefined,
+            ),
+        }),
+      );
+      const client = yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("auto-route-fallback-test"),
+              subject: "auto-route-fallback-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationOperateScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+          ),
+        ),
+      );
+      assert.deepEqual(
+        yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          commandId: CommandId.make("command-auto-route-fallback"),
+          threadId,
+          messageId: MessageId.make("message-auto-route-fallback"),
+          text: "Fix the checkout loop",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        }),
+        { sequence: 7 },
+      );
+      assert.deepEqual(starts, ["process-bug-fix"]);
+      assert.lengthOf(piTextCalls, 0);
+      assert.lengthOf(codexTextCalls, 1);
+      assert.deepEqual(codexTextCalls[0]?.modelSelection, {
+        instanceId: codexId,
+        model: "gpt-mini",
+      });
+      expect(codexTextCalls[0]?.prompt).toContain(
+        'Put only the chosen process word in the "transcription" field.',
+      );
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
 const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
   calls: Array<string>,
@@ -5955,7 +6561,11 @@ it.effect("a session that can operate starts the built-in process-bug-fix playbo
       baseRef: "thread-branch",
       approvedScripts: [],
       task: "Do the task.",
-      clarifierModel: { instanceId: "pi", model: "deepseek" },
+      clarifierModel: {
+        instanceId: "pi",
+        model: "deepseek",
+        supportsPlanMode: false,
+      },
       builderModel: { instanceId: "pi", model: "deepseek" },
       workspace: { type: "root", branch: "thread-branch" },
       reviewers: [
