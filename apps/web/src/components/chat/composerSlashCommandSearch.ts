@@ -12,7 +12,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" | "saved-workflow" }
 >;
 
-/** Provider commands, `/side`, `/btw`, `/clear` and saved commands work only at the message start. */
+/** Provider, workflow, and built-in commands work only at the message start; mid-prompt keeps `/model` and skills. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -24,7 +24,7 @@ export function slashCommandItemsForPromptPosition(
     if (item.type === "saved-workflow") return false;
     if (item.type === "skill") return true;
     if (item.type !== "slash-command") return false;
-    return item.command !== "side" && item.command !== "btw" && item.command !== "clear";
+    return item.command === "model";
   });
 }
 

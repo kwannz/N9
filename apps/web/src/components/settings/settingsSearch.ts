@@ -660,11 +660,19 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "process-mode-default",
+    title: msg("Process mode by default"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "project-defaults",
+    searchTerms: [msg("process mode default new threads workflow automatic routing")],
+  },
+  {
     id: "process-requirements-model",
     title: msg("Requirements & architecture model"),
     to: "/settings/labs",
     targetId: "workflows-beta",
-    scope: "environment-defaults",
+    scope: "project-defaults",
     searchTerms: [msg("process requirements architecture model clarification questions review")],
   },
   {
@@ -672,8 +680,28 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("0→1 & implementation model"),
     to: "/settings/labs",
     targetId: "workflows-beta",
-    scope: "environment-defaults",
+    scope: "project-defaults",
     searchTerms: [msg("process builder implementation model greenfield scaffolding code")],
+  },
+  {
+    id: "process-interrogate-model",
+    title: msg("Adversarial review & verification model"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("process interrogate adversarial review verification model reviewers critics"),
+    ],
+  },
+  {
+    id: "process-role-models",
+    title: msg("Role models"),
+    to: "/settings/labs",
+    targetId: "workflows-beta",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("process role models judgment builder requirements review escalation ladder pstack"),
+    ],
   },
   {
     id: "background-compaction-beta",

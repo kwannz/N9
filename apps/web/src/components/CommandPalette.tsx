@@ -10,6 +10,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t4tools/client-runtime/environment";
+import { processStartPlan } from "@t4tools/client-runtime/workflows";
 import {
   canCreateProjectInEnvironment,
   getCloneDestinationBrowsePath,
@@ -92,6 +93,8 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { useSavedWorkflowCommands } from "./chat/dynamicWorkflowCommands";
+import { PROCESS_COMMAND_ENTRIES } from "./chat/processCommand";
+import { effectiveProcessMode, processModeSettingsPatch } from "./chat/processMode.logic";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -205,6 +208,7 @@ import {
   isMacPlatform,
   isWindowsPlatform,
   newProjectId,
+  randomUUID,
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -603,8 +607,52 @@ function OpenCommandPaletteDialog(props: {
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const roomsLabsEnabled = useRoomsLabsEnabled();
-  const activeThreadServerConfig = useServerConfigs().get(
+  const serverConfigs = useServerConfigs();
+  const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
+  );
+  const activeThreadWorkflowSettings =
+    activeThread !== null && activeThreadServerConfig?.settings.workflowsEnabled === true
+      ? activeThreadServerConfig.settings
+      : null;
+  const activeDraftRoute =
+    activeThread === null && paletteRouteTarget?.kind === "draft" && activeDraftThread !== null
+      ? { draftId: paletteRouteTarget.draftId, environmentId: activeDraftThread.environmentId }
+      : null;
+  const activeDraftConfig = activeDraftRoute
+    ? serverConfigs.get(activeDraftRoute.environmentId)
+    : undefined;
+  const activeDraftWorkflowSettings =
+    activeDraftConfig?.settings.workflowsEnabled === true ? activeDraftConfig.settings : null;
+  const workflowPaletteEnvironmentId =
+    activeThread !== null && activeThreadWorkflowSettings !== null
+      ? activeThread.environmentId
+      : activeDraftRoute !== null && activeDraftWorkflowSettings !== null
+        ? activeDraftRoute.environmentId
+        : null;
+  const canUpdateWorkflowSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(workflowPaletteEnvironmentId),
+  );
+  const canStartWorkflow = useAtomValue(
+    serverEnvironment.startWorkflow.permissionAtom(workflowPaletteEnvironmentId),
+  );
+  const canCancelWorkflow = useAtomValue(
+    serverEnvironment.cancelWorkflowRun.permissionAtom(workflowPaletteEnvironmentId),
+  );
+  const updateWorkflowSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const startWorkflow = useAtomCommand(serverEnvironment.startWorkflow, { reportFailure: false });
+  const cancelWorkflow = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
+    reportFailure: false,
+  });
+  const activeThreadProcessRuns = useEnvironmentQuery(
+    activeThread !== null && activeThreadWorkflowSettings !== null
+      ? serverEnvironment.workflowRunsAbout({
+          environmentId: activeThread.environmentId,
+          input: { subject: activeThread.id },
+        })
+      : null,
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
@@ -1651,6 +1699,108 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
+  if (activeThread !== null && activeThreadWorkflowSettings !== null) {
+    const thread = activeThread;
+    const processModeOn = effectiveProcessMode(activeThreadWorkflowSettings, thread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:process-mode",
+      searchTerms: ["process mode", "workflow", "process", "automatic routing"],
+      title: processModeOn ? gt`Process mode: on` : gt`Process mode: off`,
+      description: processModeOn
+        ? gt`Messages in this thread may start a process automatically. Choose to turn it off.`
+        : gt`Messages in this thread go to ordinary chat. Choose to turn it on.`,
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      disabled: !canUpdateWorkflowSettings,
+      run: async () => {
+        const result = await updateWorkflowSettings({
+          environmentId: thread.environmentId,
+          input: { patch: processModeSettingsPatch(thread.id, !processModeOn) },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add({
+            type: "error",
+            title: gt`Could not change process mode`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
+          });
+        }
+      },
+    });
+    for (const entry of PROCESS_COMMAND_ENTRIES) {
+      actionItems.push({
+        kind: "action",
+        value: `action:process-command:${entry.route}`,
+        searchTerms: [
+          "process",
+          "workflow",
+          entry.command,
+          entry.command.slice(1),
+          entry.route,
+          "start process",
+        ],
+        title: entry.command,
+        description: gt`Start ${{ command: entry.command }} in this thread`,
+        icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+        disabled: !canStartWorkflow,
+        run: async () => {
+          const plan = processStartPlan({
+            route: entry.route,
+            threadId: thread.id,
+            idempotencyKey: `${thread.id}:${randomUUID()}`,
+          });
+          if (plan === undefined) return;
+          const activeRuns = (activeThreadProcessRuns.data?.runs ?? []).filter(
+            (candidate) => candidate.workflow.startsWith("process-") && candidate.endedAt === null,
+          );
+          if (canCancelWorkflow && activeRuns.length > 0) {
+            await Promise.all(
+              activeRuns.map((active) =>
+                cancelWorkflow({
+                  environmentId: thread.environmentId,
+                  input: { runId: active.runId },
+                }),
+              ),
+            );
+          }
+          const result = await startWorkflow({
+            environmentId: thread.environmentId,
+            input: plan,
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add({
+              type: "error",
+              title: gt`Could not start the process`,
+              description: error instanceof Error ? error.message : gt`An error occurred.`,
+            });
+          }
+        },
+      });
+    }
+  } else if (activeDraftRoute !== null && activeDraftWorkflowSettings !== null) {
+    for (const entry of PROCESS_COMMAND_ENTRIES) {
+      actionItems.push({
+        kind: "action",
+        value: `action:process-command:${entry.route}`,
+        searchTerms: [
+          "process",
+          "workflow",
+          entry.command,
+          entry.command.slice(1),
+          entry.route,
+          "start process",
+        ],
+        title: entry.command,
+        description: gt`Put ${{ command: entry.command }} in this draft message`,
+        icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useComposerDraftStore.getState().setPrompt(activeDraftRoute.draftId, `${entry.command} `);
+        },
+      });
+    }
+  }
+
   const desktopBridge = window.desktopBridge;
   if (desktopBridge?.chooseCustomFrontend && desktopBridge.restoreBundledFrontend) {
     const { chooseCustomFrontend, restoreBundledFrontend } = desktopBridge;
@@ -1941,6 +2091,31 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-zero-to-one-project",
+    searchTerms: [
+      "new 0→1 project",
+      "0→1",
+      "0->1",
+      "0 to 1",
+      "greenfield",
+      "new project",
+      "create project",
+      "from scratch",
+    ],
+    title: gt`New 0→1 project`,
+    icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      if (newProjectEnvironmentOptions.length > 0) {
+        openNewProjectFlow();
+      } else {
+        openAddProjectFlow();
+      }
+    },
+  });
 
   const addProjectAction: CommandPaletteActionItem = {
     kind: "action",

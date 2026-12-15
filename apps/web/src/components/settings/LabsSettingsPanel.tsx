@@ -9,9 +9,11 @@ import {
   type DynamicWorkflowScaleSuggestion,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
   type ModelSelection,
+  type ProviderInstanceId,
 } from "@t4tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t4tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
+import { useRef } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
@@ -20,6 +22,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -47,8 +50,14 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import {
+  getRequirementsRoutingUnsupportedReason,
+  resolveRequirementsSeedSelection,
+} from "./processModelRouting.logic";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
+
+export { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.logic";
 
 /** Features still settling in. */
 export function LabsSettingsPanel() {
@@ -215,13 +224,48 @@ function ProcessModelRows() {
   if (!settings.workflowsEnabled) return null;
   return (
     <>
+      <ProcessModeDefaultRow />
       <ProcessModelRow kind="requirements" />
       <ProcessModelRow kind="builder" />
+      <ProcessModelRow kind="interrogate" />
+      <ProcessRoleModelsRow />
     </>
   );
 }
 
-function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }) {
+function ProcessModeDefaultRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["processModeDefault"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("process-mode-default")}
+      settingKeys={["processModeDefault"]}
+      description={gt`Start new threads with process mode on. Process mode lets a message route into a built-in process.`}
+      resetAction={
+        mixed || settings.processModeDefault !== true ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default process mode to default`}
+            onClick={() => updateSettings({ processModeDefault: true })}
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["processModeDefault"]}
+          checked={settings.processModeDefault}
+          onCheckedChange={(checked) => updateSettings({ processModeDefault: Boolean(checked) })}
+          aria-label={gt`Process mode by default`}
+        />
+      }
+    />
+  );
+}
+
+function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" | "interrogate" }) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -229,7 +273,11 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }
   const { environment, connectedEnvironments, target } = useSettingsScope();
   const providersByEnvironment = useEnvironmentProviders();
   const settingKey =
-    kind === "requirements" ? "requirementsModelSelection" : "builderModelSelection";
+    kind === "requirements"
+      ? "requirementsModelSelection"
+      : kind === "builder"
+        ? "builderModelSelection"
+        : "interrogateModelSelection";
   const mixed = useScopedSettingsMixed([settingKey]);
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -237,13 +285,24 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const providerSnapshots = connectedEnvironments.flatMap((candidate) => {
+    const providers = providersByEnvironment.get(candidate.environmentId);
+    return providers === undefined ? [] : [providers];
+  });
   const entries = providerInstanceEntriesFor(serverProviders, settings, target?.projectId ?? null);
   const selectable = entries.some((entry) => entry.enabled && entry.isAvailable);
-  const seedSelection = resolveProjectDefaultProviderModelSelection(
-    serverProviders,
-    settings,
-    target?.projectId ?? null,
-  );
+  const seedSelection =
+    kind === "requirements"
+      ? resolveRequirementsSeedSelection({
+          providers: serverProviders,
+          settings,
+          projectId: target?.projectId ?? null,
+        })
+      : resolveProjectDefaultProviderModelSelection(
+          serverProviders,
+          settings,
+          target?.projectId ?? null,
+        );
   const stored = settings[settingKey];
   const usesModel = stored !== null;
   const activeSelection = stored ?? seedSelection;
@@ -256,28 +315,65 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }
   const activeEntry = activeSelection
     ? entries.find((entry) => entry.instanceId === activeSelection.instanceId)
     : undefined;
-  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
-  const searchId = kind === "requirements" ? "process-requirements-model" : "process-builder-model";
+  const scopedModelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const modelDisabledReason = (instanceId: ProviderInstanceId, model: string) => {
+    if (kind === "requirements") {
+      const unsupported = getRequirementsRoutingUnsupportedReason(
+        { providersByEnvironment: providerSnapshots, instanceId, model },
+        gt`This model does not support one-shot text routing.`,
+      );
+      if (unsupported !== null) return unsupported;
+    }
+    return scopedModelDisabledReason(instanceId, model);
+  };
+  const searchId =
+    kind === "requirements"
+      ? "process-requirements-model"
+      : kind === "builder"
+        ? "process-builder-model"
+        : "process-interrogate-model";
   const description =
     kind === "requirements"
       ? gt`Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.`
-      : gt`Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.`;
+      : kind === "builder"
+        ? gt`Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.`
+        : gt`Model for adversarial review and verification. Off uses the thread's model or picks reviewers across drivers automatically.`;
   const ariaLabel =
     kind === "requirements"
       ? gt`Requirements and architecture model`
-      : gt`0→1 and code implementation model`;
+      : kind === "builder"
+        ? gt`0→1 and code implementation model`
+        : gt`Adversarial review and verification model`;
   const connectMessage =
     kind === "requirements"
       ? gt`Connect an environment to choose its requirements and architecture model.`
-      : gt`Connect an environment to choose its 0→1 and code implementation model.`;
+      : kind === "builder"
+        ? gt`Connect an environment to choose its 0→1 and code implementation model.`
+        : gt`Connect an environment to choose its adversarial review and verification model.`;
   const savedErrorTitle =
-    kind === "requirements" ? gt`Requirements model not saved` : gt`Builder model not saved`;
+    kind === "requirements"
+      ? gt`Requirements model not saved`
+      : kind === "builder"
+        ? gt`Builder model not saved`
+        : gt`Adversarial review model not saved`;
+  const resetLabel =
+    kind === "requirements"
+      ? gt`Reset requirements model to default`
+      : kind === "builder"
+        ? gt`Reset 0→1 and code implementation model to default`
+        : gt`Reset adversarial review model to default`;
   const writeSelection = (next: ModelSelection | null) => {
-    updateSettings(
-      settingKey === "requirementsModelSelection"
-        ? { requirementsModelSelection: next }
-        : { builderModelSelection: next },
-    );
+    switch (settingKey) {
+      case "requirementsModelSelection":
+        updateSettings({ requirementsModelSelection: next });
+        return;
+      case "builderModelSelection":
+        updateSettings({ builderModelSelection: next });
+        return;
+      case "interrogateModelSelection":
+        updateSettings({ interrogateModelSelection: next });
+        return;
+    }
   };
   return (
     <SettingsRow
@@ -285,6 +381,11 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }
       {...searchableSetting(searchId)}
       settingKeys={[settingKey]}
       description={description}
+      resetAction={
+        mixed || stored !== null ? (
+          <SettingResetButton ariaLabel={resetLabel} onClick={() => writeSelection(null)} />
+        ) : null
+      }
       control={
         !hasServerTargets ? (
           <span className="text-sm text-muted-foreground">{connectMessage}</span>
@@ -377,6 +478,55 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" }
         )
       }
     />
+  );
+}
+
+function ProcessRoleModelsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["roleModels"]);
+  const edited = useRef(false);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("process-role-models")}
+      settingKeys={["roleModels"]}
+      description={gt`One role per line, such as judgment: model or builder: model effort. Used for process judgment, implementation, and reviewer seats.`}
+      resetAction={
+        mixed || settings.roleModels !== "" ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset role models to default`}
+            onClick={() => updateSettings({ roleModels: "" })}
+          />
+        ) : null
+      }
+    >
+      <div className="mt-3 max-w-2xl pb-3.5">
+        <Textarea
+          key={`${mixed}:${settings.roleModels}`}
+          rows={4}
+          defaultValue={mixed ? "" : settings.roleModels}
+          placeholder={
+            mixed
+              ? gt`Mixed. Enter role models to apply to all selected targets.`
+              : gt`judgment: claude-opus-4-8\nbuilder: gpt-5.6`
+          }
+          aria-label={gt`Role models`}
+          onChange={() => {
+            edited.current = true;
+          }}
+          onBlur={(event) => {
+            const value = event.currentTarget.value.trim();
+            if (edited.current && (mixed || value !== settings.roleModels)) {
+              updateSettings({ roleModels: value });
+            }
+            edited.current = false;
+          }}
+        />
+      </div>
+    </SettingsRow>
   );
 }
 

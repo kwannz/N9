@@ -193,7 +193,7 @@ export function ProcessIndicator({
           </Badge>
         </SharedTooltipTrigger>
       )}
-      {run === undefined ? null : (
+      {!enabled ? null : (
         <Menu>
           <MenuTrigger
             render={
