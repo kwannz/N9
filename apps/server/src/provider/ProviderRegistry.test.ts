@@ -3487,5 +3487,133 @@ it.layer(
         ),
       ),
     );
+
+    it.effect("orders custom models first and skips modelsIncomplete on a custom endpoint", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          {
+            ...defaultClaudeSettings,
+            customModels: [
+              { slug: "deepseek-flash[1m]", name: "DeepSeek Flash 1M" },
+              { slug: "deepseek-flash", name: "DeepSeek Flash" },
+              { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+            ],
+          },
+          claudeCapabilities({
+            tokenSource: "ANTHROPIC_AUTH_TOKEN",
+            apiKeySource: "none",
+            apiProvider: "firstParty",
+          }),
+          {
+            ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+            ANTHROPIC_MODEL: "deepseek-flash",
+          },
+        );
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.modelsIncomplete, undefined);
+        assert.deepStrictEqual(
+          status.models.slice(0, 3).map((model) => model.slug),
+          ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
+        );
+        assert.deepStrictEqual(
+          status.models.filter((model) => model.isDefault === true).map((model) => model.slug),
+          ["deepseek-flash"],
+        );
+        assert.isTrue(status.models.slice(3).every((model) => !("isDefault" in model)));
+        assert.deepStrictEqual(status.models[0]?.capabilities?.optionDescriptors?.[0], {
+          id: "effort",
+          label: "Reasoning",
+          type: "select",
+          options: [
+            { id: "default", label: "Default", isDefault: true },
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Extra High" },
+            { id: "max", label: "Max" },
+          ],
+        });
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect("detects a custom endpoint from launch --settings for custom model ordering", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          {
+            ...defaultClaudeSettings,
+            launchArgs: `--settings '${JSON.stringify({
+              env: { ANTHROPIC_BASE_URL: "https://launch.example.test/anthropic" },
+            })}'`,
+            customModels: ["deepseek-flash[1m]", "deepseek-flash"],
+          },
+          claudeCapabilities({
+            tokenSource: "ANTHROPIC_AUTH_TOKEN",
+            apiKeySource: "none",
+            apiProvider: "firstParty",
+          }),
+          { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+        );
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.modelsIncomplete, undefined);
+        assert.deepStrictEqual(
+          status.models.slice(0, 2).map((model) => model.slug),
+          ["deepseek-flash[1m]", "deepseek-flash"],
+        );
+        assert.strictEqual(
+          status.models.find((model) => model.isDefault === true)?.slug,
+          "deepseek-flash[1m]",
+        );
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect("keeps first-party custom model ordering and built-in default unchanged", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t4-claude-status-first-party-",
+        });
+        const status = yield* checkClaudeProviderStatus(
+          {
+            ...defaultClaudeSettings,
+            homePath,
+            customModels: ["deepseek-flash[1m]", "deepseek-flash"],
+          },
+          claudeCapabilities(),
+          { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+        );
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.models[0]?.slug, "claude-opus-5-5");
+        assert.strictEqual(status.models.at(-1)?.slug, "deepseek-flash");
+        assert.strictEqual(
+          status.models.find((model) => model.isDefault === true)?.slug,
+          "claude-opus-5-5",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
   });
 });

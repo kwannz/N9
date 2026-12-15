@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import * as fc from "fast-check";
 import { beforeEach, vi } from "vite-plus/test";
 
 import type {
@@ -19255,4 +19256,196 @@ describe("ClaudeAdapterV2 query message stream", () => {
       assert.isTrue(closed);
     }),
   );
+});
+
+describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
+  const MODEL_ENV_NAMES = [
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+  ] as const;
+
+  const makeOptions = (input: {
+    readonly model: string;
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly sdkSettings?: Parameters<
+      typeof ClaudeAdapterV2.makeClaudeQueryOptions
+    >[0]["sdkSettings"];
+  }) =>
+    ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+        model: input.model,
+      },
+      nativeThreadId: "native-custom-endpoint-multi-model",
+      resume: false,
+      cwd: "/workspace",
+      ...(input.environment === undefined ? {} : { environment: input.environment }),
+      ...(input.sdkSettings === undefined ? {} : { sdkSettings: input.sdkSettings }),
+    });
+
+  const settingsEnv = (
+    options: ReturnType<typeof makeOptions>,
+  ): Record<string, string> | undefined =>
+    typeof options.settings === "object" && options.settings !== null
+      ? (options.settings as { readonly env?: Record<string, string> }).env
+      : undefined;
+
+  it("preserves [1m] on options.model and synthesizes all subagent fallbacks", () => {
+    const options = makeOptions({
+      model: "deepseek-flash[1m]",
+      environment: {
+        ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+        ANTHROPIC_MODEL: "deepseek-flash[1m]",
+      },
+    });
+    assert.strictEqual(options.model, "deepseek-flash[1m]");
+    assert.deepStrictEqual(settingsEnv(options), {
+      ANTHROPIC_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash[1m]",
+      CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash[1m]",
+    });
+  });
+
+  it("switches ANTHROPIC_MODEL per thread while preserving explicit fast subagent mappings", () => {
+    const options = makeOptions({
+      model: "deepseek-v4-pro",
+      environment: {
+        ANTHROPIC_BASE_URL: "https://gateway.example.test/anthropic",
+        ANTHROPIC_MODEL: "deepseek-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+        CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
+      },
+    });
+    assert.strictEqual(options.model, "deepseek-v4-pro");
+    assert.deepStrictEqual(settingsEnv(options), {
+      ANTHROPIC_MODEL: "deepseek-v4-pro",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+      CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
+    });
+  });
+
+  it("prefers compact non-empty mappings and falls back on blank compact values", () => {
+    const options = makeOptions({
+      model: "qwen3-coder-plus",
+      environment: {
+        ANTHROPIC_BASE_URL: "https://gateway.example.test/anthropic",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+      },
+      sdkSettings: {
+        env: {
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: "   ",
+          ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
+        },
+      },
+    });
+    assert.deepStrictEqual(settingsEnv(options), {
+      ANTHROPIC_MODEL: "qwen3-coder-plus",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3-coder-plus",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+      CLAUDE_CODE_SUBAGENT_MODEL: "qwen3-coder-plus",
+    });
+  });
+
+  it("leaves first-party and file-path settings alone while keeping options.model verbatim", () => {
+    const firstParty = makeOptions({
+      model: "deepseek-flash[1m]",
+      environment: {
+        ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+        ANTHROPIC_MODEL: "deepseek-flash[1m]",
+      },
+    });
+    assert.strictEqual(firstParty.model, "deepseek-flash[1m]");
+    assert.isUndefined(settingsEnv(firstParty));
+
+    const fileSettings = makeOptions({
+      model: "deepseek-flash[1m]",
+      environment: { ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic" },
+      sdkSettings: "/tmp/claude-settings.json",
+    });
+    assert.strictEqual(fileSettings.model, "deepseek-flash[1m]");
+    assert.strictEqual(fileSettings.settings, "/tmp/claude-settings.json");
+
+    const defaultModel = makeOptions({
+      model: "default",
+      environment: { ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic" },
+    });
+    assert.strictEqual(defaultModel.model, "default");
+    assert.isUndefined(settingsEnv(defaultModel));
+  });
+
+  it("synthesizes per-turn model env for arbitrary third-party endpoints and explicit envs", () => {
+    const modelArb = fc.constantFrom(
+      "deepseek-flash[1m]",
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "qwen3-coder-plus",
+      "newapi/model[1m]",
+    );
+    const baseUrlArb = fc.constantFrom(
+      "https://api.deepseek.com/anthropic",
+      "https://gateway.example.test/anthropic",
+      "http://127.0.0.1:8080/anthropic",
+    );
+    const envValueArb = fc.option(
+      fc.constantFrom("", "   ", "deepseek-flash", "deepseek-flash[1m]", "qwen3-coder-plus"),
+      { nil: undefined },
+    );
+    const modelEnvArb = fc.record({
+      ANTHROPIC_DEFAULT_OPUS_MODEL: envValueArb,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: envValueArb,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: envValueArb,
+      CLAUDE_CODE_SUBAGENT_MODEL: envValueArb,
+    });
+    const nonEmpty = (value: string | undefined): string | undefined =>
+      typeof value === "string" && value.trim().length > 0 ? value : undefined;
+    const definedEntries = (
+      values: Readonly<Record<string, string | undefined>>,
+    ): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([name, value]) =>
+          typeof value === "string" ? [[name, value]] : [],
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        modelArb,
+        baseUrlArb,
+        modelEnvArb,
+        modelEnvArb,
+        (model, baseUrl, inputValues, compactValues) => {
+          const inputEnv = definedEntries({
+            ...inputValues,
+            ANTHROPIC_BASE_URL: baseUrl,
+            ANTHROPIC_MODEL: "previous-model",
+          });
+          const compactEnv = definedEntries(compactValues);
+          const options = makeOptions({
+            model,
+            environment: inputEnv,
+            ...(Object.keys(compactEnv).length === 0 ? {} : { sdkSettings: { env: compactEnv } }),
+          });
+          assert.strictEqual(options.model, model);
+          const env = settingsEnv(options);
+          assert.isObject(env);
+          assert.strictEqual(env?.ANTHROPIC_MODEL, model);
+          for (const name of MODEL_ENV_NAMES) {
+            assert.strictEqual(
+              env?.[name],
+              nonEmpty(compactEnv[name]) ?? nonEmpty(inputEnv[name]) ?? model,
+            );
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
 });

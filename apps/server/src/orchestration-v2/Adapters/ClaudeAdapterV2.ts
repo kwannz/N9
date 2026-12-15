@@ -2818,6 +2818,43 @@ const subagentInstructions =
       },
     });
 
+const CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS = [
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+] as const;
+
+function nonEmptyClaudeEnvValue(
+  environment: Readonly<Record<string, string | undefined>> | undefined,
+  name: string,
+): string | undefined {
+  const value = environment?.[name];
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function claudeCustomEndpointModelEnv(input: {
+  readonly compactSettings: ClaudeSdkSettings | undefined;
+  readonly environment: NodeJS.ProcessEnv | undefined;
+  readonly apiModelId: string;
+}): Record<string, string> {
+  const compactEnv =
+    typeof input.compactSettings === "object" && input.compactSettings !== null
+      ? input.compactSettings.env
+      : undefined;
+  return {
+    ANTHROPIC_MODEL: input.apiModelId,
+    ...Object.fromEntries(
+      CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS.map((name) => [
+        name,
+        nonEmptyClaudeEnvValue(compactEnv, name) ??
+          nonEmptyClaudeEnvValue(input.environment, name) ??
+          input.apiModelId,
+      ]),
+    ),
+  };
+}
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2920,17 +2957,36 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
+  const compactQueryEnv =
+    typeof compactQuerySettings === "object" && compactQuerySettings !== null
+      ? compactQuerySettings.env
+      : undefined;
+  const customEndpointModelEnv =
+    typeof compactQuerySettings !== "string" &&
+    customClaudeApiEndpointHost(
+      compactQueryEnv?.ANTHROPIC_BASE_URL ?? input.environment?.ANTHROPIC_BASE_URL,
+    ) !== undefined &&
+    compiledSelection.apiModelId.trim().length > 0 &&
+    compiledSelection.apiModelId !== "default"
+      ? claudeCustomEndpointModelEnv({
+          compactSettings: compactQuerySettings,
+          environment: input.environment,
+          apiModelId: compiledSelection.apiModelId,
+        })
+      : undefined;
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      customEndpointModelEnv === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
           ...compactQuerySettings,
           env: {
             ...compactQuerySettings?.env,
+            ...customEndpointModelEnv,
             ...aliasOverrideEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined

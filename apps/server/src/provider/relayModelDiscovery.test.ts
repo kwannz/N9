@@ -31,6 +31,7 @@ import {
   RELAY_MODEL_DISCOVERY_TIMEOUT_MS,
   type DiscoverProviderModelsOptions,
   discoverProviderModels,
+  enrichDiscoveredRelayModels,
   parseDiscoveredRelayModels,
   redactRelayCredentials,
   relayDiscoveryRequestHeaders,
@@ -2099,5 +2100,140 @@ describe("relay model discovery DNS rebinding hardening", () => {
       assert.isDefined(resolveRelayModelsEndpoint(url, "openai-chat"), url);
       assert.isDefined(resolveRelayModelsEndpoint(url, "anthropic"), url);
     }
+  });
+});
+
+describe("DeepSeek Anthropic model discovery enrichment", () => {
+  it("adds DeepSeek's official Claude Code models first with 1M context and dedupes", () => {
+    const enriched = enrichDiscoveredRelayModels(
+      [
+        { id: "deepseek-chat", label: "Chat" },
+        { id: "deepseek-flash", ownedBy: "deepseek" },
+        { id: "deepseek-flash[1m]", contextWindow: 128_000, label: "1M" },
+        { id: "DEEPSEEK-FLASH", ownedBy: "duplicate" },
+      ],
+      { hostname: "api.deepseek.com", protocol: "anthropic" },
+    );
+    assert.deepStrictEqual(enriched, [
+      { id: "deepseek-flash[1m]", contextWindow: 1_000_000, label: "1M" },
+      { id: "deepseek-flash", ownedBy: "deepseek" },
+      { id: "deepseek-v4-pro" },
+      { id: "deepseek-chat", label: "Chat" },
+    ]);
+  });
+
+  it("leaves non-DeepSeek or non-Anthropic endpoints untouched", () => {
+    const models = [{ id: "model-a" }];
+    assert.strictEqual(
+      enrichDiscoveredRelayModels(models, {
+        hostname: "api.deepseek.com",
+        protocol: "openai-chat",
+      }),
+      models,
+    );
+    assert.strictEqual(
+      enrichDiscoveredRelayModels(models, { hostname: "api.anthropic.com", protocol: "anthropic" }),
+      models,
+    );
+    assert.strictEqual(
+      enrichDiscoveredRelayModels(models, {
+        hostname: "gateway.example.test",
+        protocol: "anthropic",
+      }),
+      models,
+    );
+  });
+
+  it.effect("enriches discoverProviderModels results for https://api.deepseek.com/anthropic", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        {
+          protocol: "anthropic",
+          baseUrl: "https://api.deepseek.com/anthropic",
+          apiKey: "test-token",
+        },
+        {
+          fetch: makeFetch(() =>
+            jsonResponse(modelsBody(["deepseek-chat", "deepseek-flash", "deepseek-chat"])),
+          ),
+        },
+      );
+      assert.strictEqual(result.endpointUrl, "https://api.deepseek.com/anthropic/v1/models");
+      assert.deepStrictEqual(
+        result.models.map((model) => model.id),
+        ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro", "deepseek-chat"],
+      );
+      assert.strictEqual(result.models[0]?.contextWindow, 1_000_000);
+    }),
+  );
+
+  it("keeps enriched models unique and ordered for arbitrary discovered inventories", () => {
+    const idArb = fc.constantFrom(
+      "deepseek-flash[1m]",
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "DEEPSEEK-FLASH",
+      "deepseek-chat",
+      "deepseek-reasoner",
+      "model-a",
+      "MODEL-B",
+    );
+    const optionalLabel = fc.option(fc.stringMatching(/^[a-zA-Z0-9 -]{0,10}$/u), {
+      nil: undefined,
+    });
+    const optionalWindow = fc.option(fc.integer({ min: 0, max: 2_000_000 }), { nil: undefined });
+    const modelsArb = fc.array(
+      fc.record({ id: idArb, label: optionalLabel, contextWindow: optionalWindow }),
+      { maxLength: 12 },
+    );
+    const hostnameArb = fc.constantFrom(
+      "api.deepseek.com",
+      "API.DEEPSEEK.COM",
+      "api.deepseek.com.",
+      "gateway.example.test",
+      undefined,
+    );
+    const protocolArb = fc.constantFrom<ProviderRelayDiscoveryProtocol>(
+      "anthropic",
+      "openai-chat",
+      "openai-responses",
+    );
+    fc.assert(
+      fc.property(modelsArb, hostnameArb, protocolArb, (rawModels, hostname, protocol) => {
+        const models = rawModels.map((model) => ({
+          id: model.id,
+          ...(model.label === undefined ? {} : { label: model.label }),
+          ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+        }));
+        const enriched = enrichDiscoveredRelayModels(models, { hostname, protocol });
+        const normalizedHostname = hostname?.trim().toLowerCase().replace(/\.+$/u, "");
+        if (protocol !== "anthropic" || normalizedHostname !== "api.deepseek.com") {
+          assert.strictEqual(enriched, models);
+          return;
+        }
+        const officialIds = ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"];
+        const loweredIds = enriched.map((model) => model.id.toLowerCase());
+        assert.deepStrictEqual([...new Set(loweredIds)], loweredIds);
+        assert.deepStrictEqual(
+          enriched.slice(0, 3).map((model) => model.id),
+          officialIds,
+        );
+        assert.strictEqual(enriched[0]?.contextWindow, 1_000_000);
+        const officialSet = new Set(officialIds);
+        const seenExtras = new Set<string>();
+        const expectedExtras: Array<string> = [];
+        for (const model of models) {
+          const key = model.id.toLowerCase();
+          if (officialSet.has(key) || seenExtras.has(key)) continue;
+          seenExtras.add(key);
+          expectedExtras.push(model.id);
+        }
+        assert.deepStrictEqual(
+          enriched.slice(3).map((model) => model.id),
+          expectedExtras,
+        );
+      }),
+      { numRuns: 250 },
+    );
   });
 });

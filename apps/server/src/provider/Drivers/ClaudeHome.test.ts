@@ -5,8 +5,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as fc from "fast-check";
 
 import {
+  claudeCustomEndpointKeySuffixes,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -99,4 +101,130 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  describe("Claude endpoint isolation", () => {
+    it.effect(
+      "appends normalized custom endpoint origin to continuation and capabilities keys",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const homePath = path.resolve("/tmp/t4-claude-home-custom-endpoint");
+          const environment = {
+            ANTHROPIC_BASE_URL: "  HTTPS://API.DEEPSEEK.COM:443/anthropic/v1  ",
+            ANTHROPIC_MODEL: "deepseek-flash[1m]",
+            ANTHROPIC_AUTH_TOKEN: "test-token",
+          };
+          expect(yield* makeClaudeContinuationGroupKey({ homePath }, environment)).toBe(
+            `claude:home:${homePath}:endpoint:https://api.deepseek.com`,
+          );
+          const cacheKey = yield* makeClaudeCapabilitiesCacheKey(
+            { binaryPath: "claude", homePath },
+            "/workspace",
+            environment,
+          );
+          expect(cacheKey).toContain(
+            `claude\0${homePath}\0/workspace:endpoint:https://api.deepseek.com:model:deepseek-flash[1m]:auth:`,
+          );
+          expect(cacheKey).not.toContain("test-token");
+        }),
+    );
+
+    it.effect("keeps first-party and unset endpoints on the exact legacy key format", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const homePath = path.resolve("/tmp/t4-claude-home-first-party");
+        const environment = {
+          ANTHROPIC_BASE_URL: "https://api.anthropic.com/v1",
+          ANTHROPIC_MODEL: "claude-opus-5-5",
+          ANTHROPIC_AUTH_TOKEN: "test-token",
+        };
+        expect(yield* makeClaudeContinuationGroupKey({ homePath }, environment)).toBe(
+          `claude:home:${homePath}`,
+        );
+        expect(
+          yield* makeClaudeCapabilitiesCacheKey(
+            { binaryPath: "claude", homePath },
+            "/workspace",
+            environment,
+          ),
+        ).toBe(`claude\0${homePath}\0/workspace`);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath }, {})).toBe(
+          `claude:home:${homePath}`,
+        );
+      }),
+    );
+
+    it.effect("keeps endpoint suffix isolation stable for arbitrary credentials and hosts", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const homePath = path.resolve("/tmp/t4-claude-home-endpoint-property");
+        expect(
+          yield* makeClaudeContinuationGroupKey(
+            { homePath },
+            { ANTHROPIC_BASE_URL: "https://first.example.test/anthropic" },
+          ),
+        ).not.toBe(
+          yield* makeClaudeContinuationGroupKey(
+            { homePath },
+            { ANTHROPIC_BASE_URL: "https://second.example.test/anthropic" },
+          ),
+        );
+        const baseUrlArb = fc.constantFrom(
+          "https://api.deepseek.com/anthropic",
+          "https://API.DEEPSEEK.COM:443/anthropic/v1/",
+          "https://gateway.example.test/anthropic",
+          "http://127.0.0.1:8080/v1",
+          "https://api.anthropic.com",
+          "https://api.anthropic.com/v1",
+          "",
+          "not-a-url",
+          undefined,
+        );
+        const tokenArb = fc.oneof(
+          fc.constant(undefined),
+          fc.stringMatching(/^token-[a-z0-9]{4,12}$/u).map((token) => `synthetic-${token}`),
+        );
+        const modelArb = fc.oneof(
+          fc.constant(undefined),
+          fc.constantFrom("deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"),
+        );
+        yield* Effect.sync(() => {
+          fc.assert(
+            fc.property(baseUrlArb, tokenArb, modelArb, (baseUrl, token, model) => {
+              const environment: NodeJS.ProcessEnv = {
+                ...(baseUrl === undefined ? {} : { ANTHROPIC_BASE_URL: baseUrl }),
+                ...(token === undefined ? {} : { ANTHROPIC_AUTH_TOKEN: token }),
+                ...(model === undefined ? {} : { ANTHROPIC_MODEL: model }),
+              };
+              const parsed = baseUrl === undefined ? null : URL.parse(baseUrl.trim());
+              const expectedOrigin =
+                parsed !== null &&
+                (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+                parsed.hostname !== "" &&
+                parsed.hostname !== "api.anthropic.com"
+                  ? parsed.origin.toLowerCase()
+                  : undefined;
+              const suffixes = claudeCustomEndpointKeySuffixes(environment);
+              if (expectedOrigin === undefined) {
+                expect(suffixes).toEqual({ continuation: "", capabilities: "" });
+                return;
+              }
+              expect(suffixes.continuation).toBe(`:endpoint:${expectedOrigin}`);
+              const capabilityPrefix = `:endpoint:${expectedOrigin}:model:${model ?? ""}:auth:`;
+              expect(suffixes.capabilities.startsWith(capabilityPrefix)).toBe(true);
+              const authHash = suffixes.capabilities.slice(capabilityPrefix.length);
+              if (token === undefined) {
+                expect(authHash).toBe("none");
+              } else {
+                expect(authHash).toMatch(/^[a-f0-9]{16}$/u);
+                expect(suffixes.capabilities).not.toContain(token);
+              }
+              expect(suffixes).toEqual(claudeCustomEndpointKeySuffixes(environment));
+            }),
+            { numRuns: 250 },
+          );
+        });
+      }),
+    );
+  });
 });

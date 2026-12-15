@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t4tools/contracts";
+import * as fc from "fast-check";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
@@ -9,6 +10,7 @@ import {
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
   normalizeClaudeCatalogEffort,
+  prioritizeClaudeCustomModels,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
   resolveClaudeCatalogEffort,
@@ -19,6 +21,8 @@ import {
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
   withClaudeCodeModelRoutes,
+  withClaudeDefaultEffortCapabilities,
+  withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
 
 const manifest = (): ModelManifestData => ({
@@ -385,5 +389,248 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
+  });
+});
+
+describe("Claude custom model effort capabilities", () => {
+  const expectedEffortDescriptor = {
+    id: "effort",
+    label: "Reasoning",
+    type: "select" as const,
+    options: [
+      { id: "default", label: "Default", isDefault: true },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "Extra High" },
+      { id: "max", label: "Max" },
+    ],
+  };
+
+  it("gives custom models without capabilities the full Claude effort descriptor", () => {
+    const capabilities = withClaudeDefaultEffortCapabilities(null);
+    assert.deepStrictEqual(capabilities.optionDescriptors, [expectedEffortDescriptor]);
+    assert.deepStrictEqual(
+      withUltracodeToggle(capabilities)?.optionDescriptors,
+      capabilities.optionDescriptors,
+    );
+  });
+
+  it("adds fallback effort to partial custom capabilities and preserves existing descriptors", () => {
+    const thinking = {
+      id: "thinking",
+      label: "Thinking",
+      type: "boolean" as const,
+      currentValue: true,
+    };
+    const capabilities = withClaudeDefaultEffortCapabilities({
+      optionDescriptors: [thinking],
+    });
+    assert.deepStrictEqual(capabilities.optionDescriptors, [expectedEffortDescriptor, thinking]);
+    assert.strictEqual(
+      withClaudeDefaultEffortCapabilities(capabilities),
+      capabilities,
+      "an existing effort descriptor is kept untouched",
+    );
+  });
+
+  it("applies the fallback to scoped custom models with non-effort descriptors", () => {
+    const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), [
+      {
+        slug: "custom-partial",
+        name: "Custom Partial",
+        capabilities: {
+          optionDescriptors: [{ id: "thinking", label: "Thinking", type: "boolean" }],
+        },
+      },
+    ]);
+    const capabilities = getClaudeCatalogModelCapabilities(catalog, "custom-partial");
+    assert.deepStrictEqual(capabilities.optionDescriptors, [
+      expectedEffortDescriptor,
+      { id: "thinking", label: "Thinking", type: "boolean" },
+    ]);
+    assert.strictEqual(resolveClaudeCatalogEffort(catalog, "custom-partial", "max"), "max");
+    assert.isUndefined(resolveClaudeCatalogEffort(catalog, "custom-partial", undefined));
+    assert.isUndefined(resolveClaudeCatalogEffort(catalog, "custom-partial", "default"));
+  });
+
+  it("keeps full effort options while preserving ultracode toggle behavior", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}$/u).filter((id) => id !== "effort"),
+          { maxLength: 5 },
+        ),
+        (ids) => {
+          const existing = ids.map((id) => ({
+            id,
+            label: id,
+            type: "boolean" as const,
+          }));
+          const capabilities = withClaudeDefaultEffortCapabilities({
+            optionDescriptors: existing,
+          });
+          assert.deepStrictEqual(capabilities.optionDescriptors, [
+            expectedEffortDescriptor,
+            ...existing,
+          ]);
+          const toggled = withUltracodeToggle(capabilities);
+          assert.deepStrictEqual(toggled?.optionDescriptors, capabilities.optionDescriptors);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("Claude custom endpoint model ordering", () => {
+  const customSlugs = [
+    "deepseek-flash[1m]",
+    "deepseek-flash",
+    "deepseek-v4-pro",
+    "qwen3-coder-plus",
+  ] as const;
+
+  it("puts configured custom models first and defaults to ANTHROPIC_MODEL case-insensitively", () => {
+    const models = [
+      {
+        slug: "claude-opus-5-5",
+        name: "Opus 5.5",
+        isCustom: false,
+        isDefault: true,
+        capabilities: null,
+      },
+      {
+        slug: "deepseek-v4-pro",
+        name: "DeepSeek V4 Pro",
+        isCustom: true,
+        capabilities: null,
+      },
+      {
+        slug: "claude-sonnet-5-5",
+        name: "Sonnet 5.5",
+        isCustom: false,
+        capabilities: null,
+      },
+      {
+        slug: "deepseek-flash",
+        name: "DeepSeek Flash",
+        isCustom: true,
+        capabilities: null,
+      },
+      {
+        slug: "deepseek-flash[1m]",
+        name: "DeepSeek Flash 1M",
+        isCustom: true,
+        capabilities: null,
+      },
+    ];
+    const ordered = prioritizeClaudeCustomModels(
+      models,
+      ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
+      { ANTHROPIC_MODEL: "  deepseek-FLASH[1M]  " },
+    );
+    assert.deepStrictEqual(
+      ordered.map((model) => model.slug),
+      [
+        "deepseek-flash[1m]",
+        "deepseek-flash",
+        "deepseek-v4-pro",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+      ],
+    );
+    assert.deepStrictEqual(
+      ordered.filter((model) => model.isDefault === true).map((model) => model.slug),
+      ["deepseek-flash[1m]"],
+    );
+    assert.isFalse("isDefault" in ordered[3]!);
+  });
+
+  it("falls back to the first configured custom model when ANTHROPIC_MODEL does not match one", () => {
+    const ordered = prioritizeClaudeCustomModels(
+      [
+        {
+          slug: "claude-opus-5-5",
+          name: "Opus",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+        { slug: "deepseek-v4-pro", name: "Pro", isCustom: true, capabilities: null },
+        { slug: "deepseek-flash[1m]", name: "Flash 1M", isCustom: true, capabilities: null },
+      ],
+      ["deepseek-flash[1m]", "deepseek-v4-pro"],
+      { ANTHROPIC_MODEL: "claude-opus-5-5" },
+    );
+    assert.deepStrictEqual(
+      ordered.map((model) => [model.slug, model.isDefault === true]),
+      [
+        ["deepseek-flash[1m]", true],
+        ["deepseek-v4-pro", false],
+        ["claude-opus-5-5", false],
+      ],
+    );
+  });
+
+  it("orders arbitrary configured custom models ahead of arbitrary built-ins with one default", () => {
+    const slugArb = fc.constantFrom(...customSlugs);
+    const builtInArb = fc
+      .uniqueArray(fc.stringMatching(/^[a-z][a-z0-9-]{0,12}$/u), { maxLength: 5 })
+      .map((slugs) => slugs.map((slug) => `builtin-${slug}`));
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(slugArb, { minLength: 1, maxLength: customSlugs.length }),
+        builtInArb,
+        fc.array(fc.boolean(), { maxLength: 5 }),
+        fc.option(
+          fc.oneof(
+            slugArb.map((slug) => slug.toUpperCase()),
+            slugArb,
+            fc.constant("unrelated-model"),
+          ),
+          { nil: undefined },
+        ),
+        (customModels, builtInSlugs, builtInDefaults, requestedModel) => {
+          const builtIns = builtInSlugs.map((slug, index) => ({
+            slug,
+            name: slug,
+            isCustom: false,
+            ...(builtInDefaults[index] ? { isDefault: true } : {}),
+            capabilities: null,
+          }));
+          const customs = customModels.map((slug) => ({
+            slug,
+            name: slug,
+            isCustom: true,
+            capabilities: null,
+          }));
+          const models = [...builtIns, ...customs.toReversed()];
+          const ordered = prioritizeClaudeCustomModels(
+            models,
+            customModels,
+            requestedModel === undefined ? {} : { ANTHROPIC_MODEL: requestedModel },
+          );
+          assert.deepStrictEqual(
+            ordered.map((model) => model.slug),
+            [...customModels, ...builtInSlugs],
+          );
+          const primary =
+            requestedModel === undefined
+              ? customModels[0]!
+              : (customModels.find(
+                  (slug) => slug.toLowerCase() === requestedModel.trim().toLowerCase(),
+                ) ?? customModels[0]!);
+          assert.deepStrictEqual(
+            ordered.filter((model) => model.isDefault === true).map((model) => model.slug),
+            [primary],
+          );
+          assert.isTrue(
+            ordered.slice(customModels.length).every((model) => !("isDefault" in model)),
+          );
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 });
